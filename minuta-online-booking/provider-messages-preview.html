@@ -24,10 +24,10 @@
       {message_id:'77777777-7777-4777-8777-777777777777',conversation_id:ids.conversation,entry_kind:'message',sequence:4,created_at:'2026-09-15T09:38:00Z',sender_role:'owner',body:'Предлагаю немного позже.',action:{action_id:ids.action,action_type:'propose_time',state:'proposed',payload:{target_date:'2026-09-16',target_time:'16:30'}}}
     ];
     const activationPreview=new URLSearchParams(location.search).has('activation');
-    window.previewBridgeState={mode:'online',sequence:4,capabilityEnabled:!activationPreview};
+    window.previewBridgeState={mode:'online',sequence:4,capabilityEnabled:!activationPreview,supportEnabled:!activationPreview};
     const bridge={
-      capability:async()=>({enabled:window.previewBridgeState.capabilityEnabled,support_enabled:!activationPreview,media_enabled:false,transcription_enabled:false}),
-      setCapability:async()=>{window.previewBridgeState.capabilityEnabled=true;return {enabled:true,support_enabled:false,media_enabled:false,transcription_enabled:false}},
+      capability:async()=>({enabled:window.previewBridgeState.capabilityEnabled,support_enabled:window.previewBridgeState.supportEnabled,media_enabled:false,transcription_enabled:false}),
+      setCapability:async({enabled,supportEnabled})=>{window.previewBridgeState.capabilityEnabled=enabled;window.previewBridgeState.supportEnabled=supportEnabled;return {enabled,support_enabled:supportEnabled,media_enabled:false,transcription_enabled:false}},
       listConversations:async()=>{if(window.previewBridgeState.mode==='error')throw Error('preview_error');return MinutaProviderMessages.normalizeConversationEnvelope({items:conversations})},
       timeline:async({conversationId})=>MinutaProviderMessages.normalizeTimelineEnvelope({items:conversationId===ids.conversation?entries:[]},conversationId),
       send:async payload=>{if(window.previewBridgeState.mode==='lost-ack')throw TypeError('Failed to fetch');const sequence=++window.previewBridgeState.sequence;const row={message_id:crypto.randomUUID(),conversation_id:payload.conversation_id,client_request_id:payload.client_request_id,entry_kind:'message',sequence,created_at:new Date().toISOString(),sender_role:'owner',body:payload.body};entries.push(row);return MinutaMessagesCore.normalizeMessage({...row,kind:'human',author_kind:'provider'})},

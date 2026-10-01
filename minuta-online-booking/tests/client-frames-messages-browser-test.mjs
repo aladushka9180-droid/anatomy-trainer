@@ -16,7 +16,11 @@ try{
   await page.goto(url+'frame-messages.html');
   await page.locator('.client-framed-count').waitFor();
   assert.equal(await page.locator('.client-framed-count').textContent(),'100');
+  assert.equal(await page.locator('.message-center-avatar').count(),0,'Client group uses the approved client frame');
+  await page.getByRole('button',{name:'Техподдержка',exact:true}).click();
   assert.equal(await page.locator('.message-center-avatar').count(),1,'Support keeps its own avatar');
+  assert.equal(await page.locator('.client-framed-count').count(),0);
+  await page.locator('[data-message-kind="client"]').click();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.locator('[data-message-conversation]').first().click();
   assert.equal(await page.locator('.message-center-composer').isVisible(),true);

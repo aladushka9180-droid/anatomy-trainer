@@ -76,7 +76,7 @@
           entry_kind:'message', created_at:data?.sent_at || data?.created_at });
       },
       async lookup({ conversationId, requestId }) {
-        const result = await this.timeline({ conversationId });
+        const result = await this.timeline({ conversationId,beforeSequence:Number.MAX_SAFE_INTEGER });
         return result.items.find(item => item.client_request_id === requestId) || null;
       },
       async markRead({ conversationId, sequence }) {
@@ -126,8 +126,9 @@
       const bookingCode = validBookingCode(new URLSearchParams(global.location.search).get('booking'));
       const db = options.db || global.supabase.createClient(global.MINUTA_CONFIG.supabaseUrl, global.MINUTA_CONFIG.supabaseKey);
       const bridge = options.bridge || createClientBridge({ db, sessionToken, bookingCode });
+      const sessionDigest = Array.from(new Uint8Array(await global.crypto.subtle.digest('SHA-256',new TextEncoder().encode(sessionToken))),byte => byte.toString(16).padStart(2,'0')).join('');
       const controller = providerUi.createMessageCenter({ ...options, root, bridge, actorKind:'client',
-        scope:'client-session', storage:options.storage || global.sessionStorage,
+        scope:`client:${sessionDigest}`, storage:options.storage || global.sessionStorage,
         bookingReturnUrl:'my-bookings.html', supportBookingCode:() => bookingCode,
         initialConversationId:new URLSearchParams(global.location.search).get('conversation') || '',
         diagnosticsPreview:() => [

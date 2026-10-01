@@ -6,6 +6,6 @@ assert.ok(js.includes('data-message-diagnostics-consent'));assert.ok(js.includes
 for(const width of ['760px','420px'])assert.ok(css.includes(width));assert.ok(preview.includes('ТЕСТОВЫЕ ДАННЫЕ'));assert.ok(preview.includes('previewBridgeState'));
 for(const marker of ['data-provider-view="messages"','data-provider-panel="messages"','provider-messages-center.js?v=1022'])assert.ok(providerHtml.includes(marker),marker);
 assert.ok(providerHtml.includes('data-provider-panel="notifications"'));assert.ok(providerJs.includes('openProviderMessageForBooking'));assert.ok(providerJs.includes("view === 'messages'"));
-assert.ok(providerJs.includes("['owner','admin'].includes"));assert.ok(js.includes('data-message-settings-form'));assert.ok(js.includes('supportEnabled:false'));assert.ok(preview.includes('activationPreview'));
+assert.ok(providerJs.includes("['owner','admin'].includes"));assert.ok(js.includes('data-message-settings-form'));assert.ok(js.includes('supportEnabled = false'));assert.ok(js.includes('data-message-settings-support'));assert.ok(preview.includes('activationPreview'));
 assert.ok(js.includes('target_date:'));assert.ok(js.includes('target_time:'));assert.ok(js.includes('data-message-action-note-input'));
 console.log('provider-messages-static-test: ok');

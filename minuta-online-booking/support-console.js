@@ -1,0 +1,52 @@
+(function(global){
+  'use strict';
+  const ui=global.MinutaProviderMessages,core=global.MinutaMessagesCore;
+  const RPC_MAP=Object.freeze({capability:'get_minuta_support_capability_v1',list:'list_minuta_support_conversations_v1',
+    claim:'claim_minuta_support_request_v1',resolve:'resolve_minuta_support_request_v1',read:'mark_minuta_support_message_read_v1',
+    timeline:'get_minuta_support_message_timeline_v162',send:'send_minuta_support_message_v162'});
+  function createBridge({db}){
+    const requests=new Map();
+    const call=async(name,parameters)=>{const {data,error}=await db.rpc(RPC_MAP[name],parameters);if(error)throw Object.assign(new Error(error.message),error);return data;};
+    const bridge={
+      capability:()=>call('capability',{}),
+      async listConversations({query='',beforeActivity=null,beforeId=null}={}){
+        const data=await call('list',{p_before_activity:beforeActivity,p_before_id:beforeId,p_limit:30,p_query:query});
+        for(const item of data?.items||[])requests.set(item.conversation_id,item);
+        return ui.normalizeConversationEnvelope(data);
+      },
+      requestState:id=>requests.get(id)?.support_state,
+      async timeline({conversationId,afterSequence=null,beforeSequence=null}){
+        return ui.normalizeTimelineEnvelope(await call('timeline',{p_conversation:conversationId,p_after_sequence:afterSequence,p_before_sequence:beforeSequence,p_limit:100}),conversationId);
+      },
+      async send({conversation_id,client_request_id,body}){
+        const data=await call('send',{p_conversation:conversation_id,p_request_id:client_request_id,p_body:body});
+        const item=ui.normalizeTimelineEnvelope({items:[{...data,entry_kind:'message',body,client_request_id,author_kind:'support'}]},conversation_id).items[0];
+        if(!item)throw new Error('message_ack_unconfirmed');return item;
+      },
+      async lookup({conversationId,requestId}){return (await bridge.timeline({conversationId,beforeSequence:Number.MAX_SAFE_INTEGER})).items.find(item=>item.client_request_id===requestId)||null;},
+      markRead:({conversationId,sequence})=>call('read',{p_conversation:conversationId,p_sequence:sequence}),
+      claim:({conversationId,requestId})=>call('claim',{p_support_request:requests.get(conversationId)?.support_request_id,p_request_id:requestId}),
+      resolve:({conversationId,requestId})=>call('resolve',{p_support_request:requests.get(conversationId)?.support_request_id,p_request_id:requestId})
+    };
+    return Object.freeze(bridge);
+  }
+  async function mount({root=document.querySelector('#supportMessagesRoot'),db,userId}={}){
+    if(!root)return null;
+    const catalog=global.MinutaThemeCatalog,settings=catalog?.readPersonalSettings();
+    if(settings)catalog.applyClientTheme(document.body,settings.theme_key,settings);
+    const controller=ui.createMessageCenter({root,bridge:createBridge({db}),actorKind:'support',scope:`support:${core.identifier(userId)||'preview'}`});
+    await controller.initialize();return controller;
+  }
+  global.EldionSupportConsole=Object.freeze({RPC_MAP,createBridge,mount});
+  async function initialize(){
+    const root=document.querySelector('#supportMessagesRoot');if(!root)return;
+    const db=global.supabase.createClient(global.MINUTA_CONFIG.supabaseUrl,global.MINUTA_CONFIG.supabaseKey);
+    const {data}=await db.auth.getSession();
+    if(!data?.session){root.innerHTML='<p>Войдите в кабинет под учётной записью сотрудника техподдержки.</p><a href="provider.html">Войти в кабинет</a>';return;}
+    const userId=data.session.user.id;
+    let controller=await mount({root,db,userId});
+    const {data:listener}=db.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(session?.user?.id&&session.user.id!==userId)){controller?.clearSession();controller?.destroy();controller=null;root.textContent='Сессия изменилась. Откройте страницу повторно после входа.';}});
+    global.addEventListener('pagehide',()=>{controller?.destroy();listener?.subscription?.unsubscribe();},{once:true});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{void initialize();},{once:true});else void initialize();
+})(window);

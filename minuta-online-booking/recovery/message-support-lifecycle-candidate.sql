@@ -1,0 +1,111 @@
+-- Additive candidate. Preserve all v162 definitions and business rows.
+-- Production requires exact-release backup/restore proof and separate approval.
+begin;
+set local lock_timeout='10s';
+set local statement_timeout='60s';
+do $$ begin
+ if to_regprocedure('public.list_minuta_support_requests_v162(text,timestamp with time zone,uuid,integer)') is null then
+  raise exception using errcode='55000',message='message_support_v162_required';
+ end if;
+end $$;
+do $contract$
+declare v record;v_proc pg_proc%rowtype;
+begin
+ for v in select * from (values ('public.get_minuta_support_capability_v1()','476175b53585607fda1851c341c73aa5'),('public.list_minuta_support_conversations_v1(timestamp with time zone,uuid,integer,text)','eb3c21aa54e4f2316a50397bd2979171'),('public.claim_minuta_support_request_v1(uuid,uuid)','dadf0dccda765de1e69469c29cc51815'),('public.mark_minuta_support_message_read_v1(uuid,bigint)','84379a88a70ab7cf0df471826dd40ce1'),('public.resolve_minuta_support_request_v1(uuid,uuid)','c0e6af87786f9bb731c50a741e8f6a64')) manifest(signature,body_md5) loop
+  select * into v_proc from pg_proc where oid=to_regprocedure(v.signature);
+  if found and (md5(replace(v_proc.prosrc,E'\r',''))<>v.body_md5 or not v_proc.prosecdef or v_proc.prorettype<>'jsonb'::regtype) then
+   raise exception using errcode='55000',message='support_lifecycle_definition_changed',detail=v.signature;
+  end if;
+ end loop;
+end $contract$;
+create or replace function public.get_minuta_support_capability_v1()
+returns jsonb language sql stable security definer set search_path to '' as $$
+ select jsonb_build_object('enabled',exists(select 1 from public.message_support_agents_v162 where user_id=auth.uid() and active),'support_enabled',false);
+$$;
+create or replace function public.list_minuta_support_conversations_v1(
+ p_before_activity timestamptz default null,p_before_id uuid default null,p_limit integer default 30,p_query text default ''
+) returns jsonb language plpgsql stable security definer set search_path to '' as $$
+declare v_actor uuid:=auth.uid();v_role text;v_items jsonb;v_last_activity timestamptz;v_last_id uuid;
+begin
+ select support_role into v_role from public.message_support_agents_v162 where user_id=v_actor and active;
+ if v_role is null then raise exception using errcode='42501',message='support_queue_denied'; end if;
+ if coalesce(p_limit,0) not between 1 and 50 or ((p_before_activity is null)<>(p_before_id is null)) or char_length(coalesce(p_query,''))>80 then
+  raise exception using errcode='22023',message='invalid_conversation_cursor';
+ end if;
+ with page as (
+  select r.id request_id,r.state request_state,r.assigned_support_user_id,c.*,
+   coalesce((select body from public.conversation_messages_v162 where conversation_id=c.id order by sequence desc limit 1),'') preview,
+   greatest(c.next_sequence-coalesce((select receipt.last_read_sequence from public.message_read_receipts_v162 receipt
+    join public.message_participants_v162 participant on participant.id=receipt.participant_id
+    where receipt.conversation_id=c.id and participant.user_id=v_actor and participant.active limit 1),0),0) unread_count
+  from public.message_support_requests_v162 r join public.message_conversations_v162 c on c.id=r.conversation_id
+  where (r.assigned_support_user_id is null or r.assigned_support_user_id=v_actor or v_role='lead')
+   and (p_before_activity is null or (c.last_activity_at,c.id)<(p_before_activity,p_before_id))
+   and (btrim(coalesce(p_query,''))='' or r.id::text ilike '%'||p_query||'%' or c.subject ilike '%'||p_query||'%'
+    or exists(select 1 from public.conversation_messages_v162 m where m.conversation_id=c.id and m.body ilike '%'||p_query||'%'))
+  order by c.last_activity_at desc,c.id desc limit p_limit
+ ) select coalesce(jsonb_agg(jsonb_build_object('conversation_id',id,'conversation_kind','support','support_request_id',request_id,
+  'support_state',request_state,'title','Обращение '||left(request_id::text,8),
+  'subtitle',case request_state when 'waiting_for_human' then 'Ожидает ответа' when 'assigned' then 'В работе' else 'Завершено' end,
+  'preview',preview,'last_activity_at',last_activity_at,'unread_count',unread_count,'state',state,
+  'can_send',state='open' and request_state='assigned' and (assigned_support_user_id=v_actor or v_role='lead')) order by last_activity_at desc,id desc),'[]'::jsonb),
+  (array_agg(last_activity_at order by last_activity_at desc,id desc))[count(*)::integer],
+  (array_agg(id order by last_activity_at desc,id desc))[count(*)::integer]
+ into v_items,v_last_activity,v_last_id from page;
+ return jsonb_build_object('items',v_items,'next_cursor',case when v_last_id is null then null else jsonb_build_object('before_activity',v_last_activity,'before_id',v_last_id) end);
+end $$;
+create or replace function public.claim_minuta_support_request_v1(p_support_request uuid,p_request_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_actor uuid:=auth.uid();v_state text;v_receipt jsonb;v_hash text;
+begin
+ if v_actor is null or p_request_id is null or not exists(select 1 from public.message_support_agents_v162 where user_id=v_actor and active) then
+  raise exception using errcode='42501',message='support_claim_denied';
+ end if;
+ perform pg_advisory_xact_lock(hashtextextended('message-request:support:'||v_actor::text||':'||p_request_id::text,16001));
+ v_hash:=encode(extensions.digest(convert_to(p_support_request::text,'UTF8'),'sha256'),'hex');
+ v_receipt:=public.minuta_message_receipt_v162('support:'||v_actor::text,'claim_support',p_request_id,v_hash);
+ if v_receipt is not null then return v_receipt; end if;
+ select state into v_state from public.message_support_requests_v162 where id=p_support_request for update;
+ if v_state is null or v_state not in('waiting_for_human','assigned') then raise exception using errcode='P0001',message='support_request_unavailable'; end if;
+ return public.claim_minuta_support_request_v162(p_support_request,p_request_id);
+end $$;
+create or replace function public.mark_minuta_support_message_read_v1(p_conversation uuid,p_sequence bigint)
+returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_actor uuid:=auth.uid();v_participant uuid;
+begin
+ if v_actor is null or not public.minuta_message_support_can_access_v162(p_conversation) then raise exception using errcode='42501',message='support_conversation_denied'; end if;
+ insert into public.message_participants_v162(conversation_id,participant_kind,user_id,participant_role) values(p_conversation,'support_user',v_actor,'support') on conflict do nothing;
+ select id into v_participant from public.message_participants_v162 where conversation_id=p_conversation and participant_kind='support_user' and user_id=v_actor and active;
+ return public.minuta_mark_message_read_core_v162(p_conversation,v_participant,p_sequence);
+end $$;
+create or replace function public.resolve_minuta_support_request_v1(p_support_request uuid,p_request_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_actor uuid:=auth.uid();v_request public.message_support_requests_v162%rowtype;v_hash text;v_result jsonb;
+begin
+ if v_actor is null or p_request_id is null or not exists(select 1 from public.message_support_agents_v162 where user_id=v_actor and active) then raise exception using errcode='42501',message='support_resolve_denied'; end if;
+ perform pg_advisory_xact_lock(hashtextextended('message-request:support:'||v_actor::text||':'||p_request_id::text,16001));
+ v_hash:=encode(extensions.digest(convert_to(p_support_request::text,'UTF8'),'sha256'),'hex');
+ v_result:=public.minuta_message_receipt_v162('support:'||v_actor::text,'resolve_support_v1',p_request_id,v_hash);
+ if v_result is not null then return v_result; end if;
+ select * into v_request from public.message_support_requests_v162 where id=p_support_request for update;
+ if not found or not public.minuta_message_support_can_access_v162(v_request.conversation_id) then raise exception using errcode='42501',message='support_resolve_denied'; end if;
+ if v_request.state<>'assigned' then raise exception using errcode='P0001',message='support_request_unavailable'; end if;
+ if not exists(select 1 from public.conversation_messages_v162 m join public.message_participants_v162 p on p.id=m.sender_participant_id
+  where m.conversation_id=v_request.conversation_id and p.participant_kind='support_user' and m.message_kind='text') then raise exception using errcode='P0001',message='support_reply_required'; end if;
+ update public.message_support_requests_v162 set state='resolved',resolved_at=clock_timestamp(),updated_at=clock_timestamp() where id=p_support_request;
+ update public.message_conversations_v162 set state='closed',last_activity_at=clock_timestamp() where id=v_request.conversation_id;
+ insert into public.message_audit_events_v162(organization_id,conversation_id,actor_kind,actor_ref,event_type,details)
+  values(v_request.organization_id,v_request.conversation_id,'support','support:'||v_actor::text,'support_request_resolved',jsonb_build_object('state','resolved'));
+ v_result:=jsonb_build_object('support_request_id',p_support_request,'conversation_id',v_request.conversation_id,'state','resolved','replayed',false);
+ insert into public.message_idempotency_receipts_v162 values('support:'||v_actor::text,'resolve_support_v1',p_request_id,v_hash,v_result,clock_timestamp());
+ return v_result;
+end $$;
+revoke all on function public.get_minuta_support_capability_v1() from public,anon,authenticated,service_role;
+revoke all on function public.list_minuta_support_conversations_v1(timestamptz,uuid,integer,text) from public,anon,authenticated,service_role;
+revoke all on function public.claim_minuta_support_request_v1(uuid,uuid) from public,anon,authenticated,service_role;
+revoke all on function public.mark_minuta_support_message_read_v1(uuid,bigint) from public,anon,authenticated,service_role;
+revoke all on function public.resolve_minuta_support_request_v1(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_minuta_support_capability_v1(),public.list_minuta_support_conversations_v1(timestamptz,uuid,integer,text),
+ public.claim_minuta_support_request_v1(uuid,uuid),public.mark_minuta_support_message_read_v1(uuid,bigint),public.resolve_minuta_support_request_v1(uuid,uuid) to authenticated;
+notify pgrst,'reload schema';
+commit;
