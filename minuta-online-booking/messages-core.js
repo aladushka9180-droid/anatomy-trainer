@@ -228,7 +228,7 @@
           const createdAt = iso(item?.created_at);
           const body = text(item?.body).trim();
           if (!conversationId || !clientRequestId || !createdAt || !body) return null;
-          return { conversation_id:conversationId, client_request_id:clientRequestId, author_kind:item.author_kind === 'provider' ? 'provider' : 'client', body, created_at:createdAt, status, error_code:text(item.error_code, 80), lost_ack:item.lost_ack === true };
+          return { conversation_id:conversationId, client_request_id:clientRequestId, author_kind:['provider','support'].includes(item.author_kind) ? item.author_kind : 'client', body, created_at:createdAt, status, error_code:text(item.error_code, 80), lost_ack:item.lost_ack === true };
         }).filter(Boolean).slice(-100);
         persist();
       } catch { entries = []; }
@@ -246,7 +246,7 @@
       const entry = {
         conversation_id:normalizedConversation,
         client_request_id:uuid(),
-        author_kind:authorKind === 'provider' ? 'provider' : 'client',
+        author_kind:['provider','support'].includes(authorKind) ? authorKind : 'client',
         body:normalizedBody,
         created_at:now().toISOString(),
         status:online ? 'sending' : 'queued-offline',

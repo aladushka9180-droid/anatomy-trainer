@@ -786,11 +786,36 @@
       initialize,
       reload:() => initialize(),
       async openBooking(bookingId) {
-        if (actorKind !== 'provider' || !core.identifier(bookingId) || capability.enabled !== true) return false;
+        if (destroyed || actorKind !== 'provider' || !core.identifier(bookingId) || capability.enabled !== true) return false;
         const opened = await bridge.openConversation({ bookingCode:bookingId, requestId:core.createRequestId() });
+        if (destroyed) return false;
         const conversationId = core.identifier(opened?.conversation_id || opened?.id);
         if (!conversationId) throw new Error('conversation_open_unconfirmed');
-        await loadConversations({ keepSelection:false });
+        const refreshed = await loadConversations({ keepSelection:false });
+        if (destroyed) return false;
+        // An existing acknowledged dialog may be older than the first page.
+        // Find real metadata using the current read API; the visible list's
+        // query/cursor stays intact and the ACK never becomes a fake card.
+        if (!conversations.some(item => item.id === conversationId)) {
+          let cursor = refreshed && !query ? conversationCursor : null;
+          const seen = new Set();
+          let search = !refreshed || Boolean(query) || Boolean(cursor);
+          while (search && !destroyed) {
+            const key = JSON.stringify(cursor);
+            if (seen.has(key)) break;
+            seen.add(key);
+            const response = await bridge.listConversations({ query:'', beforeActivity:cursor?.before_activity || null, beforeId:cursor?.before_id || null });
+            if (destroyed) return false;
+            const target = response.items.find(item => item.id === conversationId);
+            if (target) {
+              conversations = [...conversations, target];
+              listExpanded = true;
+              break;
+            }
+            cursor = response.next_cursor;
+            search = Boolean(cursor);
+          }
+        }
         return this.select(conversationId);
       },
       select:conversationId => {

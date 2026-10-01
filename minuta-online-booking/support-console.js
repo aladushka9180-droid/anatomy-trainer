@@ -30,23 +30,37 @@
     };
     return Object.freeze(bridge);
   }
-  async function mount({root=document.querySelector('#supportMessagesRoot'),db,userId}={}){
+  async function mount({root=document.querySelector('#supportMessagesRoot'),db,userId,onController}={}){
     if(!root)return null;
     const catalog=global.MinutaThemeCatalog,settings=catalog?.readPersonalSettings();
     if(settings)catalog.applyClientTheme(document.body,settings.theme_key,settings);
     const controller=ui.createMessageCenter({root,bridge:createBridge({db}),actorKind:'support',scope:`support:${core.identifier(userId)||'preview'}`});
+    onController?.(controller);
     await controller.initialize();return controller;
   }
   global.EldionSupportConsole=Object.freeze({RPC_MAP,createBridge,mount});
   async function initialize(){
     const root=document.querySelector('#supportMessagesRoot');if(!root)return;
     const db=global.supabase.createClient(global.MINUTA_CONFIG.supabaseUrl,global.MINUTA_CONFIG.supabaseKey);
+    let controller=null,userId='',latestActor,revision=0,disposed=false;
+    const invalidate=()=>{revision++;disposed=true;controller?.clearSession();controller?.destroy();controller=null;root.textContent='Сессия изменилась. Откройте страницу повторно после входа.';};
+    // Subscribe before session/capability/timeline awaits. The pending controller
+    // is owned immediately so a reset destroys it before any late read renders.
+    const {data:listener}=db.auth.onAuthStateChange((event,session)=>{
+      latestActor=session?.user?.id||'';
+      if(event==='SIGNED_OUT'||(userId&&latestActor!==userId))invalidate();
+    });
+    global.addEventListener('pagehide',()=>{disposed=true;revision++;controller?.destroy();listener?.subscription?.unsubscribe();},{once:true});
+    const generation=revision;
     const {data}=await db.auth.getSession();
+    if(disposed||generation!==revision)return;
+    if(latestActor!==undefined&&latestActor!==(data?.session?.user?.id||'')){invalidate();return;}
     if(!data?.session){root.innerHTML='<p>Войдите в кабинет под учётной записью сотрудника техподдержки.</p><a href="provider.html">Войти в кабинет</a>';return;}
-    const userId=data.session.user.id;
-    let controller=await mount({root,db,userId});
-    const {data:listener}=db.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(session?.user?.id&&session.user.id!==userId)){controller?.clearSession();controller?.destroy();controller=null;root.textContent='Сессия изменилась. Откройте страницу повторно после входа.';}});
-    global.addEventListener('pagehide',()=>{controller?.destroy();listener?.subscription?.unsubscribe();},{once:true});
+    userId=data.session.user.id;
+    await mount({root,db,userId,onController:value=>{
+      if(disposed||generation!==revision){value.clearSession();value.destroy();return;}
+      controller=value;
+    }});
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{void initialize();},{once:true});else void initialize();
 })(window);
