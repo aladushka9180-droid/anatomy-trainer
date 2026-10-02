@@ -74,6 +74,17 @@ try{
  await client.getByRole('button',{name:'Техподдержка',exact:true}).click();await client.locator('[data-message-open-support]').click();
  await client.locator('[data-message-support-text]').fill('Обращение клиента');await client.getByRole('button',{name:'Передать человеку',exact:true}).click();
  await client.locator('[data-message-support-dialog]').waitFor({state:'hidden'});await client.locator('[data-message-timeline]').getByText('Обращение клиента',{exact:true}).waitFor();
+ await provider.reload();await provider.locator('[data-message-timeline]').getByText('Ответ мастера',{exact:true}).waitFor();
+ await provider.getByRole('button',{name:'Техподдержка',exact:true}).click();
+ assert.equal(await provider.locator('[data-message-conversation]').count(),0,'provider must not see the customer support request');
+ await operator.reload();await operator.locator('[data-message-conversation]').first().click();
+ await operator.locator('[data-message-timeline]').getByText('Обращение клиента',{exact:true}).waitFor();
+ await operator.getByRole('button',{name:'Взять в работу',exact:true}).click();
+ await operator.locator('[data-message-input]').fill('Личный ответ клиенту');await operator.locator('[data-message-composer]').evaluate(form=>form.requestSubmit());
+ await operator.locator('[data-message-timeline]').getByText('Личный ответ клиенту',{exact:true}).waitFor();
+ await client.reload();await client.locator('[data-message-timeline]').getByText('Ответ мастера',{exact:true}).waitFor();
+ await client.getByRole('button',{name:'Техподдержка',exact:true}).click();await client.locator('[data-message-conversation]').first().click();
+ await client.locator('[data-message-timeline]').getByText('Личный ответ клиенту',{exact:true}).waitFor();
  const history=await pool.connect();await history.query('begin');await history.query("select set_config('request.jwt.claim.sub',$1,true)",[owner]);
  for(let i=0;i<110;i++)await history.query('select public.send_minuta_provider_message_v162($1,$2,$3)',[conversation,randomUUID(),'История '+i]);
  await history.query('commit');history.release();

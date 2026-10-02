@@ -1,4 +1,4 @@
--- Additive candidate. Preserve all v162 definitions and business rows.
+-- Five additive RPCs and a guarded private-support access rule. Preserve business rows.
 -- Production requires exact-release backup/restore proof and separate approval.
 begin;
 set local lock_timeout='10s';
@@ -18,6 +18,40 @@ begin
   end if;
  end loop;
 end $contract$;
+do $privacy_contract$
+declare v_proc pg_proc%rowtype;
+begin
+ select * into v_proc from pg_proc where oid=to_regprocedure('public.minuta_message_provider_can_access_v162(uuid)');
+ if not found or md5(replace(v_proc.prosrc,E'\r','')) not in('7a091603bca87418591053b831acd8cd','4ed08d2db3c6807a7554dd570e3c7db1')
+    or not v_proc.prosecdef or v_proc.prorettype<>'boolean'::regtype then
+  raise exception using errcode='55000',message='support_privacy_definition_changed';
+ end if;
+end $privacy_contract$;
+
+create or replace function public.minuta_message_provider_can_access_v162(p_conversation uuid)
+returns boolean language sql stable security definer set search_path to '' as $$
+  select exists(
+    select 1 from public.message_conversations_v162 conversation
+    join public.organization_memberships membership on membership.organization_id=conversation.organization_id
+      and membership.user_id=auth.uid() and membership.active
+    left join public.bookings booking on booking.id=conversation.primary_booking_id
+    where conversation.id=p_conversation and case when conversation.conversation_kind='support' then
+      membership.role in('owner','admin','specialist') and exists(
+        select 1 from public.message_support_requests_v162 request
+        join public.message_participants_v162 requester on requester.id=request.requester_participant_id
+          and requester.conversation_id=request.conversation_id
+        where request.conversation_id=conversation.id and requester.participant_kind='organization_user'
+          and requester.user_id=auth.uid() and requester.active
+      )
+    else (
+      membership.role in('owner','admin')
+      or (membership.role='specialist' and (
+        booking.performer_id=auth.uid() or exists(select 1 from public.message_participants_v162 participant
+          where participant.conversation_id=conversation.id and participant.user_id=auth.uid() and participant.active)
+      ))
+    ) end
+  );
+$$;
 create or replace function public.get_minuta_support_capability_v1()
 returns jsonb language sql stable security definer set search_path to '' as $$
  select jsonb_build_object('enabled',exists(select 1 from public.message_support_agents_v162 where user_id=auth.uid() and active),'support_enabled',false);

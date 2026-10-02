@@ -12,7 +12,13 @@ const db=new pg.Client({connectionString:endpoint.href});await db.connect();
 const read=name=>readFileSync(new URL(`../${name}`,import.meta.url),'utf8').replace(/^\\set.*$/gm,'');
 const value=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0];
 const role=async(actor,kind='authenticated')=>db.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claim.role',$2,false)",[actor,kind]);
-const owner=randomUUID(),agent=randomUUID(),other=randomUUID(),org=randomUUID();
+const owner=randomUUID(),agent=randomUUID(),other=randomUUID(),admin=randomUUID(),specialist=randomUUID(),org=randomUUID();
+const denied=async(sql,args)=>{
+ await db.query('savepoint access_denied');
+ await assert.rejects(value(sql,args),e=>e.code==='42501');
+ await db.query('rollback to access_denied');
+};
+const v162Definitions="select jsonb_object_agg(proname,md5(prosrc)) from pg_proc where proname like '%\\_v162' escape '\\'";
 try{
  if(!await value("select to_regclass('public.message_center_settings_v162') is not null")){
   assert.equal(await value("select count(*)::int from pg_tables where schemaname='public'"),0,'fixture must start empty');
@@ -34,9 +40,14 @@ try{
   `);
   await db.query(read('supabase-migration-v162.sql'));
  }
- const originals=await value("select jsonb_object_agg(proname,md5(prosrc)) from pg_proc where proname like '%\\_v162' escape '\\'");
+ await db.query(read('recovery/message-support-lifecycle-rollback.sql'));
+ const originals=await value(v162Definitions);
+ const accessAcl=await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure");
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
+ const migrated=await value(v162Definitions);
+ assert.deepEqual(Object.keys(originals).filter(name=>originals[name]!==migrated[name]),['minuta_message_provider_can_access_v162']);
+ assert.equal(await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure"),accessAcl);
  const restoreDefinition=await value("select pg_get_functiondef('public.get_minuta_support_capability_v1()'::regprocedure)");
  await db.query("create or replace function public.get_minuta_support_capability_v1() returns jsonb language sql stable security definer set search_path to '' as $$select '{\"changed\":true}'::jsonb$$");
  for(const script of ['recovery/message-support-lifecycle-candidate.sql','recovery/message-support-lifecycle-rollback.sql']){
@@ -45,15 +56,35 @@ try{
   assert.equal((await value('select public.get_minuta_support_capability_v1()')).changed,true);
  }
  await db.query(restoreDefinition);
+ const restorePrivacy=await value("select pg_get_functiondef('public.minuta_message_provider_can_access_v162(uuid)'::regprocedure)");
+ await db.query('create or replace function public.minuta_message_provider_can_access_v162(p_conversation uuid) returns boolean language sql stable security definer set search_path to \'\' as $$select true$$');
+ for(const script of ['recovery/message-support-lifecycle-candidate.sql','recovery/message-support-lifecycle-rollback.sql']){
+  await assert.rejects(db.query(read(script)),e=>e.code==='55000'&&e.message==='support_privacy_definition_changed');
+  await db.query('rollback');
+  assert.equal(await value('select public.minuta_message_provider_can_access_v162(null)'),true);
+ }
+ await db.query(restorePrivacy);
  await db.query('begin');
- await db.query('insert into auth.users(id) values($1),($2),($3)',[owner,agent,other]);
+ await db.query('insert into auth.users(id) values($1),($2),($3),($4),($5)',[owner,agent,other,admin,specialist]);
  await db.query('insert into organizations(id) values($1)',[org]);
- await db.query("insert into organization_memberships values($1,$2,'owner',true)",[org,owner]);
+ await db.query("insert into organization_memberships values($1,$2,'owner',true),($1,$3,'owner',true),($1,$4,'admin',true),($1,$5,'specialist',true)",[org,owner,other,admin,specialist]);
  await role(owner);
  await value('select public.set_minuta_message_center_settings_v162($1,false,true)',[org]);
  const requestId=randomUUID();
  const opened=await value('select public.open_minuta_provider_support_v162($1,$2,$3)',[org,requestId,'Тестовое обращение']);
  assert.equal((await value('select public.open_minuta_provider_support_v162($1,$2,$3)',[org,requestId,'Тестовое обращение'])).conversation_id,opened.conversation_id);
+ async function privateSupportDenied(actor,conversationId){
+  await role(actor);
+  assert.equal((await value('select public.list_minuta_provider_conversations_v162($1)',[org])).items.some(x=>x.conversation_id===conversationId),false);
+  await denied('select public.get_minuta_provider_message_timeline_v162($1)',[conversationId]);
+  await denied('select public.send_minuta_provider_message_v162($1,$2,$3)',[conversationId,randomUUID(),'Чужое обращение']);
+  await denied('select public.mark_minuta_provider_message_read_v162($1,$2)',[conversationId,1]);
+ }
+ for(const actor of [other,admin,specialist])await privateSupportDenied(actor,opened.conversation_id);
+ await role(specialist);
+ const employeeSupport=await value('select public.open_minuta_provider_support_v162($1,$2,$3)',[org,randomUUID(),'Личное обращение сотрудника']);
+ assert.ok((await value('select public.get_minuta_provider_message_timeline_v162($1)',[employeeSupport.conversation_id])).items.length);
+ await privateSupportDenied(owner,employeeSupport.conversation_id);
  await role(agent,'service_role');await value("select public.set_minuta_support_agent_v162($1,'agent',true)",[agent]);
  await role(other);
  assert.equal((await value('select public.get_minuta_support_capability_v1()')).enabled,false);
@@ -98,16 +129,28 @@ try{
  assert.ok((await value('select public.get_minuta_provider_message_timeline_v162($1)',[clientId])).items.some(x=>x.body==='Вопрос клиента'));
  await value('select public.send_minuta_provider_message_v162($1,$2,$3)',[clientId,randomUUID(),'Ответ мастера']);
  assert.ok((await value('select public.get_minuta_client_message_timeline_v162($1,$2)',[token,clientId])).items.some(x=>x.body==='Ответ мастера'));
- await role(other);await db.query('savepoint foreign_denied');
- await assert.rejects(value('select public.get_minuta_provider_message_timeline_v162($1)',[clientId]),e=>e.code==='42501');
- await db.query('rollback to foreign_denied');
+ const customerSupport=await value('select public.open_minuta_client_support_v162($1,$2,$3,$4)',[token,'MESSAGE-TEST',randomUUID(),'Личное обращение клиента']);
+ assert.ok((await value('select public.get_minuta_client_message_timeline_v162($1,$2)',[token,customerSupport.conversation_id])).items.some(x=>x.body==='Личное обращение клиента'));
+ for(const actor of [owner,other,admin,specialist])await privateSupportDenied(actor,customerSupport.conversation_id);
+ await role(agent);
+ assert.equal((await value('select public.list_minuta_support_conversations_v1(null,null,30,$1)',[customerSupport.support_request_id])).items.length,1);
+ assert.ok((await value('select public.get_minuta_support_message_timeline_v162($1)',[customerSupport.conversation_id])).items.some(x=>x.body==='Личное обращение клиента'));
+ await role(other);
+ assert.ok((await value('select public.get_minuta_provider_message_timeline_v162($1)',[clientId])).items.length,'owner access to ordinary client chat is preserved');
+ await role(agent);
+ await denied('select public.get_minuta_provider_message_timeline_v162($1)',[clientId]);
+ const strangerToken=randomUUID();
+ await db.query("insert into client_accounts(id) values($1)",[randomUUID()]);
+ await db.query("insert into client_identity_sessions_v155 values($1,(select id from client_accounts where id<>$2 limit 1),null,null,'account',$3)",[randomUUID(),account,strangerToken]);
+ await denied('select public.get_minuta_client_message_timeline_v162($1,$2)',[strangerToken,customerSupport.conversation_id]);
  assert.equal(await value('select count(*)::int from conversation_messages_v162 where conversation_id=$1',[clientId]),2);
  await db.query('rollback');
  const snapshotSql="select jsonb_build_object('messages', (select md5(coalesce(jsonb_agg(to_jsonb(m) order by id)::text,'')) from public.conversation_messages_v162 m),'requests',(select md5(coalesce(jsonb_agg(to_jsonb(r) order by id)::text,'')) from public.message_support_requests_v162 r))";
  const rowSnapshot=await value(snapshotSql);
  await db.query(read('recovery/message-support-lifecycle-rollback.sql'));
  assert.deepEqual(await value(snapshotSql),rowSnapshot,'rollback must preserve business rows');
- assert.deepEqual(await value("select jsonb_object_agg(proname,md5(prosrc)) from pg_proc where proname like '%\\_v162' escape '\\'"),originals);
+ assert.deepEqual(await value(v162Definitions),originals);
+ assert.equal(await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure"),accessAcl);
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
- console.log('PASS: native client/provider exchange and support lifecycle, access denial, idempotency, read receipts, closed-request guard, rollback/reapply; original v162 definitions preserved. Synthetic auth/session baseline only.');
+ console.log('PASS: private support through legacy list/timeline/send/read RPCs for owner/admin/specialist, author/operator access, ordinary client exchange, lifecycle/idempotency/read/closed guards, definition/ACL protection, exact rollback/reapply. Synthetic auth/session baseline only.');
 }finally{await db.query('rollback').catch(()=>{});await db.end();}
