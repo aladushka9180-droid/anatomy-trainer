@@ -41,6 +41,8 @@ try{
   await db.query(read('supabase-migration-v162.sql'));
  }
  await db.query(read('recovery/message-support-lifecycle-rollback.sql'));
+ // Establish the original access baseline only inside this isolated synthetic fixture.
+ await db.query(read('supabase-migration-v162.sql').match(/create or replace function public\.minuta_message_provider_can_access_v162\(p_conversation uuid\).*?\$\$;/s)[0]);
  const originals=await value(v162Definitions);
  const accessAcl=await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure");
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
@@ -149,8 +151,8 @@ try{
  const rowSnapshot=await value(snapshotSql);
  await db.query(read('recovery/message-support-lifecycle-rollback.sql'));
  assert.deepEqual(await value(snapshotSql),rowSnapshot,'rollback must preserve business rows');
- assert.deepEqual(await value(v162Definitions),originals);
+ assert.deepEqual(await value(v162Definitions),migrated,'rollback retains private access; every other original v162 definition is unchanged');
  assert.equal(await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure"),accessAcl);
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
- console.log('PASS: private support through legacy list/timeline/send/read RPCs for owner/admin/specialist, author/operator access, ordinary client exchange, lifecycle/idempotency/read/closed guards, definition/ACL protection, exact rollback/reapply. Synthetic auth/session baseline only.');
+ console.log('PASS: private support through legacy list/timeline/send/read RPCs for owner/admin/specialist, author/operator access, ordinary client exchange, lifecycle/idempotency/read/closed guards, definition/ACL protection, privacy-preserving rollback/reapply. Synthetic auth/session baseline only.');
 }finally{await db.query('rollback').catch(()=>{});await db.end();}

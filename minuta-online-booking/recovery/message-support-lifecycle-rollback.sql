@@ -1,4 +1,5 @@
--- Keep all messages and requests; restore the original v162 access definition exactly.
+-- Keep all messages, requests and the private-support access rule.
+-- UI/operator rollback must not expose private requests through legacy provider RPCs.
 begin;
 set local lock_timeout='10s';
 set local statement_timeout='60s';
@@ -21,23 +22,6 @@ begin
   raise exception using errcode='55000',message='support_privacy_definition_changed';
  end if;
 end $privacy_contract$;
-
-create or replace function public.minuta_message_provider_can_access_v162(p_conversation uuid)
-returns boolean language sql stable security definer set search_path to '' as $$
-  select exists(
-    select 1 from public.message_conversations_v162 conversation
-    join public.organization_memberships membership on membership.organization_id=conversation.organization_id
-      and membership.user_id=auth.uid() and membership.active
-    left join public.bookings booking on booking.id=conversation.primary_booking_id
-    where conversation.id=p_conversation and (
-      membership.role in('owner','admin')
-      or (membership.role='specialist' and (
-        booking.performer_id=auth.uid() or exists(select 1 from public.message_participants_v162 participant
-          where participant.conversation_id=conversation.id and participant.user_id=auth.uid() and participant.active)
-      ))
-    )
-  );
-$$;
 
 drop function if exists public.resolve_minuta_support_request_v1(uuid,uuid);
 drop function if exists public.mark_minuta_support_message_read_v1(uuid,bigint);
