@@ -3835,6 +3835,11 @@ function reportRange(period = reportPeriod) {
         .map(item => item.booking_date)
         .sort();
       start = dates[0] || todayIso;
+      const financialRange = window.MinutaStatisticsAuditProvider?.financialBounds?.({
+        period, end, organizationId, performerId:reportPerformerFilter
+      });
+      if (financialRange?.end === end && /^\d{4}-\d{2}-\d{2}$/.test(financialRange.start)
+          && financialRange.start <= end) start = [start, financialRange.start].sort()[0];
     }
   }
   if (period === 'custom') {
@@ -4135,13 +4140,14 @@ function renderReportPerformerFilter(range) {
   const select = $('#reportPerformerFilter');
   if (!wrap || !select) return;
   wrap.hidden = !reportCanViewTeam;
-  if (!reportCanViewTeam) { reportPerformerFilter = String(currentUser?.id || ''); return; }
+  if (!reportCanViewTeam) { reportPerformerFilter = String(currentUser?.id || ''); updateReportFilterSummary(); return; }
   if (!reportPerformerFilter) {
     try { reportPerformerFilter = localStorage.getItem(`minuta-report-performer:${reportOrganizationId()}`) || 'all'; } catch { reportPerformerFilter = 'all'; }
   }
   if (reportPerformerFilter !== 'all' && !reportTeamAnalyticsState.rows.some(row => String(row.performer_id || '') === reportPerformerFilter)) reportPerformerFilter = 'all';
   select.innerHTML = `<option value="all">Вся команда</option>${reportTeamAnalyticsState.rows.map(row => `<option value="${escapeHtml(String(row.performer_id || ''))}">${escapeHtml(row.performer_name || 'Сотрудник')}</option>`).join('')}`;
   select.value = reportPerformerFilter;
+  updateReportFilterSummary();
   const previous = previousReportRange(range);
   loadReportScopedBookings({ start:previous?.start || range.start, end:reportForecastEnd(range) }, reportPerformerFilter);
   loadReportAvailability(range, reportPerformerFilter);
@@ -17494,13 +17500,19 @@ document.addEventListener('click', async event => {
   }
   if ((toggle || remove || removeDayOff || booking || deleteBookingButton || waitlistStatus || reviewVisibility) && !requireWrites()) return;
   if (reviewVisibility) {
+    if (reviewVisibility.disabled) return;
     reviewVisibility.disabled = true;
     const publish = reviewVisibility.dataset.reviewPublished !== 'true';
-    const { error } = await db.rpc('set_booking_review_published', { p_review:reviewVisibility.dataset.reviewVisibility, p_published:publish });
-    reviewVisibility.disabled = false;
-    if (error) { notify('Не удалось изменить видимость отзыва'); return; }
-    notify(publish ? 'Отзыв опубликован на сайте' : 'Отзыв скрыт с сайта');
-    await loadProviderReviews();
+    try {
+      const { error } = await db.rpc('set_booking_review_published', { p_review:reviewVisibility.dataset.reviewVisibility, p_published:publish });
+      if (error) { notify('Не удалось изменить видимость отзыва'); return; }
+      notify(publish ? 'Отзыв опубликован на сайте' : 'Отзыв скрыт с сайта');
+      await loadProviderReviews();
+    } catch {
+      notify('Не удалось изменить видимость отзыва. Повторите попытку.');
+    } finally {
+      reviewVisibility.disabled = false;
+    }
   }
   if (toggle) {
     await toggleServiceVisibility(toggle);
@@ -18058,6 +18070,14 @@ const clientImportController = window.MinutaClientImport?.createController ? win
 clientImportController.bind();
 const dataGovernanceController = window.MinutaDataGovernance?.createController({ db, $, escapeHtml, notify }) || { bind() {}, setOrganization() {} };
 
+const organizationFlowController = window.MinutaOrganizationFlow?.createController({
+  db, notify, requireWrites,
+  getCurrentUser: () => currentUser,
+  getSessionGeneration: () => sessionGeneration,
+  sessionIsCurrent
+});
+organizationFlowController?.bind();
+
 const organizationController = window.MinutaOrganization.createController({
   db,
   $,
@@ -18070,6 +18090,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
     const clientOrganizationChanged = nextClientOrganizationId !== activeClientOrganizationId;
     if (clientOrganizationChanged && typeof resetProviderMessagesCenter === 'function') resetProviderMessagesCenter();

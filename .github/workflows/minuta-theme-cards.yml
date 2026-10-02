@@ -70,6 +70,7 @@ jobs:
       - run: node minuta-online-booking/tests/provider-porcelain-x15-ordinary-accents-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-porcelain-x15-booking-actions-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-payment-review-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-review-visibility-recovery-test.mjs
       - run: node minuta-online-booking/tests/provider-porcelain-white-text-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-porcelain-editor-browser-test.mjs
       - run: node minuta-online-booking/tests/client-theme-visual-parity-browser-test.mjs
@@ -102,6 +103,7 @@ jobs:
       - run: node minuta-online-booking/tests/organization-copy-a05-a08-browser-test.mjs
       - run: node minuta-online-booking/tests/inventory-a11-copy-browser-test.mjs
       - run: node minuta-online-booking/tests/inventory-soft-ui-browser-test.mjs
+      - run: node minuta-online-booking/tests/resources-soft-minimalism-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-selects-browser-test.mjs
       - run: node minuta-online-booking/tests/benefit-application-v149-browser-test.mjs
       - run: node minuta-online-booking/tests/commercial-sales-v151-ui-browser-test.mjs
@@ -137,6 +139,10 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "MINUTA_LAYOUT_OUTPUT=$RUNNER_TEMP/theme-regression/layouts" >> "$GITHUB_ENV"
+          echo "MINUTA_ORG_FLOW_SCREENSHOTS=$RUNNER_TEMP/theme-regression/organization-flow" >> "$GITHUB_ENV"
+          echo "MINUTA_HOURS_SCREENSHOTS=$RUNNER_TEMP/theme-regression/work-hours" >> "$GITHUB_ENV"
+          echo "MINUTA_HOURS_OVERFLOW_OUTPUT=$RUNNER_TEMP/theme-regression/work-hours-regressions" >> "$GITHUB_ENV"
+          echo "RETENTION_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/retention-delta" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -145,6 +151,13 @@ jobs:
         run: node minuta-online-booking/provider-layout-browser-test.cjs
       - run: node minuta-online-booking/provider-schedule-minimal-browser-test.cjs
       - run: node minuta-online-booking/tests/client-relationship-appearance-browser-test.mjs
+      - run: node minuta-online-booking/tests/organization-flow-browser-test.mjs
+      - run: node minuta-online-booking/tests/organization-flow-provider-integration-test.mjs
+      - run: node minuta-online-booking/tests/work-hours-soft-browser-test.mjs
+      - run: node minuta-online-booking/tests/retention-delta-browser-test.mjs
+      - run: node minuta-online-booking/tests/work-hours-weekly-overflow-browser-test.mjs
+      - run: node minuta-online-booking/tests/work-hours-save-hit-browser-test.mjs
+      - run: node minuta-online-booking/tests/portfolio-soft-ui-browser-test.mjs
       - name: Upload layout regression evidence
         if: failure()
         uses: actions/upload-artifact@v4
