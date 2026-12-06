@@ -1,6 +1,9 @@
 name: Eldion backup Storage version check
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-storage-backup-version-check.yml']
   workflow_dispatch:
     inputs:
       collect_files:
@@ -18,7 +21,7 @@ permissions:
 
 jobs:
   compare:
-    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -418,7 +421,7 @@ jobs:
           compression-level: 0
 
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ (inputs.restore_test || (github.event_name == 'push' && github.event.head_commit.message == 'Run Eldion isolated statistics retry 47658145113')) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -953,7 +956,9 @@ jobs:
           const readRpcs = new Set([
             '/rpc/has_minuta_provider_access', '/rpc/get_minuta_workspace',
             '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
-            '/rpc/get_minuta_staff_report_availability'
+            '/rpc/get_minuta_staff_report_availability', '/rpc/get_minuta_staff_report_bookings_v97',
+            '/rpc/get_minuta_staff_report_bookings', '/rpc/get_minuta_booking_events_v97',
+            '/rpc/get_minuta_booking_events'
           ]);
           let stage = 'local-api-health';
           const mime = {
@@ -992,7 +997,8 @@ jobs:
                   '; API status bookings=' + (calls.get('/bookings') ?? 'missing') +
                   ', workspace=' + (calls.get('/rpc/get_minuta_workspace') ?? 'missing') +
                   ', shifts=' + (calls.get('/rpc/get_minuta_shift_workspace') ?? 'missing') +
-                  ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing'));
+                  ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing') +
+                  ', report-bookings=' + (calls.get('/rpc/get_minuta_staff_report_bookings_v97') ?? 'missing'));
               }
               await page.keyboard.press('Escape');
             };
@@ -1059,6 +1065,8 @@ jobs:
                 return revenue === '2400' && visits === '1';
               }, undefined, { timeout: 15000 });
               assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
+              assert.ok([calls.get('/rpc/get_minuta_staff_report_bookings_v97'),
+                calls.get('/rpc/get_minuta_staff_report_bookings')].includes(200));
             });
             const passed = results.filter(Boolean).length;
             console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
