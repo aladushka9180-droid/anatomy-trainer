@@ -719,12 +719,52 @@ jobs:
           fi
           [[ "$fixture_user" =~ ^[0-9a-f-]{36}$ ]]
           docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          BEGIN;
+          SET LOCAL timezone = 'Europe/Samara';
           WITH org AS (
             INSERT INTO public.organizations (name, public_slug)
             VALUES ('Eldion isolated rehearsal', 'eldion-isolated-rehearsal') RETURNING id
           )
-          INSERT INTO public.organization_memberships (organization_id, user_id, role, active)
-          SELECT id, '$fixture_user'::uuid, 'owner', true FROM org;
+          INSERT INTO public.organization_memberships (organization_id, user_id, role, active, is_bookable)
+          SELECT id, '$fixture_user'::uuid, 'owner', true, true FROM org;
+
+          INSERT INTO public.performer_profiles (id, display_name)
+          VALUES ('$fixture_user', 'Тестовый специалист Eldion')
+          ON CONFLICT (id) DO UPDATE SET display_name=excluded.display_name;
+
+          INSERT INTO public.locations (id, organization_id, name, is_primary)
+          SELECT 'c0d3110a-41f0-49e9-9580-6a872e7a0010', id, 'Тестовый филиал Центр', true
+          FROM public.organizations WHERE public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.services (id, performer_id, name, duration_minutes, price_rub, active)
+          VALUES ('c0d3110a-41f0-49e9-9580-6a872e7a0020', '$fixture_user', 'Тестовая услуга Eldion', 45, 2400, true);
+
+          INSERT INTO public.staff_location_shifts
+            (organization_id, location_id, performer_id, shift_date, start_time, end_time, break_start, break_end, note, created_by)
+          SELECT id, 'c0d3110a-41f0-49e9-9580-6a872e7a0010', '$fixture_user', current_date,
+            '10:00', '20:00', '13:00', '13:30', 'Тестовая смена Eldion', '$fixture_user'
+          FROM public.organizations WHERE public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.bookings (id, booking_code, manage_token, request_id, request_fingerprint,
+            performer_id, service_id, client_name, client_phone, booking_date, booking_time,
+            duration_minutes, total_price_rub, status, deposit_amount_rub, payment_status, payment_url,
+            organization_id, location_id, booking_scope_source, booking_source, created_by_user_id, created_by_role)
+          SELECT booking.id, booking.code, gen_random_uuid(), gen_random_uuid(), repeat('a',64),
+            '$fixture_user', 'c0d3110a-41f0-49e9-9580-6a872e7a0020', booking.client_name, booking.phone,
+            current_date - booking.days_ago, booking.start_time, 45, 2400, 'confirmed', 0, 'not_required', '',
+            organization.id, 'c0d3110a-41f0-49e9-9580-6a872e7a0010', 'team', 'admin_manual', '$fixture_user', 'owner'
+          FROM public.organizations organization
+          CROSS JOIN (VALUES
+            ('c0d3110a-41f0-49e9-9580-6a872e7a0030'::uuid, 'RESTORE-QA-01', 'Тестовая Марина QA', '+79990000001', 0, '15:00'::time),
+            ('c0d3110a-41f0-49e9-9580-6a872e7a0031'::uuid, 'RESTORE-QA-02', 'Тестовый Алексей QA', '+79990000002', 1, '12:00'::time)
+          ) AS booking(id, code, client_name, phone, days_ago, start_time)
+          WHERE organization.public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.booking_outcomes (booking_id, performer_id, visit_status, payment_method,
+            amount_rub, actual_duration_minutes, calculated_amount_rub, completed_performer_id)
+          VALUES ('c0d3110a-41f0-49e9-9580-6a872e7a0031', '$fixture_user', 'completed', 'cash',
+            2400, 45, 2400, '$fixture_user');
+          COMMIT;
           SQL
           stage=browser-smoke
           if ! docker run --rm --network "container:$db" --ipc=private \
@@ -908,6 +948,13 @@ jobs:
           const root = '/provider';
           const origin = 'http://127.0.0.1:8080';
           const fixtureEmail = 'restore-probe@eldion.invalid';
+          const fixtureBooking = 'c0d3110a-41f0-49e9-9580-6a872e7a0030';
+          const fixtureLocation = 'c0d3110a-41f0-49e9-9580-6a872e7a0010';
+          const readRpcs = new Set([
+            '/rpc/has_minuta_provider_access', '/rpc/get_minuta_workspace',
+            '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
+            '/rpc/get_minuta_staff_report_availability'
+          ]);
           let stage = 'local-api-health';
           const mime = {
             '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
@@ -929,6 +976,95 @@ jobs:
             throw new Error('Isolated API did not become ready');
           }
 
+          async function checkScenarios(page, calls) {
+            const navigate = view => page.locator(`#dashboard button[data-provider-view=${view}]:visible`).first().click();
+            const visible = locator => locator.waitFor({ state: 'visible', timeout: 12500 });
+            const results = [];
+            const run = async (label, action) => {
+              try {
+                await action();
+                results.push(true);
+                console.log('Scenario PASS: ' + label);
+              } catch (error) {
+                results.push(false);
+                console.error('Scenario FAIL: ' + label + ' at ' + stage +
+                  (error?.name === 'TimeoutError' ? ' (timeout)' : '') +
+                  '; API status bookings=' + (calls.get('/bookings') ?? 'missing') +
+                  ', workspace=' + (calls.get('/rpc/get_minuta_workspace') ?? 'missing') +
+                  ', shifts=' + (calls.get('/rpc/get_minuta_shift_workspace') ?? 'missing') +
+                  ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing'));
+              }
+              await page.keyboard.press('Escape');
+            };
+            await run('bookings: open the seeded appointment and confirm its details', async () => {
+              stage = 'bookings-navigation';
+              await navigate('bookings');
+              await page.locator('button[data-journal-mode=list]:visible').first().click();
+              stage = 'booking-card-from-local-db';
+              const appointment = page.locator(`#providerBookings [data-open-booking="${fixtureBooking}"]:visible`).first();
+              await visible(appointment);
+              await appointment.click();
+              stage = 'booking-details';
+              await visible(page.locator('#bookingSheet').getByText('Тестовая Марина QA', { exact: true }).first());
+              await visible(page.locator('#bookingSheet').getByText('Тестовая услуга Eldion', { exact: true }).first());
+              assert.ok([200, 206].includes(calls.get('/bookings')));
+            });
+            await run('team schedule: verify the seeded shift and use the branch filter', async () => {
+              stage = 'team-organization-workspace';
+              await navigate('organization');
+              await visible(page.locator('#organizationWorkspace'));
+              const team = page.getByRole('button', { name: 'Команда', exact: true }).filter({ visible: true }).first();
+              if (await team.count()) await team.click();
+              const tab = page.locator('button[data-section-target=shiftsPanel]:visible').first();
+              if (await tab.count()) await tab.click();
+              else await page.locator('#organizationSectionSelect').selectOption('shiftsPanel');
+              stage = 'team-shift-render';
+              await visible(page.locator('#teamScheduleCalendar'));
+              await visible(page.locator('#teamScheduleCalendar').getByText('Тестовый специалист Eldion').first());
+              await visible(page.locator('#teamScheduleCalendar').getByText(/10:00\s*[–—-]\s*20:00/).first());
+              stage = 'team-branch-filter';
+              const filter = page.locator('#teamScheduleLocation');
+              if (!(await filter.isVisible())) {
+                await page.locator('summary').filter({ hasText: 'Фильтры' }).filter({ visible: true }).first().click();
+              }
+              await filter.selectOption(fixtureLocation);
+              assert.equal(await filter.inputValue(), fixtureLocation);
+              await visible(page.locator('#teamScheduleCalendar').getByText(/10:00\s*[–—-]\s*20:00/).first());
+              assert.equal(calls.get('/rpc/get_minuta_shift_workspace'), 200);
+            });
+            await run('clients: filter two clients and open the matching profile', async () => {
+              stage = 'client-directory';
+              await navigate('clients');
+              const list = page.locator('#clientsList');
+              await visible(list.getByText('Тестовый Алексей QA', { exact: true }));
+              await visible(list.getByText('Тестовая Марина QA', { exact: true }));
+              stage = 'client-search-and-profile';
+              await page.locator('#clientSearch').fill('Марина QA');
+              await list.getByText('Тестовый Алексей QA', { exact: true }).waitFor({ state: 'hidden', timeout: 12500 });
+              await list.getByText('Тестовая Марина QA', { exact: true }).click();
+              await page.waitForFunction(() => document.querySelector('#clientName')?.textContent?.trim() === 'Тестовая Марина QA',
+                undefined, { timeout: 12500 });
+            });
+            await run('statistics: compare the weekly visit and revenue totals with the fixture', async () => {
+              stage = 'statistics-navigation';
+              await navigate('analytics');
+              const toggle = page.locator('#reportFilterToggle');
+              const week = page.locator('button[data-report-period=week]');
+              if (!(await week.isVisible())) await toggle.click();
+              await week.click();
+              stage = 'statistics-metrics-from-restored-data';
+              await page.waitForFunction(() => {
+                const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
+                const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
+                return revenue === '2400' && visits === '1';
+              }, undefined, { timeout: 15000 });
+              assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
+            });
+            const passed = results.filter(Boolean).length;
+            console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
+            assert.equal(passed, results.length);
+          }
+
           async function main() {
             await waitReady('/health', 9999);
             await waitReady('/ready', 3001);
@@ -936,7 +1072,8 @@ jobs:
             const browser = await chromium.launch({ args: ['--no-sandbox'] });
             try {
               stage = 'configure-browser';
-              const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+              const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 },
+                timezoneId: 'Europe/Samara' });
               // Chromium may report offline in a loopback-only network namespace even when
               // the local Auth and REST endpoints are available through this harness.
               await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => true }));
@@ -954,16 +1091,22 @@ jobs:
                 if (port) {
                   const path = url.pathname.replace(/^\/(?:auth|rest|storage)\/v1/, '');
                   const authRead = port === 9999 && method === 'POST' && path === '/token';
-                  const rpcRead = port === 3000 && method === 'POST' && path === '/rpc/has_minuta_provider_access';
-                  if (method !== 'GET' && !authRead && !rpcRead) return route.fulfill({ status: 403, body: '{}' });
-                  const headers = request.headers();
+                  const rpcRead = port === 3000 && method === 'POST' && readRpcs.has(path);
+                  if (method !== 'GET' && method !== 'HEAD' && !authRead && !rpcRead)
+                    return route.fulfill({ status: 403, body: '{}' });
+                  const incoming = request.headers();
+                  const headers = Object.fromEntries(['authorization', 'content-type', 'range', 'range-unit',
+                    'accept', 'accept-profile', 'content-profile', 'prefer']
+                    .filter(header => incoming[header] !== undefined).map(header => [header, incoming[header]]));
                   const response = await local(path + url.search, port, {
-                    method, headers: { authorization: headers.authorization ?? '', 'content-type': headers['content-type'] ?? 'application/json' },
+                    method, headers,
                     body: method === 'POST' ? request.postData() : undefined
                   });
                   calls.set(path, response.status);
+                  const returned = Object.fromEntries(['content-type', 'content-range', 'range-unit', 'content-profile']
+                    .filter(header => response.headers.has(header)).map(header => [header, response.headers.get(header)]));
                   return route.fulfill({
-                    status: response.status, contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+                    status: response.status, headers: returned,
                     body: Buffer.from(await response.arrayBuffer())
                   });
                 }
@@ -1011,6 +1154,7 @@ jobs:
               stage = 'check-browser-script-errors';
               assert.equal(scriptErrors.length, 0);
               console.log('Eldion Pro browser smoke passed: real local sign-in, provider authorization and Services navigation.');
+              await checkScenarios(page, calls);
             } finally {
               await browser.close();
             }
