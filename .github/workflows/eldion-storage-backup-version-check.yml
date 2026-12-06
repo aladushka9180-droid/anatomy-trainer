@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-weekly-statistics-test-20261206' }}
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-finance-branch-message-20261206' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -556,7 +556,8 @@ jobs:
             '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
             '/rpc/get_minuta_staff_report_availability', '/rpc/get_minuta_staff_report_bookings_v97',
             '/rpc/get_minuta_staff_report_bookings', '/rpc/get_minuta_booking_events_v97',
-            '/rpc/get_minuta_booking_events', '/rpc/get_minuta_statistics_branch_candidate'
+            '/rpc/get_minuta_booking_events', '/rpc/get_minuta_statistics_branch_candidate',
+            '/rpc/get_minuta_finance_screen_v163'
           ]);
           let stage = 'local-api-health';
           const mime = {
@@ -707,6 +708,49 @@ jobs:
                 console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
               }
               assert.equal(calls.get('branch-report-bookings'), 200);
+            });
+            await run('weekly finance: distinguish an unsupported branch from an available organization report', async () => {
+              stage = 'finance-branch-filter';
+              await page.locator('#reportTabOverview').click();
+              const filter = page.locator('#reportStatisticsLocation');
+              const matchPeriod = (response, path) => new URL(response.url()).pathname === path
+                && response.request().method() === 'POST'
+                && (args => (Date.parse(args.p_end) - Date.parse(args.p_start)) / 86400000 + 1 === 7)(response.request().postDataJSON());
+              const [branchResponse] = await Promise.all([
+                page.waitForResponse(response => {
+                  if (!matchPeriod(response, '/rest/v1/rpc/get_minuta_statistics_branch_candidate')) return false;
+                  const args = response.request().postDataJSON();
+                  return args.p_source === 'finance' && args.p_location === fixtureLocation;
+                }, { timeout: 15000 }),
+                filter.selectOption(fixtureLocation)
+              ]);
+              assert.equal(branchResponse.status(), 200);
+              const branchFinance = await branchResponse.json();
+              assert.equal(branchFinance.available, false);
+              assert.equal(branchFinance.reason, 'ledger_expenses_have_no_location_attribution');
+              console.log('Native weekly finance returned the missing branch attribution reason.');
+
+              stage = 'finance-branch-explanation';
+              const overview = page.locator('#reportFinanceOverview');
+              const received = overview.locator('[data-finance-received]');
+              await visible(overview.getByText('График поступлений доступен для всех филиалов.', { exact: true }));
+              assert.match(await overview.locator('[data-finance-date-basis]').textContent(), /выберите «Все филиалы»/);
+              assert.equal(await received.textContent(), '—');
+              assert.equal(await overview.getByRole('button', { name:'Проверить данные' }).count(), 0);
+
+              stage = 'finance-all-branches';
+              const [allResponse] = await Promise.all([
+                page.waitForResponse(response => matchPeriod(response, '/rest/v1/rpc/get_minuta_finance_screen_v163'),
+                  { timeout: 15000 }),
+                filter.selectOption('')
+              ]);
+              assert.equal(allResponse.status(), 200);
+              assert.equal((await allResponse.json()).schema, 'minuta-finance-screen-v1');
+              await page.waitForFunction(() => {
+                const card = document.querySelector('#reportFinanceOverview [data-finance-received]');
+                return card && /\d/.test(card.textContent);
+              }, undefined, { timeout: 15000 });
+              console.log('Organization-wide weekly finance restored the numeric receipt card.');
             });
             const passed = results.filter(Boolean).length;
             console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
