@@ -2,6 +2,11 @@ name: Eldion backup Storage version check
 
 on:
   workflow_dispatch:
+    inputs:
+      collect_files:
+        description: Build the encrypted test copy after all six versions match
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -61,7 +66,7 @@ jobs:
             });
           }
 
-          export async function archiveManifest(input) {
+          export async function archiveManifest(input, { onObject } = {}) {
             const buckets = new Map();
             let columns;
             let completed = false;
@@ -96,6 +101,7 @@ jobs:
                 group.fingerprints.push(sha256([bucket, id, name, version ?? ''].map(hex).join('|')));
                 if (version) group.versioned++;
                 buckets.set(bucket, group);
+                if (onObject) onObject({ bucket, id, name, version, metadata: JSON.parse(field('metadata') ?? 'null') });
               }
             } finally {
               lines.close();
@@ -200,3 +206,128 @@ jobs:
             exit 1
           fi
 
+      - name: Read and encrypt the six verified files
+        if: ${{ inputs.collect_files }}
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
+          EXPECTED_MANIFEST_SHA256: 1a167df65c8200865835d5554391eb8da39069ff6b7bb7290aba2bf832dbbd7d
+        run: |
+          set -euo pipefail
+          umask 077
+          tools_dir="$RUNNER_TEMP/eldion-verifier"
+          bundle_dir="$RUNNER_TEMP/eldion-test-copy"
+          mkdir "$bundle_dir"
+          trap 'echo "Encrypted test copy could not be completed." >&2' ERR
+
+          cat > "$tools_dir/collect-verified-files.mjs" <<'ELDION_COLLECTOR'
+          import { createHash } from 'node:crypto';
+          import { archiveManifest, comparePinnedManifest } from './compare.mjs';
+
+          const origin = 'https://cawexmmrqjvothcbgjxr.supabase.co';
+          const bucketLimits = new Map([['client-avatars', 2_000_000], ['portfolio-images', 8_000_000]]);
+          const etagPattern = /^"[a-f0-9]{32}"$/i;
+          const versionPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+          const limit = 6;
+
+          export async function collect(input, { digest, key, fetchFile = fetch }) {
+            if (!key) throw new Error('Configured Storage access is unavailable');
+            const objects = [];
+            const manifest = await archiveManifest(input, { onObject: object => {
+              if (objects.length >= limit) throw new Error('Unexpected object count');
+              objects.push(object);
+            } });
+            if (!comparePinnedManifest(manifest, digest, limit).matched) throw new Error('Metadata mismatch');
+
+            const files = [];
+            for (const object of objects) {
+              const maxBytes = bucketLimits.get(object.bucket);
+              const expectedSize = object.metadata?.size;
+              const suppliedETag = object.metadata?.eTag;
+              if (typeof suppliedETag !== 'string') throw new Error('Missing archived ETag');
+              const etag = suppliedETag.startsWith('"') ? suppliedETag : `"${suppliedETag}"`;
+              const segments = object.name.split('/');
+              if (!maxBytes || !versionPattern.test(object.version) || !etagPattern.test(etag) ||
+                  !Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > maxBytes ||
+                  segments.some(segment => !segment || segment === '.' || segment === '..' || segment.includes('\\'))) {
+                throw new Error('Archived object metadata cannot verify exact content');
+              }
+              const url = new URL(`/storage/v1/object/authenticated/${object.bucket}/${segments.map(encodeURIComponent).join('/')}`, origin);
+              url.searchParams.set('versionId', object.version);
+              const response = await fetchFile(url, {
+                method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
+                headers: { authorization: `Bearer ${key}`, apikey: key, 'if-match': etag, 'cache-control': 'no-cache' }
+              });
+              if (response.status !== 200 || response.headers.get('etag') !== etag || !response.body) {
+                await response.body?.cancel();
+                throw new Error('Exact version not available with the archived ETag');
+              }
+              const chunks = [];
+              let bytes = 0;
+              for await (const chunk of response.body) {
+                bytes += chunk.length;
+                if (bytes > expectedSize) throw new Error('File exceeds the archived size');
+                chunks.push(chunk);
+              }
+              const content = Buffer.concat(chunks);
+              const actualETag = `"${createHash('md5').update(content).digest('hex')}"`;
+              if (bytes !== expectedSize || actualETag.toLowerCase() !== etag.toLowerCase()) throw new Error('Archived size or content checksum does not match');
+              files.push({ ...object, sha256: createHash('sha256').update(content).digest('hex'), contentBase64: content.toString('base64') });
+            }
+            return { format: 'eldion-storage-bytes-v1', files };
+          }
+          ELDION_COLLECTOR
+          cat > "$tools_dir/collect-and-stream.mjs" <<'ELDION_STREAM'
+          import { collect } from './collect-verified-files.mjs';
+          try {
+            const files = await collect(process.stdin, {
+              digest: process.env.EXPECTED_MANIFEST_SHA256,
+              key: process.env.SUPABASE_SERVICE_ROLE_KEY
+            });
+            process.stdout.write(JSON.stringify({ ...files, backupRunId: '47623139964' }));
+          } catch (error) {
+            const known = new Set([
+              'Archived object metadata cannot verify exact content',
+              'Missing archived ETag',
+              'Exact version not available with the archived ETag',
+              'Archived size or content checksum does not match',
+              'Metadata mismatch'
+            ]);
+            console.error(known.has(error?.message) ? error.message : 'Archive or Storage read could not be verified');
+            process.exitCode = 1;
+          }
+          ELDION_STREAM
+
+          mapfile -t dumps < <(find "$RUNNER_TEMP/eldion-encrypted-backup" -type f -name '*.dump.gpg')
+          test "${#dumps[@]}" = 1
+          passphrase="${BACKUP_ENCRYPTION_PASSWORD:?Missing configured backup secret}"
+          storage_key="${SUPABASE_SERVICE_ROLE_KEY:?Missing configured Storage secret}"
+          unset BACKUP_ENCRYPTION_PASSWORD SUPABASE_SERVICE_ROLE_KEY
+          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
+
+          gpg "${gpg_options[@]}" --decrypt "${dumps[0]}" 3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            docker run --rm -i --network none --read-only --cap-drop ALL postgres:17 \
+              pg_restore --data-only --schema=storage --table=objects --file=- 2>/dev/null |
+            SUPABASE_SERVICE_ROLE_KEY="$storage_key" node "$tools_dir/collect-and-stream.mjs" |
+            gpg "${gpg_options[@]}" --symmetric --cipher-algo AES256 \
+              --output "$bundle_dir/storage-files.json.gpg" 3< <(printf '%s\n' "$passphrase")
+          unset storage_key
+
+          gpg "${gpg_options[@]}" --decrypt "$bundle_dir/storage-files.json.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            jq -e --slurp 'length == 1 and (.[0] | .format == "eldion-storage-bytes-v1"
+              and .backupRunId == "47623139964" and (.files | length == 6))' >/dev/null
+          unset passphrase
+          cp -- "${dumps[0]}" "$bundle_dir/database.dump.gpg"
+          (cd "$bundle_dir" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
+          echo 'Verified and encrypted all 6 files with the pinned database backup.'
+
+      - name: Upload the encrypted test copy
+        if: ${{ inputs.collect_files }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eldion-encrypted-test-copy-2026-12-06
+          path: ${{ runner.temp }}/eldion-test-copy/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
