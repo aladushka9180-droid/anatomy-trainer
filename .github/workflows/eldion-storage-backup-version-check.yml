@@ -1,6 +1,9 @@
 name: Eldion backup Storage version check
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/eldion-storage-backup-version-check.yml]
   workflow_dispatch:
     inputs:
       collect_files:
@@ -18,7 +21,7 @@ permissions:
 
 jobs:
   compare:
-    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -418,7 +421,7 @@ jobs:
           compression-level: 0
 
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.restore_test) || (github.event_name == 'push' && github.event.head_commit.message == 'Run Eldion isolated metrics diagnosis 47658504581')) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -949,6 +952,7 @@ jobs:
           const origin = 'http://127.0.0.1:8080';
           const fixtureEmail = 'restore-probe@eldion.invalid';
           const fixtureBooking = 'c0d3110a-41f0-49e9-9580-6a872e7a0030';
+          const fixtureCompleted = 'c0d3110a-41f0-49e9-9580-6a872e7a0031';
           const fixtureLocation = 'c0d3110a-41f0-49e9-9580-6a872e7a0010';
           const readRpcs = new Set([
             '/rpc/has_minuta_provider_access', '/rpc/get_minuta_workspace',
@@ -1056,11 +1060,22 @@ jobs:
               if (!(await week.isVisible())) await toggle.click();
               await week.click();
               stage = 'statistics-metrics-from-restored-data';
-              await page.waitForFunction(() => {
+              try {
+                await page.waitForFunction(() => {
                 const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
                 const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
                 return revenue === '2400' && visits === '1';
-              }, undefined, { timeout: 15000 });
+                }, undefined, { timeout: 15000 });
+              } finally {
+                const observed = await page.evaluate(() => ({
+                  state: document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState,
+                  week: document.querySelector('[data-report-period=week]')?.classList.contains('active'),
+                  visits: Number(document.querySelector('#reportCompleted')?.textContent?.trim()),
+                  revenue: Number(document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '')),
+                  accountingRevenue: Number(document.querySelector('#reportRevenue')?.textContent?.replace(/\D/g, ''))
+                }));
+                console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
+              }
               assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
               assert.ok([calls.get('/rpc/get_minuta_staff_report_bookings_v97'),
                 calls.get('/rpc/get_minuta_staff_report_bookings')].includes(200));
@@ -1110,9 +1125,19 @@ jobs:
                   calls.set(path, response.status);
                   const returned = Object.fromEntries(['content-type', 'content-range', 'range-unit', 'content-profile']
                     .filter(header => response.headers.has(header)).map(header => [header, response.headers.get(header)]));
+                  const body = Buffer.from(await response.arrayBuffer());
+                  if (path === '/rpc/get_minuta_staff_report_bookings_v97' && response.ok) {
+                    const result = JSON.parse(body);
+                    const rows = Array.isArray(result) ? result : result.rows;
+                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
+                    console.log('Isolated report fixture: ' + JSON.stringify({
+                      found: Boolean(fixture), completed: fixture?.booking_outcomes?.visit_status === 'completed',
+                      paid: Number(fixture?.booking_outcomes?.amount_rub) === 2400
+                    }));
+                  }
                   return route.fulfill({
                     status: response.status, headers: returned,
-                    body: Buffer.from(await response.arrayBuffer())
+                    body
                   });
                 }
                 if (method !== 'GET' || url.pathname.startsWith('/functions/')) {
