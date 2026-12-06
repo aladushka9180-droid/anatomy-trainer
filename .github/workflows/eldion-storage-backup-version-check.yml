@@ -468,7 +468,112 @@ jobs:
           bundle="$RUNNER_TEMP/eldion-test-copy-input"
           test "$(ls -1A "$bundle" | sort | paste -sd,)" = 'SHA256SUMS,database.dump.gpg,storage-files.json.gpg'
           test "$(wc -l < "$bundle/SHA256SUMS")" = 2
-          grep -Eq '^[0-9a-f]{64}  database\.dump\.gpg
+          grep -Eq '^[0-9a-f]{64}  database\.dump\.gpg$' "$bundle/SHA256SUMS"
+          grep -Eq '^[0-9a-f]{64}  storage-files\.json\.gpg$' "$bundle/SHA256SUMS"
+          (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
+
+          db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
+          storage_image=supabase/storage-api@sha256:15aa712fdda0dab83d6345c79b54230c1466c41161f1f3756651778b22c3b292
+          stage=pull-public-images
+          passphrase="$BACKUP_ENCRYPTION_PASSWORD"
+          unset BACKUP_ENCRYPTION_PASSWORD
+          docker pull "$db_image" >/dev/null
+          docker pull "$storage_image" >/dev/null
+          docker pull python:3.13-slim >/dev/null
+          docker pull postgres:17 >/dev/null
+
+          stage=start-isolated-postgres
+          local_password="$(openssl rand -hex 24)"
+          docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
+            -e "POSTGRES_PASSWORD=$local_password" "$db_image" >/dev/null
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          for attempt in $(seq 1 60); do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null
+
+          stage=decrypt-and-restore-database
+          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
+          gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null
+          docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
+          docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
+          if ! docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$root/database.dump,dst=/source.dump,readonly" \
+            -e "PGPASSWORD=$local_password" postgres:17 pg_restore --exit-on-error --single-transaction \
+            --no-owner --no-acl -h 127.0.0.1 -U postgres -d eldion_rehearsal /source.dump \
+            >>"$root/restore.log" 2>&1; then
+            python3 - "$root/restore.log" <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace").lower()
+          kinds = [
+              ("password authentication failed", "local database authentication"),
+              ("already exists", "duplicate object"),
+              ("is not available", "extension unavailable"),
+              ("does not exist", "required role, schema or object missing"),
+              ("permission denied", "local database permissions"),
+          ]
+          print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
+          PY
+            false
+          fi
+          rm -f -- "$root/database.dump"
+          echo 'Restored the archived database into isolated PostgreSQL.'
+
+          stage=validate-restored-rows
+          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select (to_regclass('public.services') is not null and to_regclass('public.bookings') is not null and to_regclass('auth.users') is not null)::int" \
+            | grep -qx 1
+          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
+            > "$root/objects.json" 2>>"$root/restore.log"
+
+          stage=restore-file-store
+          mkdir -m 0700 "$root/files"
+          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
+          unset passphrase
+          echo 'Restored and verified all six file bodies and their archived IDs, versions and metadata.'
+
+          stage=configure-native-storage
+          jwt_secret="$(openssl rand -hex 32)"
+          LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
+          source "$root/role.env"
+          docker exec -i "$db" psql -X -q -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          ALTER ROLE supabase_storage_admin WITH LOGIN PASSWORD '$local_password';
+          ALTER SCHEMA storage OWNER TO supabase_storage_admin;
+          DO \$\$ DECLARE obj record; BEGIN
+            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'storage' LOOP
+              EXECUTE format('ALTER TABLE storage.%I OWNER TO supabase_storage_admin', obj.tablename);
+            END LOOP;
+          END \$\$;
+          GRANT USAGE ON SCHEMA storage TO service_role;
+          GRANT SELECT ON ALL TABLES IN SCHEMA storage TO service_role;
+          SQL
+          chmod a+rx "$root" "$root/files"
+          chmod -R a+rX "$root/files"
+          docker run -d --name "$storage" --network "container:$db" --no-healthcheck \
+            --mount "type=bind,src=$root/files,dst=/var/lib/storage,readonly" \
+            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 \
+            -e "DATABASE_URL=postgres://supabase_storage_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "AUTH_JWT_SECRET=$jwt_secret" -e "ANON_KEY=$anon" -e "SERVICE_KEY=$service" \
+            -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/var/lib/storage \
+            -e GLOBAL_S3_BUCKET=eldion-rehearsal -e TENANT_ID=eldion-test -e REGION=local \
+            -e TUS_USE_FILE_VERSION_SEPARATOR=false -e STORAGE_FILE_ETAG_ALGORITHM=md5 \
+            -e DB_ALLOW_MIGRATION_REFRESH=false -e DB_INSTALL_ROLES=false -e PG_QUEUE_ENABLE=false \
+            -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
+
+          stage=probe-native-storage
+          docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$root,dst=/restore,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore
+          echo 'Native Storage returned all six restored versions with matching file hashes.'
           ELDION_RESTORE
           cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
           import base64
@@ -593,122 +698,5 @@ jobs:
                   sys.exit(f"Local Storage responded with HTTP {error.code}")
               except (OSError, ValueError, KeyError, TypeError):
                   sys.exit("Isolated file restore or verification failed. Private details withheld.")
-          ELDION_FILES
-          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
- "$bundle/SHA256SUMS"
-          grep -Eq '^[0-9a-f]{64}  storage-files\.json\.gpg
-          ELDION_RESTORE
-          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
-#FILES#
-          ELDION_FILES
-          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
- "$bundle/SHA256SUMS"
-          (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
-
-          db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
-          storage_image=supabase/storage-api@sha256:15aa712fdda0dab83d6345c79b54230c1466c41161f1f3756651778b22c3b292
-          stage=pull-public-images
-          passphrase="$BACKUP_ENCRYPTION_PASSWORD"
-          unset BACKUP_ENCRYPTION_PASSWORD
-          docker pull "$db_image" >/dev/null
-          docker pull "$storage_image" >/dev/null
-          docker pull python:3.13-slim >/dev/null
-          docker pull postgres:17 >/dev/null
-
-          stage=start-isolated-postgres
-          local_password="$(openssl rand -hex 24)"
-          docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
-            -e "POSTGRES_PASSWORD=$local_password" "$db_image" >/dev/null
-          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
-          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
-          for attempt in $(seq 1 60); do
-            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
-            sleep 1
-          done
-          docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null
-
-          stage=decrypt-and-restore-database
-          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
-          gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
-            3< <(printf '%s\n' "$passphrase") 2>/dev/null
-          docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
-          docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
-            -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
-          if ! docker run --rm --network "container:$db" --read-only \
-            --mount "type=bind,src=$root/database.dump,dst=/source.dump,readonly" \
-            -e "PGPASSWORD=$local_password" postgres:17 pg_restore --exit-on-error --single-transaction \
-            --no-owner --no-acl -h 127.0.0.1 -U postgres -d eldion_rehearsal /source.dump \
-            >>"$root/restore.log" 2>&1; then
-            python3 - "$root/restore.log" <<'PY'
-          import sys
-          from pathlib import Path
-          text = Path(sys.argv[1]).read_text(errors="replace").lower()
-          kinds = [
-              ("password authentication failed", "local database authentication"),
-              ("already exists", "duplicate object"),
-              ("is not available", "extension unavailable"),
-              ("does not exist", "required role, schema or object missing"),
-              ("permission denied", "local database permissions"),
-          ]
-          print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
-          PY
-            false
-          fi
-          rm -f -- "$root/database.dump"
-          echo 'Restored the archived database into isolated PostgreSQL.'
-
-          stage=validate-restored-rows
-          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
-            -c "select (to_regclass('public.services') is not null and to_regclass('public.bookings') is not null and to_regclass('auth.users') is not null)::int" \
-            | grep -qx 1
-          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
-            -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
-            > "$root/objects.json" 2>>"$root/restore.log"
-
-          stage=restore-file-store
-          mkdir -m 0700 "$root/files"
-          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
-            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
-            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
-          unset passphrase
-          echo 'Restored and verified all six file bodies and their archived IDs, versions and metadata.'
-
-          stage=configure-native-storage
-          jwt_secret="$(openssl rand -hex 32)"
-          LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
-          source "$root/role.env"
-          docker exec -i "$db" psql -X -q -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
-          ALTER ROLE supabase_storage_admin WITH LOGIN PASSWORD '$local_password';
-          ALTER SCHEMA storage OWNER TO supabase_storage_admin;
-          DO \$\$ DECLARE obj record; BEGIN
-            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'storage' LOOP
-              EXECUTE format('ALTER TABLE storage.%I OWNER TO supabase_storage_admin', obj.tablename);
-            END LOOP;
-          END \$\$;
-          GRANT USAGE ON SCHEMA storage TO service_role;
-          GRANT SELECT ON ALL TABLES IN SCHEMA storage TO service_role;
-          SQL
-          chmod a+rx "$root" "$root/files"
-          chmod -R a+rX "$root/files"
-          docker run -d --name "$storage" --network "container:$db" --no-healthcheck \
-            --mount "type=bind,src=$root/files,dst=/var/lib/storage,readonly" \
-            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 \
-            -e "DATABASE_URL=postgres://supabase_storage_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
-            -e "AUTH_JWT_SECRET=$jwt_secret" -e "ANON_KEY=$anon" -e "SERVICE_KEY=$service" \
-            -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/var/lib/storage \
-            -e GLOBAL_S3_BUCKET=eldion-rehearsal -e TENANT_ID=eldion-test -e REGION=local \
-            -e TUS_USE_FILE_VERSION_SEPARATOR=false -e STORAGE_FILE_ETAG_ALGORITHM=md5 \
-            -e DB_ALLOW_MIGRATION_REFRESH=false -e DB_INSTALL_ROLES=false -e PG_QUEUE_ENABLE=false \
-            -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
-
-          stage=probe-native-storage
-          docker run --rm --network "container:$db" --read-only \
-            --mount "type=bind,src=$root,dst=/restore,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
-            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore
-          echo 'Native Storage returned all six restored versions with matching file hashes.'
-          ELDION_RESTORE
-          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
-#FILES#
           ELDION_FILES
           bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
