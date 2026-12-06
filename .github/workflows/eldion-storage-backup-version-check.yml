@@ -500,8 +500,17 @@ jobs:
 
           stage=decrypt-and-restore-database
           gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
+          stage=restore-file-store
+          mkdir -m 0700 "$root/files"
+          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
+          echo 'Restored and verified all six file bodies in an isolated file store.'
+
+          stage=decrypt-and-restore-database
           gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
             3< <(printf '%s\n' "$passphrase") 2>/dev/null
+          unset passphrase
           docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
           docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
@@ -509,14 +518,17 @@ jobs:
             docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
               -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
           fi
-          if ! docker run --rm -i --network none --read-only postgres:17 \
-            pg_restore --no-owner --no-acl --file=- < "$root/database.dump" 2>>"$root/restore.log" |
-            docker run --rm -i --network none --read-only \
+          stage=render-postgres-archive
+          docker run --rm -i --network none --read-only postgres:17 \
+            pg_restore --exit-on-error --no-owner --no-acl --file=- < "$root/database.dump" \
+            > "$root/database.sql" 2>>"$root/restore.log"
+          stage=load-rendered-database
+          if ! docker run --rm -i --network none --read-only \
               --mount "type=volume,source=$socket,target=/var/run/postgresql,readonly" \
               -e "PGPASSWORD=$local_password" postgres:17 \
               psql -X -q -1 -f - -h /var/run/postgresql -U postgres -d eldion_rehearsal \
               -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
-            >>"$root/restore.log" 2>&1; then
+            < "$root/database.sql" >>"$root/restore.log" 2>&1; then
             python3 - "$root/restore.log" <<'PY'
           import sys
           import re
@@ -540,14 +552,16 @@ jobs:
               ("archive", "archive processing"),
           ]
           print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
-          states = re.findall(r"(?m)error:\s+([0-9][0-9a-z]{4})\b", text)
+          states = re.findall(r"(?m)\b(?:error|fatal):[ \t]+([0-9a-z]{5})[ \t]*$", text)
           if states:
               print("Database SQLSTATE: " + states[0].upper())
+          for name, prefix in [("psql", "psql:"), ("pg_restore", "pg_restore:"), ("docker", "docker:")]:
+              print(name + " diagnostic present: " + str(prefix in text))
           print("Private diagnostics lines: " + str(len(text.splitlines())))
           PY
             false
           fi
-          rm -f -- "$root/database.dump"
+          rm -f -- "$root/database.dump" "$root/database.sql" "$root/archive.toc"
           echo 'Restored the archived database into isolated PostgreSQL.'
 
           stage=validate-restored-rows
@@ -558,13 +572,8 @@ jobs:
             -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
             > "$root/objects.json" 2>>"$root/restore.log"
 
-          stage=restore-file-store
-          mkdir -m 0700 "$root/files"
-          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
-            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
-            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
-          unset passphrase
-          echo 'Restored and verified all six file bodies and their archived IDs, versions and metadata.'
+          python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --match "$root"
+          echo 'All six file IDs, versions and metadata match the restored database.'
 
           stage=configure-native-storage
           jwt_secret="$(openssl rand -hex 32)"
@@ -641,18 +650,15 @@ jobs:
               archive = json.load(sys.stdin)
               verify(archive["format"] == "eldion-storage-bytes-v1" and archive["backupRunId"] == "47623139964")
               files = archive["files"]
-              rows = json.loads((root / "objects.json").read_text())
-              catalog = {identity(row, "bucket_id"): row for row in rows}
-              verify(len(files) == len(rows) == len(catalog) == 6)
+              verify(len(files) == 6)
               verify({bucket: sum(file["bucket"] == bucket for file in files) for bucket in BUCKETS} == BUCKETS)
               seen = set()
               probes = []
               for file in files:
                   key = identity(file, "bucket")
-                  verify(key not in seen and key in catalog)
+                  verify(key not in seen)
                   seen.add(key)
                   metadata = file["metadata"]
-                  verify(catalog[key]["metadata"] == metadata)
                   body = base64.b64decode(file["contentBase64"], validate=True)
                   sha = hashlib.sha256(body).hexdigest()
                   verify(len(body) == metadata["size"] and 0 < len(body) <= 8 * 1024**2)
@@ -667,8 +673,16 @@ jobs:
                       if metadata.get(key):
                           os.setxattr(path, "user.supabase." + attr, metadata[key].encode())
                   verify(hashlib.sha256(path.read_bytes()).hexdigest() == sha)
-                  probes.append({field: file[field] for field in ("bucket", "name", "version", "sha256")})
+                  probes.append({field: file[field] for field in ("bucket", "id", "name", "version", "sha256", "metadata")})
               (root / "probes.json").write_text(json.dumps(probes))
+
+
+          def match_catalog(root):
+              probes = json.loads((root / "probes.json").read_text())
+              rows = json.loads((root / "objects.json").read_text())
+              catalog = {identity(row, "bucket_id"): row["metadata"] for row in rows}
+              verify(len(rows) == len(catalog) == len(probes) == 6)
+              verify(all(catalog.get(identity(file, "bucket")) == file["metadata"] for file in probes))
 
 
           def b64(value):
@@ -718,6 +732,8 @@ jobs:
                       tokens(Path(arguments[0]))
                   elif action == "--probe":
                       probe(Path(arguments[0]))
+                  elif action == "--match":
+                      match_catalog(Path(arguments[0]))
                   else:
                       restore(Path(action))
               except urllib.error.HTTPError as error:
