@@ -7,13 +7,17 @@ on:
         description: Build the encrypted test copy after all six versions match
         type: boolean
         default: false
+      restore_test:
+        description: Restore the encrypted December 6 copy into disposable network-isolated services
+        type: boolean
+        default: false
 
 permissions:
   actions: read
 
 jobs:
   compare:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
+    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -411,3 +415,300 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  restore-isolated:
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Verify the exact encrypted test-copy artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47652874048/artifacts" | jq -e '
+            .total_count == 1 and (.artifacts[0] |
+              .id == 15988829131 and .name == "eldion-encrypted-test-copy-2026-12-06" and
+              .digest == "sha256:fa2355cbd0fcd3e8e5e02db373ee9f91afa3f9df2d1b5151ee2d2d36eb932ea8" and .expired == false)' >/dev/null
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: eldion-encrypted-test-copy-2026-12-06
+          path: ${{ runner.temp }}/eldion-test-copy-input
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47652874048
+
+      - name: Restore database and verify all six files in network-isolated services
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/eldion-restore-tools"
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh" <<'ELDION_RESTORE'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          umask 077
+
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          root=$(mktemp -d /dev/shm/eldion-restore.XXXXXXXX)
+          db="eldion-db-$GITHUB_RUN_ID"
+          storage="eldion-storage-$GITHUB_RUN_ID"
+          stage=initialize
+          cleanup() {
+            docker rm -fv "$storage" "$db" >/dev/null 2>&1 || true
+            rm -f -- "$root/database.dump" "$root/restore.log" "$root/objects.json" "$root/role.env" "$root/probe.py"
+            find "$root" -mindepth 1 -depth -delete
+            rmdir "$root"
+          }
+          trap cleanup EXIT
+          trap 'printf "Isolated restore stopped at %s. Private database or object details withheld.\n" "$stage" >&2' ERR
+
+          bundle="$RUNNER_TEMP/eldion-test-copy-input"
+          test "$(ls -1A "$bundle" | sort | paste -sd,)" = 'SHA256SUMS,database.dump.gpg,storage-files.json.gpg'
+          test "$(wc -l < "$bundle/SHA256SUMS")" = 2
+          grep -Eq '^[0-9a-f]{64}  database\.dump\.gpg
+          ELDION_RESTORE
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+
+          BUCKETS = {"client-avatars": 1, "portfolio-images": 5}
+          UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+          def verify(test):
+              if not test:
+                  raise ValueError("Restore integrity check failed")
+
+
+          def identity(row, bucket_field):
+              return (row[bucket_field], row["id"], row["name"], row["version"])
+
+
+          def file_path(root, row):
+              bucket, _, name, version = identity(row, "bucket")
+              parts = name.split("/")
+              verify(bucket in BUCKETS and UUID.fullmatch(version))
+              verify(all(p and p not in {".", ".."} and "\\" not in p and "\x00" not in p for p in parts))
+              return root.joinpath("files", "eldion-rehearsal", "eldion-test", bucket, *parts, version)
+
+
+          def restore(root):
+              archive = json.load(sys.stdin)
+              verify(archive["format"] == "eldion-storage-bytes-v1" and archive["backupRunId"] == "47623139964")
+              files = archive["files"]
+              rows = json.loads((root / "objects.json").read_text())
+              catalog = {identity(row, "bucket_id"): row for row in rows}
+              verify(len(files) == len(rows) == len(catalog) == 6)
+              verify({bucket: sum(file["bucket"] == bucket for file in files) for bucket in BUCKETS} == BUCKETS)
+              seen = set()
+              probes = []
+              for file in files:
+                  key = identity(file, "bucket")
+                  verify(key not in seen and key in catalog)
+                  seen.add(key)
+                  metadata = file["metadata"]
+                  verify(catalog[key]["metadata"] == metadata)
+                  body = base64.b64decode(file["contentBase64"], validate=True)
+                  sha = hashlib.sha256(body).hexdigest()
+                  verify(len(body) == metadata["size"] and 0 < len(body) <= 8 * 1024**2)
+                  verify(sha == file["sha256"])
+                  verify(hashlib.md5(body).hexdigest() == metadata["eTag"].strip('"').lower())
+                  path = file_path(root, file)
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with path.open("xb") as target:
+                      target.write(body)
+                  for attr, key in {"content-type": "mimetype", "cache-control": "cacheControl",
+                                    "content-encoding": "contentEncoding"}.items():
+                      if metadata.get(key):
+                          os.setxattr(path, "user.supabase." + attr, metadata[key].encode())
+                  verify(hashlib.sha256(path.read_bytes()).hexdigest() == sha)
+                  probes.append({field: file[field] for field in ("bucket", "name", "version", "sha256")})
+              (root / "probes.json").write_text(json.dumps(probes))
+
+
+          def b64(value):
+              return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+          def tokens(destination):
+              key = os.environ["LOCAL_JWT_SECRET"].encode()
+              header = b64(b'{"typ":"JWT","alg":"HS256"}')
+              with destination.open("x") as output:
+                  for name, role in (("anon", "anon"), ("service", "service_role")):
+                      payload = b64(json.dumps({"role": role, "exp": int(time.time()) + 3600}).encode())
+                      signed = header + "." + payload
+                      signature = b64(hmac.new(key, signed.encode(), hashlib.sha256).digest())
+                      output.write(f"{name}={signed}.{signature}\n")
+
+
+          def probe(root):
+              jwt = os.environ["LOCAL_STORAGE_JWT"]
+              headers = {"Authorization": f"Bearer {jwt}"}
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              origin = "http://127.0.0.1:5000"
+              for attempt in range(40):
+                  try:
+                      with opener.open(origin + "/status", timeout=2) as result:
+                          verify(result.status == 200)
+                      break
+                  except (OSError, ValueError):
+                      if attempt == 39:
+                          raise
+                      time.sleep(1)
+              rows = json.loads((root / "probes.json").read_text())
+              verify(len(rows) == 6)
+              for row in rows:
+                  path = urllib.parse.quote(row["bucket"] + "/" + row["name"], safe="/")
+                  query = urllib.parse.urlencode({"versionId": row["version"]})
+                  request = urllib.request.Request(origin + "/object/" + path + "?" + query, headers=headers)
+                  with opener.open(request, timeout=5) as response:
+                      body = response.read(8 * 1024**2 + 1)
+                      verify(response.status == 200 and hashlib.sha256(body).hexdigest() == row["sha256"])
+
+
+          if __name__ == "__main__":
+              try:
+                  action, *arguments = sys.argv[1:]
+                  if action == "--tokens":
+                      tokens(Path(arguments[0]))
+                  elif action == "--probe":
+                      probe(Path(arguments[0]))
+                  else:
+                      restore(Path(action))
+              except urllib.error.HTTPError as error:
+                  sys.exit(f"Local Storage responded with HTTP {error.code}")
+              except (OSError, ValueError, KeyError, TypeError):
+                  sys.exit("Isolated file restore or verification failed. Private details withheld.")
+          ELDION_FILES
+          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
+ "$bundle/SHA256SUMS"
+          grep -Eq '^[0-9a-f]{64}  storage-files\.json\.gpg
+          ELDION_RESTORE
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
+#FILES#
+          ELDION_FILES
+          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
+ "$bundle/SHA256SUMS"
+          (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
+
+          db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
+          storage_image=supabase/storage-api@sha256:15aa712fdda0dab83d6345c79b54230c1466c41161f1f3756651778b22c3b292
+          stage=pull-public-images
+          passphrase="$BACKUP_ENCRYPTION_PASSWORD"
+          unset BACKUP_ENCRYPTION_PASSWORD
+          docker pull "$db_image" >/dev/null
+          docker pull "$storage_image" >/dev/null
+          docker pull python:3.13-slim >/dev/null
+          docker pull postgres:17 >/dev/null
+
+          stage=start-isolated-postgres
+          local_password="$(openssl rand -hex 24)"
+          docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
+            -e "POSTGRES_PASSWORD=$local_password" "$db_image" >/dev/null
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          for attempt in $(seq 1 60); do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null
+
+          stage=decrypt-and-restore-database
+          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
+          gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null
+          docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
+          docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
+          if ! docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$root/database.dump,dst=/source.dump,readonly" \
+            -e "PGPASSWORD=$local_password" postgres:17 pg_restore --exit-on-error --single-transaction \
+            --no-owner --no-acl -h 127.0.0.1 -U postgres -d eldion_rehearsal /source.dump \
+            >>"$root/restore.log" 2>&1; then
+            python3 - "$root/restore.log" <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace").lower()
+          kinds = [
+              ("password authentication failed", "local database authentication"),
+              ("already exists", "duplicate object"),
+              ("is not available", "extension unavailable"),
+              ("does not exist", "required role, schema or object missing"),
+              ("permission denied", "local database permissions"),
+          ]
+          print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
+          PY
+            false
+          fi
+          rm -f -- "$root/database.dump"
+          echo 'Restored the archived database into isolated PostgreSQL.'
+
+          stage=validate-restored-rows
+          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select (to_regclass('public.services') is not null and to_regclass('public.bookings') is not null and to_regclass('auth.users') is not null)::int" \
+            | grep -qx 1
+          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
+            > "$root/objects.json" 2>>"$root/restore.log"
+
+          stage=restore-file-store
+          mkdir -m 0700 "$root/files"
+          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
+          unset passphrase
+          echo 'Restored and verified all six file bodies and their archived IDs, versions and metadata.'
+
+          stage=configure-native-storage
+          jwt_secret="$(openssl rand -hex 32)"
+          LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
+          source "$root/role.env"
+          docker exec -i "$db" psql -X -q -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          ALTER ROLE supabase_storage_admin WITH LOGIN PASSWORD '$local_password';
+          ALTER SCHEMA storage OWNER TO supabase_storage_admin;
+          DO \$\$ DECLARE obj record; BEGIN
+            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'storage' LOOP
+              EXECUTE format('ALTER TABLE storage.%I OWNER TO supabase_storage_admin', obj.tablename);
+            END LOOP;
+          END \$\$;
+          GRANT USAGE ON SCHEMA storage TO service_role;
+          GRANT SELECT ON ALL TABLES IN SCHEMA storage TO service_role;
+          SQL
+          chmod a+rx "$root" "$root/files"
+          chmod -R a+rX "$root/files"
+          docker run -d --name "$storage" --network "container:$db" --no-healthcheck \
+            --mount "type=bind,src=$root/files,dst=/var/lib/storage,readonly" \
+            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 \
+            -e "DATABASE_URL=postgres://supabase_storage_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "AUTH_JWT_SECRET=$jwt_secret" -e "ANON_KEY=$anon" -e "SERVICE_KEY=$service" \
+            -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/var/lib/storage \
+            -e GLOBAL_S3_BUCKET=eldion-rehearsal -e TENANT_ID=eldion-test -e REGION=local \
+            -e TUS_USE_FILE_VERSION_SEPARATOR=false -e STORAGE_FILE_ETAG_ALGORITHM=md5 \
+            -e DB_ALLOW_MIGRATION_REFRESH=false -e DB_INSTALL_ROLES=false -e PG_QUEUE_ENABLE=false \
+            -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
+
+          stage=probe-native-storage
+          docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$root,dst=/restore,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore
+          echo 'Native Storage returned all six restored versions with matching file hashes.'
+          ELDION_RESTORE
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
+#FILES#
+          ELDION_FILES
+          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
