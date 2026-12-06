@@ -1,6 +1,9 @@
 name: Eldion backup Storage version check
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/eldion-storage-backup-version-check.yml]
   workflow_dispatch:
     inputs:
       collect_files:
@@ -18,7 +21,7 @@ permissions:
 
 jobs:
   compare:
-    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -418,7 +421,7 @@ jobs:
           compression-level: 0
 
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.restore_test) || (github.event_name == 'push' && github.event.head_commit.message == 'Run Eldion isolated metrics transport check 47658833600')) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -1052,6 +1055,12 @@ jobs:
             await run('statistics: compare the weekly visit and revenue totals with the fixture', async () => {
               stage = 'statistics-navigation';
               await navigate('analytics');
+              const report = page.locator('[data-provider-panel="analytics"]');
+              await visible(report);
+              await page.waitForFunction(() => {
+                const state = document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState;
+                return state === 'ready' || state === 'failed';
+              }, undefined, { timeout: 15000 });
               const toggle = page.locator('#reportFilterToggle');
               const week = page.locator('button[data-report-period=week]');
               if (!(await week.isVisible())) await toggle.click();
@@ -1059,9 +1068,9 @@ jobs:
               stage = 'statistics-metrics-from-restored-data';
               try {
                 await page.waitForFunction(() => {
-                const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
-                const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
-                return revenue === '2400' && visits === '1';
+                  const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
+                  const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
+                  return revenue === '2400' && visits === '1';
                 }, undefined, { timeout: 15000 });
               } finally {
                 const observed = await page.evaluate(() => ({
@@ -1115,19 +1124,26 @@ jobs:
                   const headers = Object.fromEntries(['authorization', 'content-type', 'range', 'range-unit',
                     'accept', 'accept-profile', 'content-profile', 'prefer']
                     .filter(header => incoming[header] !== undefined).map(header => [header, incoming[header]]));
+                  const reportRpc = path === '/rpc/get_minuta_staff_report_bookings_v97';
                   const response = await local(path + url.search, port, {
                     method, headers,
                     body: method === 'POST' ? request.postData() : undefined
+                  }).catch(error => {
+                    if (reportRpc) console.log('Isolated report transport: ' + (error?.name === 'TimeoutError' ? 'timeout' : 'failed'));
+                    return new Response('{}', { status: 502 });
                   });
                   calls.set(path, response.status);
                   const returned = Object.fromEntries(['content-type', 'content-range', 'range-unit', 'content-profile']
                     .filter(header => response.headers.has(header)).map(header => [header, response.headers.get(header)]));
                   const body = Buffer.from(await response.arrayBuffer());
-                  if (path === '/rpc/get_minuta_staff_report_bookings_v97' && response.ok) {
-                    const result = JSON.parse(body);
-                    const rows = Array.isArray(result) ? result : result.rows;
+                  if (reportRpc) {
+                    const result = await new Response(body).json().catch(() => null);
+                    const rows = result?.bookings;
                     const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
+                    const parameters = JSON.parse(request.postData() || '{}');
+                    const days = (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1;
                     console.log('Isolated report fixture: ' + JSON.stringify({
+                      status: response.status, days, code: /^[A-Z0-9]{5,8}$/.test(result?.code) ? result.code : undefined,
                       found: Boolean(fixture), completed: fixture?.booking_outcomes?.visit_status === 'completed',
                       paid: Number(fixture?.booking_outcomes?.amount_rub) === 2400
                     }));
