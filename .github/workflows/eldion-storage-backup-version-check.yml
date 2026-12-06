@@ -11,6 +11,10 @@ on:
         description: Restore the encrypted December 6 copy into disposable network-isolated services
         type: boolean
         default: false
+      permissions_public_key:
+        description: Base64 OpenPGP public key for an optional local comparison export
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -52,6 +56,7 @@ jobs:
       - name: Restore data, verify Storage and check the isolated provider browser
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          PERMISSIONS_PUBLIC_KEY: ${{ inputs.permissions_public_key }}
         run: |
           set -euo pipefail
           umask 077
@@ -478,8 +483,19 @@ jobs:
             < "$source_dir/minuta-online-booking/scripts/recovery-permission-snapshot.sql" \
             > "$root/permission-snapshot.json" 2>>"$root/restore.log"
           jq -ce 'select(.format == 1 and .read_only == true) |
-            {format, read_only, captured_at, groups: (.groups | map_values(del(.snapshot)))}' \
+            {format, read_only, captured_at, groups: (.groups | map_values(del(.records)))}' \
             "$root/permission-snapshot.json" | sed 's/^/Permission snapshot (test): /'
+          if [[ -n "$PERMISSIONS_PUBLIC_KEY" ]]; then
+            install -d -m 0700 "$root/export-key"
+            printf '%s' "$PERMISSIONS_PUBLIC_KEY" | base64 --decode |
+              gpg --no-options --homedir "$root/export-key" --batch --import >/dev/null 2>&1
+            recipient="$(gpg --no-options --homedir "$root/export-key" --batch --with-colons --list-keys 2>/dev/null |
+              awk -F: '$1 == "fpr" { print $10 }')"
+            [[ "$recipient" =~ ^[0-9A-F]{40}$ ]]
+            gpg --no-options --homedir "$root/export-key" --batch --trust-model always \
+              --recipient "$recipient" --output "$RUNNER_TEMP/eldion-test-permissions.json.gpg" \
+              --encrypt "$root/permission-snapshot.json"
+          fi
 
           stage=audit-original-grant-contracts
           for feature in integration-contour-v142 provider-connectors-v144 yandex-booking-v140; do
@@ -1104,3 +1120,10 @@ jobs:
           }
           ELDION_UI
           bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.permissions_public_key != ''
+        with:
+          name: eldion-encrypted-test-permissions
+          path: ${{ runner.temp }}/eldion-test-permissions.json.gpg
+          retention-days: 1
+          if-no-files-found: error

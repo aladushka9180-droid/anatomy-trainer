@@ -66,7 +66,8 @@ WITH scoped_schemas AS (
   FROM pg_policies
   WHERE schemaname IN ('public', 'auth', 'storage')
 ), grouped AS (
-  SELECT kind, count(*) AS entries, jsonb_object_agg(key, value) AS snapshot
+  SELECT kind, count(*) AS entries, jsonb_object_agg(key, value) AS snapshot,
+         jsonb_agg(jsonb_build_array(key, value) ORDER BY key COLLATE "C", value) AS records
   FROM entries
   GROUP BY kind
 )
@@ -75,7 +76,7 @@ SELECT jsonb_build_object(
   'read_only', current_setting('transaction_read_only') = 'on',
   'captured_at', transaction_timestamp(),
   'groups', jsonb_object_agg(kind, jsonb_build_object(
-    'entries', entries, 'digest', md5(snapshot::text), 'snapshot', snapshot)))
+    'entries', entries, 'digest', md5(snapshot::text), 'records', records)))
 FROM grouped;
 
 ROLLBACK;
