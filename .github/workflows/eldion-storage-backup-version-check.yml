@@ -937,6 +937,9 @@ jobs:
             try {
               stage = 'configure-browser';
               const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+              // Chromium may report offline in a loopback-only network namespace even when
+              // the local Auth and REST endpoints are available through this harness.
+              await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => true }));
               const calls = new Map();
               const scriptErrors = [];
               page.on('pageerror', () => scriptErrors.push(true));
@@ -987,7 +990,14 @@ jobs:
               stage = 'fill-sign-in';
               await page.locator('#loginEmail').fill(fixtureEmail);
               await page.locator('#loginPassword').fill(process.env.RESTORE_FIXTURE_PASSWORD);
-              await page.locator('#loginForm button[type=submit]').click();
+              const [accessResponse] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/rpc/has_minuta_provider_access',
+                  { timeout: 20000 }),
+                page.locator('#loginForm button[type=submit]').click()
+              ]);
+              stage = 'verify-native-provider-authorization';
+              assert.equal(accessResponse.status(), 200);
+              assert.equal(await accessResponse.json(), true);
               stage = 'wait-for-dashboard';
               await page.locator('#dashboard').waitFor({ state: 'visible', timeout: 20000 });
               stage = 'verify-sign-in-and-provider-access';
