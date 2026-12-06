@@ -235,8 +235,8 @@ jobs:
             'Unauthorized', 'version_not_found'
           ]);
 
-          async function readErrorCode(response) {
-            if (!response.body) return undefined;
+          async function readErrorKind(response) {
+            if (!response.body) return {};
             const reader = response.body.getReader();
             try {
               const chunks = [];
@@ -245,23 +245,44 @@ jobs:
                 const { done, value } = await reader.read();
                 if (done) break;
                 length += value.length;
-                if (length > 4096) return undefined;
+                if (length > 4096) return {};
                 chunks.push(value);
               }
               const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-              return [payload?.code, payload?.error].find(code => storageErrors.has(code));
+              const code = [payload?.code, payload?.error].find(value => storageErrors.has(value));
+              const message = typeof payload?.message === 'string' ? payload.message : '';
+              let reason;
+              if (/jwt|jws|signature verification|invalid compact/i.test(message)) reason = 'JWT validation';
+              else if (/api key/i.test(message)) reason = 'API key validation';
+              else if (/permission denied|row.level security|invalid role/i.test(message)) reason = 'database permissions';
+              else if (/version/i.test(message)) reason = 'version access';
+              return { code, reason };
             } catch {
-              return undefined;
+              return {};
             } finally {
               await reader.cancel().catch(() => {});
             }
           }
 
+          function storageCredentials(key) {
+            if (key.startsWith('sb_secret_')) return { apikey: key };
+            const [header, claims, signature, extra] = key.split('.');
+            let role;
+            try {
+              if (header && claims && signature && !extra) {
+                role = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8')).role;
+              }
+            } catch {
+              // Do not log any part of the credential.
+            }
+            if (role !== 'service_role') throw new Error('Configured Storage key is neither a secret key nor a service-role JWT');
+            return { apikey: key, authorization: `Bearer ${key}` };
+          }
+
           export async function collect(input, { digest, key, fetchFile = fetch }) {
             key = key?.trim();
             if (!key) throw new Error('Configured Storage access is unavailable');
-            const credentials = { apikey: key };
-            if (!key.startsWith('sb_secret_')) credentials.authorization = `Bearer ${key}`;
+            const credentials = storageCredentials(key);
             const objects = [];
             const manifest = await archiveManifest(input, { onObject: object => {
               if (objects.length >= limit) throw new Error('Unexpected object count');
@@ -282,16 +303,27 @@ jobs:
                   segments.some(segment => !segment || segment === '.' || segment === '..' || segment.includes('\\'))) {
                 throw new Error('Archived object metadata cannot verify exact content');
               }
-              const url = new URL(`/storage/v1/object/authenticated/${object.bucket}/${segments.map(encodeURIComponent).join('/')}`, origin);
+              // Match the Supabase SDK download route for files without transformations.
+              const url = new URL(`/storage/v1/object/${object.bucket}/${segments.map(encodeURIComponent).join('/')}`, origin);
               url.searchParams.set('versionId', object.version);
               const response = await fetchFile(url, {
                 method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
                 headers: { ...credentials, 'cache-control': 'no-cache' }
               });
               if (response.status !== 200) {
+                const { code, reason } = await readErrorKind(response);
+                let bucketStatus;
+                try {
+                  const bucket = await fetchFile(new URL(`/storage/v1/bucket/${object.bucket}`, origin), {
+                    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5_000), headers: credentials
+                  });
+                  bucketStatus = bucket.status;
+                  await bucket.body?.cancel();
+                } catch {
+                  // Keep the original file error if the bucket probe cannot run.
+                }
                 throw Object.assign(new Error('Storage download request rejected'), {
-                  storageStatus: response.status,
-                  storageCode: await readErrorCode(response)
+                  storageStatus: response.status, storageCode: code, storageReason: reason, bucketStatus
                 });
               }
               const responseETag = response.headers.get('etag');
@@ -325,6 +357,7 @@ jobs:
             process.stdout.write(JSON.stringify({ ...files, backupRunId: '47623139964' }));
           } catch (error) {
             const known = new Set([
+              'Configured Storage key is neither a secret key nor a service-role JWT',
               'Archived object metadata cannot verify exact content',
               'Missing archived ETag',
               'Exact version not available with the archived ETag',
@@ -335,7 +368,12 @@ jobs:
             const reason = Number.isInteger(status) && status >= 100 && status <= 599
               ? 'Storage download failed with HTTP ' + status + (error.storageCode ? ' (' + error.storageCode + ')' : '')
               : 'Archive or Storage read could not be verified';
-            console.error(known.has(error?.message) ? error.message : reason);
+            const details = [
+              error?.storageReason,
+              Number.isInteger(error?.bucketStatus) ? 'bucket HTTP ' + error.bucketStatus : undefined
+            ].filter(Boolean);
+            console.error((known.has(error?.message) ? error.message : reason) +
+              (details.length ? ' [' + details.join('; ') + ']' : ''));
             process.exitCode = 1;
           }
           ELDION_STREAM
