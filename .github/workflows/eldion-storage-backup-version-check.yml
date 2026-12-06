@@ -14,6 +14,7 @@ on:
 
 permissions:
   actions: read
+  contents: read
 
 jobs:
   compare:
@@ -439,7 +440,14 @@ jobs:
           repository: ${{ github.repository }}
           run-id: 47652874048
 
-      - name: Restore database and verify all six files in network-isolated services
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: aec46d6b1f0e6a724bff81c668990853479e8ed7
+          path: eldion-rehearsal-source
+          persist-credentials: false
+          sparse-checkout: minuta-online-booking
+
+      - name: Restore data, verify Storage and check the isolated provider browser
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -455,10 +463,12 @@ jobs:
           root=$(mktemp -d /dev/shm/eldion-restore.XXXXXXXX)
           db="eldion-db-$GITHUB_RUN_ID"
           storage="eldion-storage-$GITHUB_RUN_ID"
+          auth="eldion-auth-$GITHUB_RUN_ID"
+          rest="eldion-rest-$GITHUB_RUN_ID"
           socket="eldion-socket-$GITHUB_RUN_ID"
           stage=initialize
           cleanup() {
-            docker rm -fv "$storage" "$db" >/dev/null 2>&1 || true
+            docker rm -fv "$rest" "$auth" "$storage" "$db" >/dev/null 2>&1 || true
             docker volume rm "$socket" >/dev/null 2>&1 || true
             rm -f -- "$root/database.dump" "$root/restore.log" "$root/objects.json" "$root/role.env" "$root/probe.py"
             find "$root" -mindepth 1 -depth -delete
@@ -476,6 +486,9 @@ jobs:
 
           db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
           storage_image=supabase/storage-api@sha256:15aa712fdda0dab83d6345c79b54230c1466c41161f1f3756651778b22c3b292
+          auth_image=supabase/gotrue@sha256:1736a63078f5922b198c4cbe50f80ab9a2d3b54fe8b7b6cfb2e9dc5dbbc12c6b
+          rest_image=postgrest/postgrest:v14.18
+          browser_image=mcr.microsoft.com/playwright:v1.56.1-noble
           stage=pull-public-images
           passphrase="$BACKUP_ENCRYPTION_PASSWORD"
           unset BACKUP_ENCRYPTION_PASSWORD
@@ -483,6 +496,11 @@ jobs:
           docker pull "$storage_image" >/dev/null
           docker pull python:3.13-slim >/dev/null
           docker pull postgres:17 >/dev/null
+          docker pull "$auth_image" >/dev/null
+          docker pull "$rest_image" >/dev/null
+          docker pull "$browser_image" >/dev/null
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/eldion-browser" \
+            --no-audit --no-fund --ignore-scripts --save-exact playwright@1.56.1 >/dev/null
 
           stage=start-isolated-postgres
           local_password="$(openssl rand -hex 24)"
@@ -490,6 +508,7 @@ jobs:
           docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
             --mount "type=volume,source=$socket,target=/var/run/postgresql" \
             -e "POSTGRES_PASSWORD=$local_password" "$db_image" postgres \
+            -c shared_preload_libraries=pg_cron,pg_net -c max_worker_processes=0 \
             -c cron.database_name=eldion_rehearsal -c cron.launch_active_jobs=off >/dev/null
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
           test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
@@ -622,6 +641,58 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
             -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore
           echo 'Native Storage returned all six restored versions with matching file hashes.'
+
+          stage=configure-local-auth-and-rest
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          ALTER ROLE supabase_auth_admin WITH LOGIN PASSWORD '$local_password';
+          ALTER ROLE authenticator WITH LOGIN PASSWORD '$local_password';
+          ALTER SCHEMA auth OWNER TO supabase_auth_admin;
+          DO \$\$ DECLARE obj record; BEGIN
+            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'auth' LOOP
+              EXECUTE format('ALTER TABLE auth.%I OWNER TO supabase_auth_admin', obj.tablename);
+            END LOOP;
+          END \$\$;
+          GRANT SELECT, USAGE ON ALL SEQUENCES IN SCHEMA auth TO supabase_auth_admin;
+          GRANT anon, authenticated TO authenticator;
+          GRANT USAGE ON SCHEMA public, auth TO anon, authenticated;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;
+          SQL
+          docker run -d --name "$auth" --network "container:$db" --no-healthcheck \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:8080/auth/v1 -e GOTRUE_SITE_URL=http://127.0.0.1:8080 \
+            -e GOTRUE_DB_DRIVER=postgres -e GOTRUE_DB_MAX_POOL_SIZE=4 -e GOTRUE_DB_CLEANUP_ENABLED=false \
+            -e "GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "GOTRUE_JWT_SECRET=$jwt_secret" -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated \
+            -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_DISABLE_SIGNUP=true \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_SMTP_HOST=127.0.0.1 -e GOTRUE_SMTP_PORT=9 \
+            -e GOTRUE_SMTP_ADMIN_EMAIL=restore-probe@eldion.invalid -e LOG_LEVEL=error "$auth_image" >/dev/null
+          docker run -d --name "$rest" --network "container:$db" --no-healthcheck \
+            -e "PGRST_DB_URI=postgres://authenticator:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "PGRST_JWT_SECRET=$jwt_secret" -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_DB_CONFIG=false -e PGRST_DB_CHANNEL_ENABLED=false -e PGRST_SERVER_HOST=127.0.0.1 \
+            -e PGRST_SERVER_PORT=3000 -e PGRST_ADMIN_SERVER_HOST=127.0.0.1 -e PGRST_ADMIN_SERVER_PORT=3001 "$rest_image" >/dev/null
+
+          stage=seed-synthetic-login
+          fixture_password="$(openssl rand -hex 24)"
+          fixture_user="$(docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" \
+            python:3.13-slim python /probe.py --fixture)"
+          [[ "$fixture_user" =~ ^[0-9a-f-]{36}$ ]]
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          WITH org AS (
+            INSERT INTO public.organizations (name, public_slug)
+            VALUES ('Eldion isolated rehearsal', 'eldion-isolated-rehearsal') RETURNING id
+          )
+          INSERT INTO public.organization_memberships (organization_id, user_id, role, active)
+          SELECT id, '$fixture_user'::uuid, 'owner', true FROM org;
+          SQL
+          stage=browser-smoke
+          docker run --rm --network "container:$db" --ipc=private \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/eldion-rehearsal-source/minuta-online-booking,dst=/provider,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-browser,dst=/browser-tools,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs,dst=/smoke.mjs,readonly" \
+            -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs
           ELDION_RESTORE
           cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
           import base64
@@ -738,6 +809,31 @@ jobs:
                       verify(response.status == 200 and hashlib.sha256(body).hexdigest() == row["sha256"])
 
 
+          def fixture():
+              origin = "http://127.0.0.1:9999"
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              for attempt in range(35):
+                  try:
+                      with opener.open(origin + "/health", timeout=2) as result:
+                          verify(result.status == 200)
+                      break
+                  except (OSError, ValueError):
+                      if attempt == 34:
+                          raise
+                      time.sleep(1)
+              record = {
+                  "email": "restore-probe@eldion.invalid",
+                  "password": os.environ["RESTORE_FIXTURE_PASSWORD"],
+                  "email_confirm": True,
+              }
+              request = urllib.request.Request(origin + "/admin/users", data=json.dumps(record).encode(),
+                  headers={"Authorization": "Bearer " + os.environ["LOCAL_STORAGE_JWT"], "Content-Type": "application/json"})
+              with opener.open(request, timeout=5) as response:
+                  user = json.load(response)
+              verify(user["email"] == record["email"] and UUID.fullmatch(user["id"]))
+              print(user["id"])
+
+
           if __name__ == "__main__":
               try:
                   action, *arguments = sys.argv[1:]
@@ -747,6 +843,8 @@ jobs:
                       probe(Path(arguments[0]))
                   elif action == "--match":
                       match_catalog(Path(arguments[0]))
+                  elif action == "--fixture":
+                      fixture()
                   else:
                       restore(Path(action))
               except urllib.error.HTTPError as error:
@@ -754,4 +852,109 @@ jobs:
               except (OSError, ValueError, KeyError, TypeError):
                   sys.exit("Isolated file restore or verification failed. Private details withheld.")
           ELDION_FILES
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs" <<'ELDION_UI'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { createRequire } from 'node:module';
+          import { extname, resolve, sep } from 'node:path';
+
+          const require = createRequire('/browser-tools/package.json');
+          const { chromium } = require('playwright');
+          const root = '/provider';
+          const origin = 'http://127.0.0.1:8080';
+          const fixtureEmail = 'restore-probe@eldion.invalid';
+          const mime = {
+            '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+            '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json'
+          };
+
+          async function local(path, port, options) {
+            return fetch(`http://127.0.0.1:${port}${path}`, { ...options, redirect: 'error', signal: AbortSignal.timeout(5000) });
+          }
+
+          async function waitReady(path, port) {
+            for (let attempt = 0; attempt < 30; attempt++) {
+              try {
+                if ((await local(path, port)).ok) return;
+              } catch { /* Wait for the isolated process. */ }
+              await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            throw new Error('Isolated API did not become ready');
+          }
+
+          async function main() {
+            await waitReady('/health', 9999);
+            await waitReady('/ready', 3001);
+            const browser = await chromium.launch({ args: ['--no-sandbox'] });
+            try {
+              const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+              const calls = new Map();
+              const scriptErrors = [];
+              page.on('pageerror', () => scriptErrors.push(true));
+              await page.route('**/*', async route => {
+                const request = route.request();
+                const url = new URL(request.url());
+                if (url.origin !== origin) return route.abort();
+                const method = request.method();
+                const port = url.pathname.startsWith('/auth/v1/') ? 9999
+                  : url.pathname.startsWith('/rest/v1/') ? 3000
+                  : url.pathname.startsWith('/storage/v1/') ? 5000 : 0;
+                if (port) {
+                  const path = url.pathname.replace(/^\/(?:auth|rest|storage)\/v1/, '');
+                  const authRead = port === 9999 && method === 'POST' && path === '/token';
+                  const rpcRead = port === 3000 && method === 'POST' && path === '/rpc/has_minuta_provider_access';
+                  if (method !== 'GET' && !authRead && !rpcRead) return route.fulfill({ status: 403, body: '{}' });
+                  const headers = request.headers();
+                  const response = await local(path + url.search, port, {
+                    method, headers: { authorization: headers.authorization ?? '', 'content-type': headers['content-type'] ?? 'application/json' },
+                    body: method === 'POST' ? request.postData() : undefined
+                  });
+                  calls.set(path, response.status);
+                  return route.fulfill({
+                    status: response.status, contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+                    body: Buffer.from(await response.arrayBuffer())
+                  });
+                }
+                if (method !== 'GET' || url.pathname.startsWith('/functions/')) {
+                  return route.fulfill({ status: 404, body: '{}' });
+                }
+                const path = resolve(root, '.' + decodeURIComponent(url.pathname));
+                if (!path.startsWith(root + sep)) return route.abort();
+                try {
+                  let body = await readFile(path);
+                  if (url.pathname === '/config.js') {
+                    const configuration = { supabaseUrl: origin, supabaseKey: process.env.LOCAL_ANON_JWT,
+                      defaultOrganizationSlug: 'eldion-isolated-rehearsal',
+                      assistantRemoteUnderstanding: false, assistantCloudSpeechEnabled: false };
+                    body = Buffer.from('window.MINUTA_CONFIG = Object.freeze(' + JSON.stringify(configuration) + ');');
+                  }
+                  return route.fulfill({ body, contentType: mime[extname(path)] ?? 'application/octet-stream' });
+                } catch {
+                  return route.fulfill({ status: 404, body: '' });
+                }
+              });
+              await page.goto(origin + '/provider.html', { waitUntil: 'domcontentloaded' });
+              await page.locator('#loginEmail').fill(fixtureEmail);
+              await page.locator('#loginPassword').fill(process.env.RESTORE_FIXTURE_PASSWORD);
+              await page.locator('#loginForm button[type=submit]').click();
+              await page.locator('#dashboard').waitFor({ state: 'visible', timeout: 20000 });
+              assert.equal(calls.get('/token'), 200);
+              assert.equal(calls.get('/rpc/has_minuta_provider_access'), 200);
+              await page.locator('#dashboard button[data-provider-view=services]').filter({ visible: true }).first().click();
+              await page.getByRole('heading', { name: 'Мои услуги', exact: true }).waitFor({ state: 'visible' });
+              assert.equal(scriptErrors.length, 0);
+              console.log('Eldion Pro browser smoke passed: real local sign-in, provider authorization and Services navigation.');
+            } finally {
+              await browser.close();
+            }
+          }
+
+          try {
+            await main();
+          } catch {
+            console.error('Eldion Pro browser smoke did not pass. Private page and API details withheld.');
+            process.exitCode = 1;
+          }
+          ELDION_UI
           bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
