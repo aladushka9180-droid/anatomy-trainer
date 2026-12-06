@@ -526,10 +526,10 @@ jobs:
           if ! docker run --rm -i --network none --read-only \
               --mount "type=volume,source=$socket,target=/var/run/postgresql,readonly" \
               -e "PGPASSWORD=$local_password" postgres:17 \
-              psql -X -q -1 -f - -h /var/run/postgresql -U postgres -d eldion_rehearsal \
+              psql -X -q -1 -f - -h /var/run/postgresql -U supabase_admin -d eldion_rehearsal \
               -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
             < "$root/database.sql" >>"$root/restore.log" 2>&1; then
-            python3 - "$root/restore.log" <<'PY'
+            python3 - "$root/restore.log" "$root/database.sql" <<'PY'
           import sys
           import re
           from pathlib import Path
@@ -555,6 +555,15 @@ jobs:
           states = re.findall(r"(?m)\b(?:error|fatal):[ \t]+([0-9a-z]{5})[ \t]*$", text)
           if states:
               print("Database SQLSTATE: " + states[0].upper())
+          line = re.search(r"psql:(?:<stdin>|-):(\d+):[ \t]+error:", text)
+          if line:
+              statements = Path(sys.argv[2]).read_text(errors="replace").splitlines()
+              before = statements[:int(line.group(1))]
+              for sql in reversed(before):
+                  operation = re.match(r"^(?:(create|alter|drop|comment on) (schema|extension|event trigger|function|policy|table|publication|trigger)|(?:copy|set)\b)", sql, re.I)
+                  if operation:
+                      print("SQL operation at failure: " + operation.group(0).upper())
+                      break
           for name, prefix in [("psql", "psql:"), ("pg_restore", "pg_restore:"), ("docker", "docker:")]:
               print(name + " diagnostic present: " + str(prefix in text))
           print("Private diagnostics lines: " + str(len(text.splitlines())))
@@ -565,10 +574,10 @@ jobs:
           echo 'Restored the archived database into isolated PostgreSQL.'
 
           stage=validate-restored-rows
-          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+          docker exec "$db" psql -X -qAt -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 \
             -c "select (to_regclass('public.services') is not null and to_regclass('public.bookings') is not null and to_regclass('auth.users') is not null)::int" \
             | grep -qx 1
-          docker exec "$db" psql -X -qAt -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+          docker exec "$db" psql -X -qAt -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 \
             -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
             > "$root/objects.json" 2>>"$root/restore.log"
 
@@ -579,7 +588,7 @@ jobs:
           jwt_secret="$(openssl rand -hex 32)"
           LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
           source "$root/role.env"
-          docker exec -i "$db" psql -X -q -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
           ALTER ROLE supabase_storage_admin WITH LOGIN PASSWORD '$local_password';
           ALTER SCHEMA storage OWNER TO supabase_storage_admin;
           DO \$\$ DECLARE obj record; BEGIN
