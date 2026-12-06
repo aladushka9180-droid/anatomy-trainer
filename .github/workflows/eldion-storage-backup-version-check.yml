@@ -489,7 +489,8 @@ jobs:
           docker volume create "$socket" >/dev/null
           docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
             --mount "type=volume,source=$socket,target=/var/run/postgresql" \
-            -e "POSTGRES_PASSWORD=$local_password" "$db_image" >/dev/null
+            -e "POSTGRES_PASSWORD=$local_password" "$db_image" postgres \
+            -c cron.database_name=eldion_rehearsal -c cron.launch_active_jobs=off >/dev/null
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
           test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
           for attempt in $(seq 1 60); do
@@ -563,6 +564,9 @@ jobs:
                   operation = re.match(r"^(?:(create|alter|drop|comment on) (schema|extension|event trigger|function|policy|table|publication|trigger)|(?:copy|set)\b)", sql, re.I)
                   if operation:
                       print("SQL operation at failure: " + operation.group(0).upper())
+                      extension = re.match(r'^create extension (?:if not exists )?"?([a-z0-9_]+)"?', sql, re.I)
+                      if extension and extension.group(1).lower() in {"pg_cron", "pg_net", "supabase_vault", "pgsodium", "pg_graphql", "vector", "pgcrypto", "uuid_ossp", "pg_stat_statements"}:
+                          print("PostgreSQL extension: " + extension.group(1).lower())
                       break
           for name, prefix in [("psql", "psql:"), ("pg_restore", "pg_restore:"), ("docker", "docker:")]:
               print(name + " diagnostic present: " + str(prefix in text))
