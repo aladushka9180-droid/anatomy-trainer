@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-recovery-integrations-20261206' }}
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-recovery-permissions-20261206' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -472,6 +472,14 @@ jobs:
           done
           test "$(query eldion_rehearsal "SELECT count(*) FROM pg_class WHERE oid IN ('public.bookings'::regclass, 'storage.objects'::regclass) AND relrowsecurity")" = 2
           echo 'RLS enabled on bookings and Storage objects.'
+
+          stage=snapshot-test-permissions
+          docker exec -i "$db" psql -X -Atq -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            < "$source_dir/minuta-online-booking/scripts/recovery-permission-snapshot.sql" \
+            > "$root/permission-snapshot.json" 2>>"$root/restore.log"
+          jq -ce 'select(.format == 1 and .read_only == true) |
+            {format, read_only, captured_at, groups: (.groups | map_values(del(.snapshot)))}' \
+            "$root/permission-snapshot.json" | sed 's/^/Permission snapshot (test): /'
 
           stage=audit-original-grant-contracts
           for feature in integration-contour-v142 provider-connectors-v144 yandex-booking-v140; do
