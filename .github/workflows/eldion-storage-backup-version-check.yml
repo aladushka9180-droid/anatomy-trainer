@@ -556,7 +556,7 @@ jobs:
             '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
             '/rpc/get_minuta_staff_report_availability', '/rpc/get_minuta_staff_report_bookings_v97',
             '/rpc/get_minuta_staff_report_bookings', '/rpc/get_minuta_booking_events_v97',
-            '/rpc/get_minuta_booking_events'
+            '/rpc/get_minuta_booking_events', '/rpc/get_minuta_statistics_branch_candidate'
           ]);
           let stage = 'local-api-health';
           const mime = {
@@ -596,7 +596,7 @@ jobs:
                   ', workspace=' + (calls.get('/rpc/get_minuta_workspace') ?? 'missing') +
                   ', shifts=' + (calls.get('/rpc/get_minuta_shift_workspace') ?? 'missing') +
                   ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing') +
-                  ', report-bookings=' + (calls.get('/rpc/get_minuta_staff_report_bookings_v97') ?? 'missing'));
+                  ', branch-report-bookings=' + (calls.get('branch-report-bookings') ?? 'missing'));
               }
               await page.keyboard.press('Escape');
             };
@@ -661,13 +661,23 @@ jobs:
               const toggle = page.locator('#reportFilterToggle');
               const week = page.locator('button[data-report-period=week]');
               if (!(await week.isVisible())) await toggle.click();
-              await week.click();
+              const [reportResponse] = await Promise.all([
+                page.waitForResponse(response => {
+                  if (new URL(response.url()).pathname !== '/rest/v1/rpc/get_minuta_statistics_branch_candidate') return false;
+                  const parameters = response.request().postDataJSON();
+                  return parameters.p_source === 'bookings'
+                    && (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1 === 14;
+                }, { timeout: 15000 }),
+                week.click()
+              ]);
+              assert.equal(reportResponse.status(), 200);
               stage = 'statistics-metrics-from-restored-data';
               try {
                 await page.waitForFunction(() => {
                   const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
                   const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
-                  return revenue === '2400' && visits === '1';
+                  const reportState = document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState;
+                  return reportState === 'ready' && revenue === '2400' && visits === '1';
                 }, undefined, { timeout: 15000 });
               } finally {
                 const observed = await page.evaluate(async () => ({
@@ -696,9 +706,7 @@ jobs:
                 }));
                 console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
               }
-              assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
-              assert.ok([calls.get('/rpc/get_minuta_staff_report_bookings_v97'),
-                calls.get('/rpc/get_minuta_staff_report_bookings')].includes(200));
+              assert.equal(calls.get('branch-report-bookings'), 200);
             });
             const passed = results.filter(Boolean).length;
             console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
@@ -742,7 +750,6 @@ jobs:
               const calls = new Map();
               const scriptErrors = [];
               page.on('pageerror', () => scriptErrors.push(true));
-            page.on('console', message => { if (message.text().startsWith('ELDION_REPORT_TRACE ')) console.log(message.text()); });
               await page.route('**/*', async route => {
                 const request = route.request();
                 const url = new URL(request.url());
@@ -761,7 +768,8 @@ jobs:
                   const headers = Object.fromEntries(['authorization', 'content-type', 'range', 'range-unit',
                     'accept', 'accept-profile', 'content-profile', 'prefer']
                     .filter(header => incoming[header] !== undefined).map(header => [header, incoming[header]]));
-                  const reportRpc = path === '/rpc/get_minuta_staff_report_bookings_v97';
+                  const branchReport = path === '/rpc/get_minuta_statistics_branch_candidate';
+                  const reportRpc = branchReport || path === '/rpc/get_minuta_staff_report_bookings_v97';
                   const response = await local(path + url.search, port, {
                     method, headers,
                     body: method === 'POST' ? request.postData() : undefined
@@ -775,11 +783,13 @@ jobs:
                   const body = Buffer.from(await response.arrayBuffer());
                   if (reportRpc) {
                     const result = await new Response(body).json().catch(() => null);
-                    const rows = result?.bookings;
-                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
                     const parameters = JSON.parse(request.postData() || '{}');
+                    const rows = branchReport ? result?.data?.bookings : result?.bookings;
+                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
                     const days = (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1;
+                    if (branchReport && parameters.p_source === 'bookings') calls.set('branch-report-bookings', response.status);
                     console.log('Isolated report fixture: ' + JSON.stringify({
+                      source: branchReport ? parameters.p_source : 'legacy-bookings',
                       status: response.status, days, code: /^[A-Z0-9]{5,8}$/.test(result?.code) ? result.code : undefined,
                       found: Boolean(fixture), completed: fixture?.booking_outcomes?.visit_status === 'completed',
                       paid: Number(fixture?.booking_outcomes?.amount_rub) === 2400
