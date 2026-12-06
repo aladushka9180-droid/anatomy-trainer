@@ -1,0 +1,202 @@
+name: Eldion backup Storage version check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  compare:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: minuta-production
+    steps:
+      - name: Verify the pinned backup artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47623139964" | jq -e '
+            .id == 47623139964 and .path == ".github/workflows/minuta-supabase-backup.yml"
+            and .head_branch == "main" and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47623139964/artifacts" | jq -e '
+            any(.artifacts[]; .id == 15975664338 and .name == "minuta-2026-12-06T07-30-35Z"
+              and .expired == false and .size_in_bytes > 0)' >/dev/null
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: minuta-2026-12-06T07-30-35Z
+          path: ${{ runner.temp }}/eldion-encrypted-backup
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47623139964
+
+      - name: Prepare offline containers
+        run: |
+          docker pull postgres:17
+          docker pull node:22-bookworm-slim
+
+      - name: Compare exactly six object versions with no database connection
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          EXPECTED_MANIFEST_SHA256: 1a167df65c8200865835d5554391eb8da39069ff6b7bb7290aba2bf832dbbd7d
+        run: |
+          mkdir -p "${RUNNER_TEMP}/eldion-verifier"
+          cat > "${RUNNER_TEMP}/eldion-verifier/compare.mjs" <<'ELDION_COMPARATOR'
+          import { createHash } from 'node:crypto';
+          import { readFile } from 'node:fs/promises';
+          import { createInterface } from 'node:readline';
+
+          const sha256 = value => createHash('sha256').update(value, 'utf8').digest('hex');
+          const hex = value => Buffer.from(value, 'utf8').toString('hex');
+          const copyEscapes = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\' };
+
+          function decodeCopy(value) {
+            if (value === '\\N') return null;
+            return value.replace(/\\(.)/g, (escaped, code) => {
+              if (!Object.hasOwn(copyEscapes, code)) throw new Error('Unsupported COPY escape');
+              return copyEscapes[code];
+            });
+          }
+
+          export async function archiveManifest(input) {
+            const buckets = new Map();
+            let columns;
+            let completed = false;
+            const lines = createInterface({ input, crlfDelay: Infinity });
+            try {
+              for await (const line of lines) {
+                const header = /^COPY storage\.objects \(([^)]+)\) FROM stdin;$/.exec(line);
+                if (header) {
+                  if (columns || completed) throw new Error('Multiple storage.objects blocks');
+                  columns = header[1].split(',').map(column => column.trim().replace(/^"|"$/g, ''));
+                  if (!['bucket_id', 'id', 'name', 'version'].every(column => columns.includes(column))) {
+                    throw new Error('Required archive columns are absent');
+                  }
+                  continue;
+                }
+                if (!columns) continue;
+                if (line === '\\.') {
+                  columns = undefined;
+                  completed = true;
+                  continue;
+                }
+                const fields = line.split('\t');
+                if (fields.length !== columns.length) throw new Error('Malformed archive metadata');
+                const field = name => columns.includes(name) ? decodeCopy(fields[columns.indexOf(name)]) : null;
+                if (field('archived_at') !== null) continue;
+                const bucket = field('bucket_id');
+                const id = field('id');
+                const name = field('name');
+                const version = field('version');
+                if (!bucket || !id || name === null) throw new Error('Incomplete file identity');
+                const group = buckets.get(bucket) ?? { fingerprints: [], versioned: 0 };
+                group.fingerprints.push(sha256([bucket, id, name, version ?? ''].map(hex).join('|')));
+                if (version) group.versioned++;
+                buckets.set(bucket, group);
+              }
+            } finally {
+              lines.close();
+            }
+            if (!completed || columns) throw new Error('Missing or incomplete storage.objects COPY block');
+            return [...buckets].map(([bucket, group]) => ({
+              bucket, files: group.fingerprints.length, versioned: group.versioned,
+              digest: sha256(group.fingerprints.sort().join('\n'))
+            }));
+          }
+
+          export function compare(archive, current, expectedFiles) {
+            for (const manifest of [archive, current]) {
+              if (!Array.isArray(manifest) || new Set(manifest.map(row => row.bucket)).size !== manifest.length ||
+                  manifest.some(row => typeof row.bucket !== 'string' || row.bucket === '' ||
+                    !Number.isSafeInteger(row.files) || row.files < 1 || row.versioned !== row.files ||
+                    !/^[a-f0-9]{64}$/.test(row.digest))) throw new Error('Invalid manifest or missing object versions');
+            }
+            const archivedByBucket = new Map(archive.map(row => [row.bucket, row]));
+            const currentFiles = current.reduce((total, row) => total + row.files, 0);
+            const archiveFiles = archive.reduce((total, row) => total + row.files, 0);
+            const matched = currentFiles === expectedFiles && archiveFiles === expectedFiles &&
+              archive.length === current.length && current.every(row => {
+                const before = archivedByBucket.get(row.bucket);
+                return before?.files === row.files && before.digest === row.digest;
+              });
+            return { matched, archiveFiles, currentFiles, expectedFiles };
+          }
+
+          export function comparePinnedManifest(archive, expectedDigest, expectedFiles) {
+            if (!/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('Invalid manifest fingerprint');
+            // Use the same validation as the interactive comparison, then bind the
+            // result to the reviewed fingerprint of the live manifest.
+            const { archiveFiles } = compare(archive, archive, expectedFiles);
+            const tuples = archive.map(row => [row.bucket, row.files, row.versioned, row.digest]);
+            tuples.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+            const matched = archiveFiles === expectedFiles && sha256(JSON.stringify(tuples)) === expectedDigest;
+            return { matched, archiveFiles, expectedFiles };
+          }
+
+          if (process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
+            try {
+              const [manifestPath, expected] = process.argv.slice(2);
+              const expectedFiles = Number(expected);
+              if (!manifestPath || !Number.isSafeInteger(expectedFiles) || expectedFiles < 1) throw new Error('Invalid arguments');
+              const archive = await archiveManifest(process.stdin);
+              const result = manifestPath.startsWith('sha256:')
+                ? comparePinnedManifest(archive, manifestPath.slice(7), expectedFiles)
+                : compare(archive, JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, '')), expectedFiles);
+              console.log(JSON.stringify(result));
+              if (!result.matched) process.exitCode = 1;
+            } catch {
+              console.error('Comparison stopped: archive metadata or current manifest could not be verified. No object data printed.');
+              process.exitCode = 2;
+            }
+          }
+          ELDION_COMPARATOR
+          #!/usr/bin/env bash
+          set -euo pipefail
+          umask 077
+
+          backup_dir="${RUNNER_TEMP:?}/eldion-encrypted-backup"
+          stage=verify-archive
+          trap 'printf "Verification stopped at %s. No archive data printed.\n" "$stage" >&2' ERR
+          mapfile -t dumps < <(find "$backup_dir" -type f -name '*.dump.gpg')
+          mapfile -t checksums < <(find "$backup_dir" -type f -name '*.dump.gpg.sha256')
+          mapfile -t journals < <(find "$backup_dir" -type f -name '*.json')
+          test "${#dumps[@]}" = 1
+          test "${#checksums[@]}" = 1
+          test "${#journals[@]}" = 1
+          expected="$(tr -d '[:space:]' < "${checksums[0]}")"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          test "$(sha256sum "${dumps[0]}" | cut -d ' ' -f 1)" = "$expected"
+          jq -e --arg digest "$expected" --arg repo "${GITHUB_REPOSITORY:?}" '
+            .operation == "backup" and .status == "success" and .repository == $repo and
+            (.workflowRunId | tostring) == "47623139964" and .encryptedSha256 == $digest
+          ' "${journals[0]}" >/dev/null
+
+          stage=compare-offline
+          passphrase="${BACKUP_ENCRYPTION_PASSWORD:?Missing configured backup secret}"
+          unset BACKUP_ENCRYPTION_PASSWORD
+          set +e
+          result="$(
+            printf '%s\n' "$passphrase" |
+            gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 --decrypt "${dumps[0]}" 2>/dev/null |
+            docker run --rm -i --network none --read-only --cap-drop ALL postgres:17 \
+              pg_restore --data-only --schema=storage --table=objects --file=- 2>/dev/null |
+            docker run --rm -i --network none --read-only --cap-drop ALL \
+              --mount "type=bind,source=${RUNNER_TEMP}/eldion-verifier,target=/verification,readonly" \
+              node:22-bookworm-slim node /verification/compare.mjs "sha256:${EXPECTED_MANIFEST_SHA256:?}" 6 2>/dev/null
+          )"
+          status=$?
+          unset passphrase
+          set -e
+
+          # A successful parser alone cannot establish that GPG and pg_restore also
+          # completed. Report a match only when the entire pipe succeeded.
+          if [[ "$status" == 0 ]] && jq -e '.matched == true and .archiveFiles == 6 and .expectedFiles == 6' <<<"$result" >/dev/null; then
+            echo 'Verified: all 6 archive object identities and versions match the current manifest.'
+          else
+            echo 'No match accepted. An input may differ or the offline pipeline could not complete.' >&2
+            exit 1
+          fi
+
