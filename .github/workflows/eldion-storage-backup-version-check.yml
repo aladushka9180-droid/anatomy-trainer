@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-restore-rehearsal-20261206' }}
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-recovery-integrations-20261206' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -45,7 +45,9 @@ jobs:
           ref: ${{ github.sha }}
           path: eldion-rehearsal-source
           persist-credentials: false
-          sparse-checkout: minuta-online-booking
+          sparse-checkout: |
+            minuta-online-booking
+            supabase/functions
 
       - name: Restore data, verify Storage and check the isolated provider browser
         env:
@@ -89,6 +91,7 @@ jobs:
           auth_image=supabase/gotrue@sha256:1736a63078f5922b198c4cbe50f80ab9a2d3b54fe8b7b6cfb2e9dc5dbbc12c6b
           rest_image=postgrest/postgrest:v14.18
           browser_image=mcr.microsoft.com/playwright:v1.56.1-noble
+          adapter_test_image=node:24-bookworm-slim
           stage=pull-public-images
           passphrase="$BACKUP_ENCRYPTION_PASSWORD"
           unset BACKUP_ENCRYPTION_PASSWORD
@@ -99,6 +102,7 @@ jobs:
           docker pull "$auth_image" >/dev/null
           docker pull "$rest_image" >/dev/null
           docker pull "$browser_image" >/dev/null
+          docker pull "$adapter_test_image" >/dev/null
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/eldion-browser" \
             --no-audit --no-fund --ignore-scripts --save-exact playwright@1.56.1 >/dev/null
 
@@ -453,6 +457,45 @@ jobs:
           probe_permissions
           probe_browser
           echo 'Rollback passed: recovered the test database checkpoint and reverified access, browser and all six files.'
+
+          stage=audit-archived-policies
+          source_dir="$GITHUB_WORKSPACE/eldion-rehearsal-source"
+          for schema in public auth storage; do
+            archived="$(awk -v schema="$schema" '$4 == "POLICY" && $5 == schema {count++} END {print count+0}' "$root/archive.toc")"
+            restored="$(query eldion_rehearsal "SELECT count(*) FROM pg_policies WHERE schemaname = '$schema'")"
+            printf 'RLS policies in %s: archive=%s restored=%s\n' "$schema" "$archived" "$restored"
+            test "$archived" = "$restored"
+          done
+          test "$(query eldion_rehearsal "SELECT count(*) FROM pg_class WHERE oid IN ('public.bookings'::regclass, 'storage.objects'::regclass) AND relrowsecurity")" = 2
+          echo 'RLS enabled on bookings and Storage objects.'
+
+          stage=audit-original-grant-contracts
+          for feature in integration-contour-v142 provider-connectors-v144 yandex-booking-v140; do
+            acl_source="$source_dir/minuta-online-booking/tests/$feature-integration.sql"
+            sed -n '/^do [$]acl[$]$/,/^[$]acl[$];$/p' "$acl_source" > "$root/acl-audit.sql"
+            test "$(wc -l < "$root/acl-audit.sql")" -gt 3
+            if { printf 'BEGIN READ ONLY;\n'; cat "$root/acl-audit.sql"; printf 'ROLLBACK;\n'; } |
+              docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal \
+                -v ON_ERROR_STOP=1 >"$root/acl-audit.log" 2>&1; then
+              printf 'Restored grants for %s: match repository contract.\n' "$feature"
+            else
+              reason="$(sed -nE 's/^ERROR: +((v140|v142|v144)_[a-z_]+):.*$/\1/p' "$root/acl-audit.log")"
+              test -n "$reason"
+              printf 'Restored grants for %s: differ from repository contract (%s).\n' "$feature" "$reason"
+            fi
+          done
+
+          stage=run-offline-adapter-contracts
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --mount "type=bind,src=$source_dir,dst=/source,readonly" \
+            --workdir /source/minuta-online-booking "$adapter_test_image" \
+            node --test --test-reporter=spec tests/notification-edge-integration-test.mjs \
+            tests/notification-receipt-edge-test.mjs tests/payment-edge-integration-test.mjs \
+            tests/primetime-integration-edge-test.mjs tests/primetime-webhook-dispatcher-test.mjs \
+            tests/provider-inbound-v144-edge-test.mjs tests/yandex-booking-edge-test.mjs \
+            tests/provider-sandbox-payment-v144-test.mjs tests/observability-alert-webhook-test.mjs \
+            supabase/functions/assistant-speech/handler_test.ts
+          echo 'Integration adapter tests finished inside Docker with external networking disabled.'
           ELDION_RESTORE
           cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
           import base64
