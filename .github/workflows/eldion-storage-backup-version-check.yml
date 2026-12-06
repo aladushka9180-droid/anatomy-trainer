@@ -501,13 +501,14 @@ jobs:
           docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
           docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
             -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
-          if ! docker run --rm --network "container:$db" --read-only \
-            --mount "type=bind,src=$root/database.dump,dst=/source.dump,readonly" \
-            -e "PGPASSWORD=$local_password" postgres:17 pg_restore --exit-on-error --single-transaction \
-            --no-owner --no-acl -h 127.0.0.1 -U postgres -d eldion_rehearsal /source.dump \
+          if ! docker run --rm -i --network none --read-only postgres:17 \
+            pg_restore --no-owner --no-acl --file=- < "$root/database.dump" 2>>"$root/restore.log" |
+            docker exec -i "$db" psql -X -q -1 -U postgres -d eldion_rehearsal \
+              -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
             >>"$root/restore.log" 2>&1; then
             python3 - "$root/restore.log" <<'PY'
           import sys
+          import re
           from pathlib import Path
           text = Path(sys.argv[1]).read_text(errors="replace").lower()
           kinds = [
@@ -518,6 +519,9 @@ jobs:
               ("permission denied", "local database permissions"),
           ]
           print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
+          states = re.findall(r"(?m)error:\s+([0-9][0-9a-z]{4})\b", text)
+          if states:
+              print("Database SQLSTATE: " + states[0].upper())
           PY
             false
           fi
