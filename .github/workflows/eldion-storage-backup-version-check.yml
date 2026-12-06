@@ -229,6 +229,33 @@ jobs:
           const etagPattern = /^"[a-f0-9]{32}"$/i;
           const versionPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
           const limit = 6;
+          const storageErrors = new Set([
+            'AccessDenied', 'InvalidApiKey', 'InvalidArgument', 'InvalidJWT', 'InvalidKey',
+            'InvalidRequest', 'NoSuchBucket', 'NoSuchKey', 'NotFound', 'ObjectNotFound',
+            'Unauthorized', 'version_not_found'
+          ]);
+
+          async function readErrorCode(response) {
+            if (!response.body) return undefined;
+            const reader = response.body.getReader();
+            try {
+              const chunks = [];
+              let length = 0;
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                length += value.length;
+                if (length > 4096) return undefined;
+                chunks.push(value);
+              }
+              const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              return [payload?.code, payload?.error].find(code => storageErrors.has(code));
+            } catch {
+              return undefined;
+            } finally {
+              await reader.cancel().catch(() => {});
+            }
+          }
 
           export async function collect(input, { digest, key, fetchFile = fetch }) {
             key = key?.trim();
@@ -259,11 +286,13 @@ jobs:
               url.searchParams.set('versionId', object.version);
               const response = await fetchFile(url, {
                 method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
-                headers: { ...credentials, 'if-match': etag, 'cache-control': 'no-cache' }
+                headers: { ...credentials, 'cache-control': 'no-cache' }
               });
               if (response.status !== 200) {
-                await response.body?.cancel();
-                throw Object.assign(new Error('Storage download request rejected'), { storageStatus: response.status });
+                throw Object.assign(new Error('Storage download request rejected'), {
+                  storageStatus: response.status,
+                  storageCode: await readErrorCode(response)
+                });
               }
               const responseETag = response.headers.get('etag');
               const normalizedETag = responseETag?.startsWith('"') ? responseETag : `"${responseETag}"`;
@@ -304,7 +333,7 @@ jobs:
             ]);
             const status = error?.storageStatus;
             const reason = Number.isInteger(status) && status >= 100 && status <= 599
-              ? 'Storage download failed with HTTP ' + status
+              ? 'Storage download failed with HTTP ' + status + (error.storageCode ? ' (' + error.storageCode + ')' : '')
               : 'Archive or Storage read could not be verified';
             console.error(known.has(error?.message) ? error.message : reason);
             process.exitCode = 1;
