@@ -134,7 +134,7 @@ jobs:
           docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
           docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
-          printf 'Archive ACL entries: %s\n' "$(grep -Ec '^[0-9]+; [0-9]+ [0-9]+ (DEFAULT )?ACL ' "$root/archive.toc")"
+          awk '/^[0-9]+; [0-9]+ [0-9]+ (DEFAULT )?ACL / { count++ } END { print "Archive ACL entries:", count+0 }' "$root/archive.toc"
           if grep -Eq ' SCHEMA - public ' "$root/archive.toc"; then
             docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
               -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
@@ -430,7 +430,15 @@ jobs:
           [[ "$original" =~ ^[0-9a-f]{32}$ ]]
           docker exec "$db" createdb -U postgres -T eldion_rehearsal eldion_checkpoint >>"$root/restore.log" 2>&1
           stage=simulate-committed-test-failure
-          test "$(query eldion_rehearsal "UPDATE public.booking_outcomes SET amount_rub=1 WHERE booking_id=$booking RETURNING amount_rub::integer")" = 1
+          # Simulate a bad persisted value without running application triggers on the restored copy.
+          if ! changed="$(docker exec "$db" psql -X -Atq -U supabase_admin -d eldion_rehearsal \
+            -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -c 'SET session_replication_role = replica' \
+            -c "UPDATE public.booking_outcomes SET amount_rub=1 WHERE booking_id=$booking RETURNING amount_rub::integer" \
+            2>"$root/test-fault.log")"; then
+            grep -Eo 'ERROR: +[A-Z0-9]{5}$' "$root/test-fault.log" >&2 || true
+            exit 1
+          fi
+          test "$changed" = 1
           test "$(query eldion_rehearsal "$amount_sql")" = 1
           test "$(query eldion_checkpoint "$fingerprint_sql")" = "$original"
           stage=roll-back-test-database
