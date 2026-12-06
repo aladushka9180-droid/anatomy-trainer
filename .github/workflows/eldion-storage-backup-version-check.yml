@@ -908,6 +908,7 @@ jobs:
           const root = '/provider';
           const origin = 'http://127.0.0.1:8080';
           const fixtureEmail = 'restore-probe@eldion.invalid';
+          let stage = 'local-api-health';
           const mime = {
             '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
             '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
@@ -931,8 +932,10 @@ jobs:
           async function main() {
             await waitReady('/health', 9999);
             await waitReady('/ready', 3001);
+            stage = 'launch-chromium';
             const browser = await chromium.launch({ args: ['--no-sandbox'] });
             try {
+              stage = 'configure-browser';
               const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
               const calls = new Map();
               const scriptErrors = [];
@@ -972,22 +975,30 @@ jobs:
                     const configuration = { supabaseUrl: origin, supabaseKey: process.env.LOCAL_ANON_JWT,
                       defaultOrganizationSlug: 'eldion-isolated-rehearsal',
                       assistantRemoteUnderstanding: false, assistantCloudSpeechEnabled: false };
-                    body = Buffer.from('window.MINUTA_CONFIG = Object.freeze(' + JSON.stringify(configuration) + ');');
+                    body = Buffer.concat([body, Buffer.from('\nwindow.MINUTA_CONFIG = Object.freeze({...window.MINUTA_CONFIG,...' + JSON.stringify(configuration) + '});')]);
                   }
                   return route.fulfill({ body, contentType: mime[extname(path)] ?? 'application/octet-stream' });
                 } catch {
                   return route.fulfill({ status: 404, body: '' });
                 }
               });
+              stage = 'open-provider-page';
               await page.goto(origin + '/provider.html', { waitUntil: 'domcontentloaded' });
+              stage = 'fill-sign-in';
               await page.locator('#loginEmail').fill(fixtureEmail);
               await page.locator('#loginPassword').fill(process.env.RESTORE_FIXTURE_PASSWORD);
               await page.locator('#loginForm button[type=submit]').click();
+              stage = 'wait-for-dashboard';
               await page.locator('#dashboard').waitFor({ state: 'visible', timeout: 20000 });
+              stage = 'verify-sign-in-and-provider-access';
+              console.log('Isolated browser API statuses: signin=' + (calls.get('/token') ?? 'missing') +
+                ', provider-access=' + (calls.get('/rpc/has_minuta_provider_access') ?? 'missing'));
               assert.equal(calls.get('/token'), 200);
               assert.equal(calls.get('/rpc/has_minuta_provider_access'), 200);
-              await page.locator('#dashboard button[data-provider-view=services]').filter({ visible: true }).first().click();
+              stage = 'navigate-to-services';
+              await page.locator('#dashboard button[data-provider-view=services]:visible').first().click();
               await page.getByRole('heading', { name: 'Мои услуги', exact: true }).waitFor({ state: 'visible' });
+              stage = 'check-browser-script-errors';
               assert.equal(scriptErrors.length, 0);
               console.log('Eldion Pro browser smoke passed: real local sign-in, provider authorization and Services navigation.');
             } finally {
@@ -997,8 +1008,12 @@ jobs:
 
           try {
             await main();
-          } catch {
-            console.error('Eldion Pro browser smoke did not pass. Private page and API details withheld.');
+          } catch (error) {
+            const message = String(error?.message ?? '');
+            const known = message.match(/net::ERR_[A-Z_]+|Executable doesn't exist|error while loading shared libraries|Target page, context or browser has been closed|Missing X server/);
+            console.error('Eldion Pro browser smoke stopped at ' + stage +
+              (known ? ' (' + known[0] + ')' : error?.name === 'TimeoutError' ? ' (timeout)' : '') +
+              '. Private page and API details withheld.');
             process.exitCode = 1;
           }
           ELDION_UI
