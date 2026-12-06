@@ -139,6 +139,10 @@ jobs:
           docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
           awk '/^[0-9]+; [0-9]+ [0-9]+ (DEFAULT )?ACL / { count++ } END { print "Archive ACL entries:", count+0 }' "$root/archive.toc"
+          declare -A archived_policies
+          for schema in public auth storage; do
+            archived_policies[$schema]="$(awk -v schema="$schema" '$4 == "POLICY" && $5 == schema {count++} END {print count+0}' "$root/archive.toc")"
+          done
           if grep -Eq ' SCHEMA - public ' "$root/archive.toc"; then
             docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
               -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
@@ -461,7 +465,7 @@ jobs:
           stage=audit-archived-policies
           source_dir="$GITHUB_WORKSPACE/eldion-rehearsal-source"
           for schema in public auth storage; do
-            archived="$(awk -v schema="$schema" '$4 == "POLICY" && $5 == schema {count++} END {print count+0}' "$root/archive.toc")"
+            archived="${archived_policies[$schema]}"
             restored="$(query eldion_rehearsal "SELECT count(*) FROM pg_policies WHERE schemaname = '$schema'")"
             printf 'RLS policies in %s: archive=%s restored=%s\n' "$schema" "$archived" "$restored"
             test "$archived" = "$restored"
