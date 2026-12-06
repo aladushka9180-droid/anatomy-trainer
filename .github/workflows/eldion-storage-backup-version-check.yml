@@ -231,7 +231,10 @@ jobs:
           const limit = 6;
 
           export async function collect(input, { digest, key, fetchFile = fetch }) {
+            key = key?.trim();
             if (!key) throw new Error('Configured Storage access is unavailable');
+            const credentials = { apikey: key };
+            if (!key.startsWith('sb_secret_')) credentials.authorization = `Bearer ${key}`;
             const objects = [];
             const manifest = await archiveManifest(input, { onObject: object => {
               if (objects.length >= limit) throw new Error('Unexpected object count');
@@ -256,9 +259,15 @@ jobs:
               url.searchParams.set('versionId', object.version);
               const response = await fetchFile(url, {
                 method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
-                headers: { authorization: `Bearer ${key}`, apikey: key, 'if-match': etag, 'cache-control': 'no-cache' }
+                headers: { ...credentials, 'if-match': etag, 'cache-control': 'no-cache' }
               });
-              if (response.status !== 200 || response.headers.get('etag') !== etag || !response.body) {
+              if (response.status !== 200) {
+                await response.body?.cancel();
+                throw Object.assign(new Error('Storage download request rejected'), { storageStatus: response.status });
+              }
+              const responseETag = response.headers.get('etag');
+              const normalizedETag = responseETag?.startsWith('"') ? responseETag : `"${responseETag}"`;
+              if (normalizedETag.toLowerCase() !== etag.toLowerCase() || !response.body) {
                 await response.body?.cancel();
                 throw new Error('Exact version not available with the archived ETag');
               }
@@ -293,7 +302,11 @@ jobs:
               'Archived size or content checksum does not match',
               'Metadata mismatch'
             ]);
-            console.error(known.has(error?.message) ? error.message : 'Archive or Storage read could not be verified');
+            const status = error?.storageStatus;
+            const reason = Number.isInteger(status) && status >= 100 && status <= 599
+              ? 'Storage download failed with HTTP ' + status
+              : 'Archive or Storage read could not be verified';
+            console.error(known.has(error?.message) ? error.message : reason);
             process.exitCode = 1;
           }
           ELDION_STREAM
