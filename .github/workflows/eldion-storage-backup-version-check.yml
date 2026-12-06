@@ -1,6 +1,9 @@
 name: Eldion backup Storage version check
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/eldion-storage-backup-version-check.yml]
   workflow_dispatch:
     inputs:
       collect_files:
@@ -18,7 +21,7 @@ permissions:
 
 jobs:
   compare:
-    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -418,7 +421,7 @@ jobs:
           compression-level: 0
 
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.restore_test) || (github.event_name == 'push' && github.event.head_commit.message == 'Run Eldion isolated weekly report API comparison 47659380195')) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -1070,7 +1073,7 @@ jobs:
                   return revenue === '2400' && visits === '1';
                 }, undefined, { timeout: 15000 });
               } finally {
-                const observed = await page.evaluate(() => ({
+                const observed = await page.evaluate(async () => ({
                   state: document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState,
                   online: navigator.onLine,
                   dataSource: typeof reportDataSource === 'string' ? reportDataSource : null,
@@ -1078,7 +1081,21 @@ jobs:
                   week: document.querySelector('[data-report-period=week]')?.classList.contains('active'),
                   visits: Number(document.querySelector('#reportCompleted')?.textContent?.trim()),
                   revenue: Number(document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '')),
-                  accountingRevenue: Number(document.querySelector('#reportRevenue')?.textContent?.replace(/\D/g, ''))
+                  accountingRevenue: Number(document.querySelector('#reportRevenue')?.textContent?.replace(/\D/g, '')),
+                  appProbe: await (async () => {
+                    if (reportScopedBookingsState.status !== 'failed') return null;
+                    const range = reportRange();
+                    const result = await db.rpc('get_minuta_staff_report_bookings_v97', {
+                      p_organization: reportOrganizationId(), p_start: range.start, p_end: range.end,
+                      p_performer: null, p_limit: 1000, p_offset: 0
+                    });
+                    return {
+                      status: result.status,
+                      error: result.error ? String(result.error.code ?? '').replace(/[^A-Z0-9_]/g, '').slice(0, 40) : null,
+                      rangeDays: (Date.parse(range.end) - Date.parse(range.start)) / 86400000 + 1,
+                      rows: Array.isArray(result.data?.bookings) ? result.data.bookings.length : null
+                    };
+                  })()
                 }));
                 console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
               }
