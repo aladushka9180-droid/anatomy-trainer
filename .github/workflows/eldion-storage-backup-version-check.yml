@@ -1,9 +1,6 @@
 name: Eldion backup Storage version check
 
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/eldion-storage-backup-version-check.yml]
   workflow_dispatch:
     inputs:
       collect_files:
@@ -21,7 +18,7 @@ permissions:
 
 jobs:
   compare:
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: minuta-production
@@ -421,7 +418,7 @@ jobs:
           compression-level: 0
 
   restore-isolated:
-    if: ${{ ((github.event_name == 'workflow_dispatch' && inputs.restore_test) || (github.event_name == 'push' && github.event.head_commit.message == 'Run Eldion isolated weekly report API comparison 47659380195')) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
