@@ -455,9 +455,11 @@ jobs:
           root=$(mktemp -d /dev/shm/eldion-restore.XXXXXXXX)
           db="eldion-db-$GITHUB_RUN_ID"
           storage="eldion-storage-$GITHUB_RUN_ID"
+          socket="eldion-socket-$GITHUB_RUN_ID"
           stage=initialize
           cleanup() {
             docker rm -fv "$storage" "$db" >/dev/null 2>&1 || true
+            docker volume rm "$socket" >/dev/null 2>&1 || true
             rm -f -- "$root/database.dump" "$root/restore.log" "$root/objects.json" "$root/role.env" "$root/probe.py"
             find "$root" -mindepth 1 -depth -delete
             rmdir "$root"
@@ -484,7 +486,9 @@ jobs:
 
           stage=start-isolated-postgres
           local_password="$(openssl rand -hex 24)"
+          docker volume create "$socket" >/dev/null
           docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
+            --mount "type=volume,source=$socket,target=/var/run/postgresql" \
             -e "POSTGRES_PASSWORD=$local_password" "$db_image" >/dev/null
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
           test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
@@ -499,11 +503,18 @@ jobs:
           gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
             3< <(printf '%s\n' "$passphrase") 2>/dev/null
           docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
-          docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
-            -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
+          docker run --rm -i --network none --read-only postgres:17 \
+            pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
+          if grep -Eq ' SCHEMA - public ' "$root/archive.toc"; then
+            docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+              -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
+          fi
           if ! docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --no-owner --no-acl --file=- < "$root/database.dump" 2>>"$root/restore.log" |
-            docker exec -i "$db" psql -X -q -1 -f - -U postgres -d eldion_rehearsal \
+            docker run --rm -i --network none --read-only \
+              --mount "type=volume,source=$socket,target=/var/run/postgresql,readonly" \
+              -e "PGPASSWORD=$local_password" postgres:17 \
+              psql -X -q -1 -f - -h /var/run/postgresql -U postgres -d eldion_rehearsal \
               -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
             >>"$root/restore.log" 2>&1; then
             python3 - "$root/restore.log" <<'PY'
@@ -523,11 +534,16 @@ jobs:
               ("read-only", "read-only mount"),
               ("unsupported version", "archive version"),
               ("no pg_hba.conf entry", "local client authorization"),
+              ("invalid command", "psql script directive"),
+              ("input file is too short", "incomplete PostgreSQL stream"),
+              ("could not read from input file", "unreadable PostgreSQL stream"),
+              ("archive", "archive processing"),
           ]
           print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
           states = re.findall(r"(?m)error:\s+([0-9][0-9a-z]{4})\b", text)
           if states:
               print("Database SQLSTATE: " + states[0].upper())
+          print("Private diagnostics lines: " + str(len(text.splitlines())))
           PY
             false
           fi
