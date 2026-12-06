@@ -485,7 +485,7 @@ jobs:
           (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
 
           db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
-          storage_image=supabase/storage-api@sha256:15aa712fdda0dab83d6345c79b54230c1466c41161f1f3756651778b22c3b292
+          storage_image=supabase/storage-api:v1.104.3
           auth_image=supabase/gotrue@sha256:1736a63078f5922b198c4cbe50f80ab9a2d3b54fe8b7b6cfb2e9dc5dbbc12c6b
           rest_image=postgrest/postgrest:v14.18
           browser_image=mcr.microsoft.com/playwright:v1.56.1-noble
@@ -607,6 +607,29 @@ jobs:
           python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --match "$root"
           echo 'All six file IDs, versions and metadata match the restored database.'
 
+          diagnose_service() {
+            docker inspect -f 'Service process: {{.State.Status}}, exit={{.State.ExitCode}}' "$1" 2>/dev/null || true
+            docker logs "$1" >"$root/service.log" 2>&1 || true
+            python3 - "$root/service.log" <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace").lower()
+          kinds = {
+              "permission denied": "database or file permissions",
+              "must be owner": "database ownership",
+              "password authentication failed": "database password authentication",
+              "econnrefused": "local socket or TCP connection refused",
+              "no pg_hba.conf entry": "local database client access",
+              "migration": "migration setup",
+              "read-only file system": "file storage is read only",
+              "does not exist": "required database object missing",
+              "not found": "required resource missing",
+              "error": "service reported an error",
+          }
+          print("Service diagnostics: " + (", ".join(value for key, value in kinds.items() if key in text) or "no classified startup errors"))
+          PY
+          }
+
           stage=configure-native-storage
           jwt_secret="$(openssl rand -hex 32)"
           LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
@@ -617,6 +640,14 @@ jobs:
           DO \$\$ DECLARE obj record; BEGIN
             FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'storage' LOOP
               EXECUTE format('ALTER TABLE storage.%I OWNER TO supabase_storage_admin', obj.tablename);
+            END LOOP;
+            FOR obj IN SELECT p.oid::regprocedure AS signature FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'storage' AND p.prokind = 'f' LOOP
+              EXECUTE format('ALTER FUNCTION %s OWNER TO supabase_storage_admin', obj.signature);
+            END LOOP;
+            FOR obj IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+              WHERE n.nspname='storage' AND t.typtype='e' LOOP
+              EXECUTE format('ALTER TYPE storage.%I OWNER TO supabase_storage_admin', obj.typname);
             END LOOP;
           END \$\$;
           GRANT USAGE ON SCHEMA storage TO service_role;
@@ -636,11 +667,16 @@ jobs:
             -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
 
           stage=probe-native-storage
-          docker run --rm --network "container:$db" --read-only \
+          storage_ready=true
+          if docker run --rm --network "container:$db" --read-only \
             --mount "type=bind,src=$root,dst=/restore,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
-            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore
-          echo 'Native Storage returned all six restored versions with matching file hashes.'
+            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore; then
+            echo 'Native Storage returned all six restored versions with matching file hashes.'
+          else
+            storage_ready=false
+            diagnose_service "$storage"
+          fi
 
           stage=configure-local-auth-and-rest
           docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
@@ -674,10 +710,13 @@ jobs:
 
           stage=seed-synthetic-login
           fixture_password="$(openssl rand -hex 24)"
-          fixture_user="$(docker run --rm --network "container:$db" --read-only \
+          if ! fixture_user="$(docker run --rm --network "container:$db" --read-only \
             --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
             -e "LOCAL_STORAGE_JWT=$service" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" \
-            python:3.13-slim python /probe.py --fixture)"
+            python:3.13-slim python /probe.py --fixture)"; then
+            diagnose_service "$auth"
+            false
+          fi
           [[ "$fixture_user" =~ ^[0-9a-f-]{36}$ ]]
           docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
           WITH org AS (
@@ -688,11 +727,17 @@ jobs:
           SELECT id, '$fixture_user'::uuid, 'owner', true FROM org;
           SQL
           stage=browser-smoke
-          docker run --rm --network "container:$db" --ipc=private \
+          if ! docker run --rm --network "container:$db" --ipc=private \
             --mount "type=bind,src=$GITHUB_WORKSPACE/eldion-rehearsal-source/minuta-online-booking,dst=/provider,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/eldion-browser,dst=/browser-tools,readonly" \
             --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs,dst=/smoke.mjs,readonly" \
-            -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs
+            -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs; then
+            diagnose_service "$auth"
+            diagnose_service "$rest"
+            false
+          fi
+          stage=verify-full-result
+          test "$storage_ready" = true
           ELDION_RESTORE
           cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
           import base64
