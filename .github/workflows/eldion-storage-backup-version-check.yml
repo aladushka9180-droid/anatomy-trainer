@@ -503,7 +503,7 @@ jobs:
             -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
           if ! docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --no-owner --no-acl --file=- < "$root/database.dump" 2>>"$root/restore.log" |
-            docker exec -i "$db" psql -X -q -1 -U postgres -d eldion_rehearsal \
+            docker exec -i "$db" psql -X -q -1 -f - -U postgres -d eldion_rehearsal \
               -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
             >>"$root/restore.log" 2>&1; then
             python3 - "$root/restore.log" <<'PY'
@@ -517,6 +517,12 @@ jobs:
               ("is not available", "extension unavailable"),
               ("does not exist", "required role, schema or object missing"),
               ("permission denied", "local database permissions"),
+              ("single-transaction", "transaction invocation"),
+              ("configuration file", "local server configuration"),
+              ("connection to server", "local server connection"),
+              ("read-only", "read-only mount"),
+              ("unsupported version", "archive version"),
+              ("no pg_hba.conf entry", "local client authorization"),
           ]
           print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
           states = re.findall(r"(?m)error:\s+([0-9][0-9a-z]{4})\b", text)
