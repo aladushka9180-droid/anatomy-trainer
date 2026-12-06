@@ -4270,6 +4270,12 @@ async function loadReportScopedBookings(range, performerId) {
       if (!sessionIsCurrent(userId, generation) || reportScopedBookingsState.key !== key) return;
       const data = response.data;
       error = response.error;
+      console.info('ELDION_REPORT_TRACE', JSON.stringify({
+        days: (Date.parse(queryWindow.end) - Date.parse(queryWindow.start)) / 86400000 + 1,
+        status: response.status, code: error?.code || null,
+        kind: String(error?.message || '').match(/Failed to fetch|AbortError|Read cancelled|invalid_staff_report_range|TypeError|NetworkError|Content Security Policy/i)?.[0] || null,
+        rows: Array.isArray(data?.bookings) ? data.bookings.length : null
+      }));
       if (error) break;
       rows.push(...(Array.isArray(data?.bookings) ? data.bookings : []));
       if (!data?.has_more) break;

@@ -1,0 +1,854 @@
+name: Eldion backup Storage version check
+
+on:
+  workflow_dispatch:
+    inputs:
+      collect_files:
+        description: Build the encrypted test copy after all six versions match
+        type: boolean
+        default: false
+      restore_test:
+        description: Restore the encrypted December 6 copy into disposable network-isolated services
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  restore-isolated:
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-weekly-statistics-test-20261206' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Verify the exact encrypted test-copy artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47652874048/artifacts" | jq -e '
+            .total_count == 1 and (.artifacts[0] |
+              .id == 15988829131 and .name == "eldion-encrypted-test-copy-2026-12-06" and
+              .digest == "sha256:fa2355cbd0fcd3e8e5e02db373ee9f91afa3f9df2d1b5151ee2d2d36eb932ea8" and .expired == false)' >/dev/null
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: eldion-encrypted-test-copy-2026-12-06
+          path: ${{ runner.temp }}/eldion-test-copy-input
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47652874048
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: eldion-rehearsal-source
+          persist-credentials: false
+          sparse-checkout: minuta-online-booking
+
+      - name: Restore data, verify Storage and check the isolated provider browser
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/eldion-restore-tools"
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh" <<'ELDION_RESTORE'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          umask 077
+
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          root=$(mktemp -d /dev/shm/eldion-restore.XXXXXXXX)
+          db="eldion-db-$GITHUB_RUN_ID"
+          storage="eldion-storage-$GITHUB_RUN_ID"
+          auth="eldion-auth-$GITHUB_RUN_ID"
+          rest="eldion-rest-$GITHUB_RUN_ID"
+          socket="eldion-socket-$GITHUB_RUN_ID"
+          stage=initialize
+          cleanup() {
+            docker rm -fv "$rest" "$auth" "$storage" "$db" >/dev/null 2>&1 || true
+            docker volume rm "$socket" >/dev/null 2>&1 || true
+            rm -f -- "$root/database.dump" "$root/restore.log" "$root/objects.json" "$root/role.env" "$root/probe.py"
+            find "$root" -mindepth 1 -depth -delete
+            rmdir "$root"
+          }
+          trap cleanup EXIT
+          trap 'printf "Isolated restore stopped at %s. Private database or object details withheld.\n" "$stage" >&2' ERR
+
+          bundle="$RUNNER_TEMP/eldion-test-copy-input"
+          test "$(ls -1A "$bundle" | sort | paste -sd,)" = 'SHA256SUMS,database.dump.gpg,storage-files.json.gpg'
+          test "$(wc -l < "$bundle/SHA256SUMS")" = 2
+          grep -Eq '^[0-9a-f]{64}  database\.dump\.gpg$' "$bundle/SHA256SUMS"
+          grep -Eq '^[0-9a-f]{64}  storage-files\.json\.gpg$' "$bundle/SHA256SUMS"
+          (cd "$bundle" && sha256sum --strict --check SHA256SUMS)
+
+          db_image=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
+          storage_image=supabase/storage-api:v1.104.3
+          auth_image=supabase/gotrue@sha256:1736a63078f5922b198c4cbe50f80ab9a2d3b54fe8b7b6cfb2e9dc5dbbc12c6b
+          rest_image=postgrest/postgrest:v14.18
+          browser_image=mcr.microsoft.com/playwright:v1.56.1-noble
+          stage=pull-public-images
+          passphrase="$BACKUP_ENCRYPTION_PASSWORD"
+          unset BACKUP_ENCRYPTION_PASSWORD
+          docker pull "$db_image" >/dev/null
+          docker pull "$storage_image" >/dev/null
+          docker pull python:3.13-slim >/dev/null
+          docker pull postgres:17 >/dev/null
+          docker pull "$auth_image" >/dev/null
+          docker pull "$rest_image" >/dev/null
+          docker pull "$browser_image" >/dev/null
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --prefix "$RUNNER_TEMP/eldion-browser" \
+            --no-audit --no-fund --ignore-scripts --save-exact playwright@1.56.1 >/dev/null
+
+          stage=start-isolated-postgres
+          local_password="$(openssl rand -hex 24)"
+          docker volume create "$socket" >/dev/null
+          docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
+            --mount "type=volume,source=$socket,target=/var/run/postgresql" \
+            -e "POSTGRES_PASSWORD=$local_password" "$db_image" postgres \
+            -c shared_preload_libraries=pg_cron,pg_net -c max_worker_processes=0 \
+            -c cron.database_name=eldion_rehearsal -c cron.launch_active_jobs=off >/dev/null
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          for attempt in $(seq 1 60); do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null
+
+          stage=decrypt-and-restore-database
+          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
+          stage=restore-file-store
+          mkdir -m 0700 "$root/files"
+          gpg "${gpg_options[@]}" --decrypt "$bundle/storage-files.json.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
+            python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" "$root"
+          echo 'Restored and verified all six file bodies in an isolated file store.'
+
+          stage=decrypt-and-restore-database
+          gpg "${gpg_options[@]}" --decrypt --output "$root/database.dump" "$bundle/database.dump.gpg" \
+            3< <(printf '%s\n' "$passphrase") 2>/dev/null
+          unset passphrase
+          docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
+          docker run --rm -i --network none --read-only postgres:17 \
+            pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
+          if grep -Eq ' SCHEMA - public ' "$root/archive.toc"; then
+            docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+              -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
+          fi
+          stage=render-postgres-archive
+          docker run --rm -i --network none --read-only postgres:17 \
+            pg_restore --exit-on-error --no-owner --no-acl --file=- < "$root/database.dump" \
+            > "$root/database.sql" 2>>"$root/restore.log"
+          stage=load-rendered-database
+          if ! docker run --rm -i --network none --read-only \
+              --mount "type=volume,source=$socket,target=/var/run/postgresql,readonly" \
+              -e "PGPASSWORD=$local_password" postgres:17 \
+              psql -X -q -1 -f - -h /var/run/postgresql -U supabase_admin -d eldion_rehearsal \
+              -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
+            < "$root/database.sql" >>"$root/restore.log" 2>&1; then
+            python3 - "$root/restore.log" "$root/database.sql" <<'PY'
+          import sys
+          import re
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace").lower()
+          kinds = [
+              ("password authentication failed", "local database authentication"),
+              ("already exists", "duplicate object"),
+              ("is not available", "extension unavailable"),
+              ("does not exist", "required role, schema or object missing"),
+              ("permission denied", "local database permissions"),
+              ("single-transaction", "transaction invocation"),
+              ("configuration file", "local server configuration"),
+              ("connection to server", "local server connection"),
+              ("read-only", "read-only mount"),
+              ("unsupported version", "archive version"),
+              ("no pg_hba.conf entry", "local client authorization"),
+              ("invalid command", "psql script directive"),
+              ("input file is too short", "incomplete PostgreSQL stream"),
+              ("could not read from input file", "unreadable PostgreSQL stream"),
+              ("archive", "archive processing"),
+          ]
+          print("Database loader: " + next((label for key, label in kinds if key in text), "unclassified restore error"))
+          states = re.findall(r"(?m)\b(?:error|fatal):[ \t]+([0-9a-z]{5})[ \t]*$", text)
+          if states:
+              print("Database SQLSTATE: " + states[0].upper())
+          line = re.search(r"psql:(?:<stdin>|-):(\d+):[ \t]+error:", text)
+          if line:
+              statements = Path(sys.argv[2]).read_text(errors="replace").splitlines()
+              before = statements[:int(line.group(1))]
+              for sql in reversed(before):
+                  operation = re.match(r"^(?:(create|alter|drop|comment on) (schema|extension|event trigger|function|policy|table|publication|trigger)|(?:copy|set)\b)", sql, re.I)
+                  if operation:
+                      print("SQL operation at failure: " + operation.group(0).upper())
+                      extension = re.match(r'^create extension (?:if not exists )?"?([a-z0-9_]+)"?', sql, re.I)
+                      if extension and extension.group(1).lower() in {"pg_cron", "pg_net", "supabase_vault", "pgsodium", "pg_graphql", "vector", "pgcrypto", "uuid_ossp", "pg_stat_statements"}:
+                          print("PostgreSQL extension: " + extension.group(1).lower())
+                      break
+          for name, prefix in [("psql", "psql:"), ("pg_restore", "pg_restore:"), ("docker", "docker:")]:
+              print(name + " diagnostic present: " + str(prefix in text))
+          print("Private diagnostics lines: " + str(len(text.splitlines())))
+          PY
+            false
+          fi
+          rm -f -- "$root/database.dump" "$root/database.sql" "$root/archive.toc"
+          echo 'Restored the archived database into isolated PostgreSQL.'
+
+          stage=validate-restored-rows
+          docker exec "$db" psql -X -qAt -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select (to_regclass('public.services') is not null and to_regclass('public.bookings') is not null and to_regclass('auth.users') is not null)::int" \
+            | grep -qx 1
+          docker exec "$db" psql -X -qAt -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 \
+            -c "select coalesce(json_agg(to_jsonb(o)), '[]'::json) from storage.objects o where (to_jsonb(o)->>'archived_at') is null" \
+            > "$root/objects.json" 2>>"$root/restore.log"
+
+          python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --match "$root"
+          echo 'All six file IDs, versions and metadata match the restored database.'
+
+          diagnose_service() {
+            docker inspect -f 'Service process: {{.State.Status}}, exit={{.State.ExitCode}}' "$1" 2>/dev/null || true
+            docker logs "$1" >"$root/service.log" 2>&1 || true
+            python3 - "$root/service.log" <<'PY'
+          import sys
+          from pathlib import Path
+          text = Path(sys.argv[1]).read_text(errors="replace").lower()
+          kinds = {
+              "permission denied": "database or file permissions",
+              "must be owner": "database ownership",
+              "password authentication failed": "database password authentication",
+              "econnrefused": "local socket or TCP connection refused",
+              "no pg_hba.conf entry": "local database client access",
+              "migration": "migration setup",
+              "read-only file system": "file storage is read only",
+              "does not exist": "required database object missing",
+              "not found": "required resource missing",
+              "error": "service reported an error",
+          }
+          print("Service diagnostics: " + (", ".join(value for key, value in kinds.items() if key in text) or "no classified startup errors"))
+          PY
+          }
+
+          stage=configure-native-storage
+          jwt_secret="$(openssl rand -hex 32)"
+          LOCAL_JWT_SECRET="$jwt_secret" python3 "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" --tokens "$root/role.env"
+          source "$root/role.env"
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          ALTER ROLE supabase_storage_admin WITH LOGIN PASSWORD '$local_password';
+          ALTER SCHEMA storage OWNER TO supabase_storage_admin;
+          DO \$\$ DECLARE obj record; BEGIN
+            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'storage' LOOP
+              EXECUTE format('ALTER TABLE storage.%I OWNER TO supabase_storage_admin', obj.tablename);
+            END LOOP;
+            FOR obj IN SELECT p.oid::regprocedure AS signature FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'storage' AND p.prokind = 'f' LOOP
+              EXECUTE format('ALTER FUNCTION %s OWNER TO supabase_storage_admin', obj.signature);
+            END LOOP;
+            FOR obj IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+              WHERE n.nspname='storage' AND t.typtype='e' LOOP
+              EXECUTE format('ALTER TYPE storage.%I OWNER TO supabase_storage_admin', obj.typname);
+            END LOOP;
+          END \$\$;
+          GRANT USAGE ON SCHEMA storage TO service_role;
+          GRANT SELECT ON ALL TABLES IN SCHEMA storage TO service_role;
+          SQL
+          chmod a+rx "$root" "$root/files"
+          chmod -R a+rX "$root/files"
+          docker run -d --name "$storage" --network "container:$db" --no-healthcheck \
+            --mount "type=bind,src=$root/files,dst=/var/lib/storage,readonly" \
+            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 \
+            -e "DATABASE_URL=postgres://supabase_storage_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "AUTH_JWT_SECRET=$jwt_secret" -e "ANON_KEY=$anon" -e "SERVICE_KEY=$service" \
+            -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/var/lib/storage \
+            -e GLOBAL_S3_BUCKET=eldion-rehearsal -e TENANT_ID=eldion-test -e REGION=local \
+            -e TUS_USE_FILE_VERSION_SEPARATOR=false -e STORAGE_FILE_ETAG_ALGORITHM=md5 \
+            -e DB_ALLOW_MIGRATION_REFRESH=false -e DB_INSTALL_ROLES=false -e PG_QUEUE_ENABLE=false \
+            -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
+
+          stage=probe-native-storage
+          storage_ready=true
+          if docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$root,dst=/restore,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore; then
+            echo 'Native Storage returned all six restored versions with matching file hashes.'
+          else
+            storage_ready=false
+            diagnose_service "$storage"
+          fi
+
+          stage=configure-local-auth-and-rest
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          ALTER ROLE supabase_auth_admin WITH LOGIN PASSWORD '$local_password';
+          ALTER ROLE authenticator WITH LOGIN PASSWORD '$local_password';
+          ALTER SCHEMA auth OWNER TO supabase_auth_admin;
+          DO \$\$ DECLARE obj record; BEGIN
+            FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'auth' LOOP
+              EXECUTE format('ALTER TABLE auth.%I OWNER TO supabase_auth_admin', obj.tablename);
+            END LOOP;
+          END \$\$;
+          GRANT SELECT, USAGE ON ALL SEQUENCES IN SCHEMA auth TO supabase_auth_admin;
+          GRANT anon, authenticated TO authenticator;
+          GRANT USAGE ON SCHEMA public, auth TO anon, authenticated;
+          GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;
+          SQL
+          docker run -d --name "$auth" --network "container:$db" --no-healthcheck \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:8080/auth/v1 -e GOTRUE_SITE_URL=http://127.0.0.1:8080 \
+            -e GOTRUE_DB_DRIVER=postgres -e GOTRUE_DB_MAX_POOL_SIZE=4 -e GOTRUE_DB_CLEANUP_ENABLED=false \
+            -e "GOTRUE_DB_DATABASE_URL=postgres://supabase_auth_admin:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "GOTRUE_JWT_SECRET=$jwt_secret" -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated \
+            -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_DISABLE_SIGNUP=true \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_SMTP_HOST=127.0.0.1 -e GOTRUE_SMTP_PORT=9 \
+            -e GOTRUE_SMTP_ADMIN_EMAIL=restore-probe@eldion.invalid -e LOG_LEVEL=error "$auth_image" >/dev/null
+          docker run -d --name "$rest" --network "container:$db" --no-healthcheck \
+            -e "PGRST_DB_URI=postgres://authenticator:$local_password@127.0.0.1:5432/eldion_rehearsal?sslmode=disable" \
+            -e "PGRST_JWT_SECRET=$jwt_secret" -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_DB_CONFIG=false -e PGRST_DB_CHANNEL_ENABLED=false -e PGRST_SERVER_HOST=127.0.0.1 \
+            -e PGRST_SERVER_PORT=3000 -e PGRST_ADMIN_SERVER_HOST=127.0.0.1 -e PGRST_ADMIN_SERVER_PORT=3001 "$rest_image" >/dev/null
+
+          stage=seed-synthetic-login
+          fixture_password="$(openssl rand -hex 24)"
+          if ! fixture_user="$(docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" \
+            python:3.13-slim python /probe.py --fixture)"; then
+            diagnose_service "$auth"
+            false
+          fi
+          [[ "$fixture_user" =~ ^[0-9a-f-]{36}$ ]]
+          docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
+          BEGIN;
+          SET LOCAL timezone = 'Europe/Samara';
+          WITH org AS (
+            INSERT INTO public.organizations (name, public_slug)
+            VALUES ('Eldion isolated rehearsal', 'eldion-isolated-rehearsal') RETURNING id
+          )
+          INSERT INTO public.organization_memberships (organization_id, user_id, role, active, is_bookable)
+          SELECT id, '$fixture_user'::uuid, 'owner', true, true FROM org;
+
+          INSERT INTO public.performer_profiles (id, display_name)
+          VALUES ('$fixture_user', 'Тестовый специалист Eldion')
+          ON CONFLICT (id) DO UPDATE SET display_name=excluded.display_name;
+
+          INSERT INTO public.locations (id, organization_id, name, is_primary)
+          SELECT 'c0d3110a-41f0-49e9-9580-6a872e7a0010', id, 'Тестовый филиал Центр', true
+          FROM public.organizations WHERE public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.services (id, performer_id, name, duration_minutes, price_rub, active)
+          VALUES ('c0d3110a-41f0-49e9-9580-6a872e7a0020', '$fixture_user', 'Тестовая услуга Eldion', 45, 2400, true);
+
+          INSERT INTO public.staff_location_shifts
+            (organization_id, location_id, performer_id, shift_date, start_time, end_time, break_start, break_end, note, created_by)
+          SELECT id, 'c0d3110a-41f0-49e9-9580-6a872e7a0010', '$fixture_user', current_date,
+            '10:00', '20:00', '13:00', '13:30', 'Тестовая смена Eldion', '$fixture_user'
+          FROM public.organizations WHERE public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.bookings (id, booking_code, manage_token, request_id, request_fingerprint,
+            performer_id, service_id, client_name, client_phone, booking_date, booking_time,
+            duration_minutes, total_price_rub, status, deposit_amount_rub, payment_status, payment_url,
+            organization_id, location_id, booking_scope_source, booking_source, created_by_user_id, created_by_role)
+          SELECT booking.id, booking.code, gen_random_uuid(), gen_random_uuid(), repeat('a',64),
+            '$fixture_user', 'c0d3110a-41f0-49e9-9580-6a872e7a0020', booking.client_name, booking.phone,
+            current_date - booking.days_ago, booking.start_time, 45, 2400, 'confirmed', 0, 'not_required', '',
+            organization.id, 'c0d3110a-41f0-49e9-9580-6a872e7a0010', 'team', 'admin_manual', '$fixture_user', 'owner'
+          FROM public.organizations organization
+          CROSS JOIN (VALUES
+            ('c0d3110a-41f0-49e9-9580-6a872e7a0030'::uuid, 'RESTORE-QA-01', 'Тестовая Марина QA', '+79990000001', 0, '15:00'::time),
+            ('c0d3110a-41f0-49e9-9580-6a872e7a0031'::uuid, 'RESTORE-QA-02', 'Тестовый Алексей QA', '+79990000002', 1, '12:00'::time)
+          ) AS booking(id, code, client_name, phone, days_ago, start_time)
+          WHERE organization.public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.booking_outcomes (booking_id, performer_id, visit_status, payment_method,
+            amount_rub, actual_duration_minutes, calculated_amount_rub, completed_performer_id)
+          VALUES ('c0d3110a-41f0-49e9-9580-6a872e7a0031', '$fixture_user', 'completed', 'cash',
+            2400, 45, 2400, '$fixture_user');
+          COMMIT;
+          SQL
+          stage=browser-smoke
+          if ! docker run --rm --network "container:$db" --ipc=private \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/eldion-rehearsal-source/minuta-online-booking,dst=/provider,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-browser,dst=/browser-tools,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs,dst=/smoke.mjs,readonly" \
+            -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs; then
+            diagnose_service "$auth"
+            diagnose_service "$rest"
+            false
+          fi
+          stage=verify-full-result
+          test "$storage_ready" = true
+          ELDION_RESTORE
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+
+          BUCKETS = {"client-avatars": 1, "portfolio-images": 5}
+          UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+          def verify(test):
+              if not test:
+                  raise ValueError("Restore integrity check failed")
+
+
+          def identity(row, bucket_field):
+              return (row[bucket_field], row["id"], row["name"], row["version"])
+
+
+          def file_path(root, row):
+              bucket, _, name, version = identity(row, "bucket")
+              parts = name.split("/")
+              verify(bucket in BUCKETS and UUID.fullmatch(version))
+              verify(all(p and p not in {".", ".."} and "\\" not in p and "\x00" not in p for p in parts))
+              return root.joinpath("files", "eldion-rehearsal", "eldion-test", bucket, *parts, version)
+
+
+          def restore(root):
+              archive = json.load(sys.stdin)
+              verify(archive["format"] == "eldion-storage-bytes-v1" and archive["backupRunId"] == "47623139964")
+              files = archive["files"]
+              verify(len(files) == 6)
+              verify({bucket: sum(file["bucket"] == bucket for file in files) for bucket in BUCKETS} == BUCKETS)
+              seen = set()
+              probes = []
+              for file in files:
+                  key = identity(file, "bucket")
+                  verify(key not in seen)
+                  seen.add(key)
+                  metadata = file["metadata"]
+                  body = base64.b64decode(file["contentBase64"], validate=True)
+                  sha = hashlib.sha256(body).hexdigest()
+                  verify(len(body) == metadata["size"] and 0 < len(body) <= 8 * 1024**2)
+                  verify(sha == file["sha256"])
+                  verify(hashlib.md5(body).hexdigest() == metadata["eTag"].strip('"').lower())
+                  path = file_path(root, file)
+                  path.parent.mkdir(parents=True, exist_ok=True)
+                  with path.open("xb") as target:
+                      target.write(body)
+                  for attr, key in {"content-type": "mimetype", "cache-control": "cacheControl",
+                                    "content-encoding": "contentEncoding"}.items():
+                      if metadata.get(key):
+                          os.setxattr(path, "user.supabase." + attr, metadata[key].encode())
+                  verify(hashlib.sha256(path.read_bytes()).hexdigest() == sha)
+                  probes.append({field: file[field] for field in ("bucket", "id", "name", "version", "sha256", "metadata")})
+              (root / "probes.json").write_text(json.dumps(probes))
+
+
+          def match_catalog(root):
+              probes = json.loads((root / "probes.json").read_text())
+              rows = json.loads((root / "objects.json").read_text())
+              catalog = {identity(row, "bucket_id"): row["metadata"] for row in rows}
+              verify(len(rows) == len(catalog) == len(probes) == 6)
+              verify(all(catalog.get(identity(file, "bucket")) == file["metadata"] for file in probes))
+
+
+          def b64(value):
+              return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+
+          def tokens(destination):
+              key = os.environ["LOCAL_JWT_SECRET"].encode()
+              header = b64(b'{"typ":"JWT","alg":"HS256"}')
+              with destination.open("x") as output:
+                  for name, role in (("anon", "anon"), ("service", "service_role")):
+                      payload = b64(json.dumps({"role": role, "exp": int(time.time()) + 3600}).encode())
+                      signed = header + "." + payload
+                      signature = b64(hmac.new(key, signed.encode(), hashlib.sha256).digest())
+                      output.write(f"{name}={signed}.{signature}\n")
+
+
+          def probe(root):
+              jwt = os.environ["LOCAL_STORAGE_JWT"]
+              headers = {"Authorization": f"Bearer {jwt}"}
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              origin = "http://127.0.0.1:5000"
+              for attempt in range(40):
+                  try:
+                      with opener.open(origin + "/status", timeout=2) as result:
+                          verify(result.status == 200)
+                      break
+                  except (OSError, ValueError):
+                      if attempt == 39:
+                          raise
+                      time.sleep(1)
+              rows = json.loads((root / "probes.json").read_text())
+              verify(len(rows) == 6)
+              for row in rows:
+                  path = urllib.parse.quote(row["bucket"] + "/" + row["name"], safe="/")
+                  query = urllib.parse.urlencode({"versionId": row["version"]})
+                  request = urllib.request.Request(origin + "/object/" + path + "?" + query, headers=headers)
+                  with opener.open(request, timeout=5) as response:
+                      body = response.read(8 * 1024**2 + 1)
+                      verify(response.status == 200 and hashlib.sha256(body).hexdigest() == row["sha256"])
+
+
+          def fixture():
+              origin = "http://127.0.0.1:9999"
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              for attempt in range(35):
+                  try:
+                      with opener.open(origin + "/health", timeout=2) as result:
+                          verify(result.status == 200)
+                      break
+                  except (OSError, ValueError):
+                      if attempt == 34:
+                          raise
+                      time.sleep(1)
+              record = {
+                  "email": "restore-probe@eldion.invalid",
+                  "password": os.environ["RESTORE_FIXTURE_PASSWORD"],
+                  "email_confirm": True,
+              }
+              request = urllib.request.Request(origin + "/admin/users", data=json.dumps(record).encode(),
+                  headers={"Authorization": "Bearer " + os.environ["LOCAL_STORAGE_JWT"], "Content-Type": "application/json"})
+              with opener.open(request, timeout=5) as response:
+                  user = json.load(response)
+              verify(user["email"] == record["email"] and UUID.fullmatch(user["id"]))
+              print(user["id"])
+
+
+          if __name__ == "__main__":
+              try:
+                  action, *arguments = sys.argv[1:]
+                  if action == "--tokens":
+                      tokens(Path(arguments[0]))
+                  elif action == "--probe":
+                      probe(Path(arguments[0]))
+                  elif action == "--match":
+                      match_catalog(Path(arguments[0]))
+                  elif action == "--fixture":
+                      fixture()
+                  else:
+                      restore(Path(action))
+              except urllib.error.HTTPError as error:
+                  sys.exit(f"Local Storage responded with HTTP {error.code}")
+              except (OSError, ValueError, KeyError, TypeError):
+                  sys.exit("Isolated file restore or verification failed. Private details withheld.")
+          ELDION_FILES
+          cat > "$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs" <<'ELDION_UI'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { createRequire } from 'node:module';
+          import { extname, resolve, sep } from 'node:path';
+
+          const require = createRequire('/browser-tools/package.json');
+          const { chromium } = require('playwright');
+          const root = '/provider';
+          const origin = 'http://127.0.0.1:8080';
+          const fixtureEmail = 'restore-probe@eldion.invalid';
+          const fixtureBooking = 'c0d3110a-41f0-49e9-9580-6a872e7a0030';
+          const fixtureCompleted = 'c0d3110a-41f0-49e9-9580-6a872e7a0031';
+          const fixtureLocation = 'c0d3110a-41f0-49e9-9580-6a872e7a0010';
+          const readRpcs = new Set([
+            '/rpc/has_minuta_provider_access', '/rpc/get_minuta_workspace',
+            '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
+            '/rpc/get_minuta_staff_report_availability', '/rpc/get_minuta_staff_report_bookings_v97',
+            '/rpc/get_minuta_staff_report_bookings', '/rpc/get_minuta_booking_events_v97',
+            '/rpc/get_minuta_booking_events'
+          ]);
+          let stage = 'local-api-health';
+          const mime = {
+            '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+            '.png': 'image/png', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json'
+          };
+
+          async function local(path, port, options) {
+            return fetch(`http://127.0.0.1:${port}${path}`, { ...options, redirect: 'error', signal: AbortSignal.timeout(5000) });
+          }
+
+          async function waitReady(path, port) {
+            for (let attempt = 0; attempt < 30; attempt++) {
+              try {
+                if ((await local(path, port)).ok) return;
+              } catch { /* Wait for the isolated process. */ }
+              await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            throw new Error('Isolated API did not become ready');
+          }
+
+          async function checkScenarios(page, calls) {
+            const navigate = view => page.locator(`#dashboard button[data-provider-view=${view}]:visible`).first().click();
+            const visible = locator => locator.waitFor({ state: 'visible', timeout: 12500 });
+            const results = [];
+            const run = async (label, action) => {
+              try {
+                await action();
+                results.push(true);
+                console.log('Scenario PASS: ' + label);
+              } catch (error) {
+                results.push(false);
+                console.error('Scenario FAIL: ' + label + ' at ' + stage +
+                  (error?.name === 'TimeoutError' ? ' (timeout)' : '') +
+                  '; API status bookings=' + (calls.get('/bookings') ?? 'missing') +
+                  ', workspace=' + (calls.get('/rpc/get_minuta_workspace') ?? 'missing') +
+                  ', shifts=' + (calls.get('/rpc/get_minuta_shift_workspace') ?? 'missing') +
+                  ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing') +
+                  ', report-bookings=' + (calls.get('/rpc/get_minuta_staff_report_bookings_v97') ?? 'missing'));
+              }
+              await page.keyboard.press('Escape');
+            };
+            await run('bookings: open the seeded appointment and confirm its details', async () => {
+              stage = 'bookings-navigation';
+              await navigate('bookings');
+              await page.locator('button[data-journal-mode=list]:visible').first().click();
+              stage = 'booking-card-from-local-db';
+              const appointment = page.locator(`#providerBookings [data-open-booking="${fixtureBooking}"]:visible`).first();
+              await visible(appointment);
+              await appointment.click();
+              stage = 'booking-details';
+              await visible(page.locator('#bookingSheet').getByText('Тестовая Марина QA', { exact: true }).first());
+              await visible(page.locator('#bookingSheet').getByText('Тестовая услуга Eldion', { exact: true }).first());
+              assert.ok([200, 206].includes(calls.get('/bookings')));
+            });
+            await run('team schedule: verify the seeded shift and use the branch filter', async () => {
+              stage = 'team-organization-workspace';
+              await navigate('organization');
+              await visible(page.locator('#organizationWorkspace'));
+              const team = page.getByRole('button', { name: 'Команда', exact: true }).filter({ visible: true }).first();
+              if (await team.count()) await team.click();
+              const tab = page.locator('button[data-section-target=shiftsPanel]:visible').first();
+              if (await tab.count()) await tab.click();
+              else await page.locator('#organizationSectionSelect').selectOption('shiftsPanel');
+              stage = 'team-shift-render';
+              await visible(page.locator('#teamScheduleCalendar'));
+              await visible(page.locator('#teamScheduleCalendar').getByText('Тестовый специалист Eldion').first());
+              await visible(page.locator('#teamScheduleCalendar').getByText(/10:00\s*[–—-]\s*20:00/).first());
+              stage = 'team-branch-filter';
+              const filter = page.locator('#teamScheduleLocation');
+              if (!(await filter.isVisible())) {
+                await page.locator('summary').filter({ hasText: 'Фильтры' }).filter({ visible: true }).first().click();
+              }
+              await filter.selectOption(fixtureLocation);
+              assert.equal(await filter.inputValue(), fixtureLocation);
+              await visible(page.locator('#teamScheduleCalendar').getByText(/10:00\s*[–—-]\s*20:00/).first());
+              assert.equal(calls.get('/rpc/get_minuta_shift_workspace'), 200);
+            });
+            await run('clients: filter two clients and open the matching profile', async () => {
+              stage = 'client-directory';
+              await navigate('clients');
+              const list = page.locator('#clientsList');
+              await visible(list.getByText('Тестовый Алексей QA', { exact: true }));
+              await visible(list.getByText('Тестовая Марина QA', { exact: true }));
+              stage = 'client-search-and-profile';
+              await page.locator('#clientSearch').fill('Марина QA');
+              await list.getByText('Тестовый Алексей QA', { exact: true }).waitFor({ state: 'hidden', timeout: 12500 });
+              await list.getByText('Тестовая Марина QA', { exact: true }).click();
+              await page.waitForFunction(() => document.querySelector('#clientName')?.textContent?.trim() === 'Тестовая Марина QA',
+                undefined, { timeout: 12500 });
+            });
+            await run('statistics: compare the weekly visit and revenue totals with the fixture', async () => {
+              stage = 'statistics-navigation';
+              await navigate('analytics');
+              const report = page.locator('[data-provider-panel="analytics"]');
+              await visible(report);
+              await page.waitForFunction(() => {
+                const state = document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState;
+                return state === 'ready' || state === 'failed';
+              }, undefined, { timeout: 15000 });
+              const toggle = page.locator('#reportFilterToggle');
+              const week = page.locator('button[data-report-period=week]');
+              if (!(await week.isVisible())) await toggle.click();
+              await week.click();
+              stage = 'statistics-metrics-from-restored-data';
+              try {
+                await page.waitForFunction(() => {
+                  const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
+                  const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
+                  return revenue === '2400' && visits === '1';
+                }, undefined, { timeout: 15000 });
+              } finally {
+                const observed = await page.evaluate(async () => ({
+                  state: document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState,
+                  online: navigator.onLine,
+                  dataSource: typeof reportDataSource === 'string' ? reportDataSource : null,
+                  transport: window.isolatedReportFetches,
+                  week: document.querySelector('[data-report-period=week]')?.classList.contains('active'),
+                  visits: Number(document.querySelector('#reportCompleted')?.textContent?.trim()),
+                  revenue: Number(document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '')),
+                  accountingRevenue: Number(document.querySelector('#reportRevenue')?.textContent?.replace(/\D/g, '')),
+                  appProbe: await (async () => {
+                    if (reportScopedBookingsState.status !== 'failed') return null;
+                    const range = reportRange();
+                    const result = await db.rpc('get_minuta_staff_report_bookings_v97', {
+                      p_organization: reportOrganizationId(), p_start: range.start, p_end: range.end,
+                      p_performer: null, p_limit: 1000, p_offset: 0
+                    });
+                    return {
+                      status: result.status,
+                      error: result.error ? String(result.error.code ?? '').replace(/[^A-Z0-9_]/g, '').slice(0, 40) : null,
+                      rangeDays: (Date.parse(range.end) - Date.parse(range.start)) / 86400000 + 1,
+                      rows: Array.isArray(result.data?.bookings) ? result.data.bookings.length : null
+                    };
+                  })()
+                }));
+                console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
+              }
+              assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
+              assert.ok([calls.get('/rpc/get_minuta_staff_report_bookings_v97'),
+                calls.get('/rpc/get_minuta_staff_report_bookings')].includes(200));
+            });
+            const passed = results.filter(Boolean).length;
+            console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
+            assert.equal(passed, results.length);
+          }
+
+          async function main() {
+            await waitReady('/health', 9999);
+            await waitReady('/ready', 3001);
+            stage = 'launch-chromium';
+            const browser = await chromium.launch({ args: ['--no-sandbox'] });
+            try {
+              stage = 'configure-browser';
+              const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 },
+                timezoneId: 'Europe/Samara' });
+              // Chromium may report offline in a loopback-only network namespace even when
+              // the local Auth and REST endpoints are available through this harness.
+              await page.addInitScript(() => {
+                Object.defineProperty(navigator, 'onLine', { get: () => true });
+                window.isolatedReportFetches = [];
+                const fetchOriginal = window.fetch.bind(window);
+                window.fetch = async (input, options) => {
+                  const path = new URL(input?.url ?? input, location.href).pathname;
+                  if (!path.includes('/rpc/get_minuta_staff_report_bookings')) return fetchOriginal(input, options);
+                  const item = {};
+                  window.isolatedReportFetches.push(item);
+                  try {
+                    const response = await fetchOriginal(input, options);
+                    item.status = response.status;
+                    await response.clone().json().then(result => {
+                      item.bookings = Array.isArray(result?.bookings);
+                      item.hasMore = Boolean(result?.has_more);
+                    }, () => { item.invalidBody = true; });
+                    return response;
+                  } catch (error) {
+                    item.failure = error?.name === 'AbortError' ? 'aborted' : 'fetch failed';
+                    throw error;
+                  }
+                };
+              });
+              const calls = new Map();
+              const scriptErrors = [];
+              page.on('pageerror', () => scriptErrors.push(true));
+            page.on('console', message => { if (message.text().startsWith('ELDION_REPORT_TRACE ')) console.log(message.text()); });
+              await page.route('**/*', async route => {
+                const request = route.request();
+                const url = new URL(request.url());
+                if (url.origin !== origin) return route.abort();
+                const method = request.method();
+                const port = url.pathname.startsWith('/auth/v1/') ? 9999
+                  : url.pathname.startsWith('/rest/v1/') ? 3000
+                  : url.pathname.startsWith('/storage/v1/') ? 5000 : 0;
+                if (port) {
+                  const path = url.pathname.replace(/^\/(?:auth|rest|storage)\/v1/, '');
+                  const authRead = port === 9999 && method === 'POST' && path === '/token';
+                  const rpcRead = port === 3000 && method === 'POST' && readRpcs.has(path);
+                  if (method !== 'GET' && method !== 'HEAD' && !authRead && !rpcRead)
+                    return route.fulfill({ status: 403, body: '{}' });
+                  const incoming = request.headers();
+                  const headers = Object.fromEntries(['authorization', 'content-type', 'range', 'range-unit',
+                    'accept', 'accept-profile', 'content-profile', 'prefer']
+                    .filter(header => incoming[header] !== undefined).map(header => [header, incoming[header]]));
+                  const reportRpc = path === '/rpc/get_minuta_staff_report_bookings_v97';
+                  const response = await local(path + url.search, port, {
+                    method, headers,
+                    body: method === 'POST' ? request.postData() : undefined
+                  }).catch(error => {
+                    if (reportRpc) console.log('Isolated report transport: ' + (error?.name === 'TimeoutError' ? 'timeout' : 'failed'));
+                    return new Response('{}', { status: 502 });
+                  });
+                  calls.set(path, response.status);
+                  const returned = Object.fromEntries(['content-type', 'content-range', 'range-unit', 'content-profile']
+                    .filter(header => response.headers.has(header)).map(header => [header, response.headers.get(header)]));
+                  const body = Buffer.from(await response.arrayBuffer());
+                  if (reportRpc) {
+                    const result = await new Response(body).json().catch(() => null);
+                    const rows = result?.bookings;
+                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
+                    const parameters = JSON.parse(request.postData() || '{}');
+                    const days = (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1;
+                    console.log('Isolated report fixture: ' + JSON.stringify({
+                      status: response.status, days, code: /^[A-Z0-9]{5,8}$/.test(result?.code) ? result.code : undefined,
+                      found: Boolean(fixture), completed: fixture?.booking_outcomes?.visit_status === 'completed',
+                      paid: Number(fixture?.booking_outcomes?.amount_rub) === 2400
+                    }));
+                  }
+                  return route.fulfill({
+                    status: response.status, headers: returned,
+                    body
+                  });
+                }
+                if (method !== 'GET' || url.pathname.startsWith('/functions/')) {
+                  return route.fulfill({ status: 404, body: '{}' });
+                }
+                const path = resolve(root, '.' + decodeURIComponent(url.pathname));
+                if (!path.startsWith(root + sep)) return route.abort();
+                try {
+                  let body = await readFile(path);
+                  if (url.pathname === '/config.js') {
+                    const configuration = { supabaseUrl: origin, supabaseKey: process.env.LOCAL_ANON_JWT,
+                      defaultOrganizationSlug: 'eldion-isolated-rehearsal',
+                      assistantRemoteUnderstanding: false, assistantCloudSpeechEnabled: false };
+                    body = Buffer.concat([body, Buffer.from('\nwindow.MINUTA_CONFIG = Object.freeze({...window.MINUTA_CONFIG,...' + JSON.stringify(configuration) + '});')]);
+                  }
+                  return route.fulfill({ body, contentType: mime[extname(path)] ?? 'application/octet-stream' });
+                } catch {
+                  return route.fulfill({ status: 404, body: '' });
+                }
+              });
+              stage = 'open-provider-page';
+              await page.goto(origin + '/provider.html', { waitUntil: 'domcontentloaded' });
+              stage = 'fill-sign-in';
+              await page.locator('#loginEmail').fill(fixtureEmail);
+              await page.locator('#loginPassword').fill(process.env.RESTORE_FIXTURE_PASSWORD);
+              const [accessResponse] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/rpc/has_minuta_provider_access',
+                  { timeout: 20000 }),
+                page.locator('#loginForm button[type=submit]').click()
+              ]);
+              stage = 'verify-native-provider-authorization';
+              assert.equal(accessResponse.status(), 200);
+              assert.equal(await accessResponse.json(), true);
+              stage = 'wait-for-dashboard';
+              await page.locator('#dashboard').waitFor({ state: 'visible', timeout: 20000 });
+              stage = 'verify-sign-in-and-provider-access';
+              console.log('Isolated browser API statuses: signin=' + (calls.get('/token') ?? 'missing') +
+                ', provider-access=' + (calls.get('/rpc/has_minuta_provider_access') ?? 'missing'));
+              assert.equal(calls.get('/token'), 200);
+              assert.equal(calls.get('/rpc/has_minuta_provider_access'), 200);
+              stage = 'navigate-to-services';
+              await page.locator('#dashboard button[data-provider-view=services]:visible').first().click();
+              await page.getByRole('heading', { name: 'Мои услуги', exact: true }).waitFor({ state: 'visible' });
+              stage = 'check-browser-script-errors';
+              assert.equal(scriptErrors.length, 0);
+              console.log('Eldion Pro browser smoke passed: real local sign-in, provider authorization and Services navigation.');
+              await checkScenarios(page, calls);
+            } finally {
+              await browser.close();
+            }
+          }
+
+          try {
+            await main();
+          } catch (error) {
+            const message = String(error?.message ?? '');
+            const known = message.match(/net::ERR_[A-Z_]+|Executable doesn't exist|error while loading shared libraries|Target page, context or browser has been closed|Missing X server/);
+            console.error('Eldion Pro browser smoke stopped at ' + stage +
+              (known ? ' (' + known[0] + ')' : error?.name === 'TimeoutError' ? ' (timeout)' : '') +
+              '. Private page and API details withheld.');
+            process.exitCode = 1;
+          }
+          ELDION_UI
+          bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
