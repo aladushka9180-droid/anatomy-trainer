@@ -12,7 +12,7 @@ WITH scoped_schemas AS (
          datacl AS acl, acldefault('d', datdba) AS default_acl, NULL::jsonb AS flags
   FROM pg_database WHERE datname = current_database()
   UNION ALL
-  SELECT 'schemas', nspname, nspowner, nspacl, acldefault('n', nspowner), NULL
+  SELECT 'schemas', nspname::text, nspowner, nspacl, acldefault('n', nspowner), NULL
   FROM scoped_schemas
   UNION ALL
   SELECT CASE WHEN c.relkind = 'S' THEN 'sequences' ELSE 'relations' END,
@@ -52,7 +52,7 @@ WITH scoped_schemas AS (
     ), '[]'::jsonb)) AS value
   FROM objects
   UNION ALL
-  SELECT 'roles', rolname, jsonb_build_array(rolcanlogin, rolsuper, rolinherit,
+  SELECT 'roles', rolname::text, jsonb_build_array(rolcanlogin, rolsuper, rolinherit,
     rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, rolconnlimit)
   FROM pg_roles
   UNION ALL
