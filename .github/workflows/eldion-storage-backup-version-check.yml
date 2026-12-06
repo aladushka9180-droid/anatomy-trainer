@@ -17,408 +17,8 @@ permissions:
   contents: read
 
 jobs:
-  compare:
-    if: ${{ !inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: minuta-production
-    steps:
-      - name: Verify the pinned backup artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47623139964" | jq -e '
-            .id == 47623139964 and .path == ".github/workflows/minuta-supabase-backup.yml"
-            and .head_branch == "main" and .conclusion == "success"' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47623139964/artifacts" | jq -e '
-            any(.artifacts[]; .id == 15975664338 and .name == "minuta-2026-12-06T07-30-35Z"
-              and .expired == false and .size_in_bytes > 0)' >/dev/null
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: minuta-2026-12-06T07-30-35Z
-          path: ${{ runner.temp }}/eldion-encrypted-backup
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 47623139964
-
-      - name: Prepare offline containers
-        run: |
-          docker pull postgres:17
-          docker pull node:22-bookworm-slim
-
-      - name: Compare exactly six object versions with no database connection
-        env:
-          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
-          EXPECTED_MANIFEST_SHA256: 1a167df65c8200865835d5554391eb8da39069ff6b7bb7290aba2bf832dbbd7d
-        run: |
-          mkdir -p "${RUNNER_TEMP}/eldion-verifier"
-          cat > "${RUNNER_TEMP}/eldion-verifier/compare.mjs" <<'ELDION_COMPARATOR'
-          import { createHash } from 'node:crypto';
-          import { readFile } from 'node:fs/promises';
-          import { createInterface } from 'node:readline';
-
-          const sha256 = value => createHash('sha256').update(value, 'utf8').digest('hex');
-          const hex = value => Buffer.from(value, 'utf8').toString('hex');
-          const copyEscapes = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\' };
-
-          function decodeCopy(value) {
-            if (value === '\\N') return null;
-            return value.replace(/\\(.)/g, (escaped, code) => {
-              if (!Object.hasOwn(copyEscapes, code)) throw new Error('Unsupported COPY escape');
-              return copyEscapes[code];
-            });
-          }
-
-          export async function archiveManifest(input, { onObject } = {}) {
-            const buckets = new Map();
-            let columns;
-            let completed = false;
-            const lines = createInterface({ input, crlfDelay: Infinity });
-            try {
-              for await (const line of lines) {
-                const header = /^COPY storage\.objects \(([^)]+)\) FROM stdin;$/.exec(line);
-                if (header) {
-                  if (columns || completed) throw new Error('Multiple storage.objects blocks');
-                  columns = header[1].split(',').map(column => column.trim().replace(/^"|"$/g, ''));
-                  if (!['bucket_id', 'id', 'name', 'version'].every(column => columns.includes(column))) {
-                    throw new Error('Required archive columns are absent');
-                  }
-                  continue;
-                }
-                if (!columns) continue;
-                if (line === '\\.') {
-                  columns = undefined;
-                  completed = true;
-                  continue;
-                }
-                const fields = line.split('\t');
-                if (fields.length !== columns.length) throw new Error('Malformed archive metadata');
-                const field = name => columns.includes(name) ? decodeCopy(fields[columns.indexOf(name)]) : null;
-                if (field('archived_at') !== null) continue;
-                const bucket = field('bucket_id');
-                const id = field('id');
-                const name = field('name');
-                const version = field('version');
-                if (!bucket || !id || name === null) throw new Error('Incomplete file identity');
-                const group = buckets.get(bucket) ?? { fingerprints: [], versioned: 0 };
-                group.fingerprints.push(sha256([bucket, id, name, version ?? ''].map(hex).join('|')));
-                if (version) group.versioned++;
-                buckets.set(bucket, group);
-                if (onObject) onObject({ bucket, id, name, version, metadata: JSON.parse(field('metadata') ?? 'null') });
-              }
-            } finally {
-              lines.close();
-            }
-            if (!completed || columns) throw new Error('Missing or incomplete storage.objects COPY block');
-            return [...buckets].map(([bucket, group]) => ({
-              bucket, files: group.fingerprints.length, versioned: group.versioned,
-              digest: sha256(group.fingerprints.sort().join('\n'))
-            }));
-          }
-
-          export function compare(archive, current, expectedFiles) {
-            for (const manifest of [archive, current]) {
-              if (!Array.isArray(manifest) || new Set(manifest.map(row => row.bucket)).size !== manifest.length ||
-                  manifest.some(row => typeof row.bucket !== 'string' || row.bucket === '' ||
-                    !Number.isSafeInteger(row.files) || row.files < 1 || row.versioned !== row.files ||
-                    !/^[a-f0-9]{64}$/.test(row.digest))) throw new Error('Invalid manifest or missing object versions');
-            }
-            const archivedByBucket = new Map(archive.map(row => [row.bucket, row]));
-            const currentFiles = current.reduce((total, row) => total + row.files, 0);
-            const archiveFiles = archive.reduce((total, row) => total + row.files, 0);
-            const matched = currentFiles === expectedFiles && archiveFiles === expectedFiles &&
-              archive.length === current.length && current.every(row => {
-                const before = archivedByBucket.get(row.bucket);
-                return before?.files === row.files && before.digest === row.digest;
-              });
-            return { matched, archiveFiles, currentFiles, expectedFiles };
-          }
-
-          export function comparePinnedManifest(archive, expectedDigest, expectedFiles) {
-            if (!/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('Invalid manifest fingerprint');
-            // Use the same validation as the interactive comparison, then bind the
-            // result to the reviewed fingerprint of the live manifest.
-            const { archiveFiles } = compare(archive, archive, expectedFiles);
-            const tuples = archive.map(row => [row.bucket, row.files, row.versioned, row.digest]);
-            tuples.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-            const matched = archiveFiles === expectedFiles && sha256(JSON.stringify(tuples)) === expectedDigest;
-            return { matched, archiveFiles, expectedFiles };
-          }
-
-          if (process.argv[1] && import.meta.url === (await import('node:url')).pathToFileURL(process.argv[1]).href) {
-            try {
-              const [manifestPath, expected] = process.argv.slice(2);
-              const expectedFiles = Number(expected);
-              if (!manifestPath || !Number.isSafeInteger(expectedFiles) || expectedFiles < 1) throw new Error('Invalid arguments');
-              const archive = await archiveManifest(process.stdin);
-              const result = manifestPath.startsWith('sha256:')
-                ? comparePinnedManifest(archive, manifestPath.slice(7), expectedFiles)
-                : compare(archive, JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, '')), expectedFiles);
-              console.log(JSON.stringify(result));
-              if (!result.matched) process.exitCode = 1;
-            } catch {
-              console.error('Comparison stopped: archive metadata or current manifest could not be verified. No object data printed.');
-              process.exitCode = 2;
-            }
-          }
-          ELDION_COMPARATOR
-          #!/usr/bin/env bash
-          set -euo pipefail
-          umask 077
-
-          backup_dir="${RUNNER_TEMP:?}/eldion-encrypted-backup"
-          stage=verify-archive
-          trap 'printf "Verification stopped at %s. No archive data printed.\n" "$stage" >&2' ERR
-          mapfile -t dumps < <(find "$backup_dir" -type f -name '*.dump.gpg')
-          mapfile -t checksums < <(find "$backup_dir" -type f -name '*.dump.gpg.sha256')
-          mapfile -t journals < <(find "$backup_dir" -type f -name '*.json')
-          test "${#dumps[@]}" = 1
-          test "${#checksums[@]}" = 1
-          test "${#journals[@]}" = 1
-          expected="$(tr -d '[:space:]' < "${checksums[0]}")"
-          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
-          test "$(sha256sum "${dumps[0]}" | cut -d ' ' -f 1)" = "$expected"
-          jq -e --arg digest "$expected" --arg repo "${GITHUB_REPOSITORY:?}" '
-            .operation == "backup" and .status == "success" and .repository == $repo and
-            (.workflowRunId | tostring) == "47623139964" and .encryptedSha256 == $digest
-          ' "${journals[0]}" >/dev/null
-
-          stage=compare-offline
-          passphrase="${BACKUP_ENCRYPTION_PASSWORD:?Missing configured backup secret}"
-          unset BACKUP_ENCRYPTION_PASSWORD
-          set +e
-          result="$(
-            printf '%s\n' "$passphrase" |
-            gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 0 --decrypt "${dumps[0]}" 2>/dev/null |
-            docker run --rm -i --network none --read-only --cap-drop ALL postgres:17 \
-              pg_restore --data-only --schema=storage --table=objects --file=- 2>/dev/null |
-            docker run --rm -i --network none --read-only --cap-drop ALL \
-              --mount "type=bind,source=${RUNNER_TEMP}/eldion-verifier,target=/verification,readonly" \
-              node:22-bookworm-slim node /verification/compare.mjs "sha256:${EXPECTED_MANIFEST_SHA256:?}" 6 2>/dev/null
-          )"
-          status=$?
-          unset passphrase
-          set -e
-
-          # A successful parser alone cannot establish that GPG and pg_restore also
-          # completed. Report a match only when the entire pipe succeeded.
-          if [[ "$status" == 0 ]] && jq -e '.matched == true and .archiveFiles == 6 and .expectedFiles == 6' <<<"$result" >/dev/null; then
-            echo 'Verified: all 6 archive object identities and versions match the current manifest.'
-          else
-            echo 'No match accepted. An input may differ or the offline pipeline could not complete.' >&2
-            exit 1
-          fi
-
-      - name: Read and encrypt the six verified files
-        if: ${{ inputs.collect_files }}
-        env:
-          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
-          EXPECTED_MANIFEST_SHA256: 1a167df65c8200865835d5554391eb8da39069ff6b7bb7290aba2bf832dbbd7d
-        run: |
-          set -euo pipefail
-          umask 077
-          tools_dir="$RUNNER_TEMP/eldion-verifier"
-          bundle_dir="$RUNNER_TEMP/eldion-test-copy"
-          mkdir "$bundle_dir"
-          trap 'echo "Encrypted test copy could not be completed." >&2' ERR
-
-          cat > "$tools_dir/collect-verified-files.mjs" <<'ELDION_COLLECTOR'
-          import { createHash } from 'node:crypto';
-          import { archiveManifest, comparePinnedManifest } from './compare.mjs';
-
-          const origin = 'https://cawexmmrqjvothcbgjxr.supabase.co';
-          const bucketLimits = new Map([['client-avatars', 2_000_000], ['portfolio-images', 8_000_000]]);
-          const etagPattern = /^"[a-f0-9]{32}"$/i;
-          const versionPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-          const limit = 6;
-          const storageErrors = new Set([
-            'AccessDenied', 'InvalidApiKey', 'InvalidArgument', 'InvalidJWT', 'InvalidKey',
-            'InvalidRequest', 'NoSuchBucket', 'NoSuchKey', 'NotFound', 'ObjectNotFound',
-            'Unauthorized', 'version_not_found'
-          ]);
-
-          async function readErrorKind(response) {
-            if (!response.body) return {};
-            const reader = response.body.getReader();
-            try {
-              const chunks = [];
-              let length = 0;
-              for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                length += value.length;
-                if (length > 4096) return {};
-                chunks.push(value);
-              }
-              const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-              const code = [payload?.code, payload?.error].find(value => storageErrors.has(value));
-              const message = typeof payload?.message === 'string' ? payload.message : '';
-              let reason;
-              if (/jwt|jws|signature verification|invalid compact/i.test(message)) reason = 'JWT validation';
-              else if (/api key/i.test(message)) reason = 'API key validation';
-              else if (/permission denied|row.level security|invalid role/i.test(message)) reason = 'database permissions';
-              else if (/version/i.test(message)) reason = 'version access';
-              return { code, reason };
-            } catch {
-              return {};
-            } finally {
-              await reader.cancel().catch(() => {});
-            }
-          }
-
-          function storageCredentials(key) {
-            if (key.startsWith('sb_secret_')) return { apikey: key };
-            const [header, claims, signature, extra] = key.split('.');
-            let role;
-            try {
-              if (header && claims && signature && !extra) {
-                role = JSON.parse(Buffer.from(claims, 'base64url').toString('utf8')).role;
-              }
-            } catch {
-              // Do not log any part of the credential.
-            }
-            if (role !== 'service_role') throw new Error('Configured Storage key is neither a secret key nor a service-role JWT');
-            return { apikey: key, authorization: `Bearer ${key}` };
-          }
-
-          export async function collect(input, { digest, key, fetchFile = fetch }) {
-            key = key?.trim();
-            if (!key) throw new Error('Configured Storage access is unavailable');
-            const credentials = storageCredentials(key);
-            const objects = [];
-            const manifest = await archiveManifest(input, { onObject: object => {
-              if (objects.length >= limit) throw new Error('Unexpected object count');
-              objects.push(object);
-            } });
-            if (!comparePinnedManifest(manifest, digest, limit).matched) throw new Error('Metadata mismatch');
-
-            const files = [];
-            for (const object of objects) {
-              const maxBytes = bucketLimits.get(object.bucket);
-              const expectedSize = object.metadata?.size;
-              const suppliedETag = object.metadata?.eTag;
-              if (typeof suppliedETag !== 'string') throw new Error('Missing archived ETag');
-              const etag = suppliedETag.startsWith('"') ? suppliedETag : `"${suppliedETag}"`;
-              const segments = object.name.split('/');
-              if (!maxBytes || !versionPattern.test(object.version) || !etagPattern.test(etag) ||
-                  !Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > maxBytes ||
-                  segments.some(segment => !segment || segment === '.' || segment === '..' || segment.includes('\\'))) {
-                throw new Error('Archived object metadata cannot verify exact content');
-              }
-              // Match the Supabase SDK download route for files without transformations.
-              const url = new URL(`/storage/v1/object/${object.bucket}/${segments.map(encodeURIComponent).join('/')}`, origin);
-              url.searchParams.set('versionId', object.version);
-              const response = await fetchFile(url, {
-                method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15_000),
-                headers: { ...credentials, 'cache-control': 'no-cache' }
-              });
-              if (response.status !== 200) {
-                const { code, reason } = await readErrorKind(response);
-                let bucketStatus;
-                try {
-                  const bucket = await fetchFile(new URL(`/storage/v1/bucket/${object.bucket}`, origin), {
-                    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5_000), headers: credentials
-                  });
-                  bucketStatus = bucket.status;
-                  await bucket.body?.cancel();
-                } catch {
-                  // Keep the original file error if the bucket probe cannot run.
-                }
-                throw Object.assign(new Error('Storage download request rejected'), {
-                  storageStatus: response.status, storageCode: code, storageReason: reason, bucketStatus
-                });
-              }
-              const responseETag = response.headers.get('etag');
-              const normalizedETag = responseETag?.startsWith('"') ? responseETag : `"${responseETag}"`;
-              if (normalizedETag.toLowerCase() !== etag.toLowerCase() || !response.body) {
-                await response.body?.cancel();
-                throw new Error('Exact version not available with the archived ETag');
-              }
-              const chunks = [];
-              let bytes = 0;
-              for await (const chunk of response.body) {
-                bytes += chunk.length;
-                if (bytes > expectedSize) throw new Error('File exceeds the archived size');
-                chunks.push(chunk);
-              }
-              const content = Buffer.concat(chunks);
-              const actualETag = `"${createHash('md5').update(content).digest('hex')}"`;
-              if (bytes !== expectedSize || actualETag.toLowerCase() !== etag.toLowerCase()) throw new Error('Archived size or content checksum does not match');
-              files.push({ ...object, sha256: createHash('sha256').update(content).digest('hex'), contentBase64: content.toString('base64') });
-            }
-            return { format: 'eldion-storage-bytes-v1', files };
-          }
-          ELDION_COLLECTOR
-          cat > "$tools_dir/collect-and-stream.mjs" <<'ELDION_STREAM'
-          import { collect } from './collect-verified-files.mjs';
-          try {
-            const files = await collect(process.stdin, {
-              digest: process.env.EXPECTED_MANIFEST_SHA256,
-              key: process.env.SUPABASE_SERVICE_ROLE_KEY
-            });
-            process.stdout.write(JSON.stringify({ ...files, backupRunId: '47623139964' }));
-          } catch (error) {
-            const known = new Set([
-              'Configured Storage key is neither a secret key nor a service-role JWT',
-              'Archived object metadata cannot verify exact content',
-              'Missing archived ETag',
-              'Exact version not available with the archived ETag',
-              'Archived size or content checksum does not match',
-              'Metadata mismatch'
-            ]);
-            const status = error?.storageStatus;
-            const reason = Number.isInteger(status) && status >= 100 && status <= 599
-              ? 'Storage download failed with HTTP ' + status + (error.storageCode ? ' (' + error.storageCode + ')' : '')
-              : 'Archive or Storage read could not be verified';
-            const details = [
-              error?.storageReason,
-              Number.isInteger(error?.bucketStatus) ? 'bucket HTTP ' + error.bucketStatus : undefined
-            ].filter(Boolean);
-            console.error((known.has(error?.message) ? error.message : reason) +
-              (details.length ? ' [' + details.join('; ') + ']' : ''));
-            process.exitCode = 1;
-          }
-          ELDION_STREAM
-
-          mapfile -t dumps < <(find "$RUNNER_TEMP/eldion-encrypted-backup" -type f -name '*.dump.gpg')
-          test "${#dumps[@]}" = 1
-          passphrase="${BACKUP_ENCRYPTION_PASSWORD:?Missing configured backup secret}"
-          storage_key="${SUPABASE_SERVICE_ROLE_KEY:?Missing configured Storage secret}"
-          unset BACKUP_ENCRYPTION_PASSWORD SUPABASE_SERVICE_ROLE_KEY
-          gpg_options=(--batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3)
-
-          gpg "${gpg_options[@]}" --decrypt "${dumps[0]}" 3< <(printf '%s\n' "$passphrase") 2>/dev/null |
-            docker run --rm -i --network none --read-only --cap-drop ALL postgres:17 \
-              pg_restore --data-only --schema=storage --table=objects --file=- 2>/dev/null |
-            SUPABASE_SERVICE_ROLE_KEY="$storage_key" node "$tools_dir/collect-and-stream.mjs" |
-            gpg "${gpg_options[@]}" --symmetric --cipher-algo AES256 \
-              --output "$bundle_dir/storage-files.json.gpg" 3< <(printf '%s\n' "$passphrase")
-          unset storage_key
-
-          gpg "${gpg_options[@]}" --decrypt "$bundle_dir/storage-files.json.gpg" \
-            3< <(printf '%s\n' "$passphrase") 2>/dev/null |
-            jq -e --slurp 'length == 1 and (.[0] | .format == "eldion-storage-bytes-v1"
-              and .backupRunId == "47623139964" and (.files | length == 6))' >/dev/null
-          unset passphrase
-          cp -- "${dumps[0]}" "$bundle_dir/database.dump.gpg"
-          (cd "$bundle_dir" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
-          echo 'Verified and encrypted all 6 files with the pinned database backup.'
-
-      - name: Upload the encrypted test copy
-        if: ${{ inputs.collect_files }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: eldion-encrypted-test-copy-2026-12-06
-          path: ${{ runner.temp }}/eldion-test-copy/
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' }}
+    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-restore-rehearsal-20261206' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -442,7 +42,7 @@ jobs:
 
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: aec46d6b1f0e6a724bff81c668990853479e8ed7
+          ref: ${{ github.sha }}
           path: eldion-rehearsal-source
           persist-credentials: false
           sparse-checkout: minuta-online-booking
@@ -534,6 +134,7 @@ jobs:
           docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal >"$root/restore.log" 2>&1
           docker run --rm -i --network none --read-only postgres:17 \
             pg_restore --list < "$root/database.dump" > "$root/archive.toc" 2>>"$root/restore.log"
+          printf 'Archive ACL entries: %s\n' "$(grep -Ec '^[0-9]+; [0-9]+ [0-9]+ (DEFAULT )?ACL ' "$root/archive.toc")"
           if grep -Eq ' SCHEMA - public ' "$root/archive.toc"; then
             docker exec "$db" psql -X -U postgres -d eldion_rehearsal -v ON_ERROR_STOP=1 \
               -c 'DROP SCHEMA public' >>"$root/restore.log" 2>&1
@@ -666,17 +267,19 @@ jobs:
             -e DB_ALLOW_MIGRATION_REFRESH=false -e DB_INSTALL_ROLES=false -e PG_QUEUE_ENABLE=false \
             -e PG_QUEUE_WORKERS_ENABLE=false -e ENABLE_IMAGE_TRANSFORMATION=false "$storage_image" >/dev/null
 
+          probe_storage() {
+            if docker run --rm --network "container:$db" --read-only \
+              --mount "type=bind,src=$root,dst=/restore,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+              -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore; then
+              echo 'Native Storage returned all six restored versions with matching file hashes.'
+            else
+              diagnose_service "$storage"
+              return 1
+            fi
+          }
           stage=probe-native-storage
-          storage_ready=true
-          if docker run --rm --network "container:$db" --read-only \
-            --mount "type=bind,src=$root,dst=/restore,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
-            -e "LOCAL_STORAGE_JWT=$service" python:3.13-slim python /probe.py --probe /restore; then
-            echo 'Native Storage returned all six restored versions with matching file hashes.'
-          else
-            storage_ready=false
-            diagnose_service "$storage"
-          fi
+          probe_storage
 
           stage=configure-local-auth-and-rest
           docker exec -i "$db" psql -X -q -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 <<SQL >>"$root/restore.log" 2>&1
@@ -764,20 +367,84 @@ jobs:
             amount_rub, actual_duration_minutes, calculated_amount_rub, completed_performer_id)
           VALUES ('c0d3110a-41f0-49e9-9580-6a872e7a0031', '$fixture_user', 'completed', 'cash',
             2400, 45, 2400, '$fixture_user');
+
+          INSERT INTO public.message_center_settings_v162 (organization_id, client_chat_enabled, updated_by)
+          SELECT id, true, '$fixture_user'::uuid
+          FROM public.organizations WHERE public_slug = 'eldion-isolated-rehearsal';
+
+          INSERT INTO public.message_conversations_v162 (conversation_kind, organization_id, primary_booking_id)
+          SELECT 'client', organization_id, id
+          FROM public.bookings WHERE id = 'c0d3110a-41f0-49e9-9580-6a872e7a0030';
           COMMIT;
           SQL
+          stage=verify-environment
+          db_id="$(docker inspect -f '{{.Id}}' "$db")"
+          for container in "$auth" "$rest" "$storage"; do
+            mode="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$container")"
+            test "$(docker inspect -f '{{.Id}}' "${mode#container:}")" = "$db_id"
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container")" = 0
+          done
+          test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/storage"}}{{.RW}}{{end}}{{end}}' "$storage")" = false
+          echo 'Environment passed: isolated network, no published ports, read-only file store.'
+
+          probe_browser() {
+            if ! docker run --rm --network "container:$db" --ipc=private \
+              --mount "type=bind,src=$GITHUB_WORKSPACE/eldion-rehearsal-source/minuta-online-booking,dst=/provider,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/eldion-browser,dst=/browser-tools,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs,dst=/smoke.mjs,readonly" \
+              -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs; then
+              diagnose_service "$auth"
+              diagnose_service "$rest"
+              return 1
+            fi
+          }
+          outsider_password="$(openssl rand -hex 24)"
+          docker run --rm --network "container:$db" --read-only \
+            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+            -e "LOCAL_STORAGE_JWT=$service" -e "RESTORE_FIXTURE_PASSWORD=$outsider_password" \
+            -e RESTORE_FIXTURE_EMAIL=restore-outsider@eldion.invalid \
+            python:3.13-slim python /probe.py --fixture >/dev/null
+          probe_permissions() {
+            docker run --rm --network "container:$db" --read-only \
+              --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-files.py,dst=/probe.py,readonly" \
+              -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" \
+              -e "RESTORE_OUTSIDER_PASSWORD=$outsider_password" python:3.13-slim python /probe.py --permissions
+          }
+          stage=check-access-controls
+          probe_permissions
           stage=browser-smoke
-          if ! docker run --rm --network "container:$db" --ipc=private \
-            --mount "type=bind,src=$GITHUB_WORKSPACE/eldion-rehearsal-source/minuta-online-booking,dst=/provider,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/eldion-browser,dst=/browser-tools,readonly" \
-            --mount "type=bind,src=$RUNNER_TEMP/eldion-restore-tools/restore-provider-smoke.mjs,dst=/smoke.mjs,readonly" \
-            -e "LOCAL_ANON_JWT=$anon" -e "RESTORE_FIXTURE_PASSWORD=$fixture_password" "$browser_image" node /smoke.mjs; then
-            diagnose_service "$auth"
-            diagnose_service "$rest"
-            false
-          fi
-          stage=verify-full-result
-          test "$storage_ready" = true
+          probe_browser
+
+          query() {
+            docker exec "$db" psql -X -Atq -U postgres -d "$1" -v ON_ERROR_STOP=1 \
+              -c "$2" 2>>"$root/restore.log"
+          }
+          stage=checkpoint-test-database
+          # Stop only disposable services so PostgreSQL can clone the database with its local ACLs.
+          docker stop "$rest" "$auth" "$storage" >/dev/null
+          booking="'c0d3110a-41f0-49e9-9580-6a872e7a0031'"
+          amount_sql="SELECT amount_rub::integer FROM public.booking_outcomes WHERE booking_id = $booking"
+          fingerprint_sql="SELECT md5(to_jsonb(o)::text) FROM public.booking_outcomes o WHERE booking_id = $booking"
+          test "$(query eldion_rehearsal "$amount_sql")" = 2400
+          original="$(query eldion_rehearsal "$fingerprint_sql")"
+          [[ "$original" =~ ^[0-9a-f]{32}$ ]]
+          docker exec "$db" createdb -U postgres -T eldion_rehearsal eldion_checkpoint >>"$root/restore.log" 2>&1
+          stage=simulate-committed-test-failure
+          test "$(query eldion_rehearsal "UPDATE public.booking_outcomes SET amount_rub=1 WHERE booking_id=$booking RETURNING amount_rub::integer")" = 1
+          test "$(query eldion_rehearsal "$amount_sql")" = 1
+          test "$(query eldion_checkpoint "$fingerprint_sql")" = "$original"
+          stage=roll-back-test-database
+          query postgres 'ALTER DATABASE eldion_rehearsal RENAME TO eldion_failed_test' >/dev/null
+          query postgres 'ALTER DATABASE eldion_checkpoint RENAME TO eldion_rehearsal' >/dev/null
+          test "$(query eldion_rehearsal "$fingerprint_sql")" = "$original"
+          test "$(query eldion_rehearsal "$amount_sql")" = 2400
+          test "$(query eldion_failed_test "$amount_sql")" = 1
+          docker start "$storage" "$auth" "$rest" >/dev/null
+          stage=verify-after-rollback
+          probe_storage
+          probe_permissions
+          probe_browser
+          echo 'Rollback passed: recovered the test database checkpoint and reverified access, browser and all six files.'
           ELDION_RESTORE
           cat > "$RUNNER_TEMP/eldion-restore-tools/restore-files.py" <<'ELDION_FILES'
           import base64
@@ -907,7 +574,7 @@ jobs:
                           raise
                       time.sleep(1)
               record = {
-                  "email": "restore-probe@eldion.invalid",
+                  "email": os.environ.get("RESTORE_FIXTURE_EMAIL", "restore-probe@eldion.invalid"),
                   "password": os.environ["RESTORE_FIXTURE_PASSWORD"],
                   "email_confirm": True,
               }
@@ -917,6 +584,51 @@ jobs:
                   user = json.load(response)
               verify(user["email"] == record["email"] and UUID.fullmatch(user["id"]))
               print(user["id"])
+
+          def permissions():
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              booking = "c0d3110a-41f0-49e9-9580-6a872e7a0031"
+
+              def sign_in(email, password):
+                  request = urllib.request.Request(
+                      "http://127.0.0.1:9999/token?grant_type=password",
+                      data=json.dumps({"email": email, "password": password}).encode(),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  for attempt in range(25):
+                      try:
+                          with opener.open(request, timeout=3) as response:
+                              return json.load(response)["access_token"]
+                      except OSError:
+                          if attempt == 24:
+                              raise
+                          time.sleep(1)
+
+              def read_booking(token):
+                  request = urllib.request.Request(
+                      "http://127.0.0.1:3000/bookings?select=id&id=eq." + booking,
+                      headers={"Authorization": "Bearer " + token},
+                  )
+                  for attempt in range(25):
+                      try:
+                          with opener.open(request, timeout=3) as response:
+                              return response.status, json.load(response)
+                      except urllib.error.HTTPError as error:
+                          if error.code in (401, 403):
+                              return error.code, []
+                          if attempt == 24 or error.code not in (502, 503):
+                              raise
+                      except OSError:
+                          if attempt == 24:
+                              raise
+                      time.sleep(1)
+
+              owner = sign_in("restore-probe@eldion.invalid", os.environ["RESTORE_FIXTURE_PASSWORD"])
+              outsider = sign_in("restore-outsider@eldion.invalid", os.environ["RESTORE_OUTSIDER_PASSWORD"])
+              verify(read_booking(owner) == (200, [{"id": booking}]))
+              verify(read_booking(outsider) in [(200, []), (403, [])])
+              verify(read_booking(os.environ["LOCAL_ANON_JWT"]) in [(200, []), (401, []), (403, [])])
+              print("Permissions passed: owner can read the booking, unrelated user and anonymous visitor cannot.")
 
 
           if __name__ == "__main__":
@@ -930,6 +642,8 @@ jobs:
                       match_catalog(Path(arguments[0]))
                   elif action == "--fixture":
                       fixture()
+                  elif action == "--permissions":
+                      permissions()
                   else:
                       restore(Path(action))
               except urllib.error.HTTPError as error:
@@ -956,7 +670,9 @@ jobs:
             '/rpc/get_minuta_shift_workspace', '/rpc/get_minuta_team_analytics',
             '/rpc/get_minuta_staff_report_availability', '/rpc/get_minuta_staff_report_bookings_v97',
             '/rpc/get_minuta_staff_report_bookings', '/rpc/get_minuta_booking_events_v97',
-            '/rpc/get_minuta_booking_events'
+            '/rpc/get_minuta_booking_events', '/rpc/get_minuta_statistics_branch_candidate',
+            '/rpc/get_minuta_finance_screen_v163', '/rpc/get_minuta_message_capability_v162',
+            '/rpc/list_minuta_provider_conversations_v162'
           ]);
           let stage = 'local-api-health';
           const mime = {
@@ -996,7 +712,7 @@ jobs:
                   ', workspace=' + (calls.get('/rpc/get_minuta_workspace') ?? 'missing') +
                   ', shifts=' + (calls.get('/rpc/get_minuta_shift_workspace') ?? 'missing') +
                   ', statistics=' + (calls.get('/rpc/get_minuta_team_analytics') ?? 'missing') +
-                  ', report-bookings=' + (calls.get('/rpc/get_minuta_staff_report_bookings_v97') ?? 'missing'));
+                  ', branch-report-bookings=' + (calls.get('branch-report-bookings') ?? 'missing'));
               }
               await page.keyboard.press('Escape');
             };
@@ -1061,13 +777,23 @@ jobs:
               const toggle = page.locator('#reportFilterToggle');
               const week = page.locator('button[data-report-period=week]');
               if (!(await week.isVisible())) await toggle.click();
-              await week.click();
+              const [reportResponse] = await Promise.all([
+                page.waitForResponse(response => {
+                  if (new URL(response.url()).pathname !== '/rest/v1/rpc/get_minuta_statistics_branch_candidate') return false;
+                  const parameters = response.request().postDataJSON();
+                  return parameters.p_source === 'bookings'
+                    && (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1 === 14;
+                }, { timeout: 15000 }),
+                week.click()
+              ]);
+              assert.equal(reportResponse.status(), 200);
               stage = 'statistics-metrics-from-restored-data';
               try {
                 await page.waitForFunction(() => {
                   const revenue = document.querySelector('#reportHeroRevenue')?.textContent?.replace(/\D/g, '');
                   const visits = document.querySelector('#reportCompleted')?.textContent?.trim();
-                  return revenue === '2400' && visits === '1';
+                  const reportState = document.querySelector('[data-provider-panel="analytics"]')?.dataset.reportLoadState;
+                  return reportState === 'ready' && revenue === '2400' && visits === '1';
                 }, undefined, { timeout: 15000 });
               } finally {
                 const observed = await page.evaluate(async () => ({
@@ -1096,9 +822,70 @@ jobs:
                 }));
                 console.log('Isolated statistics metrics: ' + JSON.stringify(observed));
               }
-              assert.equal(calls.get('/rpc/get_minuta_team_analytics'), 200);
-              assert.ok([calls.get('/rpc/get_minuta_staff_report_bookings_v97'),
-                calls.get('/rpc/get_minuta_staff_report_bookings')].includes(200));
+              assert.equal(calls.get('branch-report-bookings'), 200);
+            });
+            await run('weekly finance: distinguish an unsupported branch from an available organization report', async () => {
+              stage = 'finance-branch-filter';
+              await page.locator('#reportTabOverview').click();
+              const filter = page.locator('#reportStatisticsLocation');
+              const branchName = (await filter.locator(`option[value="${fixtureLocation}"]`).textContent()).trim();
+              const chooseBranch = async label => {
+                await page.getByRole('button', { name:/^Филиал статистики:/ }).click();
+                await page.getByRole('option', { name:label, exact:true }).click();
+              };
+              const matchPeriod = (response, path) => new URL(response.url()).pathname === path
+                && response.request().method() === 'POST'
+                && (args => (Date.parse(args.p_end) - Date.parse(args.p_start)) / 86400000 + 1 === 7)(response.request().postDataJSON());
+              const [branchResponse] = await Promise.all([
+                page.waitForResponse(response => {
+                  if (!matchPeriod(response, '/rest/v1/rpc/get_minuta_statistics_branch_candidate')) return false;
+                  const args = response.request().postDataJSON();
+                  return args.p_source === 'finance' && args.p_location === fixtureLocation;
+                }, { timeout: 15000 }),
+                chooseBranch(branchName)
+              ]);
+              assert.equal(branchResponse.status(), 200);
+              const branchFinance = await branchResponse.json();
+              assert.equal(branchFinance.available, false);
+              assert.equal(branchFinance.reason, 'ledger_expenses_have_no_location_attribution');
+              console.log('Native weekly finance returned the missing branch attribution reason.');
+
+              stage = 'finance-branch-explanation';
+              const overview = page.locator('#reportFinanceOverview');
+              const received = overview.locator('[data-finance-received]');
+              await visible(overview.getByText('График поступлений доступен для всех филиалов.', { exact: true }));
+              assert.match(await overview.locator('[data-finance-date-basis]').textContent(), /выберите «Все филиалы»/);
+              assert.equal(await received.textContent(), '—');
+              assert.equal(await overview.getByRole('button', { name:'Проверить данные' }).count(), 0);
+
+              stage = 'finance-all-branches';
+              const [allResponse] = await Promise.all([
+                page.waitForResponse(response => matchPeriod(response, '/rest/v1/rpc/get_minuta_finance_screen_v163'),
+                  { timeout: 15000 }),
+                chooseBranch('Все филиалы')
+              ]);
+              assert.equal(allResponse.status(), 200);
+              assert.equal((await allResponse.json()).schema, 'minuta-finance-screen-v1');
+              await page.waitForFunction(() => {
+                const card = document.querySelector('#reportFinanceOverview [data-finance-received]');
+                return card && /\d/.test(card.textContent);
+              }, undefined, { timeout: 15000 });
+              console.log('Organization-wide weekly finance restored the numeric receipt card.');
+            });
+            await run('provider messages: load the synthetic conversation from the restored database without sending anything', async () => {
+              stage = 'messages-native-read';
+              const [list] = await Promise.all([
+                page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/rpc/list_minuta_provider_conversations_v162',
+                  { timeout: 15000 }),
+                navigate('messages')
+              ]);
+              assert.equal(list.status(), 200);
+              assert.equal(calls.get('/rpc/get_minuta_message_capability_v162'), 200);
+              stage = 'messages-conversation-render';
+              await visible(page.locator('#providerMessagesRoot [data-message-conversation]').getByText('Тестовая Марина QA', { exact:true }));
+              assert.equal(await page.locator('#providerMessagesRoot').getByText('Сообщения временно недоступны', { exact:true }).count(), 0);
+              assert.ok(!calls.has('/rpc/send_minuta_provider_message_v162'));
+              assert.ok(!calls.has('/rpc/mark_minuta_provider_message_read_v162'));
             });
             const passed = results.filter(Boolean).length;
             console.log(`Eldion Pro scenarios passed: ${passed}/${results.length}`);
@@ -1160,7 +947,8 @@ jobs:
                   const headers = Object.fromEntries(['authorization', 'content-type', 'range', 'range-unit',
                     'accept', 'accept-profile', 'content-profile', 'prefer']
                     .filter(header => incoming[header] !== undefined).map(header => [header, incoming[header]]));
-                  const reportRpc = path === '/rpc/get_minuta_staff_report_bookings_v97';
+                  const branchReport = path === '/rpc/get_minuta_statistics_branch_candidate';
+                  const reportRpc = branchReport || path === '/rpc/get_minuta_staff_report_bookings_v97';
                   const response = await local(path + url.search, port, {
                     method, headers,
                     body: method === 'POST' ? request.postData() : undefined
@@ -1174,11 +962,13 @@ jobs:
                   const body = Buffer.from(await response.arrayBuffer());
                   if (reportRpc) {
                     const result = await new Response(body).json().catch(() => null);
-                    const rows = result?.bookings;
-                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
                     const parameters = JSON.parse(request.postData() || '{}');
+                    const rows = branchReport ? result?.data?.bookings : result?.bookings;
+                    const fixture = Array.isArray(rows) ? rows.find(row => row.id === fixtureCompleted) : undefined;
                     const days = (Date.parse(parameters.p_end) - Date.parse(parameters.p_start)) / 86400000 + 1;
+                    if (branchReport && parameters.p_source === 'bookings') calls.set('branch-report-bookings', response.status);
                     console.log('Isolated report fixture: ' + JSON.stringify({
+                      source: branchReport ? parameters.p_source : 'legacy-bookings',
                       status: response.status, days, code: /^[A-Z0-9]{5,8}$/.test(result?.code) ? result.code : undefined,
                       found: Boolean(fixture), completed: fixture?.booking_outcomes?.visit_status === 'completed',
                       paid: Number(fixture?.booking_outcomes?.amount_rub) === 2400
