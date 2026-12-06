@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1110`;
-const CACHE_READY = './.precache-ready-v1110';
+const CACHE = `${CACHE_PREFIX}v1111`;
+const CACHE_READY = './.precache-ready-v1111';
 
 const ASSETS = [
   './provider.html',
@@ -36,7 +36,7 @@ const ASSETS = [
   './vendor/supabase-2.112.4.min.js',
   './config.js?v=1110',
   './pwa-install.js?v=811',
-  './site-update.js?v=1110',
+  './site-update.js?v=1111',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
@@ -63,7 +63,7 @@ const ASSETS = [
   './provider-service-actions.js?v=811',
   './provider-price-list.js?v=1110',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1110',
+  './provider.js?v=1111',
   './voice-wake.js?v=811',
   './provider-feature-assets.js?v=1085',
 ];
@@ -169,8 +169,8 @@ const OPTIONAL_ASSETS = [
   './settings-mobile-minimalism.css?v=1052',
   './provider-integrations.css?v=1008',
   './finance-center.css?v=1110',
-  './finance-center.js?v=1110',
-  './finance-center-provider.js?v=1110',
+  './finance-center.js?v=1111',
+  './finance-center-provider.js?v=1111',
   './client-records.css?v=811',
   './client-records.js?v=811',
   './messages.html',

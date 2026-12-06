@@ -92,6 +92,7 @@
       financeEnabled:raw.financeEnabled === true,
       resultReliable:raw.resultReliable === true,
       availabilityMessage:text(raw.availabilityMessage),
+      branchFinanceUnavailable:raw.branchFinanceUnavailable === true,
       organizationId:text(raw.organizationId),
       contextToken:raw.contextToken || null,
       today:text(raw.today),
@@ -283,15 +284,16 @@
   function renderSummary(target, data) {
     const set = (selector, value) => { const node = target.querySelector(selector); if (node) node.textContent = value; };
     const available = data?.available;
+    const unavailableLabel = data?.branchFinanceUnavailable ? 'Доступно для всех филиалов' : 'Источник недоступен';
     set('[data-finance-received]', available ? formatRubles(data.summary.receivedMinor) : '—');
     set('[data-finance-expense]', available && data.financeEnabled ? formatRubles(data.summary.expenseMinor) : '—');
     const rent = available && data.financeEnabled && data.rentCategoryId
       ? data.expenseCategories.filter(item => item.id === data.rentCategoryId).reduce((sum, item) => sum + item.amountMinor, 0) : null;
     set('[data-finance-rent]', rent === null ? '—' : formatRubles(rent));
     set('[data-finance-goods]', data?.goods.known ? `${Number(data.goods.quantity).toLocaleString('ru-RU')} шт.` : '—');
-    set('[data-finance-goods-note]', data?.goods.known ? `Продажи на ${formatRubles(data.goods.amountMinor)}` : 'Источник недоступен');
-    set('[data-finance-received-note]', !available ? 'Источник недоступен' : data.dateBasis === 'operations' ? 'После возвратов' : 'Отметки оплаты · по визитам');
-    set('[data-finance-date-basis]', !available ? 'Движение денег за эти даты не подтверждено. Обновите данные.' : data.dateBasis === 'operations'
+    set('[data-finance-goods-note]', data?.goods.known ? `Продажи на ${formatRubles(data.goods.amountMinor)}` : unavailableLabel);
+    set('[data-finance-received-note]', !available ? unavailableLabel : data.dateBasis === 'operations' ? 'После возвратов' : 'Отметки оплаты · по визитам');
+    set('[data-finance-date-basis]', !available ? data?.availabilityMessage || 'Движение денег за эти даты не подтверждено. Обновите данные.' : data.dateBasis === 'operations'
       ? 'Деньги — по дате операции. Визиты ниже — по дате визита.'
       : 'Часть оплат — по датам визитов. Движение денег пока не подтверждено.');
     set('[data-finance-data-state]', available && data.financeEnabled ? 'Учтена часть данных' : 'Не рассчитано');
@@ -455,7 +457,8 @@
       chart.replaceChildren(); categories.replaceChildren(); operations.replaceChildren();
       const series = receiptSeries(data);
       overview.querySelector('#financeOverviewMovementTitle').textContent = `Поступления по ${series.grain === 'month' ? 'месяцам' : series.grain === 'week' ? 'неделям' : 'дням'}`;
-      if (!series.known) dashboardNotice(chart,'Движение денег по датам операций пока не подтверждено.',true);
+      if (data.branchFinanceUnavailable) dashboardNotice(chart,'График поступлений доступен для всех филиалов.');
+      else if (!series.known) dashboardNotice(chart,'Движение денег по датам операций пока не подтверждено.',true);
       else {
         renderReceiptChart(chart,series,data);
         if (!series.points.some(point=>point.receivedMinor)) chart.append(createElement('p','finance-dashboard__chart-help','Поступления после возвратов за этот период — 0 ₽.'));

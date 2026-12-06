@@ -325,7 +325,15 @@
         const result = await branchScope.readLegacy('get_minuta_finance_screen_v163', { p_start:bounds.start, p_end:bounds.end, p_performer:masterId || null, p_limit:30 });
         assertContext();
         if (result.error?.code !== 'S10_METRIC_UNAVAILABLE') throw userError(result.error || new Error('branch_finance_scope_rejected'), 'Не удалось подтвердить филиал.');
-        return { available:false, resultReliable:false, availabilityMessage:'Финансы выбранного филиала недоступны: расходы и денежные операции не имеют полной привязки к филиалу.' };
+        const branchFinanceUnavailable = result.error.message === 'ledger_expenses_have_no_location_attribution';
+        return {
+          available:false,
+          resultReliable:false,
+          branchFinanceUnavailable,
+          availabilityMessage:branchFinanceUnavailable
+            ? 'В финансовом журнале нет полной привязки операций и расходов к филиалам. Чтобы увидеть суммы по организации, выберите «Все филиалы».'
+            : 'Финансовые данные выбранного филиала недоступны.'
+        };
       }
       let parsedCursor = null;
       try { parsedCursor = cursor ? JSON.parse(cursor) : null; } catch (_) { parsedCursor = null; }
