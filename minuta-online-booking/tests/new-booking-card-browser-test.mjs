@@ -222,6 +222,11 @@ try {
  await page.locator('[data-new-booking-time="10:30"]').click();
  assert.match(await page.locator('#newBookingWhen').innerText(),/10:30–11:45/);
  assert.match(await page.locator('#newBookingServiceMeta').innerText(),/75 мин · 3\s750 ₽/);
+ const visitRate=page.getByLabel('Тариф визита, ₽/мин');
+ await visitRate.fill('237');
+ assert.match(await page.locator('#newBookingDurationSummary').innerText(),/75 мин · 17\s775 ₽/);
+ await visitRate.clear();
+ assert.match(await page.locator('#newBookingDurationSummary').innerText(),/75 мин · 3\s750 ₽/);
  await page.locator('#newBookingSubmit').click();assert.equal(await page.evaluate(()=>fixtureSubmitted.service),'s3');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.close();
