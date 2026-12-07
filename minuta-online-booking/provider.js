@@ -963,6 +963,8 @@ async function providerBookingFingerprint(payload) {
     String(payload.repeatSourceSignature || ''),
     Number(payload.repeatTotalPrice || 0),
     String(payload.repeatComment || '').trim(),
+    ...(payload.visitTerms ? ['individual-rate-v198', payload.visitTerms.organizationId,
+      payload.visitTerms.locationId, payload.visitTerms.minuteRateRub] : []),
     ...((payload.dayException||payload.dayContext)?['dated-day',(payload.dayException||payload.dayContext).organizationId,(payload.dayException||payload.dayContext).locationId]:[])
   ]);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
@@ -972,8 +974,8 @@ function providerBookingDefiniteRejection(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || '');
   if (code === '23P01') return true;
-  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied'].includes(message);
-  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment'].includes(message);
+  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied', 'day_scope_denied'].includes(message);
+  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment', 'invalid_visit_creation_terms', 'day_exception_unavailable'].includes(message);
   return code === 'P0001' && [
     'request_conflict', 'invalid_booking_data', 'invalid_client_data', 'service_unavailable',
     'slot_unavailable', 'resource_unavailable', 'booking_buffer_conflict',
@@ -1028,7 +1030,15 @@ async function submitProviderBookingAttempt(payload) {
     };
     let reply;
     try {
-      reply = payload.dayException || payload.dayContext
+      reply = payload.visitTerms
+        ? await db.rpc('create_provider_visit_v198', {
+          p_request_id:attempt.requestId, ...params,
+          p_organization:payload.visitTerms.organizationId,
+          p_location:payload.visitTerms.locationId,
+          p_minute_rate:payload.visitTerms.minuteRateRub,
+          p_duration_minutes:payload.visitTerms.durationMinutes
+        })
+        : payload.dayException || payload.dayContext
         ? await globalThis.providerDayRuntime.book(payload.dayException||payload.dayContext,attempt.requestId,params,payload.durationMinutes,Number(ownServices.find(s=>s.id===payload.service)?.price_rub),Boolean(payload.dayException))
         : payload.repeatSourceId
         ? await db.rpc('provider_repeat_appointment_v164', {
@@ -1047,7 +1057,7 @@ async function submitProviderBookingAttempt(payload) {
       reply = { data:null, error };
     }
     if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, attempt };
-    if (!payload.dayException && !payload.dayContext && !payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
+    if (!payload.visitTerms && !payload.dayException && !payload.dayContext && !payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
       // The legacy function has no request identity. Persist the one-shot latch
       // before the call so a lost response or tab crash can never auto-repeat it.
       attempt = { ...attempt, legacyFallback:true, legacyUncertain:true };
@@ -1075,13 +1085,25 @@ async function submitProviderBookingAttempt(payload) {
       return { ok:true, data:{ booking_code:attempt.legacyBookingCode }, attempt, legacy:true };
     }
     if (reply?.error) {
+      if (payload.visitTerms && reply.error.code === 'PGRST202'
+        && /create_provider_visit_v198/i.test(String(reply.error.message || ''))) {
+        clearProviderBookingAttempt(attempt.requestId, userId);
+        return { ok:false, definite:true, error:{ message:'individual_visit_rate_unavailable' } };
+      }
       if (providerBookingDefiniteRejection(reply.error)) {
         clearProviderBookingAttempt(attempt.requestId, userId);
         return { ok:false, error:reply.error, definite:true };
       }
       return { ok:false, error:reply.error, uncertain:true, attempt };
     }
-    if (!providerBookingReplyIsValid(reply?.data, attempt.requestId)) {
+    if (!providerBookingReplyIsValid(reply?.data, attempt.requestId)
+      || (payload.visitTerms && (
+        reply.data.organization_id !== payload.visitTerms.organizationId
+        || reply.data.location_id !== payload.visitTerms.locationId
+        || reply.data.minute_rate_rub !== payload.visitTerms.minuteRateRub
+        || reply.data.duration_minutes !== payload.visitTerms.durationMinutes
+        || reply.data.total_price_rub !== payload.visitTerms.primaryAmountRub
+      ))) {
       return { ok:false, uncertain:true, invalidReply:true, attempt };
     }
     return { ok:true, data:reply.data, attempt, legacy:false };
@@ -1134,6 +1156,8 @@ function saveNewBookingDraft() {
     blockTitle:$('#newBookingBlockTitle')?.value || '', blockNote:$('#newBookingBlockNote')?.value || '', blockRequestId:form.dataset.blockRequestId || '', locationId:$('#newBookingLocation')?.value || '', serviceId:newBookingModeState.client.serviceId || $('#newBookingService')?.value || '', durationMinutes:newBookingModeState.client.durationMinutes || newBookingDurationMinutes(), blockDurationMinutes:newBookingModeState.block.durationMinutes,
     occurrences:$('#newBookingOccurrences')?.value || '1', interval:$('#newBookingInterval')?.value || '1', color:$('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT,
     latestTime:$('#newBookingFlexibleEnd')?.value || '',
+    visitMinuteRate:$('#newBookingMinuteRate')?.value || '',
+    visitRateOrganization:$('#newBookingMinuteRate')?.value ? activeProviderBlockContext().organizationId : '',
     historicalPaymentMethod:$('#newBookingHistoricalPaymentMethod')?.value || '', historicalAmount:$('#newBookingHistoricalAmount')?.value || ''
   };
   try { sessionStorage.setItem(bookingDraftKey(), JSON.stringify(draft)); } catch {}
@@ -9918,9 +9942,16 @@ function updateNewBookingDurationControl({ reset = false } = {}) {
   const input = $('#newBookingDuration');
   const summary = $('#newBookingDurationSummary');
   const service = selectedNewBookingService();
+  const rate = $('#newBookingMinuteRate');
   const perMinute = newBookingMode === 'client' && Number(service?.duration_minutes) === 1;
   if (!holder || !input || !summary) return;
   holder.hidden = !perMinute;
+  if (rate) {
+    rate.disabled = !perMinute || Boolean(newBookingRepeatVisit);
+    rate.closest('label').hidden = rate.disabled;
+    if (reset) rate.value = '';
+    rate.placeholder = String(service?.price_rub ?? '');
+  }
   if (!perMinute) {
     updateNewBookingHistoricalPayment({ resetAmount:reset });
     return;
@@ -9928,11 +9959,16 @@ function updateNewBookingDurationControl({ reset = false } = {}) {
   if (reset) input.value = String(serviceDefaultDuration(service.id));
   const duration = normalizePerMinuteDuration(input.value);
   input.value = String(duration);
-  const total = Math.max(0, Math.round(duration * Number(service.price_rub || 0)));
+  const total = Math.max(0, Math.round(duration * newBookingMinuteRate(service)));
   const start = newBookingTime || newBookingPreferredTime;
   const end = start ? ` · ${start}–${timeFromMinutes(minutesFromTime(start) + duration)}` : '';
   summary.textContent = `${duration} мин · ${money(total)}${end}`;
   updateNewBookingHistoricalPayment({ resetAmount:reset });
+}
+
+function newBookingMinuteRate(service) {
+  const field = $('#newBookingMinuteRate');
+  return field && !field.disabled && field.value !== '' ? field.valueAsNumber : Number(service?.price_rub || 0);
 }
 
 function updateServiceDefaultDurationField(selectSelector, holderSelector, inputSelector) {
@@ -11194,7 +11230,9 @@ function refreshNewBookingCard() {
   const selected = $('#newBookingClientFields')?.dataset.clientLookupState === 'found' && Boolean(name && phone);
   const price = newBookingRepeatVisit
     ? Math.max(0, Number($('#repeatVisitTotalPrice')?.value ?? newBookingRepeatVisit.total_price_rub) || 0)
-    : Math.max(0, Number(service?.price_rub) || 0) * (Number(service?.duration_minutes) === 1 ? duration : 1);
+    : Number(service?.duration_minutes) === 1
+      ? newBookingMinuteRate(service) * duration
+      : Math.max(0, Number(service?.price_rub) || 0);
   window.PrimeTimeNewBookingCard.render({mode:newBookingMode, selected, clientExists:selected && buildClients().some(client => client.phone === normalizePhone(phone)), name, phone,
     avatar:selected ? clientFramedAvatarMarkup(phone, name, null, 88) : '',
     duration, price:money(price), date:$('#newBookingDate')?.value || '', time:newBookingTime,
@@ -11793,6 +11831,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
             <div class="new-booking-minute-heading"><label for="newBookingDuration">Длительность, минут</label><strong id="newBookingDurationSummary" role="status" aria-live="polite"></strong></div>
             <div class="new-booking-minute-input"><button type="button" data-new-booking-duration-step="-1" aria-label="Уменьшить длительность на минуту">−</button><input id="newBookingDuration" type="number" inputmode="numeric" min="${PER_MINUTE_BOOKING_MIN}" max="${PER_MINUTE_BOOKING_MAX}" step="1" value="${initialDuration}" aria-describedby="newBookingDurationSummary" required><button type="button" data-new-booking-duration-step="1" aria-label="Увеличить длительность на минуту">+</button></div>
             <div class="new-booking-minute-presets" aria-label="Быстрый выбор длительности">${[15,30,45,60].map(value => `<button type="button" data-new-booking-duration="${value}">${value} мин</button>`).join('')}</div>
+            <label for="newBookingMinuteRate">Тариф визита, ₽/мин<input id="newBookingMinuteRate" type="number" inputmode="numeric" min="0" max="1000000" step="1" value="${draft?.serviceId === selectedService?.id && draft?.visitRateOrganization === blockContext.organizationId ? escapeHtml(draft.visitMinuteRate || '') : ''}"></label>
             <small>Можно указать любое точное время от 1 до 480 минут.</small>
           </div>
           <details class="new-booking-advanced" id="newBookingAdvanced"><summary><span>Дополнительно</span><small class="sr-only" id="newBookingAdvancedSummary">Заметка, цвет и серия</small></summary><div class="new-booking-advanced-content">
@@ -11866,6 +11905,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
   $('#newBookingService').addEventListener('change', () => { newBookingTime = ''; updateNewBookingDurationControl({ reset:true }); saveNewBookingDraft(); loadNewBookingSlots(); });
   $('#newBookingDuration').addEventListener('input', () => updateNewBookingDurationControl());
   $('#newBookingDuration').addEventListener('change', () => { updateNewBookingDurationControl(); saveNewBookingDraft(); loadNewBookingSlots(); });
+  $('#newBookingMinuteRate').addEventListener('input', () => { updateNewBookingDurationControl(); refreshNewBookingCard(); });
   $$('[data-new-booking-duration]').forEach(button => button.addEventListener('click', () => {
     $('#newBookingDuration').value = button.dataset.newBookingDuration;
     updateNewBookingDurationControl();
@@ -12094,6 +12134,25 @@ async function createNewBooking(event) {
   const repeatTotalPrice = repeatVisit ? Math.round(Number($('#repeatVisitTotalPrice')?.value)) : 0;
   const repeatComment = repeatVisit ? String($('#repeatVisitComment')?.value || '').trim() : '';
   const repeatAddonTotal = repeatVisit ? repeatVisit.items.filter(entry => entry.kind === 'addon').reduce((sum, entry) => sum + entry.price_rub, 0) : 0;
+  const rate = $('#newBookingMinuteRate');
+  let visitTerms;
+  if (!block && !repeatVisit && serviceModel && Number(serviceModel.duration_minutes) === 1
+    && rate && (rate.value !== '' || rate.validity.badInput)) {
+    const scope = dayContext || activeProviderBlockContext();
+    const minuteRateRub = rate.valueAsNumber;
+    const primaryAmountRub = minuteRateRub * durationMinutes;
+    const problem = historical || occurrenceCount > 1 || editingOfflineBookingId || dayException || bookingDeferredMode()
+      ? 'Индивидуальный тариф доступен онлайн для одной новой записи на будущее.'
+      : !scope.organizationId || !scope.locationId ? 'Для индивидуального тарифа нужен активный филиал.'
+        : !rate.validity.valid || !Number.isInteger(minuteRateRub) || primaryAmountRub > 1000000
+          ? 'Укажите тариф целым числом. Стоимость визита должна быть не больше 1 000 000 ₽.' : '';
+    if (problem) {
+      showFormError('#newBookingError', problem);
+      return;
+    }
+    visitTerms = Object.freeze({ organizationId:scope.organizationId, locationId:scope.locationId,
+      minuteRateRub, durationMinutes, primaryAmountRub });
+  }
   if (historical && (submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden)) return;
   const validationError = name.length < 2
     ? (block ? 'Укажите название перерыва.' : 'Укажите имя клиента.')
@@ -12452,13 +12511,14 @@ async function createNewBooking(event) {
     const write = await submitProviderBookingAttempt({
       surface:repeatVisit ? 'repeat-booking' : 'new-booking', service, date, time:newBookingTime, name, phone,
       durationMinutes, note, color, dayException, dayContext,
+      visitTerms,
       repeatSourceId:repeatVisit?.source_booking_id || '',
       repeatSourceSignature:repeatVisit?.source_signature || '',
       repeatTotalPrice,
       repeatComment
     });
     if (!sessionIsCurrent(userId, generation)) return;
-    const recoveredLegacyBooking = !write.ok && write.legacyUncertain
+    const recoveredLegacyBooking = !visitTerms && !write.ok && write.legacyUncertain
       ? findCreatedBooking({ service, date, time:newBookingTime, phone })
         || await ensureCreatedBookingVisible({ service, date, time:newBookingTime, phone })
       : null;
@@ -12517,6 +12577,8 @@ async function createNewBooking(event) {
         ? 'Сервер пока не поддерживает полный повтор визита. Обновите страницу или обратитесь к администратору.'
       : reason.includes('service_unavailable')
         ? 'Услуга недоступна для записи. Обновите список услуг.'
+        : reason === 'individual_visit_rate_unavailable'
+          ? 'Сервер пока не поддерживает индивидуальный тариф. Запись не создана.'
         : reason.includes('invalid_client_data')
         ? (block ? 'Не удалось занять время.' : 'Проверьте имя и номер телефона клиента.')
           : 'Не удалось создать запись. Обновите страницу и попробуйте ещё раз.';
@@ -12546,14 +12608,19 @@ async function createNewBooking(event) {
   if (!block) {
     createdBooking = findCreatedBooking(createdCriteria) || await ensureCreatedBookingVisible(createdCriteria);
     if (!sessionIsCurrent(userId, generation)) return;
-    if (!createdBooking) {
+    if (!createdBooking || (visitTerms && (
+      createdBooking.organization_id !== visitTerms.organizationId || createdBooking.location_id !== visitTerms.locationId
+      || Number(createdBooking.original_price_rub) !== visitTerms.minuteRateRub
+      || Number(createdBooking.duration_minutes) !== visitTerms.durationMinutes
+      || Number(createdBooking.total_price_rub) !== visitTerms.primaryAmountRub
+    ))) {
       button.disabled = false;
       updateNewBookingSubmitCaption();
       showFormError('#newBookingError', 'Сервер подтвердил запись, но точную строку журнала получить не удалось. Данные сохранены: повторите без изменений для безопасного восстановления.');
       return;
     }
   }
-  if (!block && !repeatVisit && !dayException && !dayContext && Number(serviceModel?.duration_minutes) === 1 && durationMinutes > 1) {
+  if (!block && !repeatVisit && !visitTerms && !dayException && !dayContext && Number(serviceModel?.duration_minutes) === 1 && durationMinutes > 1) {
     const adjusted = await applyPerMinuteBookingTerms([createdBooking.id], serviceModel, durationMinutes);
     if (!adjusted.ok) {
       const rollback = await rollbackCreatedBookings([createdBooking.id]);
