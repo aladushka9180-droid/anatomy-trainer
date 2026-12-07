@@ -15,6 +15,10 @@ on:
         description: Base64 OpenPGP public key for an optional local comparison export
         type: string
         required: false
+      export_local_rehearsal:
+        description: Re-encrypt the existing immutable copy for the local isolated rehearsal
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -22,7 +26,7 @@ permissions:
 
 jobs:
   restore-isolated:
-    if: ${{ inputs.restore_test && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-recovery-permissions-20261206' }}
+    if: ${{ (inputs.restore_test || inputs.export_local_rehearsal) && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/eldion-recovery-permissions-20261206' }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -44,7 +48,43 @@ jobs:
           repository: ${{ github.repository }}
           run-id: 47652874048
 
+      - name: Wrap the original copy for the local isolated rehearsal
+        if: inputs.export_local_rehearsal
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          REHEARSAL_PUBLIC_KEY: ${{ inputs.permissions_public_key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$BACKUP_ENCRYPTION_PASSWORD" && -n "$REHEARSAL_PUBLIC_KEY" ]]
+          cd "$RUNNER_TEMP/eldion-test-copy-input"
+          sha256sum --strict --check SHA256SUMS
+          key_home="$(mktemp -d)"
+          trap 'rm -rf -- "$key_home"' EXIT
+          wrapped="$RUNNER_TEMP/eldion-local-rehearsal"
+          mkdir "$wrapped"
+          printf '%s' "$REHEARSAL_PUBLIC_KEY" | base64 --decode |
+            gpg --no-options --homedir "$key_home" --batch --import >/dev/null 2>&1
+          recipient="$(gpg --no-options --homedir "$key_home" --batch --with-colons --list-keys 2>/dev/null |
+            awk -F: '$1 == "fpr" { print $10 }')"
+          [[ "$recipient" =~ ^[0-9A-F]{40}$ ]]
+          for name in database.dump storage-files.json; do
+            gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 \
+              --decrypt "$name.gpg" 3< <(printf '%s\n' "$BACKUP_ENCRYPTION_PASSWORD") 2>/dev/null |
+              gpg --no-options --homedir "$key_home" --batch --trust-model always \
+                --recipient "$recipient" --output "$wrapped/$name.gpg" --encrypt
+          done
+          (cd "$wrapped" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.export_local_rehearsal
+        with:
+          name: eldion-local-rehearsal-encrypted
+          path: ${{ runner.temp }}/eldion-local-rehearsal
+          retention-days: 1
+          if-no-files-found: error
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: inputs.restore_test
         with:
           ref: ${{ github.sha }}
           path: eldion-rehearsal-source
@@ -54,6 +94,7 @@ jobs:
             supabase/functions
 
       - name: Restore data, verify Storage and check the isolated provider browser
+        if: inputs.restore_test
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
           PERMISSIONS_PUBLIC_KEY: ${{ inputs.permissions_public_key }}
@@ -1121,7 +1162,7 @@ jobs:
           ELDION_UI
           bash "$RUNNER_TEMP/eldion-restore-tools/restore-isolated.sh"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: inputs.permissions_public_key != ''
+        if: inputs.restore_test && inputs.permissions_public_key != ''
         with:
           name: eldion-encrypted-test-permissions
           path: ${{ runner.temp }}/eldion-test-permissions.json.gpg
