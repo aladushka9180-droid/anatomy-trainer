@@ -16,6 +16,8 @@ const mime={'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.p
 
 async function fixture(width,code=source,{withoutKindHelp=false}={}){
   const page=await browser.newPage({bypassCSP:true,serviceWorkers:'block',viewport:{width,height:960}});
+  // Keep the synthetic bookings and instruments in the same date window on every CI run.
+  await page.clock.setFixedTime(new Date('2026-09-18T12:00:00Z'));
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>{
     const request=new URL(route.request().url());
