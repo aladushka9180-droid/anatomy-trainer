@@ -11,7 +11,8 @@ const source=provider.slice(start,end);
 
 async function fixture(bookings){
  let options;
- const context={currentUser:{id:'owner'},providerMessagesController:null,providerMessagesOrganizationId:'',
+ const context={currentUser:{id:'owner'},sessionGeneration:1,providerMessagesRequest:null,providerMessagesController:null,providerMessagesOrganizationId:'',
+  AbortController,sessionIsCurrent:(user,generation)=>user==='owner'&&generation===1,
   organizationController:{getActiveOrganization:()=>({id:'own-org',current_role:'owner'})},
   $:()=>({}),db:{},allBookings:bookings,
   clientFramedAvatarMarkup:(phone,name)=>`frame:${phone}:${name}`,
