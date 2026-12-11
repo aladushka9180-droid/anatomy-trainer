@@ -9525,7 +9525,7 @@ function openBookingSheet(id) {
   $('#outcomeActualMinutes')?.addEventListener('input', updateOutcomeMinuteCalculation);
   $('#outcomePaymentMethod')?.addEventListener('change', () => { updateOutcomeMinuteCalculation(); toggleOutcomePaymentFields(); });
   toggleOutcomePaymentFields();
-  updateOutcomeMinuteCalculation();
+  updateOutcomeMinuteCalculation({ resetAmount: outcome.visit_status !== 'completed' });
 }
 
 function automaticBreakReleaseAttemptKey(userId = currentUser?.id) {
@@ -14195,7 +14195,7 @@ async function savePrepaymentStatus(event) {
   openBookingSheet(bookingId);
 }
 
-function updateOutcomeMinuteCalculation() {
+function updateOutcomeMinuteCalculation({ resetAmount = true } = {}) {
   const minutesInput = $('#outcomeActualMinutes');
   const output = $('#outcomeCalculatedAmount');
   const form = $('#bookingOutcomeForm');
@@ -14205,7 +14205,7 @@ function updateOutcomeMinuteCalculation() {
   const total = minutes * rate;
   output.textContent = minutes ? `${minutes} × ${money(rate)} = ${money(total)}` : `Укажите минуты · ${money(rate)}/мин`;
   const amount = $('#outcomeAmount');
-  if (amount) amount.value = $('#outcomePaymentMethod')?.value === 'unpaid' ? '0' : String(total);
+  if (amount && resetAmount) amount.value = $('#outcomePaymentMethod')?.value === 'unpaid' ? '0' : String(total);
 }
 
 function toggleOutcomePaymentFields() {
