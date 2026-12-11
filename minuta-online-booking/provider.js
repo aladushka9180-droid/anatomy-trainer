@@ -9443,7 +9443,7 @@ function openBookingSheet(id) {
   const minuteRate = bookingMinuteRate(item);
   const actualMinutes = Number(outcome.actual_duration_minutes || 0);
   const calculatedAmount = Number(outcome.calculated_amount_rub || (actualMinutes ? actualMinutes * minuteRate : bookingSessionTotal(item)));
-  const amount = Number(outcome.amount_rub || calculatedAmount);
+  const amount = outcome.visit_status === 'completed' ? +outcome.amount_rub : calculatedAmount;
   $('#bookingSheet').classList.remove('booking-sheet-wide', 'new-booking-sheet', 'new-booking-card', 'booking-sheet-detail');
   applyClientHighlightClasses($('#bookingSheet'), isScheduleBlock(item) ? '' : item.client_phone, 'booking-sheet-');
   if (item.is_imported_history) {
@@ -9525,7 +9525,6 @@ function openBookingSheet(id) {
   $('#outcomeActualMinutes')?.addEventListener('input', updateOutcomeMinuteCalculation);
   $('#outcomePaymentMethod')?.addEventListener('change', () => { updateOutcomeMinuteCalculation(); toggleOutcomePaymentFields(); });
   toggleOutcomePaymentFields();
-  updateOutcomeMinuteCalculation({ resetAmount: outcome.visit_status !== 'completed' });
 }
 
 function automaticBreakReleaseAttemptKey(userId = currentUser?.id) {
@@ -14195,7 +14194,7 @@ async function savePrepaymentStatus(event) {
   openBookingSheet(bookingId);
 }
 
-function updateOutcomeMinuteCalculation({ resetAmount = true } = {}) {
+function updateOutcomeMinuteCalculation() {
   const minutesInput = $('#outcomeActualMinutes');
   const output = $('#outcomeCalculatedAmount');
   const form = $('#bookingOutcomeForm');
@@ -14205,7 +14204,7 @@ function updateOutcomeMinuteCalculation({ resetAmount = true } = {}) {
   const total = minutes * rate;
   output.textContent = minutes ? `${minutes} × ${money(rate)} = ${money(total)}` : `Укажите минуты · ${money(rate)}/мин`;
   const amount = $('#outcomeAmount');
-  if (amount && resetAmount) amount.value = $('#outcomePaymentMethod')?.value === 'unpaid' ? '0' : String(total);
+  if (amount) amount.value = $('#outcomePaymentMethod')?.value === 'unpaid' ? '0' : String(total);
 }
 
 function toggleOutcomePaymentFields() {
