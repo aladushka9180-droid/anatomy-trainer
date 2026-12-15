@@ -94,8 +94,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Cap the measured integrated shell size. The core asset list is unchanged.
 // Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
 // v1118 adds 482 bytes for the statistics shell. No change to core asset count.
-// v1120 adds 2,261 bytes for the account button and session checks. The QR module stays lazy.
-assert.ok(precacheBytes <= 3_808_972, `Core precache is too large: ${precacheBytes} bytes`);
+// v1121 adds 2,205 bytes to v1119 for the account button and session checks. The QR module stays lazy.
+assert.ok(precacheBytes <= 3_808_916, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

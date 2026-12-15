@@ -204,6 +204,7 @@
     dialog.addEventListener('cancel', ()=>stop());
     dialog.addEventListener('close', ()=>{ if (!dialog.open) stop(); });
     window.addEventListener('pagehide', reset);
+    window.addEventListener('minuta:provider-session-reset', reset);
     document.addEventListener('visibilitychange', ()=>{ if (document.hidden && active) reset(); });
     window.addEventListener('offline', ()=>{ if (active) finish('offline'); });
     return {reset,start};

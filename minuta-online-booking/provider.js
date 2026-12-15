@@ -7134,7 +7134,7 @@ async function openProviderMessageForBooking(bookingId) {
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
 function setProviderViewImmediate(view, focusHeading = false) {
-  if (view !== 'settings') telegramPairing?.reset();
+  if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
   if (view === 'bookings' && bookingUsesDemoData()) {
@@ -18241,7 +18241,6 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
-    if (organization?.id !== activeClientOrganizationId) telegramPairing?.reset();
     resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
@@ -18253,6 +18252,7 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) bookingEditorRevision += 1;
     if (clientOrganizationChanged) bookingMetadataRevision += 1;
     if (clientOrganizationChanged) {
+      if (typeof telegramPairing !== 'undefined') telegramPairing?.reset();
       importedClients = [];
       importedBookingHistory = [];
       importantNotificationState = { key:'', rows:[], status:'idle' };
@@ -19034,8 +19034,6 @@ $('#tgPairOpen')?.addEventListener('click', async event => {
   } catch { notify('Не удалось открыть подключение Telegram. Обновите страницу.'); }
   finally { button.removeAttribute('aria-busy'); }
 });
-window.addEventListener('minuta:provider-session-reset', () => telegramPairing?.reset());
-
 $('#telegramClientSettingsForm').addEventListener('submit', saveTelegramClientSettings);
 document.addEventListener('pointerdown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); }, { passive:true });
 document.addEventListener('keydown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); });
