@@ -11,4 +11,10 @@ for(const flow of ['standard','visit','day','day_exception','repeat']){
  assert.equal('p_location' in params,false);assert.equal(guest.name,' Имя ');
 }
 for(const value of [null,{}, {...guest,id:''},{...guest,name:' '},{...guest,organizationId:''}])assert.throws(()=>api.request(value,'id',params),/invalid_guest_booking/);
+const names={provider_book_appointment:'standard',create_provider_visit_v198:'visit',provider_repeat_appointment_v164:'repeat',book_minuta_provider_day_v192:'day',book_minuta_day_exception_v192:'day_exception'};
+for(const[name,flow]of Object.entries(names)){
+ const r=api.fromRpc(guest,name,{p_request_id:'request',...params,p_expected_price_rub:123,p_expected_duration_minutes:90});
+ assert.equal(r.params.p_flow,flow);assert.equal(r.params.p_request_id,'request');assert.equal(r.params.p_params.p_expected_price_rub,123);assert.equal('p_request_id' in r.params.p_params,false);
+}
+assert.throws(()=>api.fromRpc(guest,'unapproved_function',{}),/unsupported_guest_booking_flow/);
 console.log('Guest request routing preserves contact and existing writer inputs PASS');

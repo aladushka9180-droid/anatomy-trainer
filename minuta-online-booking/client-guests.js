@@ -6,8 +6,14 @@
     return {name:'book_minuta_guest_v207',params:{p_request_id:requestId,p_organization:guest.organizationId,
       p_guest:guest.id,p_guest_name:guest.name.trim(),p_flow:flow,p_params:{...params,...extra}}};
   }
+  function fromRpc(guest,name,params) {
+    const flow={provider_book_appointment:'standard',create_provider_visit_v198:'visit',provider_repeat_appointment_v164:'repeat',book_minuta_provider_day_v192:'day',book_minuta_day_exception_v192:'day_exception'}[name];
+    if(!flow)throw Error('unsupported_guest_booking_flow');
+    const {p_request_id,...rest}=params;
+    return request(guest,p_request_id,rest,flow);
+  }
 
-  function createController({db,container,getScope,normalizePhone,notify}) {
+  function createController({db,container,getScope,normalizePhone,notify,onChange=()=>{}}) {
     const doc=container.ownerDocument;
     const node=(tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
     const group=node('details','',{class:'organization-create client-guests'});group.append(node('summary','Записать другого гостя'));
@@ -40,11 +46,13 @@
       available=true;select.disabled=false;name.disabled=false;name.required=true;
       status.textContent='История гостя хранится отдельно. Контакт и оплата остаются у заказчика.';
     }
-    toggle.addEventListener('change',()=>{if(toggle.checked)void load();else clear();});
+    toggle.addEventListener('change',async()=>{if(toggle.checked)await load();else clear();onChange();});
     select.addEventListener('change',()=>{
       if(select.value==='new'){newId=crypto.randomUUID();name.value='';name.readOnly=false;}
       else {name.value=select.selectedOptions[0]?.dataset.guestName||'';name.readOnly=true;}
+      onChange();
     });
+    name.addEventListener('input',onChange);
     clear();
     return Object.freeze({
       setContact(value,isKnown){const next=normalizePhone(value);if(phone===next&&known===Boolean(isKnown))return;phone=next;known=Boolean(isKnown);clear();},
@@ -53,6 +61,14 @@
         if(!available||scope!==key()||normalizePhone(value)!==phone)throw Error('guest_context_unavailable');
         if(!name.value.trim())throw Error('guest_name_required');
         return Object.freeze({id:select.value==='new'?newId:select.value,name:name.value.trim(),organizationId:getScope().organizationId,phone});
+      },
+      snapshot(){return toggle.checked&&newId&&phone?{id:select.value==='new'?newId:select.value,name:name.value,organizationId:getScope()?.organizationId,phone}:null;},
+      async restore(value){
+        if(!value||value.organizationId!==getScope()?.organizationId||normalizePhone(value.phone)!==phone||!/^7\d{10}$/.test(phone)||!/^[a-f0-9-]{36}$/i.test(value.id||''))return;
+        toggle.checked=true;await load();if(!available||scope!==key()||normalizePhone(value.phone)!==phone)return;
+        const existing=[...select.children].find(o=>o.value===value.id);
+        if(existing){select.value=value.id;name.value=existing.dataset.guestName;name.readOnly=true;}
+        else{select.value='new';newId=value.id;name.value=String(value.name||'').slice(0,120);name.readOnly=false;}
       },
       reset:clear,destroy(){disposed=true;clear();group.remove();}
     });
@@ -66,5 +82,5 @@
       section.append(list);container.append(section);
     }
   }
-  window.MinutaClientGuests=Object.freeze({request,createController,history});
+  window.MinutaClientGuests=Object.freeze({request,fromRpc,createController,history});
 })();

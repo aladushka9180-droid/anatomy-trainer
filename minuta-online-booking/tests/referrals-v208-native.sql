@@ -48,6 +48,27 @@ do $$begin
  if has_function_privilege('authenticated','public.apply_minuta_loyalty_progress_v208(uuid,uuid,integer,text,uuid,boolean)','execute') then raise exception 'private reward core exposed';end if;
  if has_table_privilege('authenticated','public.referrals_v208','select') then raise exception 'referrals table exposed';end if;
 end $$;
+-- Another paid visit of the same invited client replaces the refunded basis;
+-- it cannot add a second active contribution for that client.
+update public.bookings set client_account_id='00000000-0000-4000-8000-000000000021' where id='a0000000-0000-4000-8000-000000000023';
+insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub)
+ values('a0000000-0000-4000-8000-000000000023','completed','cash',100);
+update public.booking_outcomes set payment_method='unpaid',amount_rub=0 where booking_id='a0000000-0000-4000-8000-000000000021';
+do $$begin
+ if (select count(*) from public.referral_credits_v208 where active)<>1 or
+    (select booking_id from public.referral_credits_v208 where active)<>'a0000000-0000-4000-8000-000000000023'::uuid then raise exception 'replacement paid visit duplicated or lost contribution';end if;
+end $$;
+-- Unknown cost is not proof of full payment.
+do $$declare code text;begin
+ code:=public.get_minuta_referral_code_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020')->>'code';
+ perform public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000022',code);
+end $$;
+update public.bookings set total_price_rub=null where id='a0000000-0000-4000-8000-000000000022';
+insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub)
+ values('a0000000-0000-4000-8000-000000000022','completed','cash',100);
+do $$begin
+ if (select count(*) from public.referral_credits_v208 where active)<>1 then raise exception 'unknown total credited';end if;
+end $$;
 insert into auth.users values('00000000-0000-4000-8000-000000000099');
 set local test.uid='00000000-0000-4000-8000-000000000099';
 do $$begin

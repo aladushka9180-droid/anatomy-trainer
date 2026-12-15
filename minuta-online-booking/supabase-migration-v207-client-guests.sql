@@ -115,6 +115,20 @@ begin
        join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid() and b.organization_id=p_organization))
  ),'[]'::jsonb));
 end $$;
+create function public.get_minuta_booking_guest_v207(p_organization uuid,p_booking uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare b public.bookings%rowtype;v_role text;begin
+ select * into b from public.bookings where id=p_booking and organization_id=p_organization;
+ if not found then raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+ v_role:=public.require_minuta_client_field_access(p_organization,b.client_phone,false);
+ if v_role is null or (v_role not in ('owner','admin') and b.performer_id is distinct from auth.uid()) then
+  raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+ return jsonb_build_object('organization_id',p_organization,'booking_id',p_booking,'guest',(
+  select jsonb_build_object('id',g.id,'name',g.name) from public.guest_bookings_v207 link
+  join public.client_guests_v207 g on g.id=link.guest_id where link.booking_id=p_booking));
+end $$;
+revoke all on function public.get_minuta_booking_guest_v207(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_minuta_booking_guest_v207(uuid,uuid) to authenticated;
 revoke all on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),
  public.get_minuta_client_guests_v207(uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),

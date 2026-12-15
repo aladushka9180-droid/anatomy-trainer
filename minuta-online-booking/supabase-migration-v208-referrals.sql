@@ -129,7 +129,7 @@ begin
  select b.id into v_booking from public.bookings b join public.booking_outcomes o on o.booking_id=b.id
  where b.organization_id=r.organization_id and b.client_account_id=r.invited_account_id and b.status<>'cancelled'
    and o.visit_status='completed' and o.payment_method<>'unpaid' and o.amount_rub>0
-   and o.amount_rub>=coalesce(b.total_price_rub,0)
+   and o.amount_rub>=b.total_price_rub
    and b.booking_date+b.booking_time<=timezone('Europe/Samara',now())
  order by b.booking_date,b.booking_time,b.id limit 1;
  if c.id is not null and c.booking_id is not distinct from v_booking then return;end if;

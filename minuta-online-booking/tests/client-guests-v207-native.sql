@@ -7,6 +7,8 @@ do $$declare p jsonb:='{"p_service":"40000000-0000-0000-0000-000000000001","p_da
  b:=public.book_minuta_guest_v207('50000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',
  '60000000-0000-0000-0000-000000000001','Synthetic guest one','standard',p);
  if a is distinct from b then raise exception 'guest replay changed receipt';end if;
+ a:=public.get_minuta_booking_guest_v207('10000000-0000-0000-0000-000000000001','50000000-0000-0000-0000-000000000001');
+ if a->'guest'->>'name' is distinct from 'Synthetic guest one' then raise exception 'booking recipient not found';end if;
  perform public.book_minuta_guest_v207('50000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001',
  '60000000-0000-0000-0000-000000000002','Synthetic guest two','standard',p);
  a:=public.get_minuta_client_guests_v207('10000000-0000-0000-0000-000000000001','70000000001');
