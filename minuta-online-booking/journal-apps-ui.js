@@ -5,7 +5,7 @@
 
   function createManager({db,container,getScope,requireWrites,requestConfirmation}) {
     const doc=container.ownerDocument,node=(...args)=>make(doc,...args);
-    const panel=node('details','',{class:'organization-create journal-apps'});panel.append(node('summary','Приложения в журнале и визите'));
+    const panel=node('details','',{class:'minuta-four-tool organization-create journal-apps'});panel.append(node('summary','Приложения в журнале и визите'));
     const status=node('p','',{role:'status'}),reload=node('button','Обновить список',{type:'button',class:'secondary-button'}),list=node('div');
     const form=node('form'),title=node('input','',{required:'',maxlength:'120'}),url=node('input','',{type:'url',required:'',maxlength:'1000',placeholder:'https://example.com/app'});
     const journal=node('input','',{type:'checkbox'}),booking=node('input','',{type:'checkbox'}),enabled=node('input','',{type:'checkbox'});
@@ -51,7 +51,7 @@
   }
 
   function createSlot({db,container,getScope,slot}) {
-    const doc=container.ownerDocument,node=(...args)=>make(doc,...args),panel=node('details','',{class:'organization-create journal-apps-slot'});
+    const doc=container.ownerDocument,node=(...args)=>make(doc,...args),panel=node('details','',{class:'minuta-four-tool organization-create journal-apps-slot'});
     panel.append(node('summary','Приложения'));const status=node('p','',{role:'status'}),list=node('div'),reload=node('button','Обновить приложения',{type:'button',class:'secondary-button'});panel.append(status,reload,list);container.append(panel);
     let active='',epoch=0,frames=[],disposed=false;
     const clear=()=>{epoch++;for(const frame of frames)frame.destroy();frames=[];list.replaceChildren();};

@@ -16,7 +16,7 @@
   function createController({db,container,getScope,normalizePhone,notify,onChange=()=>{}}) {
     const doc=container.ownerDocument;
     const node=(tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
-    const group=node('details','',{class:'organization-create client-guests'});group.append(node('summary','Записать другого гостя'));
+    const group=node('details','',{class:'minuta-four-tool organization-create client-guests'});group.append(node('summary','Записать другого гостя'));
     const toggle=node('input','',{type:'checkbox'}),toggleLabel=node('label','');toggleLabel.className='settings-check';
     toggleLabel.append(toggle,node('span','Гость придёт вместо контактного клиента'));
     const select=node('select'),name=node('input','',{type:'text',maxlength:'120',autocomplete:'off'});

@@ -40,7 +40,11 @@
     if (typeof format !== 'function') throw new Error('labels_price_formatter_unavailable');
     const perPage = model.columns * model.rows, pages = [];
     for (let offset = 0; offset < model.labels.length; offset += perPage) {
-      pages.push(`<section class="sheet">${model.labels.slice(offset, offset + perPage).map(item => `<article class="label"><div class="name">${escape(item.name)}</div><strong class="price">${escape(format(item.priceMinor / 100))}</strong>${model.showSku && item.sku ? `<small class="sku">${escape(item.sku)}</small>` : ''}</article>`).join('')}</section>`);
+      pages.push(`<section class="sheet">${model.labels.slice(offset, offset + perPage).map(item => {
+        const price=format(item.priceMinor / 100),font=Math.min(model.height<25?12:16,Math.floor((model.width-4)*72/25.4/(price.length*.68)*10)/10);
+        if(font<8)throw Error('labels_price_does_not_fit');
+        return `<article class="label"><div class="name">${escape(item.name)}</div><strong class="price" style="font-size:${font}pt">${escape(price)}</strong>${model.showSku && item.sku ? `<small class="sku">${escape(item.sku)}</small>` : ''}</article>`;
+      }).join('')}</section>`);
     }
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Ценники товаров</title><style>
       @page { size:A4; margin:${model.margin}mm; }
@@ -48,9 +52,11 @@
       .sheet { display:grid; grid-template-columns:repeat(${model.columns},${model.width}mm); grid-auto-rows:${model.height}mm; gap:${model.gap}mm; align-content:start; break-after:page; }
       .sheet:last-child { break-after:auto; }
       .label { width:${model.width}mm; height:${model.height}mm; border:.2mm solid #bbb; padding:2mm; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; break-inside:avoid; }
-      .name { font-size:10pt; line-height:1.15; overflow-wrap:anywhere; overflow:hidden; }
-      .price { font-size:16pt; line-height:1.1; flex-shrink:0; } .sku { font-size:8pt; overflow-wrap:anywhere; overflow:hidden; }
+      .name { font-size:${model.height<25?8:10}pt; line-height:1.15; min-height:1.15em; overflow-wrap:anywhere; overflow:hidden; }
+      .price { line-height:1.1; flex-shrink:0; white-space:nowrap; } .sku { font-size:${model.height<25?6:8}pt; min-height:1.15em; flex-shrink:0; overflow-wrap:anywhere; overflow:hidden; }
       @media screen { body { padding:8mm; } .sheet { margin-bottom:8mm; } }
+      @media screen and (max-width:400px) { body { zoom:.35; } }
+      @media screen and (min-width:401px) and (max-width:700px) { body { zoom:.65; } }
       </style></head><body>${pages.join('')}</body></html>`;
   }
 

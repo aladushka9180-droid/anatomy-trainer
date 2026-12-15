@@ -1,5 +1,8 @@
 (function(){
   'use strict';
+  if(typeof document!=='undefined'&&document.head?.append&&!document.getElementById('minutaFourToolStyles')){
+    const sheet=document.createElement('link'),source=new URL(document.currentScript?.src||'four-provider-tools.js',document.baseURI);sheet.id='minutaFourToolStyles';sheet.rel='stylesheet';source.pathname=source.pathname.replace(/[^/]+$/,'four-provider-tools.css');sheet.href=source.href;document.head.append(sheet);
+  }
   function create(options){
     const {db,$,getScope,requireWrites,normalizePhone,getClients,loadScript,saveDraft,requestConfirmation}=options;
     let active='',epoch=0,bookingRevision=0,visitRevision=0,guest=null,guestForm=null,manager=null,journal=null,visit=null,clientHolder=null;

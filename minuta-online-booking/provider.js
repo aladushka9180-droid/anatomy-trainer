@@ -17981,9 +17981,9 @@ const organizationFeatureDefinitions = new Map([
   ['resourcesPanel', { script:'resource-management.js', api:() => window.MinutaResources, get:() => resourceController, set:value => { resourceController = value; }, admin:false }],
 ['shiftsPanel',{before:'team-schedule-ui.js',script:'shift-management.js',api:()=>window.MinutaShifts,get:()=>shiftController,set:v=>{shiftController=v},admin:false}],
   ['payrollPanel', { script:'payroll-management.js', api:() => window.MinutaPayroll, get:() => payrollController, set:value => { payrollController = value; }, admin:false }],
-  ['commercePanel', { before:['product-price-labels.js','product-price-labels-ui.js'], script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
+  ['commercePanel', { before:['four-provider-tools.js','product-price-labels.js','product-price-labels-ui.js'], script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
   ['benefitsPanel', { script:'benefit-management.js', api:() => window.MinutaBenefits, get:() => benefitController, set:value => { benefitController = value; }, admin:true }],
-  ['loyaltyPanel', { before:'referral-program-v208.js', script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
+  ['loyaltyPanel', { before:['four-provider-tools.js','referral-program-v208.js'], script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
   ['inventoryPanel', { before:'inventory-soft-ui.js', script:'inventory-management.js', api:() => window.MinutaInventory, get:() => inventoryController, set:value => { inventoryController = value; }, admin:true }],
 ['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}]
 ]);

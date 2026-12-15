@@ -25,4 +25,5 @@ assert.throws(()=>api.prepare(catalog,[{id:'first',priceMinor:1,copies:501}]),/l
 assert.throws(()=>api.prepare(catalog,[{id:'first',priceMinor:1,copies:300},{id:'first',priceMinor:1,copies:201}]),/labels_limit_exceeded/);
 for (const options of [{widthMm:0},{widthMm:200},{heightMm:300},{widthMm:'58'}]) assert.throws(()=>api.prepare(catalog,selections,options));
 assert.doesNotMatch(api.documentHtml(catalog,[{id:'first',priceMinor:1}],{showSku:false}),/class="sku"/);
+assert.throws(()=>api.documentHtml(catalog,[{id:'first',priceMinor:100000000000}],{widthMm:25,heightMm:15}),/labels_price_does_not_fit/);
 console.log('Product price label data, money, escaping and pagination checks PASS');

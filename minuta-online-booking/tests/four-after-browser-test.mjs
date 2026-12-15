@@ -10,7 +10,7 @@ try{
  for(const width of [390,760,1440]){
   const f=await createFixture(browser,{width});const{page}=f;
   await page.evaluate(()=>document.body.dataset.providerTheme='luxury');
-  for(const name of ['provider-price-list.js','product-price-labels.js','product-price-labels-ui.js'])await add(page,name);
+  for(const name of ['four-provider-tools.js','provider-price-list.js','product-price-labels.js','product-price-labels-ui.js'])await add(page,name);
   await page.evaluate(()=>auditController.load({force:true}));
   const labels=page.locator('details').filter({has:page.locator('summary',{hasText:'Ценники товаров'})});
   await labels.locator('summary').click();await labels.getByLabel('Цена, ₽',{exact:true}).fill('123.45');
@@ -64,7 +64,7 @@ try{
  const fixture=await startFixture();server=fixture.server;
  for(const width of [390,760,1440]){
   const page=await browser.newPage({viewport:{width,height:900}});await page.goto(fixture.url);await page.waitForFunction(()=>window.fixtureReady||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError||null),null);
-  await page.addScriptTag({url:fixture.url+'client-guests.js'});
+  await page.addScriptTag({url:fixture.url+'four-provider-tools.js'});await page.addScriptTag({url:fixture.url+'client-guests.js'});
   await page.evaluate(()=>{
    const form=document.querySelector('#newBookingForm'),holder=document.createElement('div');document.querySelector('#newBookingClientFields').after(holder);
    window.guestScope={organizationId:'org',userId:'owner',generation:1};

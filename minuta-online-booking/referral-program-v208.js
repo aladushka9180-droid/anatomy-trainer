@@ -2,7 +2,7 @@
   'use strict';
   function createController({db,container,getScope,requireWrites,notify}) {
     const doc=container.ownerDocument,node=(tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const[k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
-    const panel=node('details','',{class:'organization-create referral-program'});panel.append(node('summary','Приглашения клиентов'));
+    const panel=node('details','',{class:'minuta-four-tool organization-create referral-program'});panel.append(node('summary','Приглашения клиентов'));
     const info=node('p','За первый полностью оплаченный визит нового клиента пригласивший получит один шаг действующей программы лояльности.');
     const status=node('p','',{role:'status'}),reload=node('button','Обновить',{type:'button',class:'secondary-button'});
     const enabled=node('input','',{type:'checkbox'}),enableLabel=node('label','');enableLabel.className='settings-check';enableLabel.append(enabled,node('span','Программа приглашений включена'));
@@ -13,7 +13,7 @@
     const bindForm=node('form'),bind=node('button','Применить код',{type:'submit',class:'primary'});
     const label=(title,control)=>{const el=node('label',title);control.setAttribute('aria-label',title);el.append(control);return el;};
     bindForm.append(label('Новый клиент',newClient),label('Код пригласившего',bindCode),bind);
-    const codeSection=node('div');codeSection.append(label('Пригласивший клиент',codeClient),codeButton,codeValue);
+    const codeSection=node('div','',{class:'referral-code-fields'});codeSection.append(label('Пригласивший клиент',codeClient),codeButton,codeValue);
     const list=node('div'),retry=node('button','Повторить последнее действие',{type:'button',class:'secondary-button'});retry.hidden=true;
     panel.append(info,status,reload,enableLabel,save,codeSection,bindForm,retry,list);container.append(panel);
     let active='',epoch=0,state=null,clients=[],pending=null,busy=false,disposed=false;

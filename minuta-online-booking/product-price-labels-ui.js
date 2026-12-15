@@ -10,7 +10,7 @@
       for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, value);
       return item;
     };
-    const panel = node('details', '', { class:'organization-create' });
+    const panel = node('details', '', { class:'minuta-four-tool organization-create' });
     panel.append(node('summary','Ценники товаров'));
     const form = node('form');
     const field = (title, input) => { const label = node('label',title); label.append(input); form.append(label); return input; };
@@ -20,7 +20,7 @@
     const width = field('Ширина, мм', node('input','',{type:'number',min:'25',max:'190',step:'1',value:'58',required:''}));
     const height = field('Высота, мм', node('input','',{type:'number',min:'15',max:'277',step:'1',value:'40',required:''}));
     const hint = node('p','Цена указывается для печати. Цена продажи и остатки не меняются.');
-    const error = node('p','',{class:'form-error',role:'alert'});
+    const error = node('p','',{class:'form-error',role:'alert'}); error.hidden=true;
     const preview = node('button','Предпросмотр',{type:'submit',class:'primary'});
     const print = node('button','Печать',{type:'button',class:'secondary-button'}); print.disabled = true;
     const frames = node('div');
@@ -33,7 +33,7 @@
     let activeScope = null, frame = null, frameScope = null, revision = 0, destroyed = false;
     const invalidate = () => { revision++; print.disabled = true; frameScope = null; frame?.remove(); frame = null; };
     function refresh() {
-      invalidate(); error.textContent = ''; price.value = '';
+      invalidate(); error.textContent = ''; error.hidden=true; price.value = '';
       activeScope = scopeKey(); select.replaceChildren();
       if (!activeScope) { panel.hidden = true; return; }
       panel.hidden = false;
@@ -48,7 +48,7 @@
     select.addEventListener('change', () => { price.value = ''; invalidate(); });
     form.addEventListener('input', invalidate);
     form.addEventListener('submit', event => {
-      event.preventDefault(); invalidate(); error.textContent = '';
+      event.preventDefault(); invalidate(); error.textContent = ''; error.hidden=true;
       if (destroyed || !activeScope || activeScope !== scopeKey()) { refresh(); return; }
       try {
         // Decimal input is converted to minor units once, without silently rounding.
@@ -62,7 +62,7 @@
         next.style.width = '100%'; next.style.height = '420px'; next.style.border = '0';
         next.addEventListener('load', () => { if (!destroyed && frame === next && revision === current && scopeKey() === snapshot) { frameScope = snapshot; print.disabled = false; } });
         frame = next; frames.append(next); next.srcdoc = html;
-      } catch { error.textContent = 'Проверьте товар, цену, количество и размеры ценника.'; }
+      } catch (reason) { error.hidden=false;error.textContent = reason?.message==='labels_price_does_not_fit'?'Увеличьте ширину ценника, чтобы цена поместилась полностью.':'Проверьте товар, цену, количество и размеры ценника.'; }
     });
     print.addEventListener('click', () => {
       if (destroyed || print.disabled || !frame || !frameScope || frameScope !== scopeKey()) { invalidate(); return; }
