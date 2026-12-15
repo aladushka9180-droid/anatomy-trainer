@@ -88,7 +88,7 @@ try {
     await page.locator('#reportTabMoney').click();await page.locator('#reportTabOverview').click();
     assert.equal(await overview.locator('[data-finance-received]').textContent(),moneyBefore);
     assert.equal(await overview.locator('polyline').getAttribute('points'),path);
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
     if(output)await page.screenshot({path:resolve(output,`dashboard-${width}.png`),fullPage:true});
     await page.evaluate(()=>document.documentElement.style.fontSize='200%');
     const enlarged=await overview.evaluate(node=>({overflow:document.documentElement.scrollWidth>window.innerWidth+1,

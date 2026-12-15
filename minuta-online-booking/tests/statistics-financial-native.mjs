@@ -211,28 +211,44 @@ export async function checkNativeStatistics(browser, output) {
     const capture = async (name, fullPage = false) => {
       if (output) await page.screenshot({ path: resolve(output, name + '.png'), fullPage, animations: 'disabled' });
     };
-    await overview.waitFor({ state: 'visible', timeout: 10000 });
-    await page.waitForFunction(
-      () =>
-        document.querySelector('#reportFinanceOverview [data-finance-profit]')?.textContent.replace(/\s/g, '') ===
-        '20000₽',
-      null,
-      { timeout: 10000 }
-    );
+    // Opening the tab can refresh the ledger again after the first balance has painted.
+    const ready = () =>
+      page.waitForFunction(
+        () => {
+          const root = document.querySelector('#reportFinanceOverview[aria-busy="false"]');
+          const amount = (name) =>
+            root?.querySelector('[data-finance-' + name + ']')?.textContent.replace(/\s/g, '');
+          return (
+            root?.querySelector('.finance-dashboard__dates')?.offsetHeight &&
+            amount('profit') === '20000₽' &&
+            amount('received') === '60000₽' &&
+            amount('expense') === '40000₽' &&
+            amount('rent') === '20000₽' &&
+            amount('goods') === '8шт.'
+          );
+        },
+        null,
+        { timeout: 10000 }
+      );
+    await ready();
     for (const width of [390, 320, 760, 1440]) {
       const height = width === 390 ? 844 : width === 320 ? 720 : 1100;
       await page.setViewportSize({ width, height });
-      await page.locator('#reportTabOverview').click();
+      if (!(await overview.isVisible())) await page.locator('#reportTabOverview').click();
+      await ready();
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await page.evaluate(() => document.fonts.ready);
       await capture('final-' + width + '-overview');
       if (width === 390 || width === 1440) await capture('full-' + width, true);
+      await ready();
       const geometry = await overview.evaluate((node) => {
         const rect = (selector) => node.querySelector(selector).getBoundingClientRect();
         const nav = document.querySelector('.provider-mobile-nav')?.getBoundingClientRect();
         return {
           overflow: document.documentElement.scrollWidth - innerWidth,
           top: rect('.finance-dashboard__movement').top,
+          balanceTop: rect('.finance-center__metric.is-profit').top,
+          receivedTop: rect('[data-finance-detail=received]').top,
           bottom: rect('.finance-dashboard__dates').bottom,
           nav: nav?.height ? nav.top : innerHeight,
           clipped: [...node.querySelectorAll('button,strong')]
@@ -243,6 +259,7 @@ export async function checkNativeStatistics(browser, output) {
       console.log(width, geometry);
       assert.ok(geometry.overflow <= 1, 'No horizontal overflow');
       assert.deepEqual(geometry.clipped, []);
+      assert.equal(geometry.balanceTop === geometry.receivedTop, width >= 710, 'Responsive balance row');
       if (width === 390) {
         assert.ok(geometry.bottom + 16 <= geometry.nav, 'Leave space between chart dates and phone navigation');
         await overview.locator('[data-finance-detail=rent]').first().click();
