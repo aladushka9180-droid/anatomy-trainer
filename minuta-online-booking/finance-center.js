@@ -271,9 +271,9 @@
 
   function overviewShell() {
     return `<div class="finance-dashboard" data-finance-dashboard>
-      <section class="finance-dashboard__panel finance-dashboard__movement" aria-labelledby="financeOverviewMovementTitle">
+      <section class="finance-dashboard__panel finance-dashboard__movement" data-finance-overview-chart aria-labelledby="financeOverviewMovementTitle">
         <div class="finance-dashboard__heading"><div><h3 id="financeOverviewMovementTitle">Поступления по дням</h3><p>После возвратов</p></div></div>
-        <div data-finance-overview-chart></div>
+        <div data-finance-series></div>
       </section>
       <div class="finance-dashboard__lower">
         <section class="finance-dashboard__panel" aria-labelledby="financeOverviewExpenseTitle">
@@ -563,7 +563,7 @@
         button.setAttribute('aria-label','Добавить расход');
         overview.querySelector('.finance-dashboard__expense-actions').prepend(button);
       } else if (!data.permissions.canAddExpense) add?.remove();
-      const chart = overview.querySelector('[data-finance-overview-chart]');
+      const chart = overview.querySelector('[data-finance-series]');
       const categories = overview.querySelector('[data-finance-overview-categories]');
       const operations = overview.querySelector('[data-finance-overview-operations]');
       const basis = overview.querySelector('[data-finance-date-basis]');
@@ -1130,6 +1130,7 @@
     let refreshLayout = [];
     function holdRefreshLayout() {
       if (refreshLayout.length || !overview || !state.data) return;
+      // Keep the entire chart panel stable, including its date controls and the changing date-basis note.
       const selectors = ['.finance-center__summary', '.finance-dashboard__heading', '[data-finance-overview-chart]', '[data-finance-overview-categories]', '[data-finance-overview-operations]'];
       refreshLayout = selectors.flatMap(selector => [...overview.querySelectorAll(selector)]).map(element => {
         const style = getComputedStyle(element);
