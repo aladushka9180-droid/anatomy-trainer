@@ -179,13 +179,28 @@
 
   function metricIcon(kind) {
     const paths = {
-      profit:'<ellipse cx="9" cy="6" rx="6" ry="3"/><path d="M3 6v5c0 1.7 2.7 3 6 3m-6-3v5c0 1.7 2.7 3 6 3m6-13v4"/><circle cx="16" cy="16" r="5"/>',
+      profit:'<ellipse cx="15" cy="5.5" rx="7" ry="3.5"/><path d="M8 5.5V11m14-5.5v9c0 1.8-3.1 3.5-7 3.5m7-8c0 1.8-3.1 3.5-7 3.5"/><ellipse cx="8" cy="14" rx="6" ry="3"/><path d="M2 14v4c0 4 12 4 12 0v-4"/>',
+      materials:'<path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5"/>',
+      payroll:'<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m1-17a4 4 0 0 1 0 8m1 3c3 .5 4 2 4 5"/>',
+      other:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+      visit:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
       received:'<path d="M20 8V5a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14v11H6a3 3 0 0 1-3-3V6"/><path d="M20 12h-5a2 2 0 0 0 0 4h5"/><path d="M16 14h.01"/>',
       expense:'<path d="M5 3l2 1 2-1 3 1 3-1 2 1 2-1v18l-2-1-2 1-3-1-3 1-2-1-2 1V3Z"/><path d="M9 8h6m-6 4h6m-6 4h4"/>',
       rent:'<path d="m3 10 9-8 9 8M5 8v13h5v-7h4v7h5V8"/>',
       goods:'<path d="M5 7h14l2 14H3L5 7Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>'
     };
     return `<svg class="finance-center__metric-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]}</svg>`;
+  }
+
+  function expenseIcon(id, name, rentId) {
+    if (rentId && id === rentId) return 'rent';
+    switch (name?.trim().toLowerCase()) {
+      case 'аренда': return 'rent';
+      case 'материалы': return 'materials';
+      case 'зарплата': case 'выплата зарплаты': return 'payroll';
+      case 'прочее': return 'other';
+      default: return 'expense';
+    }
   }
 
   function metricHeading(kind, label) {
@@ -197,13 +212,13 @@
       <div class="finance-center__hero">
         <button class="finance-center__metric is-profit" type="button" data-finance-detail="profit">${metricHeading('profit','Осталось после расходов')}<strong data-finance-profit${overview ? '' : ' data-finance-net'}>—</strong><small class="finance-center__profit-note" data-finance-result-note>Получено минус расходы</small><small class="finance-center__comparison"><span data-finance-change="net"></span><span data-finance-comparison-period="net"></span></small></button>
         <button class="finance-center__metric" type="button" data-finance-detail="received">${metricHeading('received','Получено')}<strong data-finance-received>—</strong><small data-finance-received-note>Учтённые оплаты</small><small class="finance-center__comparison"><span data-finance-change="received"></span><span data-finance-comparison-period="received"></span></small></button>
-        <button class="finance-center__metric" type="button" data-finance-detail="expense">${metricHeading('expense','Расходы')}<strong data-finance-expense>—</strong><small>Оплаченные расходы</small><small class="finance-center__comparison"><span data-finance-change="expense"></span><span data-finance-comparison-period="expense"></span></small></button>
+        <button class="finance-center__metric" type="button" data-finance-detail="expense">${metricHeading('expense','Расходы')}<strong data-finance-expense>—</strong>${overview ? '' : '<small>Оплаченные расходы</small>'}<small class="finance-center__comparison"><span data-finance-change="expense"></span><span data-finance-comparison-period="expense"></span></small></button>
       </div>
       <div class="finance-center__compact-metrics">
         <button type="button" data-finance-detail="rent">${metricHeading('rent','Аренда')}<strong data-finance-rent>—</strong><small data-finance-rent-note>В составе расходов</small></button>
         <button type="button" data-finance-detail="goods">${metricHeading('goods','Товары')}<strong data-finance-goods>—</strong><small data-finance-goods-note>Количество и сумма</small></button>
       </div>
-      <div class="finance-center__summary-foot"><span data-finance-comparison-label></span><button class="finance-center__data-state" type="button" data-finance-detail="completeness"><span data-finance-data-state>Не рассчитано</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9v1"/></svg></button></div>
+      <div class="finance-center__summary-foot"><span data-finance-comparison-label></span><button class="finance-center__data-state" type="button" data-finance-detail="completeness"><span data-finance-data-state>Не рассчитано</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path class="finance-center__info" d="M12 10v6m0-9v1"/><path class="finance-center__check" d="m8 12 3 3 5-6"/></svg></button></div>
       <div class="finance-center__pending" data-finance-pending hidden><p data-finance-pending-note></p><button type="button" data-finance-detail="unposted">Проверить оплаты →</button></div>
       ${overview ? '<div class="finance-center__status finance-center__overview-status" data-finance-read-status role="status" hidden><span data-finance-read-message></span><button type="button" data-finance-retry>Повторить</button></div>' : ''}
       <p class="finance-center__date-basis" data-finance-date-basis></p>
@@ -318,6 +333,7 @@
 
   function renderSummary(target, data) {
     const set = (selector, value) => { const node = target.querySelector(selector); if (node) node.textContent = value; };
+    const isOverview = target.id === 'reportFinanceOverview';
     const available = data?.available;
     const unavailableLabel = data?.branchFinanceUnavailable ? 'Доступно для всех филиалов' : 'Источник недоступен';
     const receivedKnown = available && data.receivedKnown;
@@ -332,13 +348,18 @@
     set('[data-finance-result-note]', resultKnown ? '' : !receivedKnown ? 'Поступления не подтверждены' : !expenseKnown ? 'Расходы не подтверждены' : 'Движение денег не подтверждено');
     const rent = rentAmount(data);
     set('[data-finance-rent]', rent === null ? '—' : formatRubles(rent));
-    set('[data-finance-rent-note]', rent === null ? 'Нет данных' : 'В составе расходов');
+    set('[data-finance-rent-note]', rent === null ? 'Нет данных' : isOverview ? '' : 'В составе расходов');
     set('[data-finance-goods]', data?.goods.known ? `${Number(data.goods.quantity).toLocaleString('ru-RU')} шт.` : '—');
-    set('[data-finance-goods-note]', data?.goods.known ? `${formatRubles(data.goods.amountMinor)} до возвратов` : data.locationId ? 'Для всех филиалов' : unavailableLabel);
+    const goodsNote = target.querySelector('[data-finance-goods-note]');
+    if (goodsNote) {
+      goodsNote.classList.toggle('is-amount', isOverview && data.goods.known);
+      goodsNote.textContent = data.goods.known ? formatRubles(data.goods.amountMinor) + (isOverview ? '' : ' до возвратов')
+        : data.locationId ? 'Для всех филиалов' : unavailableLabel;
+    }
     const marks = markedVisitAmount(data);
     const showMarks = marks && (!receivedKnown || data.summary.receivedMinor === 0);
     set('[data-finance-received-note]', !available ? unavailableLabel : showMarks ? 'В визитах отмечено ' + formatRubles(marks)
-      : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? 'После возвратов'
+      : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? (isOverview ? '' : 'После возвратов')
       : data.financeEnabled ? 'Операции и отметки в визитах' : 'Отметки оплаты · по визитам');
     set('[data-finance-date-basis]', !available ? data?.availabilityMessage || 'Движение денег за эти даты не подтверждено. Обновите данные.' : data.dateBasis === 'operations'
       ? (data.locationId ? 'Показаны только операции этого филиала. Общие расходы видны при выборе «Все филиалы».' : 'Деньги — по дате операции. Визиты — по дате визита.')
@@ -348,6 +369,7 @@
       && data.goods.known && rent !== null && data.visits?.known !== false && !data.summary.serviceValueUnknownVisits
       && data.summary.totalVisits === data.summary.paymentKnownVisits;
     set('[data-finance-data-state]', complete ? 'Данные полные' : available && (receivedKnown || expenseKnown || data.goods.known) ? 'Учтена часть данных' : 'Не рассчитано');
+    target.querySelector('.finance-center__data-state')?.classList.toggle('is-complete', complete);
     const pending = target.querySelector('[data-finance-pending]');
     if (pending) {
       pending.hidden = !available || !pendingCount;
@@ -372,12 +394,16 @@
       set('[data-finance-comparison-period="' + kind + '"]', known && comparable && Number.isSafeInteger(previous) ? 'к ' + baseline : '');
       hasDelta ||= Boolean(delta);
     }
-    set('[data-finance-comparison-label]', hasDelta ? 'Сравнение с ' + baseline : '');
+    set('[data-finance-comparison-label]', hasDelta ? 'К периоду ' + baseline : '');
     set('.finance-center__breakdown summary', resultKnown ? 'Осталось после расходов · ' + formatRubles(data.summary.netMinor) : 'Сводка за период');
     target.querySelectorAll('.finance-center__summary [data-finance-detail]').forEach(button => {
       const label = [...button.querySelectorAll('.finance-center__metric-name, strong, small:not(.finance-center__comparison), [data-finance-change], [data-finance-comparison-period], [data-finance-data-state]')]
         .map(node => node.textContent.trim()).filter(Boolean).join(' ');
-      button.setAttribute('aria-label', `${label}. Открыть детализацию`);
+      const detail = button.dataset.financeDetail;
+      const note = isOverview && detail === 'goods' && data.goods.known ? ' до возвратов'
+        : isOverview && detail === 'rent' && rent !== null ? ' в составе расходов'
+        : isOverview && detail === 'received' && receivedKnown && data.dateBasis === 'operations' ? ' после возвратов' : '';
+      button.setAttribute('aria-label', `${label}${note}. Открыть детализацию`);
     });
   }
 
@@ -533,12 +559,17 @@
       if (!overview) return;
       const add = overview.querySelector('[data-finance-overview-add]');
       if (data.permissions.canAddExpense && !add) {
-        const button = createElement('button', '', 'Добавить расход'); button.type = 'button'; button.dataset.financeOverviewAdd = '';
+        const button = createElement('button', '', '+ Расход'); button.type = 'button'; button.dataset.financeOverviewAdd = '';
+        button.setAttribute('aria-label','Добавить расход');
         overview.querySelector('.finance-dashboard__expense-actions').prepend(button);
       } else if (!data.permissions.canAddExpense) add?.remove();
       const chart = overview.querySelector('[data-finance-overview-chart]');
       const categories = overview.querySelector('[data-finance-overview-categories]');
       const operations = overview.querySelector('[data-finance-overview-operations]');
+      const basis = overview.querySelector('[data-finance-date-basis]');
+      // Only move the routine explanation below the chart. Scope and source warnings stay by the totals.
+      const routine = data.available && data.dateBasis === 'operations' && !data.locationId && !data.cashProjectionUnavailable;
+      overview.querySelector(routine ? '.finance-dashboard__movement' : '.finance-center__summary').append(basis);
       chart.replaceChildren(); categories.replaceChildren(); operations.replaceChildren();
       const series = receiptSeries(data);
       overview.querySelector('#financeOverviewMovementTitle').textContent = `Поступления по ${series.grain === 'month' ? 'месяцам' : series.grain === 'week' ? 'неделям' : 'дням'}`;
@@ -559,7 +590,7 @@
       const maxCost = Math.max(1,...rows.map(row=>Math.abs(row.amountMinor)));
       for (const row of rows.slice(0,4)) {
         const button = createElement('button','finance-dashboard__row'); button.type='button'; button.dataset.financeDetail=`category:${row.id}`;
-        const icon = createElement('span','finance-dashboard__icon'); icon.innerHTML=metricIcon(row.id === data.rentCategoryId ? 'rent' : 'expense');
+        const icon = createElement('span','finance-dashboard__icon'); icon.innerHTML=metricIcon(expenseIcon(row.id,row.name,data.rentCategoryId));
         const label = createElement('span','finance-dashboard__row-copy',row.name);
         label.append(costTrack(row.amountMinor,maxCost));
         button.append(icon,label,createElement('strong','',formatRubles(row.amountMinor)),createElement('span','finance-dashboard__arrow','›'));
@@ -570,9 +601,12 @@
       if (!recent.length) dashboardNotice(operations,data.receivedKnown && data.expenseKnown ? 'Операций за этот период нет.' : 'Журнал подтверждён частично.');
       for (const row of recent) {
         const button = createElement('button','finance-dashboard__row'); button.type='button'; button.dataset.financeDetail=`operation:${row.id}`;
-        const icon = createElement('span','finance-dashboard__icon'); icon.innerHTML=metricIcon(row.flow === 'expense' ? 'expense' : 'received');
+        const icon = createElement('span','finance-dashboard__icon');
+        icon.innerHTML=metricIcon(row.flow === 'expense' ? expenseIcon(row.categoryId,row.category,data.rentCategoryId)
+          : row.label === 'Оплата визита' ? 'visit' : row.label === 'Продажа' ? 'goods' : 'received');
         const copy = createElement('span','finance-dashboard__row-copy');
-        copy.append(createElement('span','',row.label),createElement('small','',operationDate(row.occurredAt,data.timezone,row.datePrecision)));
+        const name = row.label === 'Оплата расхода' && row.category ? row.category : row.label;
+        copy.append(createElement('span','',name),createElement('small','',operationDate(row.occurredAt,data.timezone,row.datePrecision)));
         const amount = createElement('strong',row.amountMinor > 0 && row.flow === 'received' ? 'is-received' : '',`${row.amountMinor > 0 ? '+' : ''}${formatRubles(row.amountMinor)}`);
         button.append(icon,copy,amount,createElement('span','finance-dashboard__arrow','›')); operations.append(button);
       }
@@ -599,8 +633,8 @@
         const label=createElement('span','',amount); label.style.top=position+'%'; axis.append(label);
         const grid=createElement('i',value===0 ? 'is-zero' : ''); grid.style.top=position+'%'; surface.append(grid);
       }
-      const tooltip=createElement('span','finance-dashboard__tooltip'), dot=createElement('span','finance-dashboard__dot');
-      tooltip.setAttribute('aria-hidden','true'); dot.setAttribute('aria-hidden','true'); surface.append(tooltip,dot);
+      const dot=createElement('span','finance-dashboard__dot');
+      dot.setAttribute('aria-hidden','true'); surface.append(dot);
       const dates=createElement('div','finance-dashboard__dates');
       const indices=[...new Set([0,Math.round((points.length-1)/4),Math.round((points.length-1)/2),Math.round((points.length-1)*3/4),points.length-1])];
       for(const index of indices) dates.append(createElement('span','',series.grain==='week' ? points[index].label.split(' — ')[0] : points[index].label));
@@ -609,7 +643,9 @@
       const previous=createElement('button','','‹'), selected=createElement('button','finance-dashboard__selected'), next=createElement('button','','›');
       for(const button of [previous,selected,next])button.type='button';
       previous.setAttribute('aria-label','Предыдущая дата на графике'); next.setAttribute('aria-label','Следующая дата на графике');
-      controls.append(previous,selected,next); target.append(controls);
+      selected.setAttribute('aria-live','polite');
+      selected.setAttribute('aria-atomic','true');
+      controls.append(previous,selected,next); target.prepend(controls);
       surface.setAttribute('aria-description','Выберите дату на графике. Стрелки ← и → меняют дату.');
       if(low<0)target.append(createElement('p','finance-dashboard__chart-help','Ниже нуля — возвраты превысили поступления.'));
       const scopeKey=JSON.stringify([data.organizationId,data.contextToken,data.bounds,data.filters.selectedMaster]);
@@ -617,15 +653,19 @@
       function select(value) {
         index=Math.max(0,Math.min(points.length-1,value)); const point=points[index]; state.overviewSelection={scopeKey,index};
         const x=points.length===1 ? 50 : index/(points.length-1)*100, y=(top-point.receivedMinor)/span*100;
-        surface.style.setProperty('--selected-day',x+'%'); dot.style.left=x+'%'; dot.style.top=y+'%'; tooltip.style.left=`clamp(78px,${x}%,calc(100% - 78px))`;
-        tooltip.replaceChildren(createElement('small','',point.label),createElement('strong','',formatRubles(point.receivedMinor)));
+        surface.style.setProperty('--selected-day',x+'%'); dot.style.left=x+'%'; dot.style.top=y+'%';
         surface.setAttribute('aria-valuenow',String(index)); surface.setAttribute('aria-valuetext',`${point.label}: ${formatRubles(point.receivedMinor)}`);
-        selected.textContent=`${point.label} · ${formatRubles(point.receivedMinor)} ›`;
+        selected.replaceChildren(createElement('span','',point.label + ' · '),createElement('strong','',formatRubles(point.receivedMinor)));
+        selected.setAttribute('aria-label',`Открыть операции за ${point.label}, ${formatRubles(point.receivedMinor)}`);
         selected.dataset.financeDetail=`received-range:${point.start}:${point.end}`;
         previous.disabled=index===0; next.disabled=index===points.length-1;
       }
       const pointerIndex=event=>Math.round(Math.max(0,Math.min(1,(event.clientX-surface.getBoundingClientRect().left)/surface.getBoundingClientRect().width))*(points.length-1));
-      surface.addEventListener('pointermove',event=>{if(event.pointerType==='mouse')select(pointerIndex(event));});
+      surface.addEventListener('pointermove',event=>{
+        if(event.pointerType!=='mouse')return;
+        const nextIndex=pointerIndex(event);
+        if(nextIndex!==index)select(nextIndex);
+      });
       surface.addEventListener('click',event=>select(pointerIndex(event)));
       surface.addEventListener('keydown',event=>{
         if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -1010,7 +1050,7 @@
         if (isReceived && data.dateBasis !== 'operations') find('#financeDetailTitle').textContent = 'Оплаты по отчёту';
         body.append(createElement('p', 'finance-center__detail-formula', known ? formatRubles(amount) : 'Не рассчитано'));
         body.append(createElement('p', 'finance-center__detail-note', data.dateBasis === 'operations'
-          ? isReceived ? 'По дате финансовой операции. Визиты учитываются по дате визита, поэтому суммы могут различаться.'
+          ? isReceived ? 'После возвратов, по дате финансовой операции. Визиты учитываются по дате визита, поэтому суммы могут различаться.'
             : kind === 'rent' ? 'По дате оплаты. Аренда уже включена в общие расходы.' : 'По дате оплаты расхода.'
           : 'Отчёт содержит отметки оплаты по датам визитов и финансовые операции. Отдельная дата некоторых оплат не подтверждена.'));
         const marks = isReceived && markedVisitAmount(data);

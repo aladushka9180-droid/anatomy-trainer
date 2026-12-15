@@ -337,8 +337,16 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard #analyt
   & .report-head .report-branch-filter { display:flex; align-items:center; min-width:0; margin:0; padding:0; }
   & .report-branch-filter :is(select,.pro-select-trigger) { width:100%; min-width:0; min-height:44px; margin:0; font-weight:450; font-size:calc(.8125rem + var(--provider-text-step,0px)); border:1px solid var(--theme-line); box-shadow:none; border-radius:10px; background-color:var(--theme-surface); color:var(--theme-ink); }
   & .report-head :is(#reportFilterToggle,.report-performer-filter,#exportBookings) { border-radius:10px; }
+  & .report-head #exportBookings { background:var(--theme-surface)!important; color:var(--theme-ink)!important; border:1px solid var(--theme-line); }
+  & .report-head #exportBookings:hover { border-color:var(--theme-accent); }
+  & .report-head .view-description { display:none; }
+  & .report-head>div:first-child { align-self:center; }
   & .report-view-tabs { margin:8px 0 12px; }
   & .report-view-tabs>button { border-radius:0; }
+  @media(min-width:1000px) {
+    & .report-view-tabs { grid-template-columns:repeat(4,minmax(7rem,max-content)); justify-content:start; }
+    & .report-view-tabs>button { font-size:calc(1rem + var(--provider-text-step,0px)); padding-inline:18px; }
+  }
   & .report-business-grid { gap:14px; align-items:start; }
   & .report-utilization { grid-column:1/-1; }
   & :is(.report-clients,.report-retention,.report-utilization,.report-performers) {
