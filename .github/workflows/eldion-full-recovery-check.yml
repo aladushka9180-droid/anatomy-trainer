@@ -200,6 +200,20 @@ jobs:
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint
           test "$(wc -l < checkpoint)" -eq 8
           grep -q '^files|6|' checkpoint
+          # The portable archive does not restore schema or auth ACLs.
+          # Collect only effective capabilities required by these exact SQL files.
+          cat > v204-rights.sql <<'SQL'
+          begin read only;
+          select has_schema_privilege('postgres','public','USAGE'),
+                 has_schema_privilege('postgres','public','CREATE'),
+                 has_schema_privilege('postgres','auth','USAGE'),
+                 has_column_privilege('postgres','auth.users','id','REFERENCES'),
+                 has_schema_privilege('authenticated','public','USAGE'),
+                 has_schema_privilege('authenticated','auth','USAGE'),
+                 has_function_privilege('authenticated','auth.uid()','EXECUTE');
+          rollback;
+          SQL
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < v204-rights.sql > source-config/v204-rights
           stage=dump
           b=eldion-test-copy-input
           read_db pg_dump --format=custom --lock-wait-timeout=5s </dev/null | seal "$b/database.dump.gpg"
@@ -214,6 +228,8 @@ jobs:
           unset key
           stage=unchanged
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint.after
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < v204-rights.sql > rights.after
+          cmp -s source-config/v204-rights rights.after
           unset SUPABASE_DB_URL
           cmp -s checkpoint checkpoint.after
           (cd "$b" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
@@ -269,7 +285,7 @@ jobs:
           bash "$RUNNER_TEMP/payroll-check.sh"
       # v204 rehearsal only. Pin the three reviewed SQL files from cfe3be2f8009e9e7788316de22bb4a0b4f06896f.
       - name: Stage the offline v204 migration
-        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        if: github.event_name == 'push' && github.event.before == '0484180fcf5ddc0a4ab68d306018f143dd313ea5'
         run: |
           set -euo pipefail
           umask 077
@@ -498,7 +514,7 @@ jobs:
           commit;
           SQL204
       - name: Stage the v204 rollback and synthetic tests
-        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        if: github.event_name == 'push' && github.event.before == '0484180fcf5ddc0a4ab68d306018f143dd313ea5'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/v204"
@@ -613,7 +629,7 @@ jobs:
           c3f4db8737e2e78b9ff4ca8a29ad28b07835ac29ff4b78b6679354f0647b78fa  test.sql
           HASHES
       - name: Rehearse v204 once on an offline clone with verified permissions
-        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        if: github.event_name == 'push' && github.event.before == '0484180fcf5ddc0a4ab68d306018f143dd313ea5'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -643,6 +659,32 @@ jobs:
             and to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is not null
             and to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is not null
             and to_regclass('public.certificate_design_issues') is not null" </dev/null)" = t
+          stage=expense-access
+          rights="$RUNNER_TEMP/source-config/v204-rights"
+          if ! grep -Fxq 't|t|t|t|t|t|t' "$rights"; then
+            echo 'Required source capability missing. No grant inferred.'
+            exit 1
+          fi
+          # Each local grant is allowed only after the above read-only source proof.
+          check_rights(){ sql -f - < "$RUNNER_TEMP/v204-rights.sql" > observed-rights 2>rights.err; }
+          check_rights
+          IFS='|' read -r pu pc au ref cu ca uid < observed-rights
+          mirror(){
+            if [[ "$1" == f ]]; then
+              echo "Restoring missing local capability: $2"
+              sql -c "$3" </dev/null >grant.log 2>grant.err || { classify grant.err; exit 1; }
+            fi
+          }
+          mirror "$pu" postgres-public-usage 'GRANT USAGE ON SCHEMA public TO postgres'
+          mirror "$pc" postgres-public-create 'GRANT CREATE ON SCHEMA public TO postgres'
+          mirror "$au" postgres-auth-usage 'GRANT USAGE ON SCHEMA auth TO postgres'
+          mirror "$ref" postgres-auth-user-id-references 'GRANT REFERENCES (id) ON auth.users TO postgres'
+          mirror "$cu" authenticated-public-usage 'GRANT USAGE ON SCHEMA public TO authenticated'
+          mirror "$ca" authenticated-auth-usage 'GRANT USAGE ON SCHEMA auth TO authenticated'
+          mirror "$uid" authenticated-uid 'GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated'
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS seven required source capabilities matched on isolated database'
           cd "$RUNNER_TEMP/v204"
           sha256sum --strict -c SHA256SUMS
           pg204(){
@@ -679,6 +721,8 @@ jobs:
           cmp -s before reverted
           sql < "$private/roles.sql" > "$private/result.json"
           (cd "$private" && python3 compare.py 2>check.log)
+          check_rights
+          cmp -s "$rights" observed-rights
           echo 'PASS v204 rollback before first edit, original definition, counts and privileges'
           stage=expense-reapply
           pg204 postgres apply.sql
