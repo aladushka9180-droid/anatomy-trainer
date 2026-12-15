@@ -1,0 +1,124 @@
+name: Eldion Pro manual expense corrections v204
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-expense-v204.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+
+jobs:
+  expense:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'c7ad61b49e9ebd5680cc10fe5a1ef5ff0dde773d' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Verify the exact rehearsed SQL, fresh backup, rollback and release scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD^)" = 0e7ffb414b919ba654ddde34cc06c2f2e01239d4
+          test "$(git rev-parse HEAD^^)" = c7ad61b49e9ebd5680cc10fe5a1ef5ff0dde773d
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-expense-v204.yml
+          test "$(git hash-object --no-filters .github/workflows/eldion-full-recovery-check.yml)" = 81238ac878a050b186b7e2d726cd99130a68af22
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          gh api "$repo/actions/runs/49580027338" | jq -e '
+            .head_sha=="c7ad61b49e9ebd5680cc10fe5a1ef5ff0dde773d" and .path==".github/workflows/eldion-full-recovery-check.yml" and .event=="push" and
+            .head_branch=="main" and .conclusion=="success" and .run_attempt==1 and
+            (now-(.created_at|fromdateiso8601) | .>=0 and .<7200)' >/dev/null
+          gh api "$repo/actions/runs/49580027338/jobs" | jq -e '
+            any(.jobs[].steps[]; (.name|startswith("Rehearse v204 once on an offline clone")) and .conclusion=="success")' >/dev/null
+          gh api "$repo/actions/runs/49580027338/artifacts" | jq -e '
+            any(.artifacts[]; .name=="eldion-full-49580027338-1" and .expired==false and
+            .digest=="sha256:bf88d30db830aaa54510f597b1701b4bbb7c12a79de8026c409c0dbdfddddc5f")' >/dev/null
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          command -v psql
+          python3 - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import re, hashlib, sys
+          app=Path('minuta-online-booking')
+          target=Path(sys.argv[1])
+          src=(app/'supabase-migration-v204-manual-expense-edit.sql').read_bytes()
+          assert hashlib.sha256(src).hexdigest()=='43f14a5257189a400b388b61b981079f471e1e0141ad215fa1eaef8da4f4c0d7'
+          assert hashlib.sha256((app/'recovery/rollback-manual-expense-edit-v204.sql').read_bytes()).hexdigest()=='b7514a99335c6e3231f06505831dc28e94fd046d30ebae8d8a606410e00ac8b6'
+          src=src.decode()
+          assert src.count('\nbegin;\n')==1 and src.count('\ncommit;\n')==1 and src.endswith('\ncommit;\n')
+          before="""do $check$
+          begin
+            if current_user <> 'postgres' or current_database() <> 'postgres'
+               or to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is null
+               or to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is null
+               or to_regclass('public.certificate_design_issues') is null
+               or not has_column_privilege('postgres','auth.users','id','REFERENCES')
+               or not has_schema_privilege('postgres','public','CREATE')
+               or not has_schema_privilege('postgres','auth','USAGE')
+               or not has_schema_privilege('authenticated','public','USAGE')
+               or not has_schema_privilege('authenticated','auth','USAGE')
+               or not has_function_privilege('authenticated','auth.uid()','EXECUTE')
+            then raise exception 'unexpected target or permissions'; end if;
+          end $check$;
+          """
+          check=src[src.index("do $guard$"):src.index("end $guard$;")+len("end $guard$;")]
+          bodies=re.findall(r'create function public\.(\w+)\(.*? as \$\$(.*?)\$\$;',src,re.S)
+          assert len(bodies)==3
+          expected=','.join("('%s','%s')"%(name,hashlib.md5(body.encode()).hexdigest()) for name,body in bodies)
+          after="""do $post$
+          declare
+            rel regclass:='public.financial_manual_expense_edits_v1'::regclass;
+          begin
+            if not exists (select from pg_class where oid=rel and relrowsecurity and relforcerowsecurity and relowner='postgres'::regrole)
+               or not exists (select from pg_policy where polrelid=rel and polname='financial_manual_expense_edits_read_v1' and polcmd='r')
+               or not exists (select from pg_trigger where tgrelid=rel and tgname='financial_manual_expense_edits_immutable_v1' and tgenabled='O')
+               or has_table_privilege('anon',rel,'SELECT,INSERT,UPDATE,DELETE')
+               or has_table_privilege('authenticated',rel,'INSERT,UPDATE,DELETE')
+               or not has_table_privilege('authenticated',rel,'SELECT')
+               or (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid='public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)'::regprocedure)
+                   is distinct from 'bdd4f0d7ecb01d143e6f9d0a8775953f'
+               or (select count(*) from pg_proc p join (values @expected@) expected(name,hash)
+                   on p.proname=expected.name and p.pronamespace='public'::regnamespace
+                   where p.prosecdef and p.proowner='postgres'::regrole and md5(replace(p.prosrc,chr(13),''))=expected.hash
+                   and not has_function_privilege('anon',p.oid,'EXECUTE')
+                   and has_function_privilege('authenticated',p.oid,'EXECUTE')=(p.proname<>'reverse_manual_expense_for_edit_v1'))<>3
+            then raise exception 'v204 contract mismatch'; end if;
+          end $post$;
+          """.replace('@expected@',expected)
+          (target/'before.sql').write_text('begin read only;\n'+before+check+'\nrollback;\n',newline='\n')
+          (target/'apply.sql').write_text(src.replace('do $guard$',before+'do $guard$').removesuffix('commit;\n')+after+'commit;\n',newline='\n')
+          (target/'after.sql').write_text('begin read only;\n'+after+'rollback;\n',newline='\n')
+          PY
+      - name: Apply only the schema change atomically with preflight and read-only recheck
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          unset SUPABASE_DB_URL
+          log="$RUNNER_TEMP/v204-result"
+          trap 'rm -f -- "$log"' EXIT
+          for phase in before apply after; do
+            access=on
+            if [[ "$phase" == apply ]]; then access=off; fi
+            if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=3000 -c statement_timeout=45000" psql "$db" -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$RUNNER_TEMP/$phase.sql" >"$log" 2>&1; then
+              echo "Stopped at $phase. Check database state before any further action."
+              grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+              exit 1
+            fi
+            echo "PASS schema v204 $phase"
+          done
