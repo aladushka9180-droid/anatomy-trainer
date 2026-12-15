@@ -74,7 +74,7 @@ jobs:
           console.log('\\connect referrals_test');
           console.log(fs.readFileSync('minuta-online-booking/tests/loyalty-preview-native-fixture.sql','utf8').replace(/^create role .*;\r?\n/gm,''));
           console.log("alter table public.bookings add column total_price_rub integer default 100;");
-          console.log("alter table public.booking_outcomes add column payment_method text default 'unpaid',add column amount_rub integer default 0;");
+          console.log("alter table public.booking_outcomes add column payment_method text default 'unpaid',add column amount_rub integer default 0,add column calculated_amount_rub integer;");
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v166.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-candidate-loyalty-adjustment-preview.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));

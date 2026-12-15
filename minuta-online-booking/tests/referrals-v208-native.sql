@@ -78,6 +78,17 @@ insert into public.booking_outcomes(booking_id,visit_status,payment_method,amoun
 do $$begin
  if (select count(*) from public.referral_credits_v208 where active)<>1 then raise exception 'unknown total credited';end if;
 end $$;
+-- Per-minute visits use their actual calculated charge. Paying the original
+-- estimate is not full payment when the completed procedure took longer.
+update public.booking_outcomes set calculated_amount_rub=200 where booking_id='a0000000-0000-4000-8000-000000000022';
+update public.bookings set total_price_rub=100 where id='a0000000-0000-4000-8000-000000000022';
+do $$begin
+ if (select count(*) from public.referral_credits_v208 where active)<>1 then raise exception 'partial actual charge credited';end if;
+end $$;
+update public.booking_outcomes set amount_rub=200 where booking_id='a0000000-0000-4000-8000-000000000022';
+do $$begin
+ if (select count(*) from public.referral_credits_v208 where active)<>2 then raise exception 'full actual charge not credited';end if;
+end $$;
 insert into auth.users values('00000000-0000-4000-8000-000000000099');
 set local test.uid='00000000-0000-4000-8000-000000000099';
 do $$begin
