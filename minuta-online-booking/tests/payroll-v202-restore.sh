@@ -29,3 +29,7 @@ echo 'PASS calculation rollback preserves the scoped workspace and policies'
 (cd "$a"; bash recovery/render-payroll-v202.sh reapply) > operation.sql
 pg202 -f - <operation.sql >pay.log 2>&1 || { classify pay.log; exit 1; }
 check202 after
+stage=restored-integration-counts
+sql -f - < "$a/recovery/connection-counts-v202.sql" > restored-counts.log 2>&1 || { classify restored-counts.log; exit 1; }
+echo 'Configuration on the restored checkpoint (scheduler history may be absent)'
+grep -Ex 'external=[0-9]+,webhooks=[0-9]+,yandex=[0-9]+,payment=[0-9]+,telegram=[0-9]+,other_channels=[0-9]+,jobs=[0-9]+,successful=[0-9]+' restored-counts.log
