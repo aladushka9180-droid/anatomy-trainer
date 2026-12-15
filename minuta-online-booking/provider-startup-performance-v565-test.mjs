@@ -92,7 +92,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1049 adds 417 measured CSS bytes for visible desktop closed-day labels; no reserve.
 // Individual visit rates keep validation and retry handling in the booking controller.
 // Cap the measured integrated shell size. The core asset list is unchanged.
-assert.ok(precacheBytes <= 3_802_957, `Core precache is too large: ${precacheBytes} bytes`);
+// Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
+assert.ok(precacheBytes <= 3_806_229, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
