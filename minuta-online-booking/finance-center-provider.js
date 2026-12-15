@@ -64,9 +64,10 @@
 
   // The ledger's occurred_at is the operation date. Do not substitute booking_date.
   // Only complete, paginated RLS-protected reads are eligible for this projection.
-  function projectCashLedger(transactions, { bounds, timezone, originals = [], expenses = [], debtSources = [], masterId = '', otherCategoryId = 'other', salaryCategoryId = 'salary' } = {}) {
+  function projectCashLedger(transactions, { bounds, timezone, organizationId = '', originals = [], expenses = [], debtSources = [], masterId = '', otherCategoryId = 'other', salaryCategoryId = 'salary' } = {}) {
     const bases = new Map([...originals, ...transactions].map(row => [row.id, row]));
     const expenseSources = new Map(expenses.map(row => [row.expense_source_id, row]));
+    const reversedPayments = new Set(transactions.map(row => row.reversal_of).filter(Boolean));
     const settlements = new Map(debtSources.map(row => [row.id, row]));
     const movement = new Map(), categories = new Map(), operations = [];
     let receivedMinor = 0, expenseMinor = 0, classified = true;
@@ -126,7 +127,15 @@
       operations.push({ id:row.id, occurredAt:row.occurred_at, type:row.operation_type === 'reversal' ? 'adjustment' : kind === 'commercial_refund' ? 'refund' : income ? 'income' : 'expense',
         flow:income ? 'received' : 'expense', category:expense ? category : '', categoryId:expense ? categoryId : '',
         label:row.operation_type === 'reversal' ? 'Корректировка операции' : ({ visit_service:'Оплата визита', customer_debt_settlement:'Погашение долга', commercial_sale:'Продажа', commercial_refund:'Возврат', supplier_expense_payment:'Оплата расхода', payroll_payment:'Выплата зарплаты' })[kind],
-        actorName:'', datePrecision:row.explanation?.date_precision === 'day' ? 'day' : 'instant', amountMinor:income ? receipt : cash });
+        actorName:'', datePrecision:row.explanation?.date_precision === 'day' ? 'day' : 'instant', amountMinor:income ? receipt : cash,
+        manualExpense:source?.id && source.payment_transaction_id === row.id && source.amount_minor === -cash
+          && kind === 'supplier_expense_payment' && row.operation_type !== 'reversal'
+          && !reversedPayments.has(row.id) ? { id:source.id, locationId:source.location_id || '', organizationId, categoryId:source.category_id,
+            amountMinor:source.amount_minor, occurredOn:businessDate(row.occurred_at, timezone), performerId:source.performer_id || '',
+            paymentAccountId:(row.financial_postings || []).find(posting => posting.side === 'credit'
+              && posting.financial_accounts?.account_class === 'asset')?.account_id || '',
+            note:typeof row.explanation?.manual_expense_note === 'string' ? row.explanation.manual_expense_note
+              : source.title === source.category_name_snapshot ? '' : String(source.title || '').replace(`${source.category_name_snapshot}: `, '') } : null });
     }
     operations.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id));
     if (![receivedMinor, expenseMinor, receivedMinor - expenseMinor].every(Number.isSafeInteger)
@@ -248,7 +257,7 @@
       bounds, dateBasis:'visits_and_operations',
       summary:{
         receivedMinor:safeInteger(raw.summary?.received_minor),
-        expenseMinor:Math.max(0, safeInteger(raw.summary?.expense_minor)),
+        expenseMinor:safeInteger(raw.summary?.expense_minor),
         serviceMinor:Math.max(0, safeInteger(raw.summary?.services_minor)),
         debtMinor:Math.max(0, safeInteger(raw.summary?.debt_minor)),
         totalVisits,
@@ -261,10 +270,10 @@
         label:bucketLabel(row.bucket_start, grain),
         fullLabel:bucketLabel(row.bucket_start, grain, true),
         receivedMinor:safeInteger(row.received_minor),
-        expenseMinor:Math.max(0, safeInteger(row.expense_minor))
+        expenseMinor:safeInteger(row.expense_minor)
       })),
       expenseCategories:(Array.isArray(raw.expense_structure) ? raw.expense_structure : []).map(row => ({
-        id:String(row.category_id || row.name || ''), name:String(row.name || 'Без категории'), amountMinor:Math.max(0, safeInteger(row.amount_minor))
+        id:String(row.category_id || row.name || ''), name:String(row.name || 'Без категории'), amountMinor:safeInteger(row.amount_minor)
       })),
       rentCategoryId:String(categories.find(row => row.system_key === 'rent')?.id || ''),
       otherCategoryId:String(categories.find(row => row.system_key === 'other')?.id || 'other'),
@@ -292,6 +301,10 @@
       active_finance_category_not_found:'Выбранная категория расхода больше недоступна.',
       financial_manager_role_required:'Финансы доступны только владельцу и администратору.',
       manual_expense_future_date:'Дата расхода не может быть в будущем.',
+      manual_expense_edit_conflict:'Этот расход уже исправлен. Обновите список и откройте последнюю версию.',
+      manual_expense_edit_request_conflict:'С этой попыткой уже сохранены другие значения. Обновите список.',
+      manual_expense_not_found:'Расход недоступен. Обновите список.',
+      branch_access_denied:'Исходный филиал больше недоступен.',
       visit_payment_source_changed:'Отметка оплаты изменилась. Проверьте обновлённый список.',
       invalid_payment_date:'Проверьте дату оплаты: она не может быть в будущем.',
       destination_account_type_mismatch:'Выберите активный счёт для указанного способа оплаты.',
@@ -309,6 +322,7 @@
     let organization = null;
     let center = null;
     let lastDirectory = new Map();
+    let editCapability = null;
     let lastSelectedMaster = '';
     let generation = 0;
     let selectedScope = null;
@@ -436,10 +450,47 @@
       if (raw?.period?.start !== bounds.start || raw?.period?.end !== bounds.end || String(raw?.selected_performer_id || '') !== masterId)
         return { available:false, availabilityMessage:'Источник не подтвердил выбранные даты и сотрудника. Обновите данные.' };
       let normalized = normalizeFinanceScreen(raw, { organizationId:organization.id, period, bounds, contextToken:selectedScope?.contextToken });
+      if (normalized.financeEnabled && normalized.expenseDirectory.length && normalized.paymentAccounts.length && editCapability === null) {
+        try {
+          const capability = await rpc('get_minuta_manual_expense_edit_capabilities_v1', { p_organization:organization.id }, 'Редактирование расходов пока недоступно.');
+          assertContext();
+          editCapability = capability?.schema === 'minuta-manual-expense-edit-v1' && capability.can_edit === true;
+        } catch (error) { if (error?.name === 'AbortError') throw error; assertContext(); editCapability = null; }
+      }
+      normalized.permissions = { ...normalized.permissions, canEditExpense:editCapability === true };
       lastDirectory = new Map((normalized.expenseDirectory || []).map(item => [item.id, item.name]));
       lastSelectedMaster = masterId || '';
       // Never replace a scoped result with organization-wide journal or pending-payment rows.
       if (locationId && normalized.available) {
+        // Enrich only the manual payments in this branch page. Never widen its transaction selection.
+        if (editCapability && typeof db.from === 'function') {
+          const ids = (raw.operations || []).filter(row => row.source_kind === 'manual_expense' && row.kind === 'expense'
+            && UUID.test(row.transaction_id)).map(row => row.transaction_id);
+          if (ids.length) try {
+            const subset = (table, columns) => db.from(table).select(columns).eq('organization_id',requestOrganization);
+            const [sources, payments, reversals] = await Promise.all([
+              subset('financial_manual_expenses_v163','id,location_id,payment_transaction_id,expense_source_id,category_id,category_name_snapshot,performer_id,title,amount_minor')
+                .eq('location_id',locationId).in('payment_transaction_id',ids),
+              subset('financial_transactions','id,operation_type,source_id,occurred_at,explanation,financial_postings(account_id,side,amount_minor,financial_accounts(account_type,account_class))').in('id',ids),
+              subset('financial_transactions','reversal_of').in('reversal_of',ids)
+            ]);
+            assertContext();
+            if (sources.error || payments.error || reversals.error) throw new Error('manual_expense_source_unavailable');
+            const reversed = new Set(reversals.data.map(row => row.reversal_of));
+            const entries = projectCashLedger(payments.data.filter(row => !reversed.has(row.id)), {
+              bounds, timezone:normalized.timezone, organizationId:requestOrganization,
+              expenses:sources.data.filter(row => row.location_id === locationId && (!masterId || row.performer_id === masterId))
+            }).operations;
+            const editable = new Map(entries.filter(item => item.manualExpense).map(item => [item.id,item.manualExpense]));
+            normalized.operations.forEach((op,index) => {
+              const ref = raw.operations[index];
+              if (ref.source_kind === 'manual_expense' && op.type === 'expense') op.manualExpense = editable.get(ref.transaction_id);
+            });
+          } catch (error) {
+            assertContext();
+            normalized.permissions.canEditExpense = false;
+          }
+        }
         normalized.locationId = locationId;
         normalized.locationName = String(raw.location_name || 'Выбранный филиал');
         normalized.dateBasis = 'operations';
@@ -470,7 +521,7 @@
           if (!normalized.financeEnabled || typeof db.from !== 'function') return null;
           const from = previousBounds?.start || bounds.start;
           // Widen in UTC then filter exact dates in the organization's timezone.
-          const rows = await readPages('financial_transactions', 'id,operation_type,source_type,source_id,reversal_of,occurred_at,explanation,financial_postings(side,amount_minor,financial_accounts(account_type,account_class))', query =>
+          const rows = await readPages('financial_transactions', 'id,operation_type,source_type,source_id,reversal_of,occurred_at,explanation,financial_postings(account_id,side,amount_minor,financial_accounts(account_type,account_class))', query =>
             query.gte('occurred_at', `${isoDate(addDays(new Date(`${from}T12:00:00Z`), -1))}T00:00:00Z`)
               .lt('occurred_at', `${isoDate(addDays(new Date(`${bounds.end}T12:00:00Z`), 2))}T00:00:00Z`)
               .order('occurred_at', { ascending:false }).order('id', { ascending:false }));
@@ -479,7 +530,7 @@
           for (let offset = 0; offset < reversalIds.length; offset += 100) originals.push(...await readPages('financial_transactions', 'id,operation_type,source_id', query => query.in('id', reversalIds.slice(offset, offset + 100)).order('id')));
           const sourceIds = [...new Set([...rows, ...originals].filter(row => row.operation_type === 'supplier_expense_payment').map(row => row.source_id))];
           const expenses = [];
-          for (let offset = 0; offset < sourceIds.length; offset += 100) expenses.push(...await readPages('financial_manual_expenses_v163', 'expense_source_id,category_id,category_name_snapshot,performer_id', query => query.in('expense_source_id', sourceIds.slice(offset, offset + 100)).order('id')));
+          for (let offset = 0; offset < sourceIds.length; offset += 100) expenses.push(...await readPages('financial_manual_expenses_v163', 'id,location_id,payment_transaction_id,expense_source_id,category_id,category_name_snapshot,performer_id,title,amount_minor', query => query.in('expense_source_id', sourceIds.slice(offset, offset + 100)).order('id')));
           const settlementIds = [...new Set([...rows, ...originals].filter(row => row.operation_type === 'customer_debt_settlement').map(row => row.source_id))];
           const settlements = [];
           for (let offset = 0; offset < settlementIds.length; offset += 100) settlements.push(...await readPages('financial_debt_settlement_sources', 'id,visit_transaction_id,gross_minor,commission_minor', query => query.in('id', settlementIds.slice(offset, offset + 100)).order('id')));
@@ -511,7 +562,7 @@
               base.performerId = participant?.performer_id || participant?.seller_id || '';
             }
           }
-          const context = { bounds, timezone:normalized.timezone, originals, expenses, debtSources:settlements, masterId,
+          const context = { bounds, timezone:normalized.timezone, organizationId:organization.id, originals, expenses, debtSources:settlements, masterId,
             otherCategoryId:normalized.otherCategoryId, salaryCategoryId:normalized.salaryCategoryId };
           return { current:projectCashLedger(rows, context), previous:previousBounds ? projectCashLedger(rows, { ...context, bounds:previousBounds }) : null };
         })(),
@@ -614,6 +665,27 @@
           p_performer:lastSelectedMaster || null,
           p_request_id:payload.requestId
         }, 'Не удалось добавить расход.');
+      },
+      async updateExpense(payload) {
+        if (!isManager() || !requireWrites?.()) throw userError({ message:'writes_disabled', code:'WRITE_DISABLED' }, 'Изменения сейчас недоступны.');
+        if (!editCapability || payload.organizationId !== organization.id || !UUID.test(payload.expenseId || '') || (payload.locationId || '') !== currentLocation())
+          throw userError({ message:'stale_finance_context', code:'WRITE_DISABLED' }, 'Финансовый контекст изменился. Откройте расход снова.');
+        const receipt = await rpc('edit_minuta_manual_expense_v1', {
+          p_organization:organization.id, p_expense:payload.expenseId, p_category:payload.categoryId,
+          p_payment_account:payload.paymentAccountId, p_amount_minor:payload.amountMinor,
+          p_occurred_on:payload.occurredOn, p_note:payload.note, p_request_id:payload.requestId
+        }, 'Не удалось изменить расход. Данные сохранены в форме.');
+        if (!UUID.test(receipt?.id || '') || receipt.original_id !== payload.expenseId || receipt.id === payload.expenseId)
+          throw Object.assign(new Error('expense_receipt_unconfirmed'), { ambiguous:true });
+        return receipt;
+      },
+      async findExpenseEditByRequestId(requestId) {
+        if (!isManager() || !UUID.test(requestId || '')) return null;
+        const expectedOrganization = organization.id;
+        const result = await db.from('financial_manual_expense_edits_v1').select('replacement_expense_id')
+          .eq('organization_id', expectedOrganization).eq('request_id', requestId).maybeSingle();
+        if (expectedOrganization !== organization?.id || result.error) return null;
+        return result.data?.replacement_expense_id ? result.data : null;
       }
     };
 
@@ -623,6 +695,7 @@
       center = null;
       analytics()?.classList.remove('finance-center-mounted');
       lastDirectory = new Map();
+      editCapability = null;
       lastSelectedMaster = '';
       selectedScope = null;
       effectiveScope = null;

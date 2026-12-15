@@ -13,11 +13,13 @@
   }});
   scope.snapshot();
   const panel=doc.querySelector('#analyticsView');if(!panel)throw new Error('branch_report_panel_required');root.MinutaStatisticsBranchRuntime=scope;
-  const label=doc.createElement('label');label.className='report-filter';label.textContent='Филиал ';
+  const label=doc.createElement('label');label.className='report-filter report-branch-filter';
   const select=doc.createElement('select');select.id='reportStatisticsLocation';select.setAttribute('aria-label','Филиал статистики');
   const all=doc.createElement('option');all.value='';all.textContent='Все филиалы';select.append(all);
   for(const item of reportOrganization()?.locations||[]){if(item.active===false)continue;const option=doc.createElement('option');option.value=String(item.id);option.textContent=String(item.name||'Филиал');select.append(option)}
-  select.addEventListener('change',()=>scope.setLocation(select.value));label.append(select);panel.prepend(label);
+  select.addEventListener('change',()=>scope.setLocation(select.value));label.append(select);
+  const head=panel.querySelector?.('.report-head');
+  if(head)head.querySelector('#exportBookings').before(label);else panel.prepend(label);
   let identityToken=JSON.stringify(getIdentity());
   const observer=new MutationObserver(()=>{const next=JSON.stringify(getIdentity());if(next===identityToken)return;identityToken=next;label.remove();observer.disconnect();delete root.MinutaStatisticsBranchRuntime;resetReportSessionState();});
   observer.observe(panel,{attributes:true,childList:true,subtree:true});

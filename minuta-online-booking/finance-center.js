@@ -118,7 +118,7 @@
       operations,
       expenseDirectory:directory,
       paymentAccounts,
-      permissions:{ canAddExpense:Boolean(raw.permissions?.canAddExpense) },
+      permissions:{ canAddExpense:Boolean(raw.permissions?.canAddExpense), canEditExpense:Boolean(raw.permissions?.canEditExpense) },
       filters:{
         periods:optionRows(raw.filters?.periods, PERIOD_FALLBACK),
         masters:optionRows(raw.filters?.masters, MASTER_FALLBACK),
@@ -143,7 +143,7 @@
     if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row.serviceMinor) || !Number.isSafeInteger(row.paymentMinor))) return data;
     const serviceMinor = rows.reduce((sum, row) => sum + row.serviceMinor, 0);
     if (!Number.isSafeInteger(serviceMinor)) return data;
-    return { ...data, visits, summary:{ ...data.summary, serviceMinor, totalVisits:rows.length,
+    return { ...data, visits, serviceKnown:true, summary:{ ...data.summary, serviceMinor, totalVisits:rows.length,
       paymentKnownVisits:rows.filter(row => row.paymentKnown).length,
       // Old RPC counters qualify a different, manual-only visit source.
       unpostedVisits:0, serviceValueUnknownVisits:rows.filter(row => row.serviceKnown === false).length } };
@@ -162,7 +162,11 @@
       category:text(item.category),
       actorName:text(item.actorName),
       categoryId:text(item.categoryId), flow:text(item.flow, item.type === 'expense' ? 'expense' : 'received'),
-      amountMinor
+      amountMinor,
+      manualExpense:item.manualExpense?.id ? { id:text(item.manualExpense.id), categoryId:text(item.manualExpense.categoryId),
+        paymentAccountId:text(item.manualExpense.paymentAccountId), occurredOn:text(item.manualExpense.occurredOn),
+        note:text(item.manualExpense.note), amountMinor:integer(item.manualExpense.amountMinor),
+        locationId:text(item.manualExpense.locationId), performerId:text(item.manualExpense.performerId), organizationId:text(item.manualExpense.organizationId) } : null
     };
   }
 
@@ -191,15 +195,15 @@
   function summaryShell(overview = false) {
     return `<section class="finance-center__summary${overview ? ' finance-center__overview' : ''}" aria-label="Главные финансовые показатели">
       <div class="finance-center__hero">
-        <button class="finance-center__metric is-profit" type="button" data-finance-detail="profit">${metricHeading('profit','Осталось после расходов')}<strong data-finance-profit>—</strong><small class="finance-center__profit-note" data-finance-result-note>Получено минус расходы</small></button>
+        <button class="finance-center__metric is-profit" type="button" data-finance-detail="profit">${metricHeading('profit','Осталось после расходов')}<strong data-finance-profit${overview ? '' : ' data-finance-net'}>—</strong><small class="finance-center__profit-note" data-finance-result-note>Получено минус расходы</small><small class="finance-center__comparison"><span data-finance-change="net"></span><span data-finance-comparison-period="net"></span></small></button>
         <button class="finance-center__metric" type="button" data-finance-detail="received">${metricHeading('received','Получено')}<strong data-finance-received>—</strong><small data-finance-received-note>Учтённые оплаты</small><small class="finance-center__comparison"><span data-finance-change="received"></span><span data-finance-comparison-period="received"></span></small></button>
         <button class="finance-center__metric" type="button" data-finance-detail="expense">${metricHeading('expense','Расходы')}<strong data-finance-expense>—</strong><small>Оплаченные расходы</small><small class="finance-center__comparison"><span data-finance-change="expense"></span><span data-finance-comparison-period="expense"></span></small></button>
       </div>
       <div class="finance-center__compact-metrics">
-        <button type="button" data-finance-detail="rent">${metricHeading('rent','Аренда')}<strong data-finance-rent>—</strong><small>В составе расходов</small></button>
-        <button type="button" data-finance-detail="goods">${metricHeading('goods','Продано товаров')}<strong data-finance-goods>—</strong><small data-finance-goods-note>Количество и сумма</small></button>
+        <button type="button" data-finance-detail="rent">${metricHeading('rent','Аренда')}<strong data-finance-rent>—</strong><small data-finance-rent-note>В составе расходов</small></button>
+        <button type="button" data-finance-detail="goods">${metricHeading('goods','Товары')}<strong data-finance-goods>—</strong><small data-finance-goods-note>Количество и сумма</small></button>
       </div>
-      <button class="finance-center__data-state" type="button" data-finance-detail="completeness"><span data-finance-data-state>Не рассчитано</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9v1"/></svg></button>
+      <div class="finance-center__summary-foot"><span data-finance-comparison-label></span><button class="finance-center__data-state" type="button" data-finance-detail="completeness"><span data-finance-data-state>Не рассчитано</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9v1"/></svg></button></div>
       <div class="finance-center__pending" data-finance-pending hidden><p data-finance-pending-note></p><button type="button" data-finance-detail="unposted">Проверить оплаты →</button></div>
       ${overview ? '<div class="finance-center__status finance-center__overview-status" data-finance-read-status role="status" hidden><span data-finance-read-message></span><button type="button" data-finance-retry>Повторить</button></div>' : ''}
       <p class="finance-center__date-basis" data-finance-date-basis></p>
@@ -253,12 +257,12 @@
   function overviewShell() {
     return `<div class="finance-dashboard" data-finance-dashboard>
       <section class="finance-dashboard__panel finance-dashboard__movement" aria-labelledby="financeOverviewMovementTitle">
-        <div class="finance-dashboard__heading"><div><h3 id="financeOverviewMovementTitle">Поступления по дням</h3><p>По дате финансовой операции · После возвратов</p></div></div>
+        <div class="finance-dashboard__heading"><div><h3 id="financeOverviewMovementTitle">Поступления по дням</h3><p>После возвратов</p></div></div>
         <div data-finance-overview-chart></div>
       </section>
       <div class="finance-dashboard__lower">
         <section class="finance-dashboard__panel" aria-labelledby="financeOverviewExpenseTitle">
-          <div class="finance-dashboard__heading"><h3 id="financeOverviewExpenseTitle">На что потрачено</h3><button type="button" data-finance-detail="expense">Подробнее <span aria-hidden="true">→</span></button></div>
+          <div class="finance-dashboard__heading"><h3 id="financeOverviewExpenseTitle">На что потрачено</h3><div class="finance-dashboard__expense-actions"><button type="button" data-finance-detail="expense">Подробнее <span aria-hidden="true">→</span></button></div></div>
           <div data-finance-overview-categories></div>
         </section>
         <section class="finance-dashboard__panel" aria-labelledby="financeOverviewOperationsTitle">
@@ -269,12 +273,26 @@
     </div>`;
   }
 
+  function markedVisitAmount(data) {
+    if (!data.visits?.known || !Array.isArray(data.visits.rows)) return null;
+    const total = data.visits.rows.reduce((sum,row)=>sum+(row.paymentKnown ? row.paymentMinor : 0),0);
+    return Number.isSafeInteger(total) && total > 0 ? total : null;
+  }
+
+  function rentAmount(data) {
+    if (!data.available || !data.financeEnabled || !data.expenseKnown || !data.rentCategoryId) return null;
+    const amounts = data.expenseCategories.filter(item=>item.id===data.rentCategoryId);
+    if (!amounts.length && data.expenseCategories.reduce((sum,item)=>sum+item.amountMinor,0)!==data.summary.expenseMinor) return null;
+    const total = amounts.reduce((sum,item)=>sum+item.amountMinor,0);
+    return Number.isSafeInteger(total) ? total : null;
+  }
+
   function dataReasons(data) {
     const reasons = [];
     if (!data?.available) return [data?.availabilityMessage || 'Финансовый источник пока недоступен. Попробуйте обновить данные.'];
     if (!data.financeEnabled) reasons.push('Финансовый журнал ещё не подключён. Подтверждённые расходы и операции недоступны. Его настройка находится в разделе «Продажи».');
-    if (!data.receivedKnown) reasons.push('Поступления не подтверждены. Расходы сохранены.');
-    if (data.financeEnabled && !data.expenseKnown) reasons.push('Расходы не подтверждены. Поступления сохранены.');
+    if (!data.receivedKnown) reasons.push('Поступления не подтверждены.');
+    if (data.financeEnabled && !data.expenseKnown) reasons.push('Расходы не подтверждены.');
     if (data.cashProjectionUnavailable) reasons.push('Не удалось подтвердить движение денег по журналу за выбранные даты. Доступные суммы из отчёта по визитам сохранены. Попробуйте обновить данные.');
     if (data.dateBasis !== 'operations') reasons.push('Часть оплат учтена по датам визитов: отдельная дата денежной операции не подтверждена. Эти суммы нельзя сравнивать с движением денег по датам операций.');
     if (data.visits && !data.visits.known) reasons.push('Визиты за этот период ещё не подтверждены. Известные финансовые операции сохранены; обновите данные, чтобы проверить визиты.');
@@ -287,6 +305,12 @@
     if (Number(total > known) + Number(Boolean(data.summary.unpostedVisits)) + Number(Boolean(data.summary.serviceValueUnknownVisits)) > 1) reasons.push('Причины могут относиться к одному визиту; их количества нельзя складывать.');
     if (data.visits?.known && data.visits.rows.some(row => row.paymentKnown && row.paymentMinor))
       reasons.push('Отметки оплаты визитов относятся к дате визита. Они не заменяют финансовые операции и могут отличаться от «Получено» за те же даты.');
+    if (!data.rentCategoryId && data.financeEnabled) reasons.push('Источник не подтвердил категорию «Аренда».');
+    else if (data.expenseKnown && data.financeEnabled && rentAmount(data) === null) reasons.push('В разбивке по категориям учтены не все расходы. Сумма аренды пока неизвестна.');
+    if (!data.pendingPayments?.known) reasons.push(data.pendingPayments?.message || 'Сверка отметок оплаты пока недоступна. Обновите данные.');
+    else if (data.pendingPayments.totalCount) reasons.push('Часть оплат ещё не проведена. Нажмите «Проверить оплаты» в сводке.');
+    if (!data.resultReliable && data.dateBasis === 'operations' && !data.summary.unpostedVisits && total === known && !data.summary.serviceValueUnknownVisits)
+      reasons.push('Источник не подтвердил полноту сверки. Проверьте оплаты и расходы за этот период.');
     if (!data.goods.known) reasons.push('Источник продаж товаров не подтвердил количество и сумму за эти даты. Товары и абонементы учитываются отдельно.');
     reasons.push('Осталось после расходов — поступления после возвратов минус учтённые расходы. Чистая прибыль требует учёта себестоимости, налогов и всех затрат.');
     return reasons;
@@ -298,39 +322,58 @@
     const unavailableLabel = data?.branchFinanceUnavailable ? 'Доступно для всех филиалов' : 'Источник недоступен';
     const receivedKnown = available && data.receivedKnown;
     const expenseKnown = available && data.financeEnabled && data.expenseKnown;
-    const resultKnown = receivedKnown && expenseKnown && data.dateBasis === 'operations' && !data.cashProjectionUnavailable;
+    const resultKnown = receivedKnown && expenseKnown && Number.isSafeInteger(data.summary.netMinor) && data.dateBasis === 'operations' && !data.cashProjectionUnavailable;
+    const receiptName = target.querySelector('[data-finance-detail="received"] .finance-center__metric-name');
+    const receiptTitle = available && data.dateBasis !== 'operations' ? 'Оплаты по отчёту' : 'Получено';
+    if (receiptName) receiptName.textContent = receiptTitle;
     set('[data-finance-received]', receivedKnown ? formatRubles(data.summary.receivedMinor) : '—');
     set('[data-finance-expense]', expenseKnown ? formatRubles(data.summary.expenseMinor) : '—');
     set('[data-finance-profit]', resultKnown ? formatRubles(data.summary.netMinor) : '—');
-    set('[data-finance-result-note]', resultKnown ? 'Получено минус учтённые расходы' : !receivedKnown ? 'Поступления не подтверждены' : !expenseKnown ? 'Расходы не подтверждены' : 'Движение денег не подтверждено');
-    const rent = expenseKnown && data.rentCategoryId
-      ? data.expenseCategories.filter(item => item.id === data.rentCategoryId).reduce((sum, item) => sum + item.amountMinor, 0) : null;
+    set('[data-finance-result-note]', resultKnown ? '' : !receivedKnown ? 'Поступления не подтверждены' : !expenseKnown ? 'Расходы не подтверждены' : 'Движение денег не подтверждено');
+    const rent = rentAmount(data);
     set('[data-finance-rent]', rent === null ? '—' : formatRubles(rent));
+    set('[data-finance-rent-note]', rent === null ? 'Нет данных' : 'В составе расходов');
     set('[data-finance-goods]', data?.goods.known ? `${Number(data.goods.quantity).toLocaleString('ru-RU')} шт.` : '—');
-    set('[data-finance-goods-note]', data?.goods.known ? `Продажи на ${formatRubles(data.goods.amountMinor)}` : unavailableLabel);
-    set('[data-finance-received-note]', !available ? unavailableLabel : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? 'После возвратов' : 'Отметки оплаты · по визитам');
+    set('[data-finance-goods-note]', data?.goods.known ? `${formatRubles(data.goods.amountMinor)} до возвратов` : data.locationId ? 'Для всех филиалов' : unavailableLabel);
+    const marks = markedVisitAmount(data);
+    const showMarks = marks && (!receivedKnown || data.summary.receivedMinor === 0);
+    set('[data-finance-received-note]', !available ? unavailableLabel : showMarks ? 'В визитах отмечено ' + formatRubles(marks)
+      : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? 'После возвратов'
+      : data.financeEnabled ? 'Операции и отметки в визитах' : 'Отметки оплаты · по визитам');
     set('[data-finance-date-basis]', !available ? data?.availabilityMessage || 'Движение денег за эти даты не подтверждено. Обновите данные.' : data.dateBasis === 'operations'
-      ? (data.locationId ? 'Показаны только операции этого филиала. Общие расходы видны при выборе «Все филиалы».' : 'Деньги — по дате операции. Визиты ниже — по дате визита.')
+      ? (data.locationId ? 'Показаны только операции этого филиала. Общие расходы видны при выборе «Все филиалы».' : 'Деньги — по дате операции. Визиты — по дате визита.')
       : 'Часть оплат — по датам визитов. Движение денег пока не подтверждено.');
     const pendingCount = data.pendingPayments?.known ? data.pendingPayments.totalCount : data.summary.unpostedVisits;
-    set('[data-finance-data-state]', resultKnown && data.pendingPayments?.known && !pendingCount && data.resultReliable ? 'Данные полные' : available ? 'Учтена часть данных' : 'Не рассчитано');
+    const complete = resultKnown && data.pendingPayments?.known && !pendingCount && data.resultReliable
+      && data.goods.known && rent !== null && data.visits?.known !== false && !data.summary.serviceValueUnknownVisits
+      && data.summary.totalVisits === data.summary.paymentKnownVisits;
+    set('[data-finance-data-state]', complete ? 'Данные полные' : available && (receivedKnown || expenseKnown || data.goods.known) ? 'Учтена часть данных' : 'Не рассчитано');
     const pending = target.querySelector('[data-finance-pending]');
     if (pending) {
       pending.hidden = !available || !pendingCount;
       const sum = data.pendingPayments?.known ? ` на ${formatRubles(data.pendingPayments.totalMinor)}` : '';
       set('[data-finance-pending-note]', `Непроведённые отметки оплаты: ${pendingCount}${sum}.`);
     }
-    for (const kind of ['received','expense']) {
-      const previous = (kind === 'received' ? receivedKnown : expenseKnown) ? data?.comparison?.[`${kind}Minor`] : null;
-      set(`[data-finance-change="${kind}"]`, previous == null ? '' : changeLabel(data.summary[`${kind}Minor`], previous));
-      const change = target.querySelector(`[data-finance-change="${kind}"]`);
-      if (change && data?.comparison?.bounds) {
-        change.textContent = change.textContent.replace(' к прошлому периоду', '');
-        set(`[data-finance-comparison-period="${kind}"]`, `к ${comparisonPeriod(data.comparison.bounds)}`);
-      } else set(`[data-finance-comparison-period="${kind}"]`, '');
-      const node = target.querySelector(`[data-finance-change="${kind}"]`);
-      if (node && data?.comparison?.bounds) node.title = `Сравнение: ${data.comparison.bounds.start} — ${data.comparison.bounds.end}`;
+    const prior = data.comparison;
+    const comparable = data.dateBasis === 'operations' && !data.cashProjectionUnavailable && prior?.bounds;
+    const baseline = comparable ? comparisonPeriod(prior.bounds) : '';
+    let hasDelta = false;
+    for (const [kind, known] of [['received',receivedKnown], ['expense',expenseKnown], ['net',resultKnown]]) {
+      const previous = kind === 'net' && Number.isSafeInteger(prior?.receivedMinor) && Number.isSafeInteger(prior?.expenseMinor)
+        ? prior.receivedMinor - prior.expenseMinor : kind === 'net' ? null : prior?.[kind + 'Minor'];
+      const amount = data.summary[kind + 'Minor'];
+      const delta = known && comparable && previous !== amount ? changeLabel(amount, previous).replace(' к прошлому периоду', '') : '';
+      const node = target.querySelector('[data-finance-change="' + kind + '"]');
+      if (node) {
+        node.textContent = delta;
+        node.title = delta ? 'Сравнение с ' + baseline : '';
+        node.classList.toggle('is-positive', Boolean(delta && kind !== 'expense' && amount > previous));
+      }
+      set('[data-finance-comparison-period="' + kind + '"]', known && comparable && Number.isSafeInteger(previous) ? 'к ' + baseline : '');
+      hasDelta ||= Boolean(delta);
     }
+    set('[data-finance-comparison-label]', hasDelta ? 'Сравнение с ' + baseline : '');
+    set('.finance-center__breakdown summary', resultKnown ? 'Осталось после расходов · ' + formatRubles(data.summary.netMinor) : 'Сводка за период');
     target.querySelectorAll('.finance-center__summary [data-finance-detail]').forEach(button => {
       const label = [...button.querySelectorAll('.finance-center__metric-name, strong, small:not(.finance-center__comparison), [data-finance-change], [data-finance-comparison-period], [data-finance-data-state]')]
         .map(node => node.textContent.trim()).filter(Boolean).join(' ');
@@ -350,7 +393,7 @@
     return `
       <section class="finance-center" aria-labelledby="financeCenterTitle">
         <header class="finance-center__head">
-          <div><h2 id="financeCenterTitle">Деньги</h2></div>
+          <div><h2 id="financeCenterTitle">Движение денег</h2></div>
           <button class="finance-center__primary" type="button" data-finance-add>Добавить расход</button>
         </header>
         <div class="finance-center__filters" aria-label="Фильтры финансов">
@@ -364,13 +407,12 @@
           ${summaryShell()}
           <aside class="finance-center__completeness" data-finance-completeness hidden aria-live="polite"></aside>
           <dl class="finance-center__trust-metrics">
-            <div><dt>Денежный результат</dt><dd data-finance-net></dd><small>получено минус оплаченные расходы</small></div>
             <div><dt>Оказано услуг</dt><dd><button class="finance-center__visit-value" type="button" data-finance-detail="visits"><span data-finance-services></span><span aria-hidden="true">›</span></button></dd><small data-finance-services-note>стоимость состоявшихся визитов</small></div>
             <div><dt>Долг</dt><dd data-finance-debt></dd><small>подтверждённая неоплата</small></div>
           </dl>
           <div class="finance-center__visuals">
             <section class="finance-center__panel finance-center__movement" aria-labelledby="financeMovementTitle">
-              <div class="finance-center__section-head"><div><h3 id="financeMovementTitle">По дням</h3><p data-finance-period-label></p></div><div class="finance-center__legend" aria-label="Обозначения"><span class="is-income">+ Получено</span><span class="is-expense">\u2212 Расходы</span></div></div>
+              <div class="finance-center__section-head"><div><h3 id="financeMovementTitle">По дням</h3><p data-finance-period-label></p></div><div class="finance-center__legend" aria-label="Обозначения"><span class="is-income">Получено</span><span class="is-expense">\u2212 Расходы</span></div></div>
               <div class="finance-center__chart" data-finance-chart role="group" aria-describedby="financeChartHelp"></div>
               <p id="financeChartHelp" class="finance-center__chart-help">Выберите столбец или используйте стрелки, чтобы увидеть точные суммы.</p>
               <p class="finance-center__chart-detail" data-finance-chart-detail aria-live="polite"></p>
@@ -398,7 +440,7 @@
         </dialog>
         <dialog class="finance-center__dialog" data-finance-dialog aria-labelledby="financeExpenseTitle">
           <form method="dialog" class="finance-center__dialog-card" data-finance-form>
-            <div class="finance-center__dialog-head"><div><p>Новая операция</p><h3 id="financeExpenseTitle">Добавить расход</h3></div><button type="button" data-finance-close aria-label="Закрыть">\u00d7</button></div>
+            <div class="finance-center__dialog-head"><div><p data-finance-expense-caption>Новая операция</p><h3 id="financeExpenseTitle">Добавить расход</h3></div><button type="button" data-finance-close aria-label="Закрыть">\u00d7</button></div>
             <p class="finance-center__form-note" data-expense-scope></p>
             <div class="finance-center__form-row">
               <label><span>Категория</span><select name="categoryId" required data-finance-category></select></label>
@@ -409,7 +451,7 @@
               <label><span>Дата</span><input name="occurredOn" type="date" required></label>
             </div>
             <label><span>Комментарий</span><input name="note" maxlength="160" autocomplete="off" placeholder="Например, расходные материалы"></label>
-            <p class="finance-center__form-note">Операция сохранится в журнале. Исправление выполняется корректировкой, без тихого изменения истории.</p>
+            <p class="finance-center__form-note" data-finance-correction-note hidden>Исправление выполняется корректировкой. Прежняя запись остаётся в истории. В итог входит только новая сумма.</p>
             <p class="finance-center__form-error" data-finance-form-error role="alert" hidden></p>
             <div class="finance-center__dialog-actions"><button type="button" data-finance-cancel>Отмена</button><button class="finance-center__primary" type="submit" data-finance-submit>Добавить расход</button></div>
           </form>
@@ -428,12 +470,14 @@
     const onNotice = typeof options.onNotice === 'function' ? options.onNotice : function () {};
     const state = {
       destroyed:false, data:null, operations:[], nextCursor:'', requestId:'', loadVersion:0, readError:'',
+      editExpense:null, expenseSaving:false, expenseAttempt:null, expensePreparation:null, expenseReturn:null, expenseScopeKey:'',
       period:text(options.initialScope?.period || options.initialPeriod, 'current_month'), master:text(options.initialScope?.masterId || options.initialMaster), abort:null,
       sharedScope:options.initialScope || null,
       scopeKey:options.initialScope ? JSON.stringify(options.initialScope) : '', detail:'', detailTrigger:null, detailTriggerScope:'', detailScopeKey:'', visibleOperations:30, overviewSelection:null
     };
-    let detailDialog = null;
-    const find = selector => root.querySelector(selector) || (detailDialog?.matches(selector) ? detailDialog : detailDialog?.querySelector(selector));
+    let detailDialog = null, expenseDialog = null;
+    const find = selector => root.querySelector(selector) || (detailDialog?.matches(selector) ? detailDialog : detailDialog?.querySelector(selector))
+      || (expenseDialog?.matches(selector) ? expenseDialog : expenseDialog?.querySelector(selector));
     const elements = {
       status:find('[data-finance-status]'), content:find('[data-finance-content]'), empty:find('[data-finance-empty]'),
       period:find('[data-finance-period]'), master:find('[data-finance-master]'), add:find('[data-finance-add]'), emptyAction:find('[data-finance-empty-action]'),
@@ -441,13 +485,24 @@
       chart:find('[data-finance-chart]'), chartDetail:find('[data-finance-chart-detail]'), ring:find('[data-finance-ring]'), operations:find('[data-finance-operations]'), more:find('[data-finance-more]')
     };
     detailDialog = find('[data-finance-detail-dialog]');
+    expenseDialog = elements.dialog;
     // Keep the modal outside the tab-specific ancestor so Overview can open it.
     (root.closest('#analyticsView') || root).append(detailDialog);
+    (root.closest('#analyticsView') || root).append(expenseDialog);
     const listeners = [];
     function listen(target, type, handler) { target?.addEventListener(type, handler); listeners.push(() => target?.removeEventListener(type, handler)); }
     let overview = null;
     function enableSharedScope() {
       if (overview || !root.closest('#analyticsView')) return;
+      // Keep direct access to every amount on Money without repeating the overview.
+      const summary = root.querySelector('.finance-center__summary');
+      if (summary && !summary.querySelector('details')) {
+        const fold = createElement('details','finance-center__breakdown');
+        fold.append(createElement('summary','','Сводка за период'));
+        const hero = summary.querySelector('.finance-center__hero');
+        hero.before(fold);
+        fold.append(hero, summary.querySelector('.finance-center__compact-metrics'));
+      }
       overview = document.createElement('section');
       overview.id = 'reportFinanceOverview';
       overview.className = 'finance-center finance-center--overview';
@@ -457,6 +512,7 @@
       root.before(overview);
       root.closest('#analyticsView').classList.add('report-financial-first');
       listen(overview, 'click', event => {
+        if (event.target.closest('[data-finance-overview-add]')) { void openExpense(); return; }
         const button = event.target.closest('[data-finance-detail]');
         if (button) openDetail(button.dataset.financeDetail, button);
       });
@@ -475,6 +531,11 @@
 
     function renderOverview(data) {
       if (!overview) return;
+      const add = overview.querySelector('[data-finance-overview-add]');
+      if (data.permissions.canAddExpense && !add) {
+        const button = createElement('button', '', 'Добавить расход'); button.type = 'button'; button.dataset.financeOverviewAdd = '';
+        overview.querySelector('.finance-dashboard__expense-actions').prepend(button);
+      } else if (!data.permissions.canAddExpense) add?.remove();
       const chart = overview.querySelector('[data-finance-overview-chart]');
       const categories = overview.querySelector('[data-finance-overview-categories]');
       const operations = overview.querySelector('[data-finance-overview-operations]');
@@ -485,7 +546,7 @@
       else if (!series.known) dashboardNotice(chart,'Движение денег по датам операций пока не подтверждено.',true);
       else {
         renderReceiptChart(chart,series,data);
-        if (!series.points.some(point=>point.receivedMinor)) chart.append(createElement('p','finance-dashboard__chart-help','Поступления после возвратов за этот период — 0 ₽.'));
+        if (!series.points.some(point=>point.receivedMinor)) chart.append(createElement('p','finance-dashboard__chart-help',data.operations.some(row=>row.flow==='received') ? 'Оплаты и возвраты взаимно компенсировались.' : 'Поступлений за этот период нет.'));
       }
       const ledgerKnown = data.available && data.financeEnabled && data.dateBasis === 'operations' && !data.cashProjectionUnavailable;
       if (!ledgerKnown) {
@@ -494,16 +555,19 @@
         return;
       }
       const rows = [...data.expenseCategories].sort((a,b)=>b.amountMinor-a.amountMinor || a.name.localeCompare(b.name));
-      if (!rows.length) dashboardNotice(categories,'Оплаченных расходов за этот период нет.');
+      if (!rows.length) dashboardNotice(categories,data.expenseKnown && data.summary.expenseMinor ? 'Разбивка расходов по категориям недоступна.' : data.expenseKnown ? 'Оплаченных расходов за этот период нет.' : 'Расходы не подтверждены.');
+      const maxCost = Math.max(1,...rows.map(row=>Math.abs(row.amountMinor)));
       for (const row of rows.slice(0,4)) {
         const button = createElement('button','finance-dashboard__row'); button.type='button'; button.dataset.financeDetail=`category:${row.id}`;
         const icon = createElement('span','finance-dashboard__icon'); icon.innerHTML=metricIcon(row.id === data.rentCategoryId ? 'rent' : 'expense');
-        button.append(icon,createElement('span','finance-dashboard__row-copy',row.name),createElement('strong','',formatRubles(row.amountMinor)),createElement('span','finance-dashboard__arrow','›'));
+        const label = createElement('span','finance-dashboard__row-copy',row.name);
+        label.append(costTrack(row.amountMinor,maxCost));
+        button.append(icon,label,createElement('strong','',formatRubles(row.amountMinor)),createElement('span','finance-dashboard__arrow','›'));
         categories.append(button);
       }
       if (rows.length > 4) categories.append(createElement('p','finance-dashboard__list-note',`Показаны 4 из ${rows.length} категорий. Остальные — в детализации.`));
       const recent = [...data.operations].sort((a,b)=>Date.parse(b.occurredAt)-Date.parse(a.occurredAt) || b.id.localeCompare(a.id)).slice(0,4);
-      if (!recent.length) dashboardNotice(operations,'Операций за этот период нет.');
+      if (!recent.length) dashboardNotice(operations,data.receivedKnown && data.expenseKnown ? 'Операций за этот период нет.' : 'Журнал подтверждён частично.');
       for (const row of recent) {
         const button = createElement('button','finance-dashboard__row'); button.type='button'; button.dataset.financeDetail=`operation:${row.id}`;
         const icon = createElement('span','finance-dashboard__icon'); icon.innerHTML=metricIcon(row.flow === 'expense' ? 'expense' : 'received');
@@ -546,14 +610,14 @@
       for(const button of [previous,selected,next])button.type='button';
       previous.setAttribute('aria-label','Предыдущая дата на графике'); next.setAttribute('aria-label','Следующая дата на графике');
       controls.append(previous,selected,next); target.append(controls);
-      const help=createElement('p','finance-dashboard__chart-help','Выберите дату на графике. Стрелки ← и → меняют дату.'); target.append(help);
+      surface.setAttribute('aria-description','Выберите дату на графике. Стрелки ← и → меняют дату.');
       if(low<0)target.append(createElement('p','finance-dashboard__chart-help','Ниже нуля — возвраты превысили поступления.'));
       const scopeKey=JSON.stringify([data.organizationId,data.contextToken,data.bounds,data.filters.selectedMaster]);
       let index=state.overviewSelection?.scopeKey===scopeKey ? Math.min(state.overviewSelection.index,points.length-1) : Math.max(0,points.findLastIndex(point=>point.receivedMinor));
       function select(value) {
         index=Math.max(0,Math.min(points.length-1,value)); const point=points[index]; state.overviewSelection={scopeKey,index};
         const x=points.length===1 ? 50 : index/(points.length-1)*100, y=(top-point.receivedMinor)/span*100;
-        dot.style.left=x+'%'; dot.style.top=y+'%'; tooltip.style.left=`clamp(78px,${x}%,calc(100% - 78px))`;
+        surface.style.setProperty('--selected-day',x+'%'); dot.style.left=x+'%'; dot.style.top=y+'%'; tooltip.style.left=`clamp(78px,${x}%,calc(100% - 78px))`;
         tooltip.replaceChildren(createElement('small','',point.label),createElement('strong','',formatRubles(point.receivedMinor)));
         surface.setAttribute('aria-valuenow',String(index)); surface.setAttribute('aria-valuetext',`${point.label}: ${formatRubles(point.receivedMinor)}`);
         selected.textContent=`${point.label} · ${formatRubles(point.receivedMinor)} ›`;
@@ -599,21 +663,28 @@
     }
 
     function renderChart(points, expensesKnown) {
+      elements.chartDetail.textContent = '';
       elements.chart.replaceChildren();
-      if (state.data?.receivedKnown === false) {
+      if (state.data?.receivedKnown === false || state.data?.cashProjectionUnavailable) {
         elements.chart.classList.add('is-empty'); find('#financeChartHelp').hidden = true;
         elements.chart.append(createElement('p', 'finance-center__inline-empty', 'Данные поступлений по дням недоступны.'));
         return;
       }
-      const empty = !points.some(point => point.receivedMinor || point.expenseMinor);
+      const empty = !points.some(point => point.receivedMinor || expensesKnown && point.expenseMinor);
       elements.chart.classList.toggle('is-empty', empty);
       find('#financeChartHelp').hidden = empty;
       if (empty) {
-        elements.chart.append(createElement('p', 'finance-center__inline-empty', 'Нет движения денег за выбранный период.'));
+        elements.chart.append(createElement('p', 'finance-center__inline-empty', state.operations.length ? 'Итог движения за период равен нулю.' : 'Нет движения денег за выбранный период.'));
         elements.chartDetail.textContent = '';
         return;
       }
-      const max = Math.max(1, ...points.flatMap(point => [Math.abs(point.receivedMinor), Math.abs(point.expenseMinor)]));
+      const values = points.flatMap(point => [point.receivedMinor, expensesKnown ? point.expenseMinor : 0]);
+      const low = Math.min(0,...values), high = Math.max(0,...values), span = high - low;
+      const makeBar = (value, kind) => {
+        const bar = createElement('i', 'finance-center__bar ' + kind + (value < 0 ? ' is-negative' : value ? '' : ' is-zero'));
+        bar.style.setProperty('--finance-height', Math.abs(value) / span * 100 + '%');
+        return bar;
+      };
       const grid = createElement('div', 'finance-center__chart-grid');
       grid.style.setProperty('--finance-points', String(points.length));
       points.forEach((point, index) => {
@@ -621,9 +692,9 @@
         button.type = 'button'; button.dataset.chartIndex = String(index);
         button.setAttribute('aria-label', `${point.fullLabel}. Получено ${formatRubles(point.receivedMinor)}. ${expensesKnown ? `Расходы ${formatRubles(point.expenseMinor)}.` : 'Расходы не подключены.'}`);
         const bars = createElement('span', 'finance-center__bars');
-        const income = createElement('i', `finance-center__bar is-income${point.receivedMinor ? '' : ' is-zero'}`); income.style.setProperty('--finance-height', `${Math.max(2, Math.round(Math.abs(point.receivedMinor) / max * 100))}%`);
-        bars.append(income);
-        if (expensesKnown) { const expense = createElement('i', `finance-center__bar is-expense${point.expenseMinor ? '' : ' is-zero'}`); expense.style.setProperty('--finance-height', `${Math.max(2, Math.round(Math.abs(point.expenseMinor) / max * 100))}%`); bars.append(expense); }
+        bars.style.setProperty('--finance-zero', high / span * 100 + '%');
+        bars.append(makeBar(point.receivedMinor, 'is-income'));
+        if (expensesKnown) bars.append(makeBar(point.expenseMinor, 'is-expense'));
         button.append(bars, createElement('span', 'finance-center__chart-label', point.label));
         button.addEventListener('click', () => selectChartPoint(index));
         button.addEventListener('keydown', event => {
@@ -644,44 +715,32 @@
       selectChartPoint(points.length - 1);
     }
 
-    function renderRing(categories, expenseMinor, expensesKnown) {
+    function costTrack(amount,max) {
+      const track = createElement('span','finance-center__cost-track');
+      track.setAttribute('aria-hidden','true');
+      const bar = createElement('i',amount < 0 ? 'is-credit' : '');
+      bar.style.width = Math.abs(amount) / max * 100 + '%';
+      track.append(bar);
+      return track;
+    }
+
+    function renderExpenseBars(categories, known) {
       elements.ring.replaceChildren();
-      if (!expensesKnown) {
-        elements.ring.append(createElement('p', 'finance-center__inline-empty', 'Структура расходов появится после подключения финансового журнала.'));
+      if (!known || !categories.length) {
+        elements.ring.append(createElement('p','finance-center__inline-empty', known
+          ? 'Расходов по категориям пока нет.' : state.data?.financeEnabled ? 'Суммы по категориям не подтверждены.' : 'Расходы появятся после подключения финансового журнала.'));
         return;
       }
-      if (categories.some(item => item.amountMinor < 0)) {
-        elements.ring.append(createElement('p', 'finance-center__inline-empty', 'Учтены корректировки расходов. Доли не показаны; суммы доступны ниже.'));
-        for (const item of categories) {
-          const button = createElement('button', 'finance-center__detail-category', `${item.name} · ${formatRubles(item.amountMinor)}`); button.type = 'button';
-          button.addEventListener('click', () => openDetail(`category:${item.id}`, button)); elements.ring.append(button);
-        }
-        return;
+      const list = createElement('ul', 'finance-center__costs');
+      const max = Math.max(...categories.map(row => Math.abs(row.amountMinor)), 1);
+      for (const item of [...categories].sort((a,b) => b.amountMinor - a.amountMinor)) {
+        const row = createElement('li');
+        const button = createElement('button', 'finance-center__cost');
+        button.type = 'button'; button.dataset.financeDetail = 'category:' + item.id;
+        button.append(createElement('span','',item.name), createElement('strong','',formatRubles(item.amountMinor)));
+        button.append(costTrack(item.amountMinor,max)); row.append(button); list.append(row);
       }
-      if (!categories.length || expenseMinor <= 0) {
-        elements.ring.append(createElement('p', 'finance-center__inline-empty', 'Расходов по категориям пока нет.'));
-        return;
-      }
-      const total = categories.reduce((sum, item) => sum + item.amountMinor, 0) || expenseMinor;
-      let offset = 0;
-      const stops = categories.map((item, index) => {
-        const start = offset; offset += item.amountMinor / total * 100;
-        return `color-mix(in srgb, var(--theme-accent, #296b4b) ${Math.max(35, 92 - index * 11)}%, var(--theme-surface, #fff)) ${start}% ${offset}%`;
-      });
-      const layout = createElement('div', 'finance-center__ring-layout');
-      const ring = createElement('div', 'finance-center__ring'); ring.style.background = `conic-gradient(${stops.join(',')})`;
-      ring.setAttribute('role', 'img'); ring.setAttribute('aria-label', `Расходы по категориям, всего ${formatRubles(total)}`);
-      const hole = createElement('div'); hole.append(createElement('span', '', 'Всего'), createElement('strong', '', formatRubles(total))); ring.append(hole);
-      const list = createElement('ul', 'finance-center__category-list');
-      categories.forEach((item, index) => {
-        const row = createElement('li'); row.style.setProperty('--finance-category-tone', String(Math.max(35, 92 - index * 11)));
-        const label = createElement('span'); label.append(createElement('i'), createElement('b', '', item.name));
-        const button = createElement('button', 'finance-center__category-action'); button.type = 'button';
-        button.append(label, createElement('strong', '', formatRubles(item.amountMinor)));
-        button.addEventListener('click', () => openDetail(`category:${item.id}`, button));
-        row.append(button); list.append(row);
-      });
-      layout.append(ring, list); elements.ring.append(layout);
+      elements.ring.append(list);
     }
 
     function operationDate(value, timezone, precision = 'instant') {
@@ -698,17 +757,17 @@
         return;
       }
       if (!state.operations.length) {
-        elements.operations.append(createElement('p', 'finance-center__inline-empty', 'Операций за выбранный период нет.'));
+        elements.operations.append(createElement('p', 'finance-center__inline-empty', state.data.expenseKnown && state.data.receivedKnown ? 'Операций за выбранный период нет.' : 'Список операций пока не подтверждён.'));
       } else {
         const list = createElement('div', 'finance-center__operation-list');
         state.operations.slice(0, state.visibleOperations).forEach(operation => {
           const row = createElement('article', `finance-center__operation is-${operation.type}`);
           const sign = operation.type === 'expense' || operation.type === 'refund' || operation.amountMinor < 0 ? '\u2212' : '+';
           const copy = createElement('div');
-          const meta = [operationDate(operation.occurredAt, state.data.timezone), operation.category, operation.actorName ? `Внёс: ${operation.actorName}` : ''].filter(Boolean).join(' \u00b7 ');
+          const meta = [operationDate(operation.occurredAt, state.data.timezone, operation.datePrecision), operation.category, operation.actorName ? `Внёс: ${operation.actorName}` : ''].filter(Boolean).join(' \u00b7 ');
           copy.append(createElement('strong', '', operation.label), createElement('small', '', meta));
           const amount = createElement('b', '', `${sign}${formatRubles(Math.abs(operation.amountMinor))}`); amount.setAttribute('aria-label', `${sign === '+' ? 'Поступление' : 'Списание'} ${formatRubles(Math.abs(operation.amountMinor))}`);
-          row.append(copy, amount); list.append(row);
+          row.append(copy, amount); addExpenseEditAction(row, operation); list.append(row);
         });
         elements.operations.append(list);
       }
@@ -747,13 +806,25 @@
       elements.add.hidden = !canAddExpense; elements.emptyAction.hidden = true;
       elements.content.hidden = false; elements.empty.hidden = true;
       const expenseLegend = root.querySelector('.finance-center__legend .is-expense');
-      expenseLegend.textContent = ledgerKnown ? '\u2212 Расходы' : '\u2212 Расходы не подключены';
-      renderChart(data.movement, ledgerKnown); renderRing(data.expenseCategories, data.summary.expenseMinor, ledgerKnown); renderOperations(ledgerKnown); fillExpenseChoices(data.expenseDirectory, data.paymentAccounts);
+      expenseLegend.textContent = ledgerKnown && data.expenseKnown ? 'Расходы' : 'Расходы не подтверждены';
+      renderChart(data.movement, ledgerKnown && data.expenseKnown); renderExpenseBars(data.expenseCategories, ledgerKnown && data.expenseKnown); renderOperations(ledgerKnown); fillExpenseChoices(data.expenseDirectory, data.paymentAccounts);
     }
 
     function closeDetail() {
       const dialog = find('[data-finance-detail-dialog]');
       if (dialog.open) dialog.close();
+    }
+
+    function addExpenseEditAction(container, operation) {
+      const expense = operation.manualExpense;
+      if (!state.data?.permissions.canEditExpense || typeof adapter.updateExpense !== 'function'
+        || operation.type !== 'expense' || !expense?.id
+        || expense.organizationId !== state.data.organizationId) return;
+      const button = createElement('button', 'finance-center__edit-expense', 'Изменить');
+      container.classList.add('has-edit-action');
+      button.type = 'button'; button.dataset.financeEditExpense = expense.id;
+      button.setAttribute('aria-label', `Изменить расход: ${operation.label}`);
+      button.addEventListener('click', () => void openExpense(operation)); container.append(button);
     }
 
     function openDetail(kind, trigger) {
@@ -767,7 +838,9 @@
       const receiptRange = /^received-range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(kind);
       const operationId = kind.startsWith('operation:') ? kind.slice(10) : '';
       find('#financeDetailTitle').textContent = categoryId && kind.startsWith('category:') ? category?.name || 'Категория расходов' : titles[kind] || 'Детализация';
-      find('[data-finance-detail-scope]').textContent = `${data?.periodLabel || 'Выбранный период'} · ${data?.visits?.performerName || elements.master.selectedOptions[0]?.textContent || 'Вся команда'}`;
+      const detailLocation = data?.locationName || (document.querySelector('#reportStatisticsLocation') ? 'Все филиалы' : '');
+      find('[data-finance-detail-scope]').textContent = [data?.periodLabel || 'Выбранный период', detailLocation,
+        data?.visits?.performerName || elements.master.selectedOptions[0]?.textContent || 'Вся команда'].filter(Boolean).join(' · ');
       body.replaceChildren();
       if (state.readError) body.append(createElement('p', 'finance-center__detail-note', state.readError));
       if (state.master) body.append(createElement('p', 'finance-center__detail-note', 'Показаны операции выбранного сотрудника. Общие расходы организации без назначения сотруднику сюда не входят.'));
@@ -850,7 +923,7 @@
         });
         if (!needsFinanceSetup || document.querySelector('[data-section-target="commercePanel"]')) body.append(action);
       } else if (receiptRange || operationId || kind === 'operations') {
-        const known=data.financeEnabled && data.dateBasis === 'operations' && !data.cashProjectionUnavailable;
+        const known=(!receiptRange || data.receivedKnown) && data.financeEnabled && data.dateBasis === 'operations' && !data.cashProjectionUnavailable;
         const start=receiptRange?.[1], end=receiptRange?.[2];
         const inBounds=!receiptRange || start>=data.bounds?.start && end<=data.bounds?.end && start<=end;
         const rows=known && inBounds ? state.operations.filter(row=>{
@@ -867,7 +940,7 @@
         for(const row of rows.slice(0,state.visibleOperations)){
           const item=createElement('article','finance-center__operation'), copy=createElement('div');
           copy.append(createElement('strong','',row.label),createElement('small','',operationDate(row.occurredAt,data.timezone,row.datePrecision)),createElement('small','',row.category));
-          item.append(copy,createElement('b','',`${row.amountMinor>0 ? '+' : ''}${formatRubles(row.amountMinor)}`)); body.append(item);
+          item.append(copy,createElement('b','',`${row.amountMinor>0 ? '+' : ''}${formatRubles(row.amountMinor)}`)); addExpenseEditAction(item, row); body.append(item);
         }
         if(!rows.length && known)body.append(createElement('p','finance-center__inline-empty','Подтверждённых операций в этой выборке нет.'));
         if(rows.length>state.visibleOperations){
@@ -926,13 +999,20 @@
       } else {
         const isReceived = kind === 'received';
         const amount = isReceived ? data.summary.receivedMinor : kind === 'expense' ? data.summary.expenseMinor : category?.amountMinor || 0;
-        const known = isReceived || data.financeEnabled && (kind === 'expense' || categoryId);
+        const known = isReceived ? data.receivedKnown : kind === 'rent' ? rentAmount(data) !== null : data.financeEnabled && data.expenseKnown && (kind === 'expense' || Boolean(categoryId));
+        if (isReceived && data.dateBasis !== 'operations') find('#financeDetailTitle').textContent = 'Оплаты по отчёту';
         body.append(createElement('p', 'finance-center__detail-formula', known ? formatRubles(amount) : 'Не рассчитано'));
         if (known && data.dateBasis === 'operations' && !data.cashProjectionUnavailable)
-          body.append(createElement('p', 'finance-center__detail-note', 'Данные полные для проведённых операций. Полнота отметок в визитах проверяется отдельно.'));
+          body.append(createElement('p', 'finance-center__detail-note', 'Сумма по проведённым операциям. Отметки в визитах проверяются отдельно.'));
         body.append(createElement('p', 'finance-center__detail-note', data.dateBasis === 'operations'
           ? 'Отбор по дате финансовой операции. Стоимость визитов в отчёте по визитам относится к дате визита; суммы могут различаться.'
           : 'Отчёт содержит отметки оплаты по датам визитов и финансовые операции. Отдельная дата некоторых оплат не подтверждена.'));
+        const marks = isReceived && markedVisitAmount(data);
+        if (marks && (!known || marks !== amount)) {
+          const visits = createElement('button','finance-center__more','В визитах отмечено ' + formatRubles(marks) + ' · Открыть визиты');
+          visits.type='button'; visits.addEventListener('click',()=>openDetail('visits',state.detailTrigger));
+          body.append(createElement('p','finance-center__detail-note','Отметки относятся к дате визита. Оплата могла пройти в другой день. Отметки повторно не прибавляются.'),visits);
+        }
         if (!isReceived && kind === 'expense') for (const item of data.expenseCategories) {
           const button = createElement('button', 'finance-center__detail-category', `${item.name} · ${formatRubles(item.amountMinor)}`); button.type = 'button';
           button.addEventListener('click', () => openDetail(`category:${item.id}`, state.detailTrigger)); body.append(button);
@@ -941,17 +1021,24 @@
         const rows = state.operations.filter(row => (isReceived ? row.flow === 'received' : row.flow === 'expense') && (!categoryId || row.categoryId === categoryId));
         for (const row of rows.slice(0, state.visibleOperations)) {
           const item = createElement('article', 'finance-center__operation'), copy = createElement('div');
-          copy.append(createElement('strong', '', row.label), createElement('small', '', operationDate(row.occurredAt, data.timezone)));
-          item.append(copy, createElement('b', '', `${row.amountMinor > 0 ? '+' : ''}${formatRubles(row.amountMinor)}`)); body.append(item);
+          copy.append(createElement('strong', '', row.label), createElement('small', '', operationDate(row.occurredAt, data.timezone, row.datePrecision)));
+          item.append(copy, createElement('b', '', `${row.amountMinor > 0 ? '+' : ''}${formatRubles(row.amountMinor)}`));
+          addExpenseEditAction(item, row); body.append(item);
         }
-        if (!rows.length) body.append(createElement('p', 'finance-center__inline-empty', !data.financeEnabled ? 'Список проводок недоступен до подключения журнала.' : 'Подтверждённых операций этой категории за период нет.'));
+        if (!known) {
+          body.append(createElement('p','finance-center__detail-note',isReceived ? 'Сумма поступлений не подтверждена.' : kind === 'rent' ? 'Сумма аренды не подтверждена.' : 'Сумма расходов не подтверждена.'));
+          const retry = createElement('button','finance-center__more','Обновить данные'); retry.type='button';
+          retry.addEventListener('click', () => void load()); body.append(retry);
+        }
+        if (known && !rows.length && !state.nextCursor && amount !== 0) body.append(createElement('p','finance-center__detail-note','Источник подтвердил сумму без списка операций.'));
+        if (known && !rows.length && !state.nextCursor && amount === 0) body.append(createElement('p', 'finance-center__inline-empty', !data.financeEnabled ? 'Список проводок недоступен до подключения журнала.' : 'Подтверждённых операций этой категории за период нет.'));
         if (state.nextCursor || rows.length > state.visibleOperations) {
           body.append(createElement('p', 'finance-center__detail-note', 'Показана часть операций. Сумма выше относится ко всему выбранному периоду.'));
           const more = createElement('button', 'finance-center__more', 'Показать ещё'); more.type = 'button';
           more.addEventListener('click', async () => { more.disabled = true; await loadMore(); if (dialog.open) openDetail(kind, state.detailTrigger); }); body.append(more);
         }
       }
-      if (data?.comparison?.bounds && ['received','expense'].includes(kind)) body.append(createElement('p', 'finance-center__detail-note', `Сопоставимый прошлый период: ${data.comparison.bounds.start} — ${data.comparison.bounds.end}. ${changeLabel(data.summary[`${kind}Minor`], data.comparison[`${kind}Minor`])}`));
+      if (data?.comparison?.bounds && data.dateBasis === 'operations' && !data.cashProjectionUnavailable && (kind === 'received' && data.receivedKnown || kind === 'expense' && data.expenseKnown) && Number.isSafeInteger(data.comparison[kind+'Minor'])) body.append(createElement('p', 'finance-center__detail-note', `Сопоставимый прошлый период: ${data.comparison.bounds.start} — ${data.comparison.bounds.end}. ${changeLabel(data.summary[`${kind}Minor`], data.comparison[`${kind}Minor`])}`));
       if (!dialog.open) dialog.showModal();
       find('[data-finance-detail-close]').focus({ preventScroll:true });
     }
@@ -994,18 +1081,25 @@
     let refreshLayout = [];
     function holdRefreshLayout() {
       if (refreshLayout.length || !overview || !state.data) return;
-      const selectors = ['.finance-center__hero', '.finance-center__compact-metrics', '[data-finance-date-basis]', '.finance-dashboard__heading', '[data-finance-overview-chart]', '[data-finance-overview-categories]', '[data-finance-overview-operations]'];
+      const selectors = ['.finance-center__summary', '.finance-dashboard__heading', '[data-finance-overview-chart]', '[data-finance-overview-categories]', '[data-finance-overview-operations]'];
       refreshLayout = selectors.flatMap(selector => [...overview.querySelectorAll(selector)]).map(element => {
         const style = getComputedStyle(element);
         const extra = style.boxSizing === 'border-box' ? 0 : ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
           .reduce((sum, key) => sum + (parseFloat(style[key]) || 0), 0);
-        const previous = element.style.minHeight;
-        element.style.minHeight = `${Math.max(0, element.getBoundingClientRect().height - extra)}px`;
-        return { element, previous };
+        const previous = element.style.minHeight, maximum = element.style.maxHeight, overflow = element.style.overflow;
+        const height = element.getBoundingClientRect().height;
+        if (height) {
+          element.style.minHeight = Math.max(0, height - extra) + 'px';
+          element.style.maxHeight = element.style.minHeight;
+          element.style.overflow = 'clip';
+        }
+        return { element, previous, maximum, overflow };
       });
     }
     function releaseRefreshLayout() {
-      refreshLayout.splice(0).forEach(({ element, previous }) => { element.style.minHeight = previous; });
+      refreshLayout.splice(0).forEach(({ element, previous, maximum, overflow }) => {
+        element.style.minHeight = previous; element.style.maxHeight = maximum; element.style.overflow = overflow;
+      });
     }
 
     async function load({ quiet = false } = {}) {
@@ -1038,47 +1132,90 @@
       }
     }
 
-    async function openExpense() {
-      if (!state.data?.permissions.canAddExpense) return;
+    async function openExpense(operation = null) {
+      if (state.expenseSaving || state.expenseAttempt || state.expensePreparation) return;
+      const editing = operation?.manualExpense || null;
+      if (editing ? !state.data?.permissions.canEditExpense || typeof adapter.updateExpense !== 'function'
+        || editing.organizationId !== state.data.organizationId : !state.data?.permissions.canAddExpense) return;
+      const expectedScope = state.scopeKey, expectedOrganization = state.data.organizationId;
+      const isContextCurrent = () => !state.destroyed && state.scopeKey === expectedScope && state.data?.organizationId === expectedOrganization;
       const needsPreparation = !state.data.expenseDirectory.length || !state.data.paymentAccounts.length;
       if (needsPreparation && typeof adapter.prepareExpense === 'function') {
+        const preparation = {}; state.expensePreparation = preparation;
+        const isCurrent = () => state.expensePreparation === preparation && isContextCurrent();
         elements.add.disabled = true; elements.emptyAction.disabled = true;
         setLoading(true, 'Готовим справочники расходов\u2026');
         try {
           const prepared = await adapter.prepareExpense({ period:state.period, masterId:state.master });
+          if (!isCurrent()) return;
           if (prepared?.dashboard) render(normalizeDashboard(prepared.dashboard));
           else if (prepared && (Array.isArray(prepared.expenseDirectory) || Array.isArray(prepared.paymentAccounts))) {
             render(normalizeDashboard({ ...state.data, ...prepared, summary:state.data.summary, filters:state.data.filters }));
           } else await load({ quiet:true });
+          if (!isCurrent()) return;
         } catch (error) {
+          if (!isCurrent()) return;
           setLoading(false, text(error?.userMessage, 'Не удалось подготовить добавление расхода.'));
-          elements.add.disabled = false; elements.emptyAction.disabled = false;
           return;
+        } finally {
+          if (state.expensePreparation === preparation) {
+            state.expensePreparation = null;
+            if (isContextCurrent()) { elements.add.disabled = false; elements.emptyAction.disabled = false; }
+          }
         }
-        elements.add.disabled = false; elements.emptyAction.disabled = false; setLoading(false);
+        if (isContextCurrent()) setLoading(false);
       }
+      if (!isContextCurrent()) return;
       if (!state.data?.expenseDirectory.length || !state.data?.paymentAccounts.length) {
         setLoading(false, 'Для добавления расхода нужны доступная категория и счёт списания.');
         return;
       }
       elements.form.dataset.locationId = state.data.locationId || '';
       elements.form.dataset.expenseOrganizationId = state.data.organizationId || '';
-      elements.form.querySelector('[data-expense-scope]').textContent = state.data.locationId
-        ? 'Филиал — ' + state.data.locationName : 'Общий расход организации без привязки к филиалу';
+      const performerId = editing ? editing.performerId : state.master;
+      const performer = state.data.filters.masters.find(row => row.id === performerId || row.value === performerId);
+      const location = state.data.locationId ? 'Филиал — ' + state.data.locationName
+        : editing?.locationId ? 'Исходный филиал сохраняется' : 'Вся организация · без филиала';
+      elements.form.querySelector('[data-expense-scope]').textContent = location + ' · ' +
+        (performerId ? performer?.label || performer?.name || 'Назначенный сотрудник' : 'Без сотрудника');
+      find('[data-finance-close]').disabled = false; find('[data-finance-cancel]').disabled = false;
       elements.formError.hidden = true; elements.formError.textContent = '';
+      state.editExpense = editing; state.expenseScopeKey = state.scopeKey; state.requestId = ''; elements.form.reset();
+      find('#financeExpenseTitle').textContent = editing ? 'Изменить расход' : 'Добавить расход';
+      find('[data-finance-correction-note]').hidden = !editing;
+      find('[data-finance-expense-caption]').textContent = editing ? 'Исправление операции' : 'Новая операция';
+      elements.submit.textContent = editing ? 'Сохранить изменения' : 'Добавить расход';
+      if (editing) {
+        elements.category.value = editing.categoryId; elements.account.value = editing.paymentAccountId;
+        elements.form.elements.amount.value = (editing.amountMinor / 100).toFixed(2).replace('.', ',');
+        elements.form.elements.occurredOn.value = editing.occurredOn; elements.form.elements.note.value = editing.note;
+      } else if (state.data.paymentAccounts.length === 1) elements.account.value = state.data.paymentAccounts[0].id;
+      state.expenseReturn = detailDialog.open ? { kind:state.detail, trigger:state.detailTrigger, scope:state.scopeKey } : null;
+      if (detailDialog.open) closeDetail();
       if (!elements.form.elements.occurredOn.value) elements.form.elements.occurredOn.value = state.data.today || (typeof options.today === 'function' ? options.today() : todayInTimezone(state.data.timezone));
       if (typeof elements.dialog.showModal === 'function') elements.dialog.showModal(); else elements.dialog.setAttribute('open', '');
       elements.category.focus();
     }
 
-    function closeExpense() { if (elements.dialog.open && typeof elements.dialog.close === 'function') elements.dialog.close(); else elements.dialog.removeAttribute('open'); }
+    function closeExpense({ saved = false } = {}) {
+      if (state.expenseSaving || (state.expenseAttempt && !state.editExpense)) return;
+      const needsRefresh = Boolean(state.expenseAttempt);
+      state.expenseAttempt = null;
+      if (elements.dialog.open && typeof elements.dialog.close === 'function') elements.dialog.close(); else elements.dialog.removeAttribute('open');
+      state.editExpense = null; state.requestId = '';
+      if (needsRefresh) { onNotice('Сохранение не подтверждено. Проверьте расход в журнале.'); void load({quiet:true}); }
+      const back = state.expenseReturn; state.expenseReturn = null;
+      if (!saved && back && back.scope === state.scopeKey && !state.destroyed) openDetail(back.kind, back.trigger);
+    }
 
     function expensePayload() {
       const fields = new FormData(elements.form); return {
         locationId:elements.form.dataset.locationId, expenseOrganizationId:elements.form.dataset.expenseOrganizationId,
         requestId:state.requestId || requestUuid(),
         categoryId:text(fields.get('categoryId')), paymentAccountId:text(fields.get('paymentAccountId')), amountMinor:parseRubles(fields.get('amount')),
-        occurredOn:text(fields.get('occurredOn')), note:text(fields.get('note'))
+        occurredOn:text(fields.get('occurredOn')), note:text(fields.get('note')),
+        ...(state.editExpense ? { expenseId:state.editExpense.id, organizationId:state.editExpense.organizationId,
+          performerId:state.editExpense.performerId } : {})
       };
     }
 
@@ -1086,30 +1223,58 @@
 
     async function submitExpense(event) {
       event.preventDefault();
+      if (state.expenseSaving || !elements.dialog.open) return;
+      if (state.expenseScopeKey !== state.scopeKey || state.editExpense && state.editExpense.organizationId !== state.data?.organizationId) {
+        elements.formError.textContent = 'Период или кабинет изменился. Откройте расход снова.'; elements.formError.hidden = false; return;
+      }
       const payload = expensePayload(); state.requestId = payload.requestId;
       if (!payload.categoryId || !payload.paymentAccountId || !payload.amountMinor || !/^\d{4}-\d{2}-\d{2}$/.test(payload.occurredOn)) {
         elements.formError.textContent = 'Проверьте категорию, счёт списания, дату и сумму расхода.'; elements.formError.hidden = false; return;
       }
+      if (state.expenseAttempt && JSON.stringify(state.expenseAttempt) !== JSON.stringify(payload)) {
+        elements.formError.textContent = 'Сначала повторите сохранение с прежними значениями: результат прошлого запроса ещё не подтверждён.';
+        elements.formError.hidden = false; return;
+      }
+      const editing = Boolean(state.editExpense), expectedScope = state.scopeKey;
+      state.expenseSaving = true;
+      find('[data-finance-close]').disabled = true; find('[data-finance-cancel]').disabled = true;
       elements.submit.disabled = true; elements.submit.textContent = 'Сохраняем\u2026'; elements.formError.hidden = true;
       try {
-        await adapter.createExpense(payload);
-        state.requestId = ''; elements.form.reset(); closeExpense(); onNotice('Расход добавлен'); await load({ quiet:true });
+        await (editing ? adapter.updateExpense(payload) : adapter.createExpense(payload));
+        state.expenseSaving = false; state.expenseAttempt = null; state.requestId = '';
+        const back = state.expenseReturn; state.expenseReturn = null; elements.form.reset(); closeExpense({ saved:true });
+        if (state.destroyed || expectedScope !== state.scopeKey) return;
+        onNotice(editing ? 'Расход изменён' : 'Расход добавлен'); await load({ quiet:true });
+        if (back && back.scope === state.scopeKey && !elements.dialog.open) openDetail(back.kind, back.trigger);
       } catch (error) {
+        if (state.destroyed || expectedScope !== state.scopeKey) return;
         if (ambiguous(error)) {
+          state.expenseAttempt = { ...payload };
           let found = null;
-          if (typeof adapter.findExpenseByRequestId === 'function') {
-            try { found = await adapter.findExpenseByRequestId(payload.requestId); } catch (_) { found = null; }
+          const findRequest = editing ? adapter.findExpenseEditByRequestId : adapter.findExpenseByRequestId;
+          if (typeof findRequest === 'function') {
+            try { found = await findRequest(payload.requestId); } catch (_) { found = null; }
           }
+          if (state.destroyed || expectedScope !== state.scopeKey) return;
           if (found) {
-            state.requestId = ''; elements.form.reset(); closeExpense(); onNotice('Расход уже сохранён'); await load({ quiet:true });
+            state.expenseSaving = false; state.expenseAttempt = null; state.requestId = ''; elements.form.reset();
+            const back = state.expenseReturn; state.expenseReturn = null; closeExpense({ saved:true });
+            if (state.destroyed || expectedScope !== state.scopeKey) return;
+            onNotice('Расход уже сохранён'); await load({ quiet:true });
+            if (back && back.scope === state.scopeKey && !elements.dialog.open) openDetail(back.kind, back.trigger);
           } else {
-            elements.formError.textContent = 'Не удалось подтвердить результат. Повтор использует тот же номер запроса и не создаст дубль.'; elements.formError.hidden = false;
+            elements.formError.textContent = 'Не удалось подтвердить результат. Повтор использует тот же номер запроса и не создаст дубль.' + (editing ? ' Если закроете окно, проверьте расход в журнале.' : ''); elements.formError.hidden = false;
           }
         } else {
-          elements.formError.textContent = text(error?.userMessage, 'Не удалось добавить расход. Данные сохранены в форме.'); elements.formError.hidden = false;
+          state.expenseAttempt = null;
+          elements.formError.textContent = text(error?.userMessage, 'Не удалось сохранить расход. Данные сохранены в форме.'); elements.formError.hidden = false;
         }
       } finally {
-        elements.submit.disabled = !state.data?.expenseDirectory.length || !state.data?.paymentAccounts.length; elements.submit.textContent = state.requestId ? 'Повторить безопасно' : 'Добавить расход';
+        state.expenseSaving = false;
+        const holdCreate = Boolean(state.expenseAttempt && !state.editExpense);
+        find('[data-finance-close]').disabled = holdCreate; find('[data-finance-cancel]').disabled = holdCreate;
+        elements.submit.disabled = !state.data?.expenseDirectory.length || !state.data?.paymentAccounts.length;
+        elements.submit.textContent = state.expenseAttempt ? 'Повторить безопасно' : state.editExpense ? 'Сохранить изменения' : 'Добавить расход';
       }
     }
 
@@ -1135,7 +1300,7 @@
     listen(find('[data-finance-detail-close]'), 'click', closeDetail);
     listen(detailDialog, 'click', event => { if (event.target === detailDialog) closeDetail(); });
     listen(detailDialog, 'close', () => {
-      if(state.detailScopeKey!==state.scopeKey)return;
+      if(elements.dialog.open || state.detailScopeKey!==state.scopeKey)return;
       const trigger=state.detailTrigger, container=state.detailTriggerScope==='overview' ? overview : root;
       const current=trigger?.isConnected ? trigger : [...(container?.querySelectorAll('[data-finance-detail]') || [])]
         .find(button=>button.dataset.financeDetail===trigger?.dataset.financeDetail);
@@ -1147,6 +1312,7 @@
     listen(find('[data-finance-close]'), 'click', closeExpense); listen(find('[data-finance-cancel]'), 'click', closeExpense);
     listen(elements.form, 'submit', event => void submitExpense(event)); listen(elements.more, 'click', () => void loadMore());
     listen(elements.dialog, 'click', event => { if (event.target === elements.dialog) closeExpense(); });
+    listen(elements.dialog, 'cancel', event => { event.preventDefault(); closeExpense(); });
 
     fillOptions(elements.period, optionRows(options.periods, PERIOD_FALLBACK), state.period);
     fillOptions(elements.master, optionRows(options.masters, MASTER_FALLBACK), state.master);
@@ -1163,6 +1329,9 @@
         const key = JSON.stringify(scope);
         if (key === state.scopeKey) return Promise.resolve();
         holdRefreshLayout();
+        state.expensePreparation = null;
+        state.expenseReturn = null; state.expenseAttempt = null;
+        if (elements.dialog.open) elements.dialog.close();
         state.scopeKey = key; state.sharedScope = scope; state.period = scope.period; state.master = scope.masterId || '';
         state.data = null; state.operations = []; state.nextCursor = ''; state.readError = ''; elements.content.hidden = true;
         if (detailDialog.open) {
@@ -1180,7 +1349,7 @@
       destroy() {
         if (state.destroyed) return;
         state.destroyed = true; state.abort?.abort(); releaseRefreshLayout(); listeners.splice(0).forEach(remove => remove());
-        closeDetail(); detailDialog.remove(); overview?.remove();
+        closeDetail(); detailDialog.remove(); expenseDialog.remove(); overview?.remove();
         const visits = document.querySelector('#reportVisitOverview');
         if (typeof global.MinutaStatisticsAuditProvider?.restoreVisitOverview === 'function') {
           global.MinutaStatisticsAuditProvider.restoreVisitOverview();

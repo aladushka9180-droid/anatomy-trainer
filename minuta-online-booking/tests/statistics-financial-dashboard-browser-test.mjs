@@ -45,6 +45,7 @@ try {
     for(const button of geometry.buttons)assert.ok(button.rect.width>=43.5 && button.rect.height>=43.5,`${width}: small touch target ${button.label}`);
 
     const category=overview.locator('[data-finance-overview-categories] button').first();
+    assert.deepEqual(await overview.locator('[data-finance-overview-categories] .finance-center__cost-track i').evaluateAll(nodes=>nodes.map(node=>parseFloat(node.style.width))),[100,60,30,10]);
     await category.scrollIntoViewIfNeeded();
     const scrollBefore=await page.evaluate(()=>window.scrollY), periodBefore=await page.locator('#reportPeriodLabel').textContent();
     await category.click();
@@ -154,7 +155,7 @@ try {
     assert.equal(await overview.locator('polyline').count(),1);
     if(output)await page.screenshot({path:resolve(output,`dashboard-${width}-zero-200.png`),fullPage:true});
     await page.evaluate(()=>document.documentElement.style.fontSize='');
-    assert.match(await overview.locator('[data-finance-overview-chart]').innerText(),/0 ₽/);
+    assert.match(await overview.locator('[data-finance-overview-chart]').innerText(),/0\s₽/);
     assert.match(await overview.locator('[data-finance-overview-categories]').innerText(),/расходов.*нет/);
     assert.match(await overview.locator('[data-finance-overview-operations]').innerText(),/Операций.*нет/);
     await page.locator('#fixtureMode').selectOption('unavailable');

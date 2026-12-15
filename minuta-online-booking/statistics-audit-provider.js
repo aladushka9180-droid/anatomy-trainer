@@ -646,11 +646,12 @@ async function loadReportEvents(range) {
     if (contextToken && snapshot.contextToken !== contextToken) return null;
     if (reportUsesScopedBookings()) {
       const state = reportScopedBookingsState;
-      const prefix = reportSessionKey(organizationId, '');
-      const [start, end, performer] = state.key?.startsWith(prefix) ? state.key.slice(prefix.length).split(':') : [];
+      // Dates are in fixed positions. Rebuild the entire key, including any branch token
+      // (JSON with embedded colons), before accepting a wider cached date range.
+      const [, , , start, end] = String(state.key || '').split(':', 5);
       if (state.status !== 'ready' || !/^\d{4}-\d{2}-\d{2}$/.test(start || '')
           || !/^\d{4}-\d{2}-\d{2}$/.test(end || '') || start > selected.start || end < selected.end
-          || performer !== (reportPerformerFilter || 'all')) return snapshot;
+          || state.key !== reportSessionKey(organizationId, start, end, reportPerformerFilter || 'all')) return snapshot;
     }
     const rows = reportCompletedItems(reportBookings(selected)).map(item => {
       const value = reportServiceValue(item), payment = reportReceivedAmount(item);
@@ -862,7 +863,8 @@ async function loadReportEvents(range) {
     };
     const rankedRows = rows.map(row => ({ row, value:metricValue(row) })).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
     const maximum = Math.max(1, ...rankedRows.map(item => item.value || 0));
-    const showLeader = allTeamSelected && rankedRows.length > 1;
+    const showLeader = allTeamSelected && rankedRows.length > 1 && rankedRows.every(item => Number.isFinite(item.value))
+      && rankedRows[0].value > 0 && rankedRows[0].value > rankedRows[1].value;
     holder.innerHTML = rankedRows.map((item, index) => {
       const row = item.row;
       const visits = Math.max(0, Number(row.completed_visits) || 0);
@@ -893,6 +895,10 @@ async function loadReportEvents(range) {
     };
     const branch = window.MinutaStatisticsBranchRuntime;
     const branchRecord = branch?.enabled && branch.locationId ? branch.cached('retention', range()) : null;
+    const note = document.querySelector('.report-retention .report-scope-note');
+    if (note) note.textContent = branch?.enabled && branch.locationId
+      ? 'Визиты выбранного филиала · за всё время, для всех сотрудников'
+      : 'Вся организация · за всё время, для всех сотрудников';
     const availability = branchRecord?.status || retentionController?.availability || 'idle';
     const payloadValue = retentionController?.payload;
     const payload = branchRecord ? branchRecord.data : typeof payloadValue === 'function' ? payloadValue.call(retentionController) : payloadValue;

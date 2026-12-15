@@ -69,6 +69,7 @@ try {
     if(await filter.isVisible())await filter.click();
     await page.locator('#reportTabMoney').click();
     await page.waitForFunction(()=>document.querySelector('[data-finance-services]')?.textContent==='5\u00a0800\u00a0₽');
+    await page.locator('#financeCenterRoot .finance-center__breakdown summary').click();
     assert.equal(await page.locator('#financeCenterRoot [data-finance-received]').innerText(),'0\u00a0₽','visit service price is not cash receipt');
     assert.equal(await page.locator('[data-finance-comparison-period="received"]').last().innerText(),'к 1–2 сент.');
     await page.locator('[data-finance-detail="visits"]').click();
