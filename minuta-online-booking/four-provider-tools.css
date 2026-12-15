@@ -1,18 +1,20 @@
-.provider-body .minuta-four-tool{margin:14px 0;border:1px solid var(--theme-line,var(--line));border-radius:16px;background:var(--theme-surface,var(--soft));color:var(--theme-ink,var(--ink));padding:0;min-width:0;overflow-wrap:anywhere}
-.provider-body .minuta-four-tool>summary{padding:14px 16px;min-height:48px;display:flex;align-items:center;cursor:pointer;text-align:left;font-size:14px;font-weight:650;line-height:1.35;color:inherit}
-.provider-body .minuta-four-tool[open]{padding-bottom:16px}
-.provider-body .minuta-four-tool>:not(summary){margin-left:16px;margin-right:16px;max-width:calc(100% - 32px)}
-.provider-body .minuta-four-tool form,.provider-body .minuta-four-tool .referral-code-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
-.provider-body .minuta-four-tool label{display:grid;gap:7px;min-width:0;font-size:13px;font-weight:500;line-height:1.4;margin-bottom:12px}
-.provider-body .minuta-four-tool input:not([type=checkbox]),.provider-body .minuta-four-tool select{width:100%;min-width:0;min-height:44px;font-size:15px}
-.provider-body .minuta-four-tool label:has(input[type=checkbox]){display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;margin-block:8px}
-.provider-body .minuta-four-tool input[type=checkbox]{flex:none;width:18px;height:18px;min-height:18px;max-height:18px;margin:0;padding:0;accent-color:var(--theme-accent,var(--green))}
-.provider-body .minuta-four-tool .settings-check{justify-content:flex-start}
-.provider-body .minuta-four-tool p{font-size:14px;line-height:1.5;margin-top:12px;margin-bottom:12px}
-.provider-body .minuta-four-tool p:empty{display:none}
-.provider-body .minuta-four-tool form>p{grid-column:1/-1}
-.provider-body .minuta-four-tool button{min-height:44px;width:auto;max-width:100%;justify-self:start;margin-top:8px;margin-bottom:8px}
-.provider-body .minuta-four-tool .organization-audit-data-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;line-height:1.5}
-.provider-body .minuta-four-tool iframe{display:block;width:100%;margin-top:16px;border:0;border-radius:8px;background:white}
-.provider-body .minuta-four-tool h3{font-size:16px;line-height:1.4}
-@media(max-width:640px){.provider-body .minuta-four-tool form,.provider-body .minuta-four-tool .referral-code-fields{grid-template-columns:minmax(0,1fr)}.provider-body .minuta-four-tool button{width:100%;justify-self:stretch}}
+.provider-body[data-provider-theme] .minuta-four-tool{margin:14px 0;border:1px solid var(--theme-line,var(--line));border-radius:16px;background:var(--theme-surface,var(--soft));color:var(--theme-ink,var(--ink));padding:0;min-width:0;overflow-wrap:anywhere}
+.provider-body[data-provider-theme] .minuta-four-tool>summary{padding:14px 16px;min-height:48px;display:flex;align-items:center;cursor:pointer;text-align:left;font-size:14px;font-weight:650;line-height:1.35;color:inherit}
+.provider-body[data-provider-theme] .minuta-four-tool[open]{padding-bottom:16px}
+.provider-body[data-provider-theme] .minuta-four-tool>:not(summary){margin-left:16px;margin-right:16px;max-width:calc(100% - 32px)}
+.provider-body[data-provider-theme] .minuta-four-tool form,.provider-body[data-provider-theme] .minuta-four-tool .referral-code-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0;margin-top:16px}
+.provider-body[data-provider-theme] .minuta-four-tool form label{margin:0}
+.provider-body[data-provider-theme] .minuta-four-tool>:is(button,.settings-check){width:calc(100% - 32px);max-width:calc(100% - 32px);margin:12px 16px}
+.provider-body[data-provider-theme] .minuta-four-tool label{display:grid;gap:7px;min-width:0;font-size:13px;font-weight:500;line-height:1.4;margin-bottom:12px}
+.provider-body[data-provider-theme] .minuta-four-tool input:not([type=checkbox]),.provider-body[data-provider-theme] .minuta-four-tool select{width:100%;min-width:0;min-height:44px;font-size:15px}
+.provider-body[data-provider-theme] .minuta-four-tool label:has(input[type=checkbox]){display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;margin-block:8px}
+.provider-body[data-provider-theme] .minuta-four-tool input[type=checkbox]{flex:none;width:18px;height:18px;min-height:18px;max-height:18px;margin:0;padding:0;accent-color:var(--theme-accent,var(--green))}
+.provider-body[data-provider-theme] .minuta-four-tool .settings-check{justify-content:flex-start}
+.provider-body[data-provider-theme] .minuta-four-tool p{font-size:14px;line-height:1.5;margin-top:12px;margin-bottom:12px}
+.provider-body[data-provider-theme] .minuta-four-tool p:empty{display:none}
+.provider-body[data-provider-theme] .minuta-four-tool form>p{grid-column:1/-1}
+.provider-body[data-provider-theme] .minuta-four-tool button{min-height:44px;width:auto;max-width:100%;justify-self:start;margin-top:8px;margin-bottom:8px}
+.provider-body[data-provider-theme] .minuta-four-tool .organization-audit-data-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px;line-height:1.5}
+.provider-body[data-provider-theme] .minuta-four-tool iframe{display:block;width:100%;margin-top:16px;border:0;border-radius:8px;background:white}
+.provider-body[data-provider-theme] .minuta-four-tool h3{font-size:16px;line-height:1.4}
+@media(max-width:640px){.provider-body[data-provider-theme] .minuta-four-tool form,.provider-body[data-provider-theme] .minuta-four-tool .referral-code-fields{grid-template-columns:minmax(0,1fr)}.provider-body[data-provider-theme] .minuta-four-tool button{width:100%;justify-self:stretch}}

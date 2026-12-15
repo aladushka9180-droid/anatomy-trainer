@@ -65,18 +65,18 @@ try{
  for(const width of [390,760,1440]){
   const page=await browser.newPage({viewport:{width,height:900}});await page.goto(fixture.url);await page.waitForFunction(()=>window.fixtureReady||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError||null),null);
   await page.addScriptTag({url:fixture.url+'four-provider-tools.js'});await page.addScriptTag({url:fixture.url+'client-guests.js'});
-  await page.evaluate(()=>{
-   const form=document.querySelector('#newBookingForm'),holder=document.createElement('div');document.querySelector('#newBookingClientFields').after(holder);
+  await page.evaluate(async()=>{
+   const form=document.querySelector('#newBookingForm');
    window.guestScope={organizationId:'org',userId:'owner',generation:1};
-   window.guestController=MinutaClientGuests.createController({db:{async rpc(){return{data:{organization_id:'org',guests:[]}};}},container:holder,getScope:()=>guestScope,normalizePhone:v=>v.replace(/\D/g,'')});
-   form.querySelector('#newBookingPhone').value='79000000001';guestController.setContact('79000000001',true);
+   window.guestController=MinutaFourProviderTools.create({db:{async rpc(){return{data:{organization_id:'org',guests:[]}};}},$:s=>document.querySelector(s),getScope:()=>guestScope,normalizePhone:v=>v.replace(/\D/g,''),getClients:()=>[{phone:'79000000001'}],loadScript:async()=>{},saveDraft(){},requireWrites:()=>true});
+   form.querySelector('#newBookingPhone').value='79000000001';await guestController.booking(form,null);
   });
   const guest=page.locator('.client-guests');await guest.locator('summary').click();await guest.getByLabel('Гость придёт вместо контактного клиента').check();await guest.getByLabel('Имя гостя',{exact:true}).fill('Первый гость');
   const selected=await page.evaluate(()=>guestController.selection('79000000001'));assert.equal(selected.name,'Первый гость');
-  await page.evaluate(async()=>{window.savedGuest=guestController.snapshot();guestController.reset();await guestController.restore(savedGuest);});
+  await page.evaluate(async()=>{window.savedGuest=guestController.snapshot();await guestController.booking(document.querySelector('#newBookingForm'),savedGuest);});
   assert.equal((await page.evaluate(()=>guestController.selection('79000000001'))).id,selected.id,'Reload must preserve exact guest request identity');
   await noOverflow(page,width);await guest.screenshot({path:`${out}/guest-${width}.png`});
-  await page.evaluate(()=>{guestScope={...guestScope,generation:2};});assert.equal(await page.evaluate(()=>{try{guestController.selection('79000000001');return true}catch{return false}}),false);await page.close();
+  await page.evaluate(()=>{guestScope={...guestScope,generation:2};guestController.reset();});assert.equal(await page.evaluate(()=>{try{guestController.selection('79000000001');return true}catch{return false}}),false);await page.close();
  }
  console.log('Four UI scenarios on 390/760/1440 PASS; synthetic RPCs only, no production data, payments or external application.');
 }finally{await browser.close();if(server)await new Promise(r=>server.close(r));}
