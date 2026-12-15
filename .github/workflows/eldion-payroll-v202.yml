@@ -1,0 +1,79 @@
+name: Eldion Pro payroll v202
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-payroll-v202.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+
+jobs:
+  payroll:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'd35e2b44ef07dfa7d6ae636c19782b2f8e7f8a34' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact candidate and successful recovery with original permissions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD^)" = 'd35e2b44ef07dfa7d6ae636c19782b2f8e7f8a34'
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-payroll-v202.yml
+          test "$(git hash-object --no-filters .github/workflows/eldion-full-recovery-check.yml)" = 3252d0e54712fe4e79be73f164d75ec3e18d62c4
+          cd minuta-online-booking
+          test "$(git hash-object --no-filters scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          test "$(git hash-object --no-filters supabase-migration-v202-payroll.sql)" = e77f0163b46f6d7079cdaa83ccc8283274e8fffe
+          test "$(git hash-object --no-filters recovery/payroll-v202-check.sql)" = b4f665b83e9cfb8449364111da9b22c4cd45d0da
+          test "$(git hash-object --no-filters recovery/render-payroll-v202.sh)" = b22d29f159db15846f698c6df60bb6198ab9f244
+          test "$(git hash-object --no-filters recovery/rollback-payroll-calculation-v202.sql)" = 7333cc23c6d00568dadc8dbc78dbfcce0b40ecb3
+          gh api "$repo/actions/runs/49568283759" | jq -e '
+            .head_sha=="0a932fbf63a74465e97dc1267c156a6e7b2596c5" and .path==".github/workflows/eldion-full-recovery-check.yml" and .event=="push" and
+            .head_branch=="main" and .conclusion=="success" and .run_attempt==1 and
+            (now-(.created_at|fromdateiso8601) | .>=0 and .<7200)' >/dev/null
+          gh api "$repo/actions/runs/49568283759/jobs" | jq -e '
+            any(.jobs[].steps[]; (.name|startswith("Rehearse v202 with restored permissions")) and .conclusion=="success")' >/dev/null
+          gh api "$repo/actions/runs/49568283759/artifacts" | jq -e '
+            any(.artifacts[]; .name=="eldion-full-49568283759-1" and .expired==false and .size_in_bytes>0)' >/dev/null
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(git hash-object --no-filters tests/payroll-v202-restore.sh)" = a0790e07ce606b5f65a604017a9676e71752ee58
+          test "$(git hash-object --no-filters tests/payroll-receipts-v202-integration.sql)" = 16adf45ec4b4dc34aa3a596c18e0929b1387966f
+          command -v psql
+          for phase in before apply after; do
+            bash recovery/render-payroll-v202.sh "$phase" > "$RUNNER_TEMP/$phase.sql"
+          done
+      - name: Verify the original definitions, apply the schema-only change atomically and recheck
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          unset SUPABASE_DB_URL
+          log="$RUNNER_TEMP/payroll-result"
+          trap 'rm -f -- "$log"' EXIT
+          for phase in before apply after; do
+            access=on
+            if [[ "$phase" == apply ]]; then access=off; fi
+            if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=3000 -c statement_timeout=45000" psql "$db" -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$RUNNER_TEMP/$phase.sql" >"$log" 2>&1; then
+              echo "Stopped at $phase. Check database state before any further action."
+              grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+              exit 1
+            fi
+            echo "PASS payroll v202 $phase"
+          done
