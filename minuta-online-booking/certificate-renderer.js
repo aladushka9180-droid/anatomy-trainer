@@ -60,11 +60,14 @@
     if (line) lines.push(line); line = '';
     } return lines;
   }
+  const studioFonts = Object.freeze(['Georgia', 'Arial', 'Times New Roman', 'Manrope', 'Verdana']);
   function drawText(ctx, text, field, width, height, family) {
     const f = normalizedField(field), available = width * f.width;
+    if (studioFonts.includes(f.font)) family = f.font;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = (Number.isFinite(f.spacing) ? Math.min(20, Math.max(-2, f.spacing)) : 0) + 'px';
     const maxSize = height * f.size, minSize = Math.max(18, maxSize * .57);
     let size = maxSize, lines = [text];
-    const font = () => { ctx.font = `${f.italic ? 'italic ' : ''}${size}px "${family.replace(/["\\]/g, '')}"`; };
+    const font = () => { ctx.font = `${f.bold === true ? 'bold ' : ''}${f.italic ? 'italic ' : ''}${size}px "${family.replace(/["\\]/g, '')}"`; };
     font();
     while (ctx.measureText(text).width > available && size > minSize) { size -= 1; font(); }
     if (ctx.measureText(text).width > available || /\r?\n/.test(text)) {
@@ -73,8 +76,10 @@
       while ((lines.length > 2 || lines.some(line => ctx.measureText(line).width > available)) && size > 18) { size -= 1; font(); lines = splitLines(ctx, text, available); }
     }
     if (lines.length > 2 || lines.some(line => ctx.measureText(line).width > available) || height * f.y - lines.length * size * 1.12 < 0) throw new Error('text_does_not_fit');
-    ctx.fillStyle = '#111111'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-    lines.forEach((line, index) => ctx.fillText(line, width * f.x, height * f.y - (lines.length - 1 - index) * size * 1.12));
+    ctx.fillStyle = typeof f.color === 'string' && /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : '#111111';
+    const alignment = [0,1,2].includes(f.align) ? f.align : 1;
+    ctx.textAlign = ['left','center','right'][alignment]; ctx.textBaseline = 'alphabetic';
+    lines.forEach((line, index) => ctx.fillText(line, width * f.x + (alignment - 1) * available / 2, height * f.y - (lines.length - 1 - index) * size * 1.12));
     return { size, lines };
   }
   function render(canvas, image, record, layout = fields, family = 'Times New Roman') {
@@ -127,7 +132,7 @@
     chunks.push(encode(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
     return new Blob(chunks,{type});
   }
-  const api = { fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, exportFormats, exportBlob, paperSizes, printSize };
+  const api = { studioFonts, fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, exportFormats, exportBlob, paperSizes, printSize };
   scope.MinutaCertificateRenderer = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

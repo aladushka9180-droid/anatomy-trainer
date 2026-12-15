@@ -101,6 +101,23 @@ try{
       await f.page.waitForFunction(()=>scrollY===0);
       assert.equal(await f.page.locator('[data-tab="create"]').isVisible(),true);checks++;
       if(output)await f.page.screenshot({path:resolve(output,'provider-certificate-'+width+'.png'),fullPage:true});
+      // The studio must work inside the actual provider shell without persisting an edit.
+      await f.page.locator('[data-studio]').click();
+      const studio=f.page.locator('[data-certificate-studio]');
+      await studio.locator('#apply').waitFor({state:'visible', timeout:7000});
+      assert.equal(await studio.locator('#download').isVisible(),false);
+      assert.equal(await studio.locator('#number').evaluate(input=>input.readOnly),true);
+      if(output)await f.page.screenshot({path:resolve(output,'provider-studio-'+width+'.png')});
+      await studio.locator('#fields button').nth(1).click();
+      await studio.locator('#bold').click();
+      await studio.locator('#apply').click();
+      assert.equal(await f.page.locator('[data-studio-save]').isVisible(),true);
+      assert.equal(await f.page.locator('[data-issue]').isDisabled(),true);
+      await f.page.locator('[data-studio]').click();
+      await studio.locator('#fields button').nth(1).click();
+      assert.equal(await studio.locator('#bold').getAttribute('aria-pressed'),'true');
+      await studio.locator('#cancel').click();
+      checks+=5;
       // The same organization's sync keeps edits. A role change must discard them.
       await f.page.locator('[data-sessions]').fill('7');
       await f.page.evaluate(()=>certificateController.setOrganization({...activeOrg}));

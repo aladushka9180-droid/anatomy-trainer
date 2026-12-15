@@ -33,6 +33,11 @@
       <div class="certificate-tabs" role="tablist" aria-label="Сертификаты"><button type="button" role="tab" aria-selected="true" data-tab="create">Создать</button><button type="button" role="tab" aria-selected="false" data-tab="drafts">Черновики</button><button type="button" role="tab" aria-selected="false" data-tab="history">История</button></div>
       <p class="certificate-message" role="status" data-message></p><p class="certificate-error" role="alert" data-error hidden></p>
       <div data-panel="create"><div class="certificate-layout"><form class="certificate-form" data-form>
+        <div class="certificate-buttons">
+          <button type="button" class="primary" data-studio disabled>Открыть редактор</button>
+          <input type="file" data-studio-image accept="image/png,image/jpeg,image/webp" hidden>
+          <button type="button" data-studio-save hidden>Сохранить оформление</button>
+        </div>
         <label>Макет<select data-template aria-label="Макет"></select></label>
         <details data-template-settings><summary>Загрузить и настроить макет</summary><div class="certificate-form">
           <label>Изображение макета<input type="file" accept="image/png,image/jpeg,image/webp" data-image></label>
@@ -71,6 +76,7 @@
         <div data-history></div><div class="certificate-buttons"><button type="button" data-more hidden>Показать ещё</button></div></div>
       <div data-panel="drafts" hidden><p class="certificate-help">Твои сохранённые черновики. Номер назначается только при выдаче сертификата.</p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
     const errorMessages = {
+      studio_unavailable:'Не удалось открыть редактор. Проверь подключение или воспользуйся настройками макета ниже.',
       invalid_date:'Проверь дату.', invalid_procedure:'Выбери услугу и количество сеансов.', invalid_custom_text:'Напиши текст сертификата: от 1 до 260 символов.', invalid_duration:'У выбранной услуги не указана длительность.',
       unsupported_export_format:'Этот браузер не поддерживает выбранный формат. Выбери другой формат файла.',
       print_window_blocked:'Разреши открытие окна печати для этого сайта и попробуй снова.',
@@ -117,9 +123,102 @@
       }
       contentMode();
     }
+    // The full-screen editor never owns a repository or a client binding.
+    let studioSession = null;
+    function closeStudio() {
+      studioSession?.abort();
+      studioSession = null;
+    }
+    function studioControls() {
+      const writable = !busy && !viewing && !intent && !draftIntent && !!workspace;
+      $('[data-studio]').disabled = !writable;
+      $('[data-studio]').hidden = viewing;
+      $('[data-studio]').textContent = image ? 'Открыть редактор' : 'Загрузить бланк и открыть редактор';
+      $('[data-studio-save]').hidden = !image || !template || template.saved || viewing;
+      $('[data-studio-save]').disabled = !writable;
+    }
+    async function openStudio() {
+      if (busy || viewing || intent || draftIntent || !workspace) return;
+      if (!image) {
+        $('[data-studio-image]').value = '';
+        $('[data-studio-image]').click();
+        return;
+      }
+      closeStudio();
+      const session = new AbortController(), scope = capture(), original = template, background = image;
+      studioSession = session;
+      const valid = () => !session.signal.aborted && current(scope) && workspace && original === template &&
+        background === image && !busy && !viewing && !intent && !draftIntent && !root.hidden && !$('[data-panel="create"]').hidden;
+      try {
+        clearError();
+        const file = new URL('certificate-studio.js', sourceURL);
+        file.search = new URL(sourceURL).search;
+        const studio = await import(file.href);
+        if (!valid()) return;
+        const family = $('[data-font]').value;
+        if (!await ensureFont(family)) throw new Error('font_missing');
+        if (!valid()) return;
+        const date = $('[data-date]').value || workspace.today;
+        const number = $('[data-number]').value;
+        let label = '';
+        const catalog = $('[data-content-mode]').value === 'catalog';
+        if (catalog) {
+          const service = workspace.services.find(item => String(item.id) === $('[data-service]').value);
+          if (service) label = R.procedureLabel(service.name, Number($('[data-sessions]').value), Number(service.duration_minutes));
+        } else label = $('[data-custom-text]').value;
+        const initial = { text:[label,R.dateLabel(date),number], catalog };
+        if(original.saved && scope.user && scope.org && original.id && !activeDraft){
+          initial.recoveryKey = 'eldion:certificate:layout:' + JSON.stringify([scope.user, scope.org, workspace.current_role, original.id]);
+        }
+        await studio.openStudio({
+          img:background, layout:original.layout, initial, family, automatic:automaticNumber(),
+          signal:session.signal, valid,
+          exportPng(blob) {
+            if (valid() && !automaticNumber()) saveFile(blob,'Сертификат.png');
+          },
+          apply({layout,text}) {
+            if (!valid()) return;
+            if (JSON.stringify(original.layout) !== JSON.stringify(layout)) {
+              draftTemplate();
+              template.layout = layout;
+              template.saved = false;
+              fieldInputs();
+            }
+            if (text[0] !== label.trim()) {
+              $('[data-content-mode]').value = 'custom';
+              $('[data-custom-text]').value = text[0];
+              contentMode();
+              benefitOptions();
+            }
+            if (!automaticNumber()) $('[data-number]').value = text[2];
+            const changedDate = text[1].split('.').reverse().join('-');
+            if ($('[data-date]').value !== changedDate) {
+              $('[data-date]').value = changedDate;
+              $('[data-expiry]').value = copyValidity ? copiedExpiry(changedDate,copyValidity) : R.addMonths(changedDate,6);
+            }
+            lock(false);
+            message(template.saved ? 'Данные перенесены в форму.' : 'Правки перенесены в форму. Сохрани макет перед выдачей.');
+            void preview();
+          }
+        });
+      } catch (reason) {
+        if (valid()) fail(reason?.message === 'font_missing' ? reason : new Error('studio_unavailable'));
+        session.abort();
+      }
+    }
+    $('[data-studio]').addEventListener('click', openStudio);
+    $('[data-studio-image]').addEventListener('change', async event => {
+      const before = image, scope = capture();
+      if (!event.target.files?.length || busy || viewing || intent || draftIntent || !workspace) return;
+      message('Загружаем бланк и определяем поля…');
+      await uploadImage(event.target.files[0]);
+      if (current(scope) && image && image !== before && !$('[data-panel="create"]').hidden) await openStudio();
+    });
+    $('[data-studio-save]').addEventListener('click', saveTemplate);
     function lock(value) {
       busy = value;
       $('[data-form]').querySelectorAll('input,select,textarea,button').forEach(node => { node.disabled = value || viewing || Boolean(intent) || Boolean(draftIntent); });
+      studioControls();
       contentMode(); $('[data-format]').disabled = value; $('[data-paper]').disabled = value;
       $('[data-download]').disabled = value || !canExport();
       $('[data-share]').disabled = value || !canExport();
@@ -224,6 +323,7 @@
       return family === 'Times New Roman' || Boolean(file) || systemFontAvailable(family);
     }
     async function preview() {
+      studioControls();
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
       $('[data-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
       if (!image || !workspace) return;
@@ -303,9 +403,9 @@
       if (!file || file.size > limit) throw new Error(error);
       return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).replace(/^data:;base64,/, 'data:application/octet-stream;base64,')); reader.onerror = () => reject(new Error('storage_failed')); reader.readAsDataURL(file); });
     }
-    async function uploadImage() {
+    async function uploadImage(upload) {
       if(busy||viewing||intent)return;
-      const scope = capture(); const file = $('[data-image]').files[0]; if (!file) return;
+      const scope = capture(); const file = upload instanceof File ? upload : $('[data-image]').files[0]; if (!file) return;
       lock(true);clearError();let uploaded=false;
       try {
         const data = await readFile(file, 8 * 1024 * 1024, 'image_too_large'); const loaded = await R.loadImage(data);
@@ -330,7 +430,7 @@
         detectionJob=D.createJob(image);const fields=await detectionJob.promise;
         if(!current(scope)||ticket!==detectionRevision)return;
         const names={procedure:'процедура',date:'дата выдачи',number:'номер'},found=Object.keys(fields);
-        if(found.length){draftTemplate();Object.assign(template.layout,fields);template.saved=false;fieldInputs();}
+        if(found.length){draftTemplate();for(const key of found)template.layout[key]={...template.layout[key],...fields[key]};template.saved=false;fieldInputs();}
         const missing=Object.keys(names).filter(key=>!fields[key]);
         $('[data-detection]').textContent=found.length===3?'Найдены все 3 поля. Проверь текст на макете и сохрани настройки.':
           `Найдено полей: ${found.length} из 3. Укажи вручную: ${missing.map(key=>names[key]).join(', ')}.`;
@@ -565,6 +665,7 @@
       workspace.next_number=data.next_number;$('[data-number]').value=data.next_number;
     }
     function tab(name) {
+      if (name !== 'create') closeStudio();
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
       root.querySelectorAll('[data-tab]').forEach(node => node.setAttribute('aria-selected', String(node.dataset.tab === name)));
       if (name === 'history') history(false);
@@ -659,6 +760,7 @@
         organization = value;
         return;
       }
+      closeStudio();
       cancelDetection();$('[data-detection]').textContent='';
       ++revision; ++renderRevision; ++historyRevision; ++draftsRevision; activeDraft=null;draftIntent=null;draftsCursor=null;$('[data-drafts]').replaceChildren();organization = value || null; workspace = null; template = null; image = null; record = null; intent = null;
       viewing=false; for (const face of loadedFonts.values()) document.fonts.delete(face); loadedFonts.clear(); loadingFonts.clear();
