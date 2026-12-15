@@ -49,5 +49,15 @@ jobs:
           console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-native.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-client-guests-v207.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
+          console.log('create database referrals_test;');
+          console.log('\\connect referrals_test');
+          console.log(fs.readFileSync('minuta-online-booking/tests/loyalty-preview-native-fixture.sql','utf8').replace(/^create role .*;\r?\n/gm,''));
+          console.log("alter table public.bookings add column total_price_rub integer default 100;");
+          console.log("alter table public.booking_outcomes add column payment_method text default 'unpaid',add column amount_rub integer default 0;");
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v166.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-referrals-v208.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
           NODE
           docker exec -i "$container" psql -X -U postgres -v ON_ERROR_STOP=1 < /tmp/yclients-four.sql
