@@ -16,12 +16,12 @@ jobs:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2
       - run: npx playwright install --with-deps chromium
-      - run: node minuta-online-booking/tests/four-before-browser-test.mjs
+      - run: node minuta-online-booking/tests/four-after-browser-test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: four-ui-before
-          path: four-ui-before
+          name: four-ui-after
+          path: four-ui-after
           retention-days: 7
   node-and-postgres:
     runs-on: ubuntu-latest
@@ -38,6 +38,7 @@ jobs:
           node minuta-online-booking/tests/client-guests-request-test.mjs
           node minuta-online-booking/tests/referral-program-ui-test.mjs
           node minuta-online-booking/tests/journal-apps-ui-test.mjs
+          node minuta-online-booking/tests/provider-booking-v131-browser-test.mjs
       - name: Native PostgreSQL application registry checks without network
         shell: bash
         run: |

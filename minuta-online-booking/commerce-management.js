@@ -82,6 +82,7 @@ let saleClaimExpiryTimer = 0;
 const activeWrites = new Set();
 const writeLabels = new Map();
 let financeToggleOperation = null;
+let priceLabels = null;
 
 function currentContext() {
 return { organizationId:organization?.id, userId:getCurrentUser()?.id, generation:getSessionGeneration(), revision };
@@ -93,6 +94,7 @@ return context.revision === revision && organization?.id === context.organizatio
 	}
 
 function invalidateContext() {
+priceLabels?.reset();
 if (financeToggleOperation) financeToggleOperation.control.disabled = false;
 financeToggleOperation = null;
 revision += 1;
@@ -625,6 +627,7 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	function render() {
 	  if (!state) return;
 	  $('#commerceWorkspace').hidden = false;
+      if(window.MinutaProductPriceLabelsUI){priceLabels ||= window.MinutaProductPriceLabelsUI.createController({container:$('#commerceWorkspace'),getScope:currentContext,getCatalog:()=>state?.inventory_items||[],notify});priceLabels.refresh();}
 	  $('#commerceUnavailable').hidden = true;
 	  $('#commerceFinanceEnabled').checked = state.finance_enabled === true;
 	  $('#commerceClient').innerHTML = '<option value="">Без клиента</option>' + selectOptions(state.clients || [], item => `${item.name}${item.phone ? ` · ${item.phone}` : ''}`);

@@ -950,9 +950,22 @@ function clearProviderBookingAttempt(requestId = '', userId = currentUser?.id) {
     return sessionStorage.getItem(providerBookingAttemptKey(userId)) === null;
   } catch { return false; }
 }
+let providerFourController = null;
+async function providerFour(method, ...args) {
+  const userId=currentUser?.id,generation=sessionGeneration,organizationId=organizationController?.getActiveOrganization?.()?.id;
+  if(!userId||!organizationId)return;
+  try {
+    await loadProviderFeatureScript('four-provider-tools.js');
+    if(!sessionIsCurrent(userId,generation)||organizationController?.getActiveOrganization?.()?.id!==organizationId)return;
+    providerFourController ||= window.MinutaFourProviderTools.create({db,$,requireWrites,normalizePhone,getClients:buildClients,loadScript:loadProviderFeatureScript,saveDraft:saveNewBookingDraft,requestConfirmation:requestProviderConfirmation,
+      getScope:()=>({organizationId:organizationController?.getActiveOrganization?.()?.id,userId:currentUser?.id,generation:sessionGeneration,role:organizationController?.getActiveOrganization?.()?.current_role})});
+    await providerFourController[method](...args);
+  } catch { notify('Дополнительный инструмент не загрузился. Повторите открытие раздела.'); }
+}
 async function providerBookingFingerprint(payload) {
   const canonical = JSON.stringify([
     payload.surface,
+    ...(payload.guest ? ['guest-v207',payload.guest.organizationId,payload.guest.id,payload.guest.name] : []),
     payload.service,
     payload.date,
     String(payload.time || '').slice(0, 5),
@@ -976,10 +989,10 @@ function providerBookingDefiniteRejection(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || '');
   if (code === '23P01') return true;
-  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied', 'day_scope_denied'].includes(message);
-  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment', 'invalid_visit_creation_terms', 'day_exception_unavailable'].includes(message);
+  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied', 'day_scope_denied', 'guest_booking_access_denied', 'guest_booking_scope_unconfirmed', 'guest_contact_conflict'].includes(message);
+  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment', 'invalid_visit_creation_terms', 'day_exception_unavailable', 'invalid_guest_booking'].includes(message);
   return code === 'P0001' && [
-    'request_conflict', 'invalid_booking_data', 'invalid_client_data', 'service_unavailable',
+    'request_conflict', 'guest_booking_request_conflict', 'invalid_booking_data', 'invalid_client_data', 'service_unavailable',
     'slot_unavailable', 'resource_unavailable', 'booking_buffer_conflict',
     'booking_organization_required', 'booking_location_unavailable', 'booking_performer_unavailable',
     'repeat_source_unavailable', 'repeat_source_changed', 'repeat_service_unavailable', 'repeat_material_unavailable'
@@ -1030,10 +1043,11 @@ async function submitProviderBookingAttempt(payload) {
       p_client_name:String(payload.name || '').trim(),
       p_client_phone:String(payload.phone || '').trim()
     };
+    const bookingRpc=(name,args)=>{if(!payload.guest)return db.rpc(name,args);const call=window.MinutaClientGuests.fromRpc(payload.guest,name,args);return db.rpc(call.name,call.params);};
     let reply;
     try {
       reply = payload.visitTerms
-        ? await db.rpc('create_provider_visit_v198', {
+        ? await bookingRpc('create_provider_visit_v198', {
           p_request_id:attempt.requestId, ...params,
           p_organization:payload.visitTerms.organizationId,
           p_location:payload.visitTerms.locationId,
@@ -1041,9 +1055,9 @@ async function submitProviderBookingAttempt(payload) {
           p_duration_minutes:payload.visitTerms.durationMinutes
         })
         : payload.dayException || payload.dayContext
-        ? await globalThis.providerDayRuntime.book(payload.dayException||payload.dayContext,attempt.requestId,params,payload.durationMinutes,Number(ownServices.find(s=>s.id===payload.service)?.price_rub),Boolean(payload.dayException))
+        ? await globalThis.providerDayRuntime.book(payload.dayException||payload.dayContext,attempt.requestId,params,payload.durationMinutes,Number(ownServices.find(s=>s.id===payload.service)?.price_rub),Boolean(payload.dayException),payload.guest)
         : payload.repeatSourceId
-        ? await db.rpc('provider_repeat_appointment_v164', {
+        ? await bookingRpc('provider_repeat_appointment_v164', {
           p_request_id:attempt.requestId,
           p_source_booking:payload.repeatSourceId,
           p_source_signature:payload.repeatSourceSignature,
@@ -1054,12 +1068,12 @@ async function submitProviderBookingAttempt(payload) {
           p_total_price_rub:payload.repeatTotalPrice,
           p_comment:String(payload.repeatComment || '').trim()
         })
-        : await db.rpc('provider_book_appointment', { p_request_id:attempt.requestId, ...params });
+        : await bookingRpc('provider_book_appointment', { p_request_id:attempt.requestId, ...params });
     } catch (error) {
       reply = { data:null, error };
     }
     if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, attempt };
-    if (!payload.visitTerms && !payload.dayException && !payload.dayContext && !payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
+    if (!payload.guest && !payload.visitTerms && !payload.dayException && !payload.dayContext && !payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
       // The legacy function has no request identity. Persist the one-shot latch
       // before the call so a lost response or tab crash can never auto-repeat it.
       attempt = { ...attempt, legacyFallback:true, legacyUncertain:true };
@@ -1099,6 +1113,7 @@ async function submitProviderBookingAttempt(payload) {
       return { ok:false, error:reply.error, uncertain:true, attempt };
     }
     if (!providerBookingReplyIsValid(reply?.data, attempt.requestId)
+      || (payload.guest && (reply?.data?.guest_id!==payload.guest.id || reply?.data?.guest_name!==payload.guest.name))
       || (payload.visitTerms && (
         reply.data.organization_id !== payload.visitTerms.organizationId
         || reply.data.location_id !== payload.visitTerms.locationId
@@ -1154,6 +1169,7 @@ function saveNewBookingDraft() {
     newBookingModeState.block.durationMinutes = Number($('#newBookingBlockDuration')?.value || newBookingModeState.block.durationMinutes || 60);
   }
   const draft = {
+    guest:providerFourController?.snapshot() || null,
     savedAt:Date.now(), name:$('#newBookingName')?.value || '', phone:$('#newBookingPhone')?.value || '', note:$('#newBookingNote')?.value || '',
     blockTitle:$('#newBookingBlockTitle')?.value || '', blockNote:$('#newBookingBlockNote')?.value || '', blockRequestId:form.dataset.blockRequestId || '', locationId:$('#newBookingLocation')?.value || '', serviceId:newBookingModeState.client.serviceId || $('#newBookingService')?.value || '', durationMinutes:newBookingModeState.client.durationMinutes || newBookingDurationMinutes(), blockDurationMinutes:newBookingModeState.block.durationMinutes,
     occurrences:$('#newBookingOccurrences')?.value || '1', interval:$('#newBookingInterval')?.value || '1', color:$('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT,
@@ -9525,6 +9541,7 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);
   $('#bookingOutcomeForm')?.addEventListener('submit', saveBookingOutcome);
@@ -11936,6 +11953,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     saveNewBookingDraft();
   });
   $('#newBookingOccurrences').addEventListener('change', () => { updateNewBookingSubmitCaption(); saveNewBookingDraft(); });
+  void providerFour('booking', $('#newBookingForm'), draft?.guest);
   $('#newBookingForm').addEventListener('submit', createNewBooking);
   $('#newBookingForm').addEventListener('input', saveNewBookingDraft);
   $('#newBookingForm').addEventListener('change', saveNewBookingDraft);
@@ -12130,10 +12148,15 @@ async function createNewBooking(event) {
   const rememberBreakColor = block && $('#newBookingFutureBreakColor')?.checked;
   const occurrenceCount = block ? 1 : Math.max(1, Number($('#newBookingOccurrences')?.value || 1));
   const intervalWeeks = Math.max(1, Number($('#newBookingInterval')?.value || 1));
+  let guest;
+  try { guest=block?null:providerFourController?.selection(phone); }
+  catch { showFormError('#newBookingError','Выберите гостя заново и проверьте его имя.');return; }
+  if(guest&&(bookingDeferredMode()||editingOfflineBookingId||occurrenceCount>1||newBookingHistoricalMode||date<businessTodayIso())){showFormError('#newBookingError','Для гостя создайте один будущий визит при подключении к сети.');return;}
   const selectedButtonTime = $('[data-new-booking-time].active')?.dataset.newBookingTime || '';
   newBookingTime = newBookingTime || selectedButtonTime;
   const latestTime = bookingDeferredMode() ? ($('#newBookingFlexibleEnd')?.value || '') : '';
   const historical = newBookingHistoricalMode || date < businessTodayIso() || (date === businessTodayIso() && newBookingTime && new Date(`${date}T${newBookingTime}:00`) < new Date());
+  if(guest&&historical){showFormError('#newBookingError','Для гостя выберите будущий визит.');return;}
   const historicalPaymentMethod = ['cash','transfer','card','unpaid'].includes($('#newBookingHistoricalPaymentMethod')?.value)
     ? $('#newBookingHistoricalPaymentMethod').value
     : 'cash';
@@ -12518,7 +12541,7 @@ async function createNewBooking(event) {
   } else {
     const write = await submitProviderBookingAttempt({
       surface:repeatVisit ? 'repeat-booking' : 'new-booking', service, date, time:newBookingTime, name, phone,
-      durationMinutes, note, color, dayException, dayContext,
+      durationMinutes, note, color, dayException, dayContext, guest,
       visitTerms,
       repeatSourceId:repeatVisit?.source_booking_id || '',
       repeatSourceSignature:repeatVisit?.source_signature || '',
@@ -12680,6 +12703,7 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  providerFourController?.close();
   $('#bookingSheet').classList.remove('booking-sheet-reference');
   const returnFocus = $('#bookingSheet').dataset.assistantContext === 'automatic-break' ? automaticBreakSheetInvoker : null;
   automaticBreakSheetInvoker = null;
@@ -13586,6 +13610,7 @@ async function loadClientCommerceHistory(client) {
 }
 
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
+  void providerFour('client',phone);
   resetClientCertificates();
   const client = buildClients().find(item => item.phone === phone);
   if (!client) return;
@@ -14799,6 +14824,7 @@ async function handleSession(session) {
   groupBookingsController.reset();
   paymentController.reset();
   integrationController.reset();
+  providerFourController?.reset();
   notificationCenterController.reset();
   if (typeof commerceController !== 'undefined') commerceController?.reset();
   if (typeof financeController !== 'undefined') financeController?.reset();
@@ -17954,9 +17980,9 @@ const organizationFeatureDefinitions = new Map([
   ['resourcesPanel', { script:'resource-management.js', api:() => window.MinutaResources, get:() => resourceController, set:value => { resourceController = value; }, admin:false }],
 ['shiftsPanel',{before:'team-schedule-ui.js',script:'shift-management.js',api:()=>window.MinutaShifts,get:()=>shiftController,set:v=>{shiftController=v},admin:false}],
   ['payrollPanel', { script:'payroll-management.js', api:() => window.MinutaPayroll, get:() => payrollController, set:value => { payrollController = value; }, admin:false }],
-  ['commercePanel', { script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
+  ['commercePanel', { before:['product-price-labels.js','product-price-labels-ui.js'], script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
   ['benefitsPanel', { script:'benefit-management.js', api:() => window.MinutaBenefits, get:() => benefitController, set:value => { benefitController = value; }, admin:true }],
-  ['loyaltyPanel', { script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
+  ['loyaltyPanel', { before:'referral-program-v208.js', script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
   ['inventoryPanel', { before:'inventory-soft-ui.js', script:'inventory-management.js', api:() => window.MinutaInventory, get:() => inventoryController, set:value => { inventoryController = value; }, admin:true }],
 ['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}]
 ]);
@@ -17974,6 +18000,7 @@ function organizationFeatureOptions() {
 }
 
 function prepareOrganizationFeatures(organization) {
+  if(organization?.id)void providerFour('organization');else providerFourController?.reset();
   const context = `${currentUser?.id || ''}:${sessionGeneration}:${organization?.id || ''}:${organization?.current_role || ''}`;
   if (organizationFeatureContext !== context) {
     organizationFeatureContext = context;
@@ -18031,7 +18058,7 @@ async function ensureOrganizationFeature(sectionId) {
   let controller = definition.get();
   if (!controller) {
     if(definition.style)await window.MinutaProviderFeatureAssets?.ensure(definition.style);
-    if (definition.before) await loadProviderFeatureScript(definition.before);
+    for(const path of [definition.before].flat().filter(Boolean))await loadProviderFeatureScript(path);
     await loadProviderFeatureScript(definition.script);
     if (!sessionIsCurrent(userId, generation) || revision !== organizationFeatureContextRevision
       || organizationController.getActiveOrganization()?.id !== organization.id) return null;

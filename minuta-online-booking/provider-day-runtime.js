@@ -51,7 +51,7 @@ function create(p){
    const d=await rpc('get_minuta_provider_day_v192',{...params(n),p_date:args.p_start});if(key(context()||{})!==key(n))return {data:null,error:{message:'stale_day_context'}};rows.set(d.date,d);
  }
  return p.db.rpc('get_minuta_provider_day_slots_v192',{...params(n),...(booking?.location_id?{p_location:booking.location_id}:{}),...args});}
- async function book(c,id,args,duration,price,exception=true){if(!context()||key(c)!==key(context())||!p.canWrite(c))throw Error('day_context_changed');return p.db.rpc(exception?'book_minuta_day_exception_v192':'book_minuta_provider_day_v192',{...params(c),p_request_id:id,...args,p_expected_duration_minutes:duration,p_expected_price_rub:price});}
+ async function book(c,id,args,duration,price,exception=true,guest=null){if(!context()||key(c)!==key(context())||!p.canWrite(c))throw Error('day_context_changed');const name=exception?'book_minuta_day_exception_v192':'book_minuta_provider_day_v192',payload={...params(c),p_request_id:id,...args,p_expected_duration_minutes:duration,p_expected_price_rub:price};if(guest){const call=root.MinutaClientGuests.fromRpc(guest,name,payload);return p.db.rpc(call.name,call.params);}return p.db.rpc(name,payload);}
  async function block(c,args){requireCurrent(c);return p.db.rpc('block_minuta_day_exception_v192',{...args,...params(c)});}
  function bookingContext(payload){const c=reset();return c&&available&&rows.get(payload.date)?.hasOverride&&p.services().some(s=>s.id===payload.service)?{...c,date:payload.date}:null;}
  return Object.freeze({bookingContext,load,day,state,closures,markup,prepare,exception,slots,book,block,attach:controller.attach,invalidate(){failedRange='';epoch++;force=true;void load();},close:controller.close});
