@@ -37,6 +37,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts --package-lock=false pg@8.13.3 @electric-sql/pglite@0.3.10
+      - run: node minuta-online-booking/tests/calendar-duration-release-test.mjs
       - run: node --test minuta-online-booking/tests/provider-visit-terms-v197-pglite-test.mjs
       - run: node --test minuta-online-booking/tests/provider-visit-terms-v197-rollback-test.mjs
       - run: node --test minuta-online-booking/tests/provider-visit-terms-v197-postgres-test.mjs

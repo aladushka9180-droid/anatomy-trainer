@@ -194,3 +194,31 @@ test('service switch A to B to fixed A does not revive an old per-minute receipt
     assert.deepEqual(await snapshot(), before);
   } finally { await db.query('update public.services set duration_minutes=1 where id=$1', [ids.service]); }
 });
+
+test('v200 validates generated slot_end including add-ons, retries and rollback', async () => {
+  await db.exec(`alter table public.bookings add column slot_end timestamp generated always as
+    ((booking_date + booking_time) + make_interval(mins => duration_minutes)) stored`);
+  const booking = await seed({ minutes:193, rate:40, addonPrice:100, addonMinutes:5 });
+  const expected = await read(booking);
+  const request = await uuid();
+  const edit = () => save(request, booking, expected, 40, 180);
+  const original = await snapshot();
+  await assert.rejects(edit(), /visit_terms_readback_unconfirmed/);
+  assert.deepEqual(await snapshot(), original);
+  const patch = legacy('supabase-migration-v200-visit-duration.sql');
+  const rollback = legacy('recovery/rollback-visit-duration-v200.sql');
+  const source = () => scalar("select prosrc as value from pg_proc where oid='public.save_minuta_visit_terms_v197(uuid,uuid,jsonb,numeric,numeric)'::regprocedure");
+  const old = await source();
+  await db.exec(patch);
+  await db.exec(patch);
+  const { after } = await edit();
+  assert.equal(after.durationMinutes, 185);
+  assert.equal(after.totalAmountRub, 7300);
+  assert.equal(await scalar('select slot_end::time as value from public.bookings where id=$1', [booking]), '15:35:00');
+  const saved = await snapshot();
+  assert.equal((await edit()).replayed, true);
+  await db.exec(rollback);
+  await db.exec(rollback);
+  assert.equal((await source()).replaceAll('\r',''), old.replaceAll('\r',''));
+  assert.deepEqual(await snapshot(), saved);
+});
