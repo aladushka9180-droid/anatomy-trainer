@@ -5,6 +5,8 @@ on:
       - 'minuta-online-booking/certificate-*.js'
       - 'minuta-online-booking/certificate-*.css'
       - 'minuta-online-booking/supabase-migration-v203-certificate-designer.sql'
+      - 'minuta-online-booking/supabase-migration-v202-payroll.sql'
+      - 'minuta-online-booking/tests/payroll-certificates-v202-v203.sql'
       - 'minuta-online-booking/recovery/rollback-certificate-designer-v203.sql'
       - 'minuta-online-booking/tests/certificate-designer-*'
       - 'minuta-online-booking/provider.html'
@@ -14,7 +16,7 @@ on:
       - 'minuta-online-booking/vendor/certificate-ocr/**'
       - '.github/workflows/minuta-certificate-designer.yml'
   push:
-    branches: [codex/eldion-cert-1215]
+    branches: [codex/eldion-cert-1215, codex/eldion-pair-202-203]
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,6 +48,14 @@ jobs:
         run: |
           export MINUTA_PG_MODULE="$RUNNER_TEMP/certificate-pg/node_modules/pg/lib/index.js"
           node minuta-online-booking/tests/certificate-designer-db-test.mjs
+      - name: Check payroll and certificates together in the same disposable database
+        env:
+          PGPASSWORD: ephemeral-fixture-only
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U postgres -d minuta_certificate_test \
+            -f minuta-online-booking/tests/payroll-certificates-v202-v203.sql
+          node --test --test-concurrency=1 minuta-online-booking/tests/payroll-adjustment-recovery-test.mjs \
+            minuta-online-booking/tests/payroll-plan-refresh-scope-test.mjs
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
