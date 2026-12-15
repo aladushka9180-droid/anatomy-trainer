@@ -535,7 +535,9 @@ async function loadReportEvents(range) {
       const style = getComputedStyle(performer);
       referenceHeaderPerformerFlex = style.flex;
       referenceHeaderPerformerMaxWidth = style.maxWidth;
-      referenceHeaderPerformerBox = { boxSizing:style.boxSizing, padding:style.padding, border:style.border };
+      // Keep the measured outer height: theme borders and larger text can exceed the 44px minimum.
+      referenceHeaderPerformerBox = { boxSizing:style.boxSizing, padding:style.padding, border:style.border,
+        height:style.height, margin:style.margin };
     }
     const waitingForRights = desktop && performer.hidden && referenceHeaderPerformerWidth > 0
       && typeof reportTeamAnalyticsState !== 'undefined'
@@ -545,7 +547,7 @@ async function loadReportEvents(range) {
       if (!referenceHeaderPlaceholder) {
         referenceHeaderPlaceholder = document.createElement('span');
         referenceHeaderPlaceholder.setAttribute('aria-hidden', 'true');
-        referenceHeaderPlaceholder.style.cssText = 'display:block;flex:none;visibility:hidden;height:44px';
+        referenceHeaderPlaceholder.style.cssText = 'display:block;flex:none;visibility:hidden';
       }
       referenceHeaderPlaceholder.style.width = `${referenceHeaderPerformerWidth}px`;
       referenceHeaderPlaceholder.style.flex = referenceHeaderPerformerFlex;
@@ -563,6 +565,7 @@ async function loadReportEvents(range) {
     if (desktop && !performer.hidden) requestAnimationFrame(() => {
       if (!performer.hidden && referenceHeaderMedia?.matches) {
         referenceHeaderPerformerWidth = performer.getBoundingClientRect().width;
+        referenceHeaderPerformerBox.height = getComputedStyle(performer).height;
         referenceHeaderControlsWidth = controls.getBoundingClientRect().width;
       }
     });
