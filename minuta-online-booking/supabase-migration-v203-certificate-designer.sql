@@ -1,5 +1,4 @@
--- Unnumbered, additive candidate. Release owner must allocate a migration number
--- and complete backup / PostgreSQL / rollback gates before production execution.
+-- Eldion Pro v203. Apply after the release owner verifies backup, restore and rollback.
 -- Private visual certificate registry; no payment, benefit, booking or redemption writes.
 begin;
 

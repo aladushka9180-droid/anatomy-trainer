@@ -60,7 +60,7 @@ await db.query("insert into public.client_accounts values($1,'79990000001'),($2,
 await db.query("insert into public.bookings(id,organization_id,performer_id,client_phone,client_name,client_account_id) values($1,$2,$3,'79990000001','Анна',$4),($5,$2,$6,'79990000002','Борис',$7),($8,$9,$10,'79990000003','Другой клиент',$11)",[ids[15],org,owner,ids[12],ids[16],expert,ids[13],ids[17],otherOrg,outsider,ids[14]]);
 await db.query("insert into public.organization_imported_clients(organization_id,normalized_phone,client_name) values($1,'79990000004','Импортированный клиент')",[org]);
 await db.query("insert into public.client_benefit_instruments(id,organization_id,client_account_id,status,product_snapshot,remaining_visits,expires_on) values($1,$2,$3,'active',$4,2,current_date+1000),($5,$6,$7,'active',$4,2,current_date+1000)",[ids[18],org,ids[12],{name:'Курс',kind:'visit_pass',visits_count:3,services:[{service_id:service}]},ids[19],otherOrg,ids[14]]);
-const source = readFileSync(new URL('../certificate-designer-schema-candidate.sql',import.meta.url),'utf8');
+const source = readFileSync(new URL('../supabase-migration-v203-certificate-designer.sql',import.meta.url),'utf8');
 await db.exec(source);
 const layout={procedure:{x:.5,y:.671,width:.83,size:.0315,italic:true},date:{x:.213,y:.755,width:.265,size:.023,italic:false},number:{x:.783,y:.755,width:.265,size:.023,italic:false}};
 const template={id:templateId,name:'Тестовый макет',image_data:'data:image/png;base64,AAAA',layout,font_files:{}};
@@ -101,7 +101,7 @@ await db.query("insert into public.certificate_design_issues(organization_id,cre
 const first=await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'page-','all',null]));
 const second=await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'page-','all',first.next_cursor]));
 assert.equal(first.records.length,50); assert.equal(second.records.length,2); assert.equal(new Set([...first.records,...second.records].map(r=>r.id)).size,52); checks++;
-await db.exec(readFileSync(new URL('../certificate-designer-rollback-candidate.sql',import.meta.url),'utf8'));
+await db.exec(readFileSync(new URL('../recovery/rollback-certificate-designer-v203.sql',import.meta.url),'utf8'));
 await denied(owner,()=>call('get_minuta_certificate_design_workspace',[org]),/permission denied/);
 assert.equal(await value('select count(*)::integer value from public.certificate_design_issues'),54); checks++;
 await db.exec(source);
@@ -141,7 +141,7 @@ assert.equal((await actor(owner,()=>call('get_minuta_certificate_client_options'
 await db.query('update public.client_benefit_instruments set remaining_visits=1 where id=$1',[ids[18]]);
 const card=await actor(owner,()=>call('get_minuta_client_certificates',[org,'79990000001',null]));assert.equal(card.records[0].remaining_visits,1);assert.equal(card.records[0].client_name,'Анна');checks++;
 assert.equal((await actor(expert,()=>call('get_minuta_client_certificates',[org,'79990000002',null]))).records.length,0);checks++;
-await db.exec(readFileSync(new URL('../certificate-designer-rollback-candidate.sql',import.meta.url),'utf8'));
+await db.exec(readFileSync(new URL('../recovery/rollback-certificate-designer-v203.sql',import.meta.url),'utf8'));
 await denied(owner,()=>call('get_minuta_client_certificates',[org,'79990000001',null]),/permission denied/);
 await db.exec(source);assert.equal((await actor(owner,()=>call('get_minuta_client_certificates',[org,'79990000001',null]))).records[0].benefit_instrument_id,ids[18]);checks++;
 await db.query("update public.client_accounts set normalized_phone='79990000005' where id=$1",[ids[12]]);await db.query("update public.bookings set client_phone='79990000005' where client_account_id=$1",[ids[12]]);
@@ -161,7 +161,7 @@ for(const patch of [{service_id:service},{sessions:1},{duration_minutes:60},{ser
 await denied(owner,()=>call('record_minuta_certificate_issue',[org,{...custom,benefit_instrument_id:ids[18],number:'bad-custom'},ids[31]]),/invalid_certificate_benefit/);
 await denied(owner,()=>call('record_minuta_certificate_issue',[org,{...custom,procedure:'Другой текст'},ids[30]]),/certificate_request_conflict/);
 assert.equal((await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'Любая услуга','all',null]))).records[0].procedure,custom.procedure);checks++;
-await db.exec(readFileSync(new URL('../certificate-designer-rollback-candidate.sql',import.meta.url),'utf8'));await db.exec(source);
+await db.exec(readFileSync(new URL('../recovery/rollback-certificate-designer-v203.sql',import.meta.url),'utf8'));await db.exec(source);
 assert.equal((await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'custom-1','all',null]))).records[0].content_mode,'custom');checks++;
 // Automatic numbers are organization wide; drafts do not reserve or consume one.
 const nextBefore=(await actor(owner,()=>call('get_minuta_certificate_design_workspace',[org]))).next_number;
@@ -216,7 +216,7 @@ if(native){
   }
 }
 const retainedDraft=randomUUID(),retainedRevision=randomUUID();await actor(owner,()=>saveDraft(retainedDraft,draftBody,null,retainedRevision));
-await db.exec(readFileSync(new URL('../certificate-designer-rollback-candidate.sql',import.meta.url),'utf8'));
+await db.exec(readFileSync(new URL('../recovery/rollback-certificate-designer-v203.sql',import.meta.url),'utf8'));
 await denied(owner,()=>call('get_minuta_certificate_drafts',[org,null]),/permission denied/);
 await db.exec(source);assert.deepEqual((await actor(owner,()=>call('get_minuta_certificate_draft',[org,retainedDraft]))).body,draftBody);checks++;
 await actor(owner,()=>call('record_minuta_certificate_issue',[org,{...custom,number:'9'.repeat(40)},randomUUID()]));
