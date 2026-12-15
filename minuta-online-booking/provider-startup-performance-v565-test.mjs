@@ -93,7 +93,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Individual visit rates keep validation and retry handling in the booking controller.
 // Cap the measured integrated shell size. The core asset list is unchanged.
 // Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
-assert.ok(precacheBytes <= 3_806_229, `Core precache is too large: ${precacheBytes} bytes`);
+// v1118 adds 482 bytes for the statistics shell. No change to core asset count.
+assert.ok(precacheBytes <= 3_806_711, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

@@ -14,7 +14,11 @@ const ORG='11111111-1111-4111-8111-111111111111',OTHER='22222222-2222-4222-8222-
 const MASTER='33333333-3333-4333-8333-333333333333',TODAY='2026-10-02';
 const makeFixture=new Function('assert','vm','read','rangeSource','overviewSource','ORG','MASTER','TODAY',`return (${fixtureSource})`)(assert,vm,read,rangeSource,overviewSource,ORG,MASTER,TODAY);
 const dateStatement=provider.split('\n').find(line=>line.includes("$('#reportPeriodLabel').textContent ="));
-const detailStatement=ui.split('\n').find(line=>line.includes("find('[data-finance-detail-scope]').textContent ="));
+const detailStart=ui.indexOf('const detailLocation =');
+const detailEnd=ui.indexOf('body.replaceChildren();',detailStart);
+assert.ok(detailStart>=0 && detailEnd>detailStart);
+const detailStatement='{'+ui.slice(detailStart,detailEnd)+'}';
+assert.ok(detailStatement.includes("find('[data-finance-detail-scope]').textContent ="));
 const apiStatement=bindings.split('\n').find(line=>line.includes('window.MinutaStatisticsAuditProvider = Object.freeze('));
 assert.ok(rangeSource.includes('financialBounds?.(') && dateStatement && detailStatement && apiStatement);
 const booking=day=>({id:'visit',organization_id:ORG,performer_id:MASTER,booking_date:day});

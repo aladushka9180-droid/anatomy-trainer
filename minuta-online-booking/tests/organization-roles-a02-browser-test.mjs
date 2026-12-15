@@ -46,7 +46,8 @@ try {
   // Keep this measured offline-shell cap aligned with the startup test.
   // v1049 adds 417 measured CSS bytes for visible desktop closed-day labels; no reserve.
   // v1116 certificate entry points. Same exact cap as provider-startup-performance-v565-test.mjs.
-  assert.ok(precacheBytes <= 3_806_229, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1118 adds 482 bytes for the statistics shell. No change to core asset count.
+  assert.ok(precacheBytes <= 3_806_711, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
