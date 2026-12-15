@@ -275,11 +275,14 @@ jobs:
           DECLARE obj record; priv record; stmt text; grants aclitem[]; current_owner text;
           BEGIN
            FOR obj IN
-             SELECT 1 rank, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I ', item->>0,item->>1) prefix,
-               CASE item->>2 WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS' WHEN 'r' THEN 'TABLES' END target,
+             SELECT 1 rank, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I ', item->>0) ||
+               CASE WHEN item->>1='-' THEN '' ELSE format('IN SCHEMA %I ',n.nspname) END prefix,
+               CASE item->>2 WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS' WHEN 'r' THEN 'TABLES'
+                 WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' END target,
                NULL::text alter_target, item->>0 owner_name, item->3 acl, NULL::oid oid, NULL::text group_name
              FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'defaults') t(item)
-             WHERE item->>1 IN ('public','storage','auth')
+             LEFT JOIN pg_namespace n ON n.oid::regnamespace::text=item->>1
+             WHERE item->>1='-' OR n.oid IS NOT NULL
              UNION ALL
              SELECT CASE c.relkind WHEN 'S' THEN 3 ELSE 2 END,'',
                format('%s %s',CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END,c.oid::regclass),
@@ -308,7 +311,12 @@ jobs:
              END IF;
              IF jsonb_typeof(obj.acl)='null' THEN CONTINUE; END IF;
              SELECT coalesce(array_agg(v::aclitem),ARRAY[]::aclitem[]) INTO grants FROM jsonb_array_elements_text(obj.acl) j(v);
-             IF obj.alter_target IS NOT NULL THEN
+             IF obj.alter_target IS NULL THEN
+               -- A global entry replaces built-in defaults. Schema entries are additive.
+               IF position(' IN SCHEMA ' IN obj.prefix)=0 THEN
+                 EXECUTE format('%sREVOKE ALL PRIVILEGES ON %s FROM PUBLIC, %I',obj.prefix,obj.target,obj.owner_name);
+               END IF;
+             ELSE
                EXECUTE format('REVOKE ALL PRIVILEGES ON %s FROM PUBLIC, %I',obj.target,obj.owner_name);
              END IF;
              FOR priv IN
@@ -330,6 +338,7 @@ jobs:
           data=json.loads(pathlib.Path("target.json").read_text())
           print(pathlib.Path("replay.sql").read_text().replace("@json@",json.dumps(data,ensure_ascii=True)))
           PY
+          stage=verify-replayed-grants
           sql < roles.sql > result.json
           python3 compare.py 2>check.log
             echo 'Separate restore verified. Coverage is limited to the captured access inventory.'
