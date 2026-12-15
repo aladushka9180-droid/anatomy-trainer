@@ -10,6 +10,7 @@
 .provider-body[data-provider-theme] .minuta-four-tool label:has(input[type=checkbox]){display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;margin-block:8px}
 .provider-body[data-provider-theme] .minuta-four-tool input[type=checkbox]{flex:none;width:18px;height:18px;min-height:18px;max-height:18px;margin:0;padding:0;accent-color:var(--theme-accent,var(--green))}
 .provider-body[data-provider-theme] .minuta-four-tool .settings-check{justify-content:flex-start}
+.provider-body[data-provider-theme] .minuta-four-tool .settings-check span{flex:1}
 .provider-body[data-provider-theme] .minuta-four-tool p{font-size:14px;line-height:1.5;margin-top:12px;margin-bottom:12px}
 .provider-body[data-provider-theme] .minuta-four-tool p:empty{display:none}
 .provider-body[data-provider-theme] .minuta-four-tool form>p{grid-column:1/-1}
