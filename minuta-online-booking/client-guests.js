@@ -65,7 +65,7 @@
       snapshot(){return toggle.checked&&newId&&phone?{id:select.value==='new'?newId:select.value,name:name.value,organizationId:getScope()?.organizationId,phone}:null;},
       async restore(value){
         if(!value||value.organizationId!==getScope()?.organizationId||normalizePhone(value.phone)!==phone||!/^7\d{10}$/.test(phone)||!/^[a-f0-9-]{36}$/i.test(value.id||''))return;
-        toggle.checked=true;await load();if(!available||scope!==key()||normalizePhone(value.phone)!==phone)return;
+        group.open=true;toggle.checked=true;await load();if(!available||scope!==key()||normalizePhone(value.phone)!==phone)return;
         const existing=[...select.children].find(o=>o.value===value.id);
         if(existing){select.value=value.id;name.value=existing.dataset.guestName;name.readOnly=true;}
         else{select.value='new';newId=value.id;name.value=String(value.name||'').slice(0,120);name.readOnly=false;}
