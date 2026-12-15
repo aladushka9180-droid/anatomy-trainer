@@ -40,6 +40,7 @@
       frame.setAttribute('referrerpolicy',config.referrerPolicy);
       frame.setAttribute('allow',config.allow);
       frame.loading = config.loading;
+      if (frame.style) { frame.style.width = '100%'; frame.style.height = '360px'; frame.style.border = '0'; }
       frame.addEventListener('load', () => { if (!disposed) status.textContent = 'Приложение открыто. Данные клиентов ему не передаются.'; });
       frame.src = config.src;
       section.append(frame);

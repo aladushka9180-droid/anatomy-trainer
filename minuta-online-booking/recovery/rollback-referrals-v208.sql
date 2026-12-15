@@ -9,7 +9,16 @@ drop trigger a_referral_scope_v208 on public.booking_outcomes;
 drop trigger referral_sync_v208 on public.booking_outcomes;
 drop trigger a_referral_scope_v208 on public.bookings;
 drop trigger referral_sync_v208 on public.bookings;
-do $$begin execute (select definition from public.referral_source_v208 where id);end $$;
+-- Restore the previous engine while retaining the explicit missing-membership
+-- refusal discovered at this boundary. Rollback must not reopen that access.
+do $restore$ declare d text;begin
+ d:=(select definition from public.referral_source_v208 where id);
+ if position('referral_legacy_scope_protection' in d)=0 then
+  d:=replace(d,'v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);',
+    E'v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);\n  -- referral_legacy_scope_protection\n  if v_role is null then raise exception using errcode=''42501'',message=''loyalty_program_management_denied'';end if;');
+ end if;
+ execute d;
+end $restore$;
 drop function public.set_minuta_referrals_v208(uuid,boolean,integer);
 drop function public.get_minuta_referral_code_v208(uuid,uuid);
 drop function public.bind_minuta_referral_v208(uuid,uuid,text);

@@ -13,15 +13,17 @@ core=replaceOnce(core,'if v_progress<0 or v_progress>v_rule.goal_visits then','i
 core=replaceOnce(core,"'manual_adjustment',p_delta,v_progress,btrim(p_reason)","'manual_adjustment',p_delta,greatest(0,v_progress),btrim(p_reason)");
 core=replaceOnce(core,'then v_progress else 0 end','then greatest(0,v_progress) else 0 end');
 const hash=crypto.createHash('sha256').update(body).digest('hex');
+const protectedBody=replaceOnce(body,'v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);',"v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);\n  -- referral_legacy_scope_protection\n  if v_role is null then raise exception using errcode='42501',message='loyalty_program_management_denied';end if;");
+const protectedHash=crypto.createHash('sha256').update(protectedBody).digest('hex');
 const sql=`-- Generated from the existing v166 engine by scripts/build-referral-migration-v208.cjs.
 -- Rewards, balances and cycles remain in the existing loyalty tables.
 begin;
 set local lock_timeout='5s';
 set local statement_timeout='30s';
 do $$begin
- if (select encode(pg_catalog.sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
+ if coalesce((select encode(pg_catalog.sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
      from pg_proc where oid='public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure)
-    is distinct from '${hash}' then
+    in ('${hash}','${protectedHash}'),false) is not true then
   raise exception using errcode='55000',message='referral_loyalty_source_drift';end if;
 end $$;
 create table public.referral_source_v208(id boolean primary key default true check(id),definition text not null);
@@ -56,7 +58,8 @@ revoke all on function public.apply_minuta_loyalty_progress_v208(uuid,uuid,integ
 create or replace function public.adjust_minuta_loyalty_progress_v166(
  p_organization uuid,p_client_account uuid,p_delta integer,p_reason text,p_request_id uuid
 ) returns jsonb language plpgsql security definer set search_path='' as $$begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then
+  raise exception using errcode='42501',message='loyalty_program_management_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  return public.apply_minuta_loyalty_progress_v208(p_organization,p_client_account,p_delta,p_reason,p_request_id,false);
 end $$;
@@ -110,7 +113,8 @@ begin
   update public.referral_credits_v208 set active=false,reversed_at=now() where id=c.id;
  end if;
  if v_booking is null or not coalesce((select enabled from public.referral_settings_v208 where organization_id=r.organization_id),false)
-   or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false) then return;end if;
+   or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false)
+   or not exists(select 1 from public.loyalty_program_rules_v166 where organization_id=r.organization_id and active) then return;end if;
  perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
  select * into a from public.loyalty_program_accounts_v166 where organization_id=r.organization_id and client_account_id=r.inviter_account_id for update;
  v_cycle:=coalesce(a.cycle_number,1);v_credit:=gen_random_uuid();

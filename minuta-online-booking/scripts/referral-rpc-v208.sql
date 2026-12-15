@@ -1,7 +1,7 @@
 create function public.set_minuta_referrals_v208(p_organization uuid,p_enabled boolean,p_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_row public.referral_settings_v208%rowtype;begin
- if public.get_minuta_loyalty_program_role_v166(p_organization)<>'owner' then raise exception using errcode='42501',message='owner_required';end if;
+ if public.get_minuta_loyalty_program_role_v166(p_organization) is distinct from 'owner' then raise exception using errcode='42501',message='owner_required';end if;
  if p_enabled is null or p_revision is null or p_revision<0 then raise exception using errcode='22023',message='invalid_referral_setting';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  select * into v_row from public.referral_settings_v208 where organization_id=p_organization for update;
@@ -17,7 +17,7 @@ declare v_row public.referral_settings_v208%rowtype;begin
 end $$;
 create function public.get_minuta_referral_code_v208(p_organization uuid,p_client_account uuid)
 returns jsonb language plpgsql security definer set search_path='' as $$declare v_code text;begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then
   raise exception using errcode='42501',message='referral_client_scope_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
@@ -31,7 +31,7 @@ end $$;
 create function public.bind_minuta_referral_v208(p_organization uuid,p_client_account uuid,p_code text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_inviter uuid;r public.referrals_v208%rowtype;begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  if not coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false) then raise exception using errcode='55000',message='referrals_disabled';end if;
  select inviter_account_id into v_inviter from public.referral_codes_v208 where organization_id=p_organization and code=upper(btrim(p_code));
@@ -50,7 +50,7 @@ declare v_inviter uuid;r public.referrals_v208%rowtype;begin
 end $$;
 create function public.get_minuta_referrals_v208(p_organization uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $$begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  return jsonb_build_object('organization_id',p_organization,
  'enabled',coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false),
  'revision',coalesce((select revision from public.referral_settings_v208 where organization_id=p_organization),0),

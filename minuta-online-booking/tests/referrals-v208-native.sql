@@ -48,5 +48,13 @@ do $$begin
  if has_function_privilege('authenticated','public.apply_minuta_loyalty_progress_v208(uuid,uuid,integer,text,uuid,boolean)','execute') then raise exception 'private reward core exposed';end if;
  if has_table_privilege('authenticated','public.referrals_v208','select') then raise exception 'referrals table exposed';end if;
 end $$;
+insert into auth.users values('00000000-0000-4000-8000-000000000099');
+set local test.uid='00000000-0000-4000-8000-000000000099';
+do $$begin
+ begin perform public.get_minuta_referrals_v208('00000000-0000-4000-8000-000000000010');raise exception 'foreign referral read admitted';exception when insufficient_privilege then null;end;
+ begin perform public.get_minuta_referral_code_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020');raise exception 'foreign code write admitted';exception when insufficient_privilege then null;end;
+ begin perform public.set_minuta_referrals_v208('00000000-0000-4000-8000-000000000010',false,1);raise exception 'foreign settings write admitted';exception when insufficient_privilege then null;end;
+ begin perform public.adjust_minuta_loyalty_progress_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1,'Synthetic intrusion','90000000-0000-4000-8000-000000000099');raise exception 'foreign manual adjustment admitted';exception when insufficient_privilege then null;end;
+end $$;
 rollback;
 \echo Referrals first full payment, exact replay, reward issue, refund and consumed-cycle debt checks PASS

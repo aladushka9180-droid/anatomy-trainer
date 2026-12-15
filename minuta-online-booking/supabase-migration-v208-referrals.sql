@@ -4,9 +4,9 @@ begin;
 set local lock_timeout='5s';
 set local statement_timeout='30s';
 do $$begin
- if (select encode(pg_catalog.sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
+ if coalesce((select encode(pg_catalog.sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
      from pg_proc where oid='public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure)
-    is distinct from 'fa371d0e76e67a31960d715e4a48ab3fdd17905e865c1305de3d979f3bb58a65' then
+    in ('fa371d0e76e67a31960d715e4a48ab3fdd17905e865c1305de3d979f3bb58a65','8aa71f2ab60a24cd5431c1e3e4ab274b6c857ff3d7df9bb415c7103626fe0d75'),false) is not true then
   raise exception using errcode='55000',message='referral_loyalty_source_drift';end if;
 end $$;
 create table public.referral_source_v208(id boolean primary key default true check(id),definition text not null);
@@ -109,7 +109,8 @@ revoke all on function public.apply_minuta_loyalty_progress_v208(uuid,uuid,integ
 create or replace function public.adjust_minuta_loyalty_progress_v166(
  p_organization uuid,p_client_account uuid,p_delta integer,p_reason text,p_request_id uuid
 ) returns jsonb language plpgsql security definer set search_path='' as $$begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then
+  raise exception using errcode='42501',message='loyalty_program_management_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  return public.apply_minuta_loyalty_progress_v208(p_organization,p_client_account,p_delta,p_reason,p_request_id,false);
 end $$;
@@ -163,7 +164,8 @@ begin
   update public.referral_credits_v208 set active=false,reversed_at=now() where id=c.id;
  end if;
  if v_booking is null or not coalesce((select enabled from public.referral_settings_v208 where organization_id=r.organization_id),false)
-   or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false) then return;end if;
+   or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false)
+   or not exists(select 1 from public.loyalty_program_rules_v166 where organization_id=r.organization_id and active) then return;end if;
  perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
  select * into a from public.loyalty_program_accounts_v166 where organization_id=r.organization_id and client_account_id=r.inviter_account_id for update;
  v_cycle:=coalesce(a.cycle_number,1);v_credit:=gen_random_uuid();
@@ -212,7 +214,7 @@ create trigger referral_sync_v208 after update of status,client_account_id,organ
 create function public.set_minuta_referrals_v208(p_organization uuid,p_enabled boolean,p_revision integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_row public.referral_settings_v208%rowtype;begin
- if public.get_minuta_loyalty_program_role_v166(p_organization)<>'owner' then raise exception using errcode='42501',message='owner_required';end if;
+ if public.get_minuta_loyalty_program_role_v166(p_organization) is distinct from 'owner' then raise exception using errcode='42501',message='owner_required';end if;
  if p_enabled is null or p_revision is null or p_revision<0 then raise exception using errcode='22023',message='invalid_referral_setting';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  select * into v_row from public.referral_settings_v208 where organization_id=p_organization for update;
@@ -228,7 +230,7 @@ declare v_row public.referral_settings_v208%rowtype;begin
 end $$;
 create function public.get_minuta_referral_code_v208(p_organization uuid,p_client_account uuid)
 returns jsonb language plpgsql security definer set search_path='' as $$declare v_code text;begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then
   raise exception using errcode='42501',message='referral_client_scope_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
@@ -242,7 +244,7 @@ end $$;
 create function public.bind_minuta_referral_v208(p_organization uuid,p_client_account uuid,p_code text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_inviter uuid;r public.referrals_v208%rowtype;begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
  if not coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false) then raise exception using errcode='55000',message='referrals_disabled';end if;
  select inviter_account_id into v_inviter from public.referral_codes_v208 where organization_id=p_organization and code=upper(btrim(p_code));
@@ -261,7 +263,7 @@ declare v_inviter uuid;r public.referrals_v208%rowtype;begin
 end $$;
 create function public.get_minuta_referrals_v208(p_organization uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $$begin
- perform public.get_minuta_loyalty_program_role_v166(p_organization);
+ if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
  return jsonb_build_object('organization_id',p_organization,
  'enabled',coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false),
  'revision',coalesce((select revision from public.referral_settings_v208 where organization_id=p_organization),0),
