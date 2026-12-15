@@ -49,7 +49,9 @@ try {
   // v1118 adds 482 bytes for the statistics shell. No change to core asset count.
   // v1122 adds 2,209 measured bytes for Telegram settings. Match the startup budget exactly.
   assert.ok(!assets.some(asset => asset.split('?')[0] === './telegram-account-qr.js'), 'QR pairing must load on demand');
-  assert.ok(precacheBytes <= 3_808_920, `Core precache is too large: ${precacheBytes} bytes`);
+  // Four approved additions: 13 formatter-export bytes + 3,449 shell-hook bytes.
+  // Match the exact measured startup cap; no new core assets or spare allowance.
+  assert.ok(precacheBytes <= 3_812_382, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
