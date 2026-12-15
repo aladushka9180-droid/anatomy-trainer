@@ -1,0 +1,43 @@
+name: Eldion four additions isolated tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/yclients-four-20261216]
+permissions:
+  contents: read
+jobs:
+  node-and-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Node data and lifecycle checks
+        run: |
+          set -euo pipefail
+          node minuta-online-booking/tests/product-price-labels-test.mjs
+          node minuta-online-booking/tests/product-price-labels-ui-test.mjs
+          node minuta-online-booking/tests/journal-app-frames-test.mjs
+          node minuta-online-booking/tests/provider-price-list-test.mjs
+      - name: Native PostgreSQL application registry checks without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675'
+          docker pull "$image" >/dev/null
+          container=$(docker run -d --network none -e POSTGRES_PASSWORD=synthetic-only "$image")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for n in {1..30}; do docker exec "$container" pg_isready -U postgres >/dev/null && break; sleep 1; done
+          node - <<'NODE' > /tmp/yclients-four.sql
+          const fs=require('fs');
+          console.log(fs.readFileSync('minuta-online-booking/tests/journal-apps-v209-fixture.sql','utf8'));
+          const base=fs.readFileSync('minuta-online-booking/supabase-migration-v142.sql','utf8');
+          const start=base.indexOf('create or replace function public.require_minuta_integration_owner_v142(');
+          const end=base.indexOf('revoke all on function public.require_minuta_integration_owner_v142',start);
+          if(start<0 || end<start)throw Error('integration authorization source not found');
+          console.log(base.slice(start,end));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/journal-apps-v209-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-journal-apps-v209.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
+          NODE
+          docker exec -i "$container" psql -X -U postgres -v ON_ERROR_STOP=1 < /tmp/yclients-four.sql
