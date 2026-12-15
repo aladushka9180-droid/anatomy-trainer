@@ -29,7 +29,7 @@
 <link rel="stylesheet" href="provider-price-list.css?v=871">
 <link rel="stylesheet" href="provider-reference-screens.css?v=1102">
 <link rel="stylesheet" href="booking-detail-card.css?v=3">
-<link rel="stylesheet" href="pro-settings-soft.css?v=1112"></head>
+<link rel="stylesheet" href="pro-settings-soft.css?v=1120"></head>
 <body class="provider-body">
 <div class="ambient ambient-left"></div><div class="ambient ambient-right"></div>
 <section class="provider-boot-screen" id="providerBoot" role="status" aria-live="polite" aria-label="Открываем кабинет">
@@ -1556,8 +1556,12 @@
               <div class="settings-heading"><small>Telegram и связь</small><h3>Telegram и связь с мастером</h3><p>Выберите нужные события и при желании добавьте кнопку для связи с вами.</p><a class="settings-help-link" href="help/article.html?slug=telegram" target="_blank" rel="noopener noreferrer">Инструкция по Telegram <span aria-hidden="true">↗</span></a></div>
               <nav class="telegram-client-related" aria-label="Другие разделы сообщений"><button class="secondary-button" type="button" data-provider-view="messages">Переписка</button><button class="secondary-button" type="button" data-open-notification-templates>Шаблоны</button><button class="secondary-button" type="button" data-open-notification-delivery>Доставка</button></nav>
               <div data-contextual-help data-help-label="Как это работает?" data-help-slug="telegram" data-help-question="Объясни подключение Telegram, виды сообщений клиентам, username мастера и причины недоставки."></div>
+              <div class="tg-pair-row">
+                <div><strong>Рабочий Telegram</strong><p id="tgPairHint">Отправляйте клиентам сообщения о новых записях от своего имени.</p></div>
+                <button type="button" class="secondary-button" id="tgPairOpen" aria-haspopup="dialog" aria-describedby="tgPairHint">Подключить по QR-коду</button>
+              </div>
               <form id="telegramClientSettingsForm" class="telegram-client-settings-form" novalidate>
-                <p class="telegram-client-explainer"><strong>Как это работает</strong><span>Бот пишет только клиентам, которые сами подключили Telegram после записи. Ваш номер телефона клиентам не показывается.</span></p>
+                <p class="telegram-client-explainer"><strong>Уведомления через бота</strong><span>Бот пишет только клиентам, которые сами подключили Telegram после записи. Ваш номер телефона клиентам не показывается.</span></p>
                 <label class="telegram-contact-field">Ваш Telegram<input id="telegramContactUsername" type="text" inputmode="text" autocomplete="off" maxlength="33" placeholder="@username" aria-describedby="telegramContactHint"><small id="telegramContactHint">Нужен только для кнопки «Написать мастеру». Если оставить поле пустым, выбранные уведомления продолжат работать без кнопки связи.</small></label>
                 <fieldset class="telegram-event-settings" aria-describedby="telegramEventsHint">
                   <legend>Что отправлять клиенту</legend>
@@ -2173,7 +2177,7 @@
   <script src="vendor/supabase-2.112.4.min.js" integrity="sha384-yiVMs0R/Jyz7OhoXa/DsEMUSBLjEhr/QJta2ONO+zB6I8/GmNg/7AUFrZmAJV7KV"></script>
   <script src="config.js?v=1112"></script>
   <script src="provider-porcelain-preview-guard.js?v=893"></script>
-  <script src="site-update.js?v=1119" defer></script>
+  <script src="site-update.js?v=1120" defer></script>
   <script src="reliability.js?v=811"></script>
   <script src="phone-auth.js?v=811"></script>
   <script src="social-auth.js?v=1113"></script>
@@ -2182,7 +2186,7 @@
   <script src="payment-management.js?v=1088" defer></script>
   <script src="payment-review.js?v=1085" defer></script>
   <script src="commerce-soft-ui.js?v=1088" defer></script>
-  <script src="commerce-management.js?v=1119" defer></script>
+  <script src="commerce-management.js?v=1120" defer></script>
   <script src="integration-management.js?v=1113" defer></script>
   <script src="notification-center.js?v=1113" defer></script>
   <script src="client-fields.js?v=811" defer></script>
@@ -2259,7 +2263,7 @@
   <script src="organization-flow.js?v=1085" defer></script>
   <script src="provider-day-actions.js?v=1112" defer></script>
   <script src="provider-day-runtime.js?v=1112" defer></script>
-  <script src="provider.js?v=1119" defer></script>
+  <script src="provider.js?v=1120" defer></script>
   <script src="portfolio-soft-ui.js?v=1085" defer></script>
   <script src="work-hours-soft.js?v=1085" defer></script>
   <script src="organization-group-navigation.js?v=1117" defer></script>
@@ -2267,7 +2271,7 @@
   <script src="provider-porcelain-detail.js?v=946" defer></script>
   <script src="provider-help-workspace.js?v=1085" defer></script>
   <script src="service-presets.js?v=1044" defer></script>
-  <script src="primetime-handoff.js?v=1119" defer></script>
+  <script src="primetime-handoff.js?v=1120" defer></script>
   <template data-provider-feature="scanner"><script src="code-scanner.js?v=1004"></script></template>
 <script src="pro-settings-soft.js?v=1112" defer></script></body>
 </html>

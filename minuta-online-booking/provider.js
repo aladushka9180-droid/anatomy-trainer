@@ -488,6 +488,7 @@ let liveReconnectAttempt = 0;
 let lastLiveRecoveryAt = 0;
 let providerHiddenAt = 0;
 let sessionGeneration = 0;
+let telegramPairing;
 let bookingsRequestRevision = 0;
 let synchronizationPromise = null;
 let synchronizationGeneration = -1;
@@ -7133,6 +7134,7 @@ async function openProviderMessageForBooking(bookingId) {
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
 function setProviderViewImmediate(view, focusHeading = false) {
+  if (view !== 'settings') telegramPairing?.reset();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
   if (view === 'bookings' && bookingUsesDemoData()) {
@@ -18239,6 +18241,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (organization?.id !== activeClientOrganizationId) telegramPairing?.reset();
     resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
@@ -19003,6 +19006,36 @@ $$('[data-booking-buffer-minutes]').forEach(button => button.addEventListener('c
 $('#visitorNotificationForm').addEventListener('submit', saveVisitorNotificationSettings);
 $('#visitorNotificationsEnabled').addEventListener('change', saveVisitorNotificationSettings);
 $('#visitorNotificationTestButton').addEventListener('click', testVisitorSystemNotification);
+function telegramPairContext() {
+  const org = organizationController.getActiveOrganization?.();
+  const user = currentUser?.id;
+  if (!user || !org?.id || org.public_slug === REPORT_DEMO_SLUG || providerSessionTrust !== 'verified'
+      || $('#dashboard').dataset.activeView !== 'settings') return null;
+  return { user, org:org.id, scope:[user,org.id,sessionGeneration].join('/') };
+}
+$('#tgPairOpen')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (button.hasAttribute('aria-busy')) return;
+  if (!navigator.onLine) { notify('Для подключения Telegram нужен интернет'); return; }
+  const scope = telegramPairContext()?.scope;
+  if (!scope) { notify('Войдите в рабочий профиль мастера'); return; }
+  button.setAttribute('aria-busy','true');
+  try {
+    await loadProviderFeatureScript('telegram-account-qr.js');
+    if (scope !== telegramPairContext()?.scope || document.hidden || !button.getClientRects().length) return;
+    telegramPairing ??= window.EldionTelegramQR.bind({
+      context:telegramPairContext,
+      rpc:async params => {
+        const request = db.rpc('provider_telegram_pair_v206',params);
+        return typeof AbortSignal.timeout === 'function' ? request.abortSignal(AbortSignal.timeout(10000)) : request;
+      }
+    });
+    telegramPairing.start();
+  } catch { notify('Не удалось открыть подключение Telegram. Обновите страницу.'); }
+  finally { button.removeAttribute('aria-busy'); }
+});
+window.addEventListener('minuta:provider-session-reset', () => telegramPairing?.reset());
+
 $('#telegramClientSettingsForm').addEventListener('submit', saveTelegramClientSettings);
 document.addEventListener('pointerdown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); }, { passive:true });
 document.addEventListener('keydown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); });

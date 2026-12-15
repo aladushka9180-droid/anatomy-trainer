@@ -49,7 +49,7 @@ assert.match(provider, /organizationFeatureDefinitions/,
   'Heavy organization workspaces must have an on-demand registry');
 
 const lazyScripts = [
-  'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
+  'telegram-account-qr.js', 'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
   'resource-management.js', 'shift-management.js', 'payroll-management.js', 'benefit-management.js',
   'loyalty-management.js', 'loyalty-program-v166.js', 'inventory-management.js', 'retention-management.js'
 ];
@@ -94,7 +94,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Cap the measured integrated shell size. The core asset list is unchanged.
 // Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
 // v1118 adds 482 bytes for the statistics shell. No change to core asset count.
-assert.ok(precacheBytes <= 3_806_711, `Core precache is too large: ${precacheBytes} bytes`);
+// v1120 adds 2,261 bytes for the account button and session checks. The QR module stays lazy.
+assert.ok(precacheBytes <= 3_808_972, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

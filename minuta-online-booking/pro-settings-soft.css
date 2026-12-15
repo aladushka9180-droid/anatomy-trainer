@@ -81,3 +81,42 @@ body.provider-body .pro-settings-soft #settingsQuickStart h3{margin:0;font-size:
 body.provider-body .pro-settings-soft #settingsQuickStart .settings-quick-start-list{grid-template-columns:repeat(3,minmax(0,1fr))}
 body.provider-body .pro-settings-soft #organizationBookingPolicyPanel>summary{padding:16px 0;cursor:pointer;font-weight:650;color:var(--theme-accent)}
 @media(max-width:760px){body.provider-body .pro-settings-soft #settingsQuickStart .settings-quick-start-list{grid-template-columns:1fr}body.provider-body .pro-settings-soft #settingsQuickStart li:last-child{grid-column:auto}}
+
+/* Working Telegram account. Keep bot preferences separate. */
+.provider-body .tg-pair-row {
+  grid-column:1/-1;
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-top:16px;
+  padding:15px 0;
+  border-block:1px solid var(--theme-line,var(--line));
+  color:var(--theme-ink,var(--ink));
+}
+.provider-body .tg-pair-row > div { flex:1 1 210px; min-width:0; }
+.provider-body .tg-pair-row strong { font-size:15px; font-weight:800; }
+.provider-body .tg-pair-row p { margin:5px 0 0; color:inherit; font-size:13px; line-height:1.45; }
+.provider-body .tg-pair-row #tgPairOpen {
+  flex:1 0 auto; max-width:100%; min-height:44px; margin:0; font-size:13px; padding:10px 14px;
+  font-weight:750; white-space:normal; color:var(--theme-accent,var(--green));
+  border-color:currentColor; background:var(--theme-surface,var(--paper,#fff));
+}
+.provider-body .tg-pair-row #tgPairOpen:hover { background:var(--theme-surface-alt,var(--soft)); }
+.provider-body #tgPairDialog {
+  position:fixed; inset:0; margin:auto; box-sizing:border-box; width:min(402px,calc(100vw - 28px));
+  height:fit-content; max-height:calc(100dvh - 40px); overflow:auto; overscroll-behavior:contain;
+  padding:clamp(16px,5vw,24px); border:1px solid var(--theme-line,var(--line)); border-radius:22px;
+  background:var(--theme-surface,var(--paper,#fff)); color:var(--theme-ink,var(--ink));
+  text-align:left; box-shadow:0 20px 70px #0002; font-size:14px; line-height:1.45;
+}
+#tgPairDialog::backdrop { background:rgba(15,24,36,.48); }
+#tgPairDialog h2 { margin:0; color:inherit; font-size:21px; line-height:1.25; letter-spacing:-.03em; }
+#tgPairDialog p { margin:10px 0 0; color:inherit; font-size:14px; line-height:1.45; }
+#tgPairCanvas { display:block; margin:12px auto 4px; max-width:100%; height:auto; image-rendering:pixelated; }
+#tgPairExpiry { text-align:center; font-size:12px; font-variant-numeric:tabular-nums; }
+#tgPairSteps ol { padding-left:20px; margin:14px 0 0; }
+#tgPairSteps li + li { margin-top:5px; }
+#tgPairSteps p { padding:10px 12px; font-size:12px; background:var(--theme-surface-alt,var(--soft)); border-radius:12px; }
+#tgPairDialog .tg-pair-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:18px; }
+#tgPairDialog .tg-pair-actions button { min-height:44px; flex:1 1 115px; margin:0; font-size:14px; }
