@@ -10,3 +10,25 @@ declare b public.bookings%rowtype;begin
  '30000000-0000-0000-0000-000000000001',$5,$6,$3,$4,'confirmed',$2) returning * into b;
  return jsonb_build_object('booking_id',b.id,'booking_code','SYNTHETIC','request_id',$1);
 end $$;
+create table public.synthetic_guest_writer_calls(flow text,arguments jsonb);
+create function public.create_provider_visit_v198(uuid,uuid,uuid,uuid,date,time,text,text,integer,integer) returns jsonb language plpgsql as $$
+begin
+ insert into public.synthetic_guest_writer_calls values('visit',jsonb_build_array($2,$3,$9,$10));
+ return public.provider_book_appointment($1,$4,$5,$6,$7,$8);
+end $$;
+create function public.book_minuta_provider_day_v192(uuid,uuid,uuid,uuid,date,time,text,text,integer,integer) returns jsonb language plpgsql as $$
+begin
+ insert into public.synthetic_guest_writer_calls values('day',jsonb_build_array($1,$2,$9,$10));
+ return public.provider_book_appointment($3,$4,$5,$6,$7,$8);
+end $$;
+create function public.book_minuta_day_exception_v192(uuid,uuid,uuid,uuid,date,time,text,text,integer,integer) returns jsonb language plpgsql as $$
+begin
+ insert into public.synthetic_guest_writer_calls values('day_exception',jsonb_build_array($1,$2,$9,$10));
+ return public.provider_book_appointment($3,$4,$5,$6,$7,$8);
+end $$;
+create function public.provider_repeat_appointment_v164(uuid,uuid,text,date,time,text,text,integer,text) returns jsonb language plpgsql as $$
+begin
+ insert into public.synthetic_guest_writer_calls values('repeat',jsonb_build_array($2,$3,$8,$9));
+ return public.provider_book_appointment($1,$2,$4,$5,$6,$7);
+end $$;
+

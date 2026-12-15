@@ -28,9 +28,20 @@ do $$declare p jsonb:='{"p_service":"40000000-0000-0000-0000-000000000001","p_da
   raise exception 'guest changed after booking insert';
  exception when insufficient_privilege then null;end;
 end $$;
+do $$declare flow text; p jsonb:='{"p_service":"40000000-0000-0000-0000-000000000001","p_source_booking":"40000000-0000-0000-0000-000000000001","p_source_signature":"snapshot","p_location":"70000000-0000-0000-0000-000000000001","p_date":"2030-01-02","p_time":"11:00","p_client_name":"Synthetic contact","p_client_phone":"70000000001","p_minute_rate":7,"p_duration_minutes":90,"p_expected_price_rub":630,"p_expected_duration_minutes":90,"p_total_price_rub":630,"p_comment":"Synthetic repeat"}';n integer:=10;
+begin
+ foreach flow in array array['visit','day','day_exception','repeat'] loop
+  perform public.book_minuta_guest_v207(('50000000-0000-0000-0000-0000000000'||n)::uuid,
+   '10000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000001','Synthetic guest one',flow,p);
+  n:=n+1;
+ end loop;
+end $$;
 reset role;
 do $$begin
- if (select count(*) from bookings)<>2 or (select count(*) from guest_booking_requests_v207)<>2 then raise exception 'duplicate or non-atomic guest write';end if;
+ if (select count(*) from bookings)<>6 or (select count(*) from guest_booking_requests_v207)<>6 then raise exception 'duplicate or non-atomic guest write';end if;
+ if (select arguments from synthetic_guest_writer_calls where flow='visit') is distinct from '["10000000-0000-0000-0000-000000000001","70000000-0000-0000-0000-000000000001",7,90]'::jsonb then raise exception 'visit terms changed';end if;
+ if (select count(*) from synthetic_guest_writer_calls where flow in ('day','day_exception') and arguments='["10000000-0000-0000-0000-000000000001","70000000-0000-0000-0000-000000000001",630,90]'::jsonb)<>2 then raise exception 'day price and duration changed';end if;
+ if (select arguments from synthetic_guest_writer_calls where flow='repeat') is distinct from '["40000000-0000-0000-0000-000000000001","snapshot",630,"Synthetic repeat"]'::jsonb then raise exception 'repeat snapshot changed';end if;
  if has_table_privilege('authenticated','public.client_guests_v207','select') then raise exception 'guest direct read admitted';end if;
 end $$;
 rollback;

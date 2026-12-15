@@ -58,7 +58,7 @@
     async function load(){clear();const snapshot=active,version=epoch;if(!snapshot||!panel.open)return;status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(disposed||active!==snapshot||key(getScope)!==snapshot||epoch!==version)return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');
       const apps=(r.data.apps||[]).filter(app=>app.enabled&&app.slots.includes(slot));for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin]));status.textContent=apps.length?'':'Приложения пока не подключены.';
       list.querySelectorAll('iframe').forEach(frame=>{frame.style.width='100%';frame.style.height='360px';frame.style.border='0';});
-    }catch{if(!disposed&&epoch===version&&key(getScope)===snapshot)status.textContent='Приложения не загрузились. Повторите обновление.';}}
+    }catch{if(!disposed&&epoch===version&&key(getScope)===snapshot){clear();status.textContent='Приложения не загрузились. Повторите обновление.';}}}
     panel.addEventListener('toggle',()=>{if(panel.open)void load();else clear();});reload.addEventListener('click',()=>void load());
     return Object.freeze({setContext(){const next=key(getScope);if(next===active)return;clear();active=next;panel.hidden=!next;if(panel.open)void load();},reset(){clear();active='';panel.hidden=true;},destroy(){disposed=true;clear();panel.remove();}});
   }

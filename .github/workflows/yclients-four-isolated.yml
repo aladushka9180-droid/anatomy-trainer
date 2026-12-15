@@ -62,5 +62,14 @@ jobs:
           console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-native.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-referrals-v208.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-concurrency-setup.sql','utf8'));
           NODE
           docker exec -i "$container" psql -X -U postgres -v ON_ERROR_STOP=1 < /tmp/yclients-four.sql
+          # Separate sessions, one organization lock held through the first commit.
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local lock_timeout='10s'; set local statement_timeout='15s'; insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub) values('a0000000-0000-4000-8000-000000000021','completed','cash',100); select pg_sleep(2); commit;" >/tmp/referral-first.log &
+          first=$!
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local lock_timeout='10s'; set local statement_timeout='15s'; insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub) values('a0000000-0000-4000-8000-000000000022','completed','cash',100); commit;" >/tmp/referral-second.log &
+          second=$!
+          wait "$first" || { cat /tmp/referral-first.log; exit 1; }
+          wait "$second" || { cat /tmp/referral-second.log; exit 1; }
+          docker exec -i "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 < minuta-online-booking/tests/referrals-v208-concurrency-verify.sql
