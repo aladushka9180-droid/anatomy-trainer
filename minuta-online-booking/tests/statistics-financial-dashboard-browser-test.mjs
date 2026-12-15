@@ -30,6 +30,14 @@ try {
     assert.equal(money(await overview.locator('[data-finance-profit]').textContent()),'20000₽');
     assert.equal(await overview.locator('.finance-dashboard__surface polyline').count(),1);
     assert.doesNotMatch(await overview.innerText(),/%/);
+    assert.equal(await overview.locator('.finance-dashboard__tooltip').count(),0,'only one date and amount readout');
+    assert.equal(await overview.locator('.finance-dashboard__selected').count(),1);
+    assert.ok(await overview.evaluate(node=>{
+      const metric=name=>node.querySelector('[data-finance-detail="'+name+'"]');
+      const balance=metric('profit'), received=metric('received'), costs=metric('expense');
+      return getComputedStyle(balance).backgroundColor!==getComputedStyle(received).backgroundColor &&
+        received.getBoundingClientRect().right<costs.getBoundingClientRect().left;
+    }),'balance is highlighted and the adjacent cards are separate');
     assert.ok(await page.locator('#reportTabOverview').evaluate(node=>{
       const style=getComputedStyle(node);
       return parseFloat(style.borderBottomWidth)>0 && style.borderBottomStyle==='solid' && style.borderBottomColor!=='rgba(0, 0, 0, 0)' && style.boxShadow==='none';
@@ -80,7 +88,7 @@ try {
     await page.locator('#reportTabMoney').click();await page.locator('#reportTabOverview').click();
     assert.equal(await overview.locator('[data-finance-received]').textContent(),moneyBefore);
     assert.equal(await overview.locator('polyline').getAttribute('points'),path);
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
     if(output)await page.screenshot({path:resolve(output,`dashboard-${width}.png`),fullPage:true});
     await page.evaluate(()=>document.documentElement.style.fontSize='200%');
     const enlarged=await overview.evaluate(node=>({overflow:document.documentElement.scrollWidth>window.innerWidth+1,
@@ -173,4 +181,6 @@ try {
     console.log(`PASS: dashboard ${width}px, cash/date detail, scoped return, empty/unavailable states`);
   }
   assert.deepEqual(failures,[]);assert.deepEqual(unexpected,[]);
+  const {checkNativeStatistics}=await import('./statistics-financial-native.mjs');
+  await checkNativeStatistics(browser,output);
 }finally{await browser.close();await new Promise(resolve=>fixture.server.close(resolve));}
