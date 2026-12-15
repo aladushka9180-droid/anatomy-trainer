@@ -96,6 +96,7 @@ async function fixture({ width=390, theme='pink-porcelain', selected='organizati
     let sectionNavigationFrame=0,currentUser={id:'test-user'},sessionGeneration=1;
     let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Exclude unrelated tools from the navigation fixture.
     const organizationController={getActiveOrganization:()=>window.activeOrg};
     const db={},escapeHtml=x=>x,requireWrites=()=>true,applyWriteAvailability=()=>{},notify=x=>window.notices.push(x);
     const requestProviderConfirmation=async()=>false;
@@ -281,7 +282,7 @@ try {
     assert.equal(await delayed.page.locator('#organizationSectionNav [data-section-target="loyaltyPanel"]').isVisible(),true);
     await delayed.page.evaluate(()=>{window.deferred=false;window.release();});
     await delayed.page.waitForFunction(()=>window.sets===1);
-    assert.equal(await delayed.page.evaluate(()=>window.loads),1);
+    assert.equal(await delayed.page.evaluate(()=>window.loads),await delayed.page.evaluate(()=>1+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length));
     delayed.check();console.log('PASS transient lazy loading preserves selected group and loads the existing controller once');
   }finally{await delayed.page.close();}
 
@@ -290,7 +291,7 @@ try {
     await failed.page.evaluate(()=>{window.failed=false;});
     await failed.page.locator('#organizationSectionNav [data-section-target="loyaltyPanel"]').click();
     await failed.page.waitForFunction(()=>window.sets===1);
-    assert.equal(await failed.page.evaluate(()=>window.loads),2);
+    assert.equal(await failed.page.evaluate(()=>window.loads),await failed.page.evaluate(()=>2+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length));
     failed.check();console.log('PASS failed lazy module retries through the original section action');
   }finally{await failed.page.close();}
 

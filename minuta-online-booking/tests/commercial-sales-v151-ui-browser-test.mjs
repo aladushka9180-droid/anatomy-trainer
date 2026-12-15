@@ -147,6 +147,7 @@ try {
       let sectionNavigationFrame=0, currentUser={id:${JSON.stringify(ids.owner)}}, sessionGeneration=1;
       let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
       const organizationFeatureRequests=new Map(); let organizationFeatureContext='',organizationFeatureContextRevision=0;
+      const providerFourController=null,providerFour=async()=>{}; // Commerce scenarios keep optional journal tools isolated.
       const activeOrganization={id:${JSON.stringify(ids.organization)},current_role:'owner'};
       const organizationController={getActiveOrganization:()=>activeOrganization};
       const db=window.salesDb;
