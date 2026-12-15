@@ -267,3 +267,440 @@ jobs:
           PY
           bash -n "$RUNNER_TEMP/payroll-check.sh"
           bash "$RUNNER_TEMP/payroll-check.sh"
+      # v204 rehearsal only. Pin the three reviewed SQL files from cfe3be2f8009e9e7788316de22bb4a0b4f06896f.
+      - name: Stage the offline v204 migration
+        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/v204"
+          cd "$RUNNER_TEMP/v204"
+          cat > apply.sql <<'SQL204'
+          -- No existing financial fact is updated or deleted. Corrections restate its
+          -- declared business date; created_at retains the date of the correction.
+          begin;
+          set local lock_timeout='3s';
+          set local statement_timeout='20s';
+          select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('manual_expense_edit_v1',0));
+          do $guard$ begin
+            -- Reject even unknown overloads before the first DDL statement.
+            if exists(select from pg_catalog.pg_proc where pronamespace='public'::regnamespace
+               and proname in ('reverse_manual_expense_for_edit_v1','edit_minuta_manual_expense_v1','get_minuta_manual_expense_edit_capabilities_v1'))
+               or to_regclass('public.financial_manual_expense_edits_v1') is not null then
+              raise exception 'manual_expense_edit_existing_contract';
+            end if;
+            if not exists(select from pg_catalog.pg_attribute where attrelid='public.financial_manual_expenses_v163'::regclass
+                and attname='location_id' and not attisdropped and atttypid='uuid'::regtype)
+               or not exists(select from pg_catalog.pg_proc where oid=to_regprocedure('public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)')
+                and md5(replace(prosrc,E'\r',''))='eb94d6b0217f318dd6afdd00e1c6417f') then
+              raise exception 'manual_expense_edit_requires_v201';
+            end if;
+            if to_regprocedure('public.record_minuta_manual_expense_v163(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid)') is null
+               or to_regprocedure('public.require_minuta_financial_manager_v129(uuid)') is null
+               or to_regprocedure('public.accrue_minuta_supplier_expense_v132(uuid,uuid,uuid,bigint,timestamptz,uuid)') is null then
+              raise exception 'manual_expense_edit_requires_current_v163';
+            end if;
+          end $guard$;
+
+
+          create table public.financial_manual_expense_edits_v1 (
+            id uuid primary key default gen_random_uuid(),
+            organization_id uuid not null references public.organizations(id) on delete restrict,
+            original_expense_id uuid not null,
+            replacement_expense_id uuid not null,
+            request_id uuid not null,
+            request_fingerprint text not null check(request_fingerprint ~ '^[0-9a-f]{64}$'),
+            created_by uuid references auth.users(id) on delete set null,
+            created_at timestamptz not null default now(),
+            unique(organization_id,original_expense_id), unique(organization_id,request_id),
+            foreign key(original_expense_id,organization_id) references public.financial_manual_expenses_v163(id,organization_id) on delete restrict,
+            foreign key(replacement_expense_id,organization_id) references public.financial_manual_expenses_v163(id,organization_id) on delete restrict,
+            check(original_expense_id <> replacement_expense_id)
+          );
+          create trigger financial_manual_expense_edits_immutable_v1
+          before update or delete on public.financial_manual_expense_edits_v1
+          for each row execute function public.protect_minuta_finance_screen_history_v163();
+          alter table public.financial_manual_expense_edits_v1 enable row level security;
+          alter table public.financial_manual_expense_edits_v1 force row level security;
+          revoke all on public.financial_manual_expense_edits_v1 from public,anon,authenticated,service_role;
+          grant select on public.financial_manual_expense_edits_v1 to authenticated;
+          create policy financial_manual_expense_edits_read_v1 on public.financial_manual_expense_edits_v1
+          for select to authenticated using(public.has_organization_role(organization_id,array['owner','admin']));
+
+          -- Private helper: the public edit RPC validates the expense, holds the same
+          -- financial-ledger lock as v129/v132, and inserts both reversals atomically.
+          create function public.reverse_manual_expense_for_edit_v1(p_org uuid,p_transaction uuid,p_request uuid)
+          returns uuid language plpgsql security definer set search_path to '' as $$
+          declare v_original public.financial_transactions%rowtype; v_id uuid;
+          begin
+            select * into strict v_original from public.financial_transactions
+              where organization_id=p_org and id=p_transaction for update;
+            if v_original.operation_type not in('supplier_expense_payment','supplier_expense_accrual')
+               or exists(select 1 from public.financial_transactions where organization_id=p_org and reversal_of=p_transaction) then
+              raise exception using errcode='23505',message='manual_expense_edit_conflict';
+            end if;
+            insert into public.financial_transactions(organization_id,request_id,request_fingerprint,
+              operation_type,source_type,source_id,source_fingerprint,reversal_of,occurred_at,explanation,created_by)
+            values(p_org,p_request,public.minuta_financial_sha256_v129(jsonb_build_array('manual-expense-edit-reversal-v1',p_org,p_transaction,p_request)),
+              'reversal','financial_transaction',p_transaction,
+              public.minuta_financial_sha256_v129(jsonb_build_array('manual-expense-edit-reversal-v1',p_transaction,v_original.source_fingerprint)),
+              p_transaction,v_original.occurred_at,jsonb_build_object('schema','minuta-financial-explanation-v1',
+                'source_kind','financial_transaction','source_id',p_transaction,'evidence_kind','explicit_reversal',
+                'original_operation_type',v_original.operation_type,'reason_code','manual_expense_edit'),auth.uid())
+            returning id into v_id;
+            insert into public.financial_postings(organization_id,transaction_id,account_id,side,amount_minor)
+            select p_org,v_id,account_id,case side when 'debit' then 'credit' else 'debit' end,amount_minor
+              from public.financial_postings where transaction_id=p_transaction order by id;
+            return v_id;
+          end $$;
+          revoke all on function public.reverse_manual_expense_for_edit_v1(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+
+          create function public.get_minuta_manual_expense_edit_capabilities_v1(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          begin
+            if auth.uid() is null or not public.has_organization_role(p_organization,array['owner','admin']) then
+              raise exception using errcode='42501',message='financial_manager_role_required';
+            end if;
+            return jsonb_build_object('schema','minuta-manual-expense-edit-v1','can_edit',
+              coalesce((select enabled from public.organization_finance_settings where organization_id=p_organization),false));
+          end $$;
+          revoke all on function public.get_minuta_manual_expense_edit_capabilities_v1(uuid) from public,anon,authenticated,service_role;
+          grant execute on function public.get_minuta_manual_expense_edit_capabilities_v1(uuid) to authenticated;
+
+          create function public.edit_minuta_manual_expense_v1(
+            p_organization uuid,p_expense uuid,p_category uuid,p_payment_account uuid,
+            p_amount_minor bigint,p_occurred_on date,p_note text,p_request_id uuid
+          )
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_actor uuid; v_old public.financial_manual_expenses_v163%rowtype;
+            v_category public.organization_finance_categories_v163%rowtype;
+            v_event public.financial_manual_expense_edits_v1%rowtype;
+            v_source public.financial_expense_sources%rowtype;
+            v_fingerprint text; v_note text:=btrim(coalesce(p_note,'')); v_title text; v_zone text;
+            v_when timestamptz; v_accrual uuid; v_operating uuid; v_payable uuid;
+            v_supplier jsonb; v_new_accrual jsonb; v_payment uuid; v_new uuid; v_new_request uuid;
+          begin
+            if auth.uid() is null or not public.has_organization_role(p_organization,array['owner','admin']) then
+              raise exception using errcode='42501',message='financial_manager_role_required';
+            end if;
+            if p_expense is null or p_category is null or p_payment_account is null or p_request_id is null
+               or p_occurred_on is null or p_occurred_on<date '2000-01-01' or char_length(v_note)>160
+               or p_amount_minor is null or p_amount_minor<=0 or p_amount_minor>100000000000000 then
+              raise exception using errcode='22023',message='invalid_manual_expense';
+            end if;
+            perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':financial-ledger',129));
+            v_actor:=public.require_minuta_financial_manager_v129(p_organization);
+            if not coalesce((select enabled from public.organization_finance_settings where organization_id=p_organization),false) then
+              raise exception using errcode='55000',message='finance_disabled';
+            end if;
+            v_fingerprint:=public.minuta_financial_sha256_v129(jsonb_build_array('manual-expense-edit-v1',
+              p_organization,p_expense,p_category,p_payment_account,p_amount_minor,p_occurred_on,v_note));
+            select * into v_event from public.financial_manual_expense_edits_v1
+              where organization_id=p_organization and request_id=p_request_id;
+            if v_event.id is not null then
+              if v_event.request_fingerprint<>v_fingerprint then
+                raise exception using errcode='23505',message='manual_expense_edit_request_conflict';
+              end if;
+              return jsonb_build_object('id',v_event.replacement_expense_id,'original_id',p_expense,'replayed',true);
+            end if;
+            select * into v_old from public.financial_manual_expenses_v163
+              where organization_id=p_organization and id=p_expense for update;
+            if v_old.id is null then raise exception using errcode='P0002',message='manual_expense_not_found'; end if;
+            if v_old.location_id is not null and not exists(select 1 from public.locations where id=v_old.location_id and organization_id=p_organization and active) then
+              raise exception using errcode='42501',message='branch_access_denied';
+            end if;
+            if exists(select 1 from public.financial_manual_expense_edits_v1
+                where organization_id=p_organization and original_expense_id=p_expense)
+               or exists(select 1 from public.financial_transactions where organization_id=p_organization and reversal_of=v_old.payment_transaction_id) then
+              raise exception using errcode='23505',message='manual_expense_edit_conflict';
+            end if;
+            select * into v_category from public.organization_finance_categories_v163
+              where organization_id=p_organization and id=p_category and active for update;
+            if v_category.id is null then raise exception using errcode='P0002',message='active_finance_category_not_found'; end if;
+            if not exists(select 1 from public.financial_accounts where organization_id=p_organization
+                and id=p_payment_account and active and system_key is null and account_class='asset' and account_type in('cash','bank')) then
+              raise exception using errcode='22023',message='cash_or_bank_account_required';
+            end if;
+            select timezone into v_zone from public.locations where organization_id=p_organization and active
+              order by is_primary desc,id limit 1;
+            v_zone:=coalesce(v_zone,'Europe/Samara');
+            if not exists(select 1 from pg_catalog.pg_timezone_names where name=v_zone) then raise exception 'invalid_organization_timezone'; end if;
+            if p_occurred_on>timezone(v_zone,now())::date then raise exception using errcode='22023',message='manual_expense_future_date'; end if;
+            v_when:=(p_occurred_on::timestamp+interval '12 hours') at time zone v_zone;
+            v_title:=left(v_category.name||case when v_note='' then '' else ': '||v_note end,160);
+            select * into strict v_source from public.financial_expense_sources
+              where organization_id=p_organization and id=v_old.expense_source_id for update;
+            select id into v_accrual from public.financial_transactions where organization_id=p_organization
+              and operation_type='supplier_expense_accrual' and source_id=v_old.expense_source_id
+              and source_type='financial_expense_source' order by created_at,id limit 1 for update;
+            if v_accrual is null then raise exception 'manual_expense_accrual_missing'; end if;
+            select id into v_operating from public.financial_accounts where organization_id=p_organization
+              and system_key='operating_expense' and account_class='expense' and active for update;
+            select id into v_payable from public.financial_accounts where organization_id=p_organization
+              and system_key='supplier_payable' and account_class='liability' and active for update;
+            if v_operating is null or v_payable is null then raise exception 'manual_expense_accounts_missing'; end if;
+            perform public.reverse_manual_expense_for_edit_v1(p_organization,v_old.payment_transaction_id,md5(p_request_id::text||':edit-payment-reversal-v1')::uuid);
+            perform public.reverse_manual_expense_for_edit_v1(p_organization,v_accrual,md5(p_request_id::text||':edit-accrual-reversal-v1')::uuid);
+            v_new_request:=md5(p_request_id::text||':edit-replacement-v1')::uuid;
+            v_supplier:=public.create_minuta_financial_supplier_v132(p_organization,
+              md5(p_organization::text||':manual-expense-supplier:'||v_category.name)::uuid,v_category.name);
+            v_new_accrual:=public.accrue_minuta_supplier_expense_v132(p_organization,(v_supplier->>'id')::uuid,
+              v_operating,p_amount_minor,v_when,md5(p_request_id::text||':edit-new-accrual-v1')::uuid);
+            select * into strict v_source from public.financial_expense_sources
+              where organization_id=p_organization and id=(v_new_accrual->>'id')::uuid;
+            insert into public.financial_transactions(organization_id,request_id,request_fingerprint,
+              operation_type,source_type,source_id,source_fingerprint,occurred_at,explanation,created_by)
+            values(p_organization,md5(p_request_id::text||':edit-new-payment-v1')::uuid,
+              public.minuta_financial_sha256_v129(jsonb_build_array('manual-expense-edit-payment-v1',p_request_id,p_payment_account,p_amount_minor)),
+              'supplier_expense_payment','financial_expense_source',v_source.id,v_source.source_fingerprint,v_when,
+              jsonb_build_object('schema','minuta-financial-explanation-v1','source_kind','supplier_expense_payment',
+                'source_id',v_source.id,'evidence_kind','explicit_manual_expense_edit','original_expense_id',p_expense,
+                'manual_expense_note',v_note),v_actor)
+            returning id into v_payment;
+            insert into public.financial_postings(organization_id,transaction_id,account_id,side,amount_minor)
+              values(p_organization,v_payment,v_payable,'debit',p_amount_minor),(p_organization,v_payment,p_payment_account,'credit',p_amount_minor);
+            insert into public.financial_manual_expenses_v163(organization_id,category_id,category_name_snapshot,
+              title,source_label,amount_minor,occurred_at,performer_id,expense_source_id,payment_transaction_id,request_id,request_fingerprint,created_by,location_id)
+            values(p_organization,p_category,v_category.name,v_title,v_category.name,p_amount_minor,v_when,v_old.performer_id,
+              v_source.id,v_payment,v_new_request,public.minuta_financial_sha256_v129(jsonb_build_array('manual-expense-edit-replacement-v1',v_fingerprint)),v_actor,v_old.location_id)
+            returning id into v_new;
+            insert into public.financial_manual_expense_edits_v1(organization_id,original_expense_id,replacement_expense_id,
+              request_id,request_fingerprint,created_by) values(p_organization,p_expense,v_new,p_request_id,v_fingerprint,v_actor);
+            return jsonb_build_object('id',v_new,'original_id',p_expense,'replayed',false);
+          end $$;
+          revoke all on function public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid) from public,anon,authenticated,service_role;
+          grant execute on function public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid) to authenticated;
+          alter table public.financial_manual_expense_edits_v1 owner to postgres;
+          alter function public.reverse_manual_expense_for_edit_v1(uuid,uuid,uuid) owner to postgres;
+          alter function public.get_minuta_manual_expense_edit_capabilities_v1(uuid) owner to postgres;
+          alter function public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid) owner to postgres;
+          -- For corrected manual expenses only, both original and correcting events use
+          -- the ledger operation date. Other v163 event sources retain their date rules.
+          do $align$
+          declare
+            fn constant regprocedure:='public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)'::regprocedure;
+          begin
+            if (select md5(replace(prosrc,E'\r','')) from pg_catalog.pg_proc where oid=fn) is distinct from 'eb94d6b0217f318dd6afdd00e1c6417f' then
+              raise exception 'manual_expense_edit_unknown_date_basis';
+            end if;
+            execute replace(replace(pg_catalog.pg_get_functiondef(fn),E'\r',''),
+              replace($old$case when event.event_operation_type<>'reversal'$old$,E'\r',''),replace($new$case when event.base_operation_type='supplier_expense_payment' and exists(
+                    select 1 from public.financial_manual_expense_edits_v1 correction
+                    where correction.organization_id=p_organization
+                      and manual.id in(correction.original_expense_id,correction.replacement_expense_id))
+                  then event.event_occurred_at
+                  when event.event_operation_type<>'reversal'$new$,E'\r',''));
+            if (select md5(replace(prosrc,E'\r','')) from pg_catalog.pg_proc where oid=fn) is distinct from 'bdd4f0d7ecb01d143e6f9d0a8775953f' then
+              raise exception 'manual_expense_edit_date_alignment_failed';
+            end if;
+          end $align$;
+          commit;
+          SQL204
+      - name: Stage the v204 rollback and synthetic tests
+        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v204"
+          cat > rollback.sql <<'SQL204'
+          -- Roll back only an unused candidate; populated correction history is retained.
+          begin;
+          set local lock_timeout='3s';
+          set local statement_timeout='20s';
+          select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('manual_expense_edit_v1',0));
+          lock table public.financial_manual_expense_edits_v1 in access exclusive mode;
+          do $$ begin
+            if exists(select 1 from public.financial_manual_expense_edits_v1) then
+              raise exception 'manual_expense_edit_rollback_requires_preserved_history';
+            end if;
+          end $$;
+          do $align$
+          declare
+            fn constant regprocedure:='public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)'::regprocedure;
+          begin
+            if (select md5(replace(prosrc,E'\r','')) from pg_catalog.pg_proc where oid=fn) is distinct from 'bdd4f0d7ecb01d143e6f9d0a8775953f' then
+              raise exception 'manual_expense_edit_unknown_date_basis';
+            end if;
+            execute replace(replace(pg_catalog.pg_get_functiondef(fn),E'\r',''),
+              replace($old$case when event.base_operation_type='supplier_expense_payment' and exists(
+                    select 1 from public.financial_manual_expense_edits_v1 correction
+                    where correction.organization_id=p_organization
+                      and manual.id in(correction.original_expense_id,correction.replacement_expense_id))
+                  then event.event_occurred_at
+                  when event.event_operation_type<>'reversal'$old$,E'\r',''),replace($new$case when event.event_operation_type<>'reversal'$new$,E'\r',''));
+            if (select md5(replace(prosrc,E'\r','')) from pg_catalog.pg_proc where oid=fn) is distinct from 'eb94d6b0217f318dd6afdd00e1c6417f' then
+              raise exception 'manual_expense_edit_date_alignment_failed';
+            end if;
+          end $align$;
+          drop function public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid);
+          drop function public.get_minuta_manual_expense_edit_capabilities_v1(uuid);
+          drop function public.reverse_manual_expense_for_edit_v1(uuid,uuid,uuid);
+          drop table public.financial_manual_expense_edits_v1;
+          commit;
+          SQL204
+          cat > test.sql <<'SQL204'
+          -- Only the isolated restore rehearsal. Synthetic data, rolled back.
+          \set ON_ERROR_STOP on
+          begin;
+          set local statement_timeout='30s';
+          do $verify$
+          declare
+            org uuid; actor uuid; manager uuid; specialist uuid; outsider uuid;
+            branch_a uuid;
+            account_id uuid; rent uuid; original uuid; edited uuid; request uuid:=gen_random_uuid(); subject uuid;
+            d date:=(now() at time zone 'Europe/Samara')::date-3;
+            result jsonb;
+          begin
+            if current_database()<>'eldion_rehearsal' then raise exception 'wrong database'; end if;
+            if has_function_privilege('authenticated','public.reverse_manual_expense_for_edit_v1(uuid,uuid,uuid)','execute')
+              or has_function_privilege('anon','public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid)','execute')
+              then raise exception 'unexpected execute'; end if;
+              org:=gen_random_uuid(); actor:=gen_random_uuid(); manager:=gen_random_uuid();
+              specialist:=gen_random_uuid(); outsider:=gen_random_uuid();
+              branch_a:=gen_random_uuid();
+              insert into auth.users(id,instance_id,aud,role,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data)
+              select uid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
+                uid::text||'@qa.invalid',now(),'{}','{}'
+              from unnest(array[actor,manager,specialist,outsider]) as uid;
+              insert into public.organizations(id,name,public_slug) values (org,'Expense QA','qa-'||left(org::text,8));
+              insert into public.performer_profiles(id,display_name) values
+                (actor,'Owner QA'),(manager,'Admin QA'),(specialist,'Specialist QA'),(outsider,'Outsider QA')
+              on conflict(id) do nothing;
+              insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active,created_by) values
+                (org,actor,'owner',true,true,actor),
+                (org,manager,'admin',false,true,actor),
+                (org,specialist,'specialist',true,true,actor);
+              insert into public.locations(id,organization_id,name,timezone,active,is_primary)
+              values(branch_a,org,'Primary QA','Europe/Samara',true,true);
+
+            perform set_config('request.jwt.claim.sub',actor::text,true);
+            set local role authenticated;
+            perform public.set_minuta_finance_enabled_v133(org,true);
+            perform public.initialize_minuta_finance_screen_v163(org);
+            account_id:=(public.create_minuta_financial_account_v129(org,gen_random_uuid(),'Cash QA','cash')->>'id')::uuid;
+            select id into strict rent from public.organization_finance_categories_v163 where organization_id=org and system_key='rent';
+            original:=(public.record_minuta_branch_expense_v201(org,rent,'Rent','Rent',1800000,account_id,d,specialist,gen_random_uuid(),branch_a)->>'id')::uuid;
+            foreach subject in array array[specialist,outsider] loop
+              perform set_config('request.jwt.claim.sub',subject::text,true);
+              begin
+                perform public.edit_minuta_manual_expense_v1(org,original,rent,account_id,2000000,d+1,'QA',request);
+                raise exception 'role bypass';
+              exception when insufficient_privilege then
+                if sqlerrm<>'financial_manager_role_required' then raise; end if;
+              end;
+            end loop;
+            perform set_config('request.jwt.claim.sub',manager::text,true);
+            result:=public.edit_minuta_manual_expense_v1(org,original,rent,account_id,2000000,d+1,'QA',request);
+            edited:=(result->>'id')::uuid;
+            if edited is null or result->>'replayed' is distinct from 'false' then raise exception 'first receipt';end if;
+            result:=public.edit_minuta_manual_expense_v1(org,original,rent,account_id,2000000,d+1,'QA',request);
+            if result->>'replayed' is distinct from 'true' or (result->>'id')::uuid is distinct from edited then raise exception 'replay'; end if;
+            reset role;
+            if (select count(*) from public.financial_manual_expenses_v163 where organization_id=org and performer_id=specialist
+              and location_id=branch_a and id in(original,edited))<>2 then raise exception 'ownership';end if;
+            set local role postgres;
+            result:=public.minuta_branch_finance_v201(org,d,d+1,specialist,50,null,null,branch_a);
+            if (result#>>'{summary,expense_minor}')::bigint is distinct from 2000000 then raise exception 'branch amount'; end if;
+            if (select -sum(flow_minor) from public.minuta_finance_event_rows_v163(org,d::timestamp at time zone 'Europe/Samara',
+              (d+1)::timestamp at time zone 'Europe/Samara',specialist) where source_kind='manual_expense') is distinct from 0 then raise exception 'old date';end if;
+          end $verify$;
+          rollback;
+          select 'PASS v204 expense correction';
+          SQL204
+          cat > SHA256SUMS <<'HASHES'
+          43f14a5257189a400b388b61b981079f471e1e0141ad215fa1eaef8da4f4c0d7  apply.sql
+          b7514a99335c6e3231f06505831dc28e94fd046d30ebae8d8a606410e00ac8b6  rollback.sql
+          c3f4db8737e2e78b9ff4ca8a29ad28b07835ac29ff4b78b6679354f0647b78fa  test.sql
+          HASHES
+      - name: Rehearse v204 once on an offline clone with verified permissions
+        if: github.event_name == 'push' && github.event.before == '308675f0abff77ad2e2b56e042e5c0ca33fafb63'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          assert len(parts)==2
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          assert script.count('$RUNNER_TEMP/encrypted/')==1
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'access204.sh').write_text(script)
+          PY
+          cat >> "$RUNNER_TEMP/access204.sh" <<'CHECK204'
+
+          stage=expense-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+            and current_setting('max_worker_processes')='0'
+            and to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is not null
+            and to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is not null
+            and to_regclass('public.certificate_design_issues') is not null" </dev/null)" = t
+          cd "$RUNNER_TEMP/v204"
+          sha256sum --strict -c SHA256SUMS
+          pg204(){
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - < "$2" >result.log 2>expense.err || {
+              classify expense.err
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' expense.err | tail -1 || true
+              exit 1
+            }
+          }
+          snapshot(){
+            sql -f - >"$1" 2>expense.err <<'SQL' || { classify expense.err; exit 1; }
+          begin read only;
+          select md5(replace(pg_get_functiondef('public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)'::regprocedure),E'\r',''));
+          select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in
+            ('reverse_manual_expense_for_edit_v1','edit_minuta_manual_expense_v1','get_minuta_manual_expense_edit_capabilities_v1');
+          select to_regclass('public.financial_manual_expense_edits_v1') is null;
+          select (select count(*) from public.financial_manual_expenses_v163),
+                 (select count(*) from public.financial_transactions),(select count(*) from public.financial_postings);
+          rollback;
+          SQL
+          }
+          stage=expense-baseline
+          snapshot before
+          echo 'PASS isolated v201/v202/v203 prerequisites'
+          stage=expense-migration
+          pg204 postgres apply.sql
+          snapshot installed
+          test "$(sed -n '2p' installed)" = 3
+          test "$(sed -n '3p' installed)" = f
+          echo 'PASS v204 migration'
+          stage=expense-rollback
+          pg204 postgres rollback.sql
+          snapshot reverted
+          cmp -s before reverted
+          sql < "$private/roles.sql" > "$private/result.json"
+          (cd "$private" && python3 compare.py 2>check.log)
+          echo 'PASS v204 rollback before first edit, original definition, counts and privileges'
+          stage=expense-reapply
+          pg204 postgres apply.sql
+          snapshot reapplied
+          cmp -s installed reapplied
+          echo 'PASS v204 reapply'
+          stage=expense-scenarios
+          pg204 supabase_admin test.sql
+          grep -Fx 'PASS v204 expense correction' result.log
+          stage=expense-history-guard
+          # Try the exact rollback body inside an uncommitted synthetic scenario.
+          # The expected exception closes the session and discards all test rows.
+          sed '/^rollback;$/,$d' test.sql >guard.sql
+          sed -e '/^begin;$/d' -e '/^commit;$/d' rollback.sql >>guard.sql
+          if docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=terse -U supabase_admin -d eldion_rehearsal -f - <guard.sql >guard.out 2>guard.err; then
+            exit 1
+          fi
+          grep -Eq 'ERROR: +manual_expense_edit_rollback_requires_preserved_history$' guard.err
+          snapshot final
+          cmp -s installed final
+          test "$(sql -c 'select count(*) from public.financial_manual_expense_edits_v1' </dev/null)" = 0
+          echo 'PASS v204 rollback refuses populated history, synthetic rows discarded'
+          CHECK204
+          bash -n "$RUNNER_TEMP/access204.sh"
+          bash "$RUNNER_TEMP/access204.sh"
