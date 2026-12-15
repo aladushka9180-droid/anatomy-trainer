@@ -1,0 +1,22 @@
+name: Eldion Pro widget verification for statistics
+on:
+  push:
+    branches: ['codex/eldion-checkpoint-1215']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - run: npm install --no-save --ignore-scripts playwright@1.58.2
+      - name: Verify the widget against the candidate with the pre-installed Chromium
+        run: |
+          node minuta-online-booking/booking-widgets-static-test.mjs
+          node minuta-online-booking/tests/booking-widgets-browser-test.mjs
