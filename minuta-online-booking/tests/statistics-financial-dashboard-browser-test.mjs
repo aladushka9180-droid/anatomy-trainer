@@ -46,8 +46,10 @@ try {
 
     const category=overview.locator('[data-finance-overview-categories] button').first();
     assert.deepEqual(await overview.locator('[data-finance-overview-categories] .finance-center__cost-track i').evaluateAll(nodes=>nodes.map(node=>parseFloat(node.style.width))),[100,60,30,10]);
-    await category.scrollIntoViewIfNeeded();
-    const scrollBefore=await page.evaluate(()=>window.scrollY), periodBefore=await page.locator('#reportPeriodLabel').textContent();
+    await category.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    const positioned=await page.evaluate(()=>window.scrollY);
+    await category.evaluate(el=>el.addEventListener('pointerdown',()=>{window.detailStartY=scrollY;},{once:true}));
+    const periodBefore=await page.locator('#reportPeriodLabel').textContent();
     await category.click();
     assert.ok(await dialog.isVisible());
     assert.match(await dialog.innerText(),/Аренда/);assert.match(money(await dialog.innerText()),/20000₽/);
@@ -55,7 +57,9 @@ try {
     await dialog.locator('[data-finance-detail-close]').click();
     await page.waitForFunction(()=>document.activeElement?.matches('[data-finance-overview-categories] button'));
     assert.equal(await page.locator('#reportPeriodLabel').textContent(),periodBefore);
-    assert.ok(Math.abs(await page.evaluate(()=>window.scrollY)-scrollBefore)<=2,`${width}: return scroll moved`);
+    const [scrollBefore,scrollAfter]=await page.evaluate(()=>[window.detailStartY,scrollY]);
+    assert.ok(Math.abs(positioned-scrollBefore)<=2,`${width}: category moved before interaction ${positioned} -> ${scrollBefore}`);
+    assert.ok(Math.abs(scrollAfter-scrollBefore)<=2,`${width}: return scroll moved ${scrollBefore} -> ${scrollAfter}`);
     assert.ok(await category.evaluate(node=>node===document.activeElement),`${width}: return focus lost`);
 
     await overview.locator('[data-finance-overview-operations] button').first().click();

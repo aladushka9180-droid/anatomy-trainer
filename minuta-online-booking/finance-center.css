@@ -483,3 +483,16 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #fi
     & .finance-center__summary {padding-bottom:4px;}
   }
 }
+
+@media (max-width:520px) {
+  dialog.finance-center__dialog {max-width:100%;margin-inline:auto;}
+  body.provider-body[data-provider-theme] dialog.finance-center__dialog .finance-center__dialog-card {
+    & button:not([data-finance-close],[data-finance-detail-close]), & select, & .pro-select-trigger {font-size:calc(.875rem + var(--provider-text-step,0px));}
+  }
+}
+@media (max-width:355px) {
+  body.provider-body[data-provider-theme][data-provider-layout] #dashboard #analyticsView .report-view-tabs {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,4.25rem),1fr));gap:2px;
+    &>button {font-size:calc(.75rem + var(--provider-text-step,0px));padding-inline:1px;overflow-wrap:anywhere;}
+  }
+}

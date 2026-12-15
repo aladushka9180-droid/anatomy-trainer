@@ -810,9 +810,16 @@
       renderChart(data.movement, ledgerKnown && data.expenseKnown); renderExpenseBars(data.expenseCategories, ledgerKnown && data.expenseKnown); renderOperations(ledgerKnown); fillExpenseChoices(data.expenseDirectory, data.paymentAccounts);
     }
 
+    let detailScroll = null;
+    function restoreDetailPosition() {
+      if (!detailScroll || state.detailScopeKey !== state.scopeKey || detailDialog.open || elements.dialog.open) return;
+      if (Math.abs(window.scrollY - detailScroll.top) > 0.5 || Math.abs(window.scrollX - detailScroll.left) > 0.5)
+        window.scrollTo({ ...detailScroll, behavior:'instant' });
+    }
+
     function closeDetail() {
       const dialog = find('[data-finance-detail-dialog]');
-      if (dialog.open) dialog.close();
+      if (dialog.open) { dialog.close(); restoreDetailPosition(); }
     }
 
     function addExpenseEditAction(container, operation) {
@@ -1002,10 +1009,9 @@
         const known = isReceived ? data.receivedKnown : kind === 'rent' ? rentAmount(data) !== null : data.financeEnabled && data.expenseKnown && (kind === 'expense' || Boolean(categoryId));
         if (isReceived && data.dateBasis !== 'operations') find('#financeDetailTitle').textContent = 'Оплаты по отчёту';
         body.append(createElement('p', 'finance-center__detail-formula', known ? formatRubles(amount) : 'Не рассчитано'));
-        if (known && data.dateBasis === 'operations' && !data.cashProjectionUnavailable)
-          body.append(createElement('p', 'finance-center__detail-note', 'Сумма по проведённым операциям. Отметки в визитах проверяются отдельно.'));
         body.append(createElement('p', 'finance-center__detail-note', data.dateBasis === 'operations'
-          ? 'Отбор по дате финансовой операции. Стоимость визитов в отчёте по визитам относится к дате визита; суммы могут различаться.'
+          ? isReceived ? 'По дате финансовой операции. Визиты учитываются по дате визита, поэтому суммы могут различаться.'
+            : kind === 'rent' ? 'По дате оплаты. Аренда уже включена в общие расходы.' : 'По дате оплаты расхода.'
           : 'Отчёт содержит отметки оплаты по датам визитов и финансовые операции. Отдельная дата некоторых оплат не подтверждена.'));
         const marks = isReceived && markedVisitAmount(data);
         if (marks && (!known || marks !== amount)) {
@@ -1017,7 +1023,6 @@
           const button = createElement('button', 'finance-center__detail-category', `${item.name} · ${formatRubles(item.amountMinor)}`); button.type = 'button';
           button.addEventListener('click', () => openDetail(`category:${item.id}`, state.detailTrigger)); body.append(button);
         }
-        if (kind === 'rent') body.append(createElement('p', 'finance-center__detail-note', 'Категория «Аренда» уже включена в общие расходы. Повторно вычитать её из результата не нужно.'));
         const rows = state.operations.filter(row => (isReceived ? row.flow === 'received' : row.flow === 'expense') && (!categoryId || row.categoryId === categoryId));
         for (const row of rows.slice(0, state.visibleOperations)) {
           const item = createElement('article', 'finance-center__operation'), copy = createElement('div');
@@ -1039,7 +1044,11 @@
         }
       }
       if (data?.comparison?.bounds && data.dateBasis === 'operations' && !data.cashProjectionUnavailable && (kind === 'received' && data.receivedKnown || kind === 'expense' && data.expenseKnown) && Number.isSafeInteger(data.comparison[kind+'Minor'])) body.append(createElement('p', 'finance-center__detail-note', `Сопоставимый прошлый период: ${data.comparison.bounds.start} — ${data.comparison.bounds.end}. ${changeLabel(data.summary[`${kind}Minor`], data.comparison[`${kind}Minor`])}`));
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        detailScroll = { top:window.scrollY, left:window.scrollX };
+        dialog.showModal();
+      }
+      dialog.scrollTop = 0;
       find('[data-finance-detail-close]').focus({ preventScroll:true });
     }
 
@@ -1300,11 +1309,11 @@
     listen(find('[data-finance-detail-close]'), 'click', closeDetail);
     listen(detailDialog, 'click', event => { if (event.target === detailDialog) closeDetail(); });
     listen(detailDialog, 'close', () => {
-      if(elements.dialog.open || state.detailScopeKey!==state.scopeKey)return;
+      if(detailDialog.open || elements.dialog.open || state.detailScopeKey!==state.scopeKey)return;
       const trigger=state.detailTrigger, container=state.detailTriggerScope==='overview' ? overview : root;
       const current=trigger?.isConnected ? trigger : [...(container?.querySelectorAll('[data-finance-detail]') || [])]
         .find(button=>button.dataset.financeDetail===trigger?.dataset.financeDetail);
-      if(current?.getClientRects().length)current.focus({preventScroll:true});
+      if(current?.getClientRects().length){ current.focus({preventScroll:true}); restoreDetailPosition(); }
     });
     listen(elements.period, 'change', () => { state.period = elements.period.value; void load(); });
     listen(elements.master, 'change', () => { state.master = elements.master.value; void load(); });
