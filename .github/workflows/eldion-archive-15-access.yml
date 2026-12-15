@@ -1,0 +1,188 @@
+name: Eldion archive 15 December - isolated comparison
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-archive-15-access.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: minuta-production
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch only the pinned encrypted artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49580027338/artifacts" |
+            jq -e 'any(.artifacts[]; .id==16898959769 and .name=="eldion-full-49580027338-1" and .expired==false and
+              .workflow_run.head_sha=="c7ad61b49e9ebd5680cc10fe5a1ef5ff0dde773d" and
+              .digest=="sha256:bf88d30db830aaa54510f597b1701b4bbb7c12a79de8026c409c0dbdfddddc5f")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16898959769/zip" > bundle.zip
+      - name: Compare access and configuration metadata in memory
+        env:
+          ARCHIVE_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          cd "$RUNNER_TEMP"
+          export GNUPGHOME
+          GNUPGHOME="$(mktemp -d /dev/shm/eldion-acl.XXXXXXXX)"
+          trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -f -- bundle.zip; rm -rf -- "${GNUPGHOME:?}"' EXIT
+          python3 -I -B - <<'PY'
+          import hashlib, io, json, os, subprocess, sys, tarfile, zipfile
+          from pathlib import Path
+
+          # Only complete-group fingerprints from the offline v203 rehearsal. No row exports.
+          local_access = {
+              'db': (1, 'b84f876832d5c6a6e0ec5a088a58ed8827097ecaf34121c527e42cdb1a01aefd'),
+              'db_acl': (1, '3a1c4a3a2179b54ad8b635c728eb120426a191a8f117b5020e8286b376496678'),
+              'db_owners': (1, 'ef9b7b22c720f8c48da3250b8824ed38a8185ca2826567554d31056fdcc032d6'),
+              'defaults': (12, '60bcd8080670110223852f94d986bbca49a19c5f2387eb30d1dd95ce86747e34'),
+              'memberships': (26, 'c385c9885df2eb1ef136acf6b60bd9750e12bad8cb9f87c2b1a0f8c08842808a'),
+              'names': (17, '7f904a2cd18421de435157930659b7b9d5e4b64f340a8344ce157204a69e7b35'),
+              'relations': (263, '7c2d79173fa33b3d0c2761f7095bd72be35621af7d6250747d0bc9acb2da2adf'),
+              'relations_acl': (263, '5839addeb96ba0cd2c714879e5848dcad7704a5cc14c21634ab85b425d4deb69'),
+              'relations_owners': (263, 'b5d4bb3448c4064bf6e80738d8982651c4fb31f9ada27f6640013c9d1a5b7c5f'),
+              'roles': (17, 'b31a161f330e941417bc80fd61f0df79976fdc822ea6cfb10f45e885547c2af7'),
+              'routines': (859, '8a740e5f52b101882a91bf70444e2d4605e8dc6436d6856993207f6d76c3ba99'),
+              'routines_acl': (859, 'c6ac10c09e17c0751b30df69d510a5ae118e7dced28efe179e0687c0bd6c05d0'),
+              'routines_owners': (859, 'fdf576e490d013f2e6a0f4fc9628fb55c4ac428781f1a557a400258aa87806ad'),
+              'scoped': (12, 'd7790a8b471c196ae68dd113a97138aca5df8ac8c0a8fca166690f523ca9eed8'),
+          }
+          local_checks = {
+              'buckets': 'eed9eb893ceb6bd38456e4e189c575617ac8b5bee26b96e4598c844e72547680',
+              'channels': 'e55af2645f3e96f50ce16a833aa1d56b98c71fce602cee0d21379102db8b2a3a',
+              'config': 'b1c0959c6af6f01c45c48309a42fae2e11bf827088b338bf677455c4cb168c84',
+              'files': '9c4d33583a606efc731d8405d7152b635d7a52ba8d144645bde8fcb12f61768e',
+              'functions': '23d9dca746cd616fb2ea5ef6808f003b3c7ca2ed6b1969515d45d68f2fbcec48',
+              'jobs': '93c39ea2cb6d922769fd0474fb2855e749cb2ee2781b450d02c2d7d9040ad408',
+              'policies': 'fb172dc5a86e9e71dd81e9d2ab987442e2c44cefe968fabdb891643c0e1bff3b',
+          }
+
+
+          def summary(x):
+              if set(x) != {'roles','memberships','db','relations','routines','defaults'}: raise ValueError("unexpected inventory")
+              out={}
+              for k in sorted(x):
+                  data=[x[k][1:]] if k=='db' else x[k]
+                  if not data: raise ValueError("empty inventory")
+                  rows=[]
+                  for row in data:
+                      if k not in ('roles','memberships') and row[-1] is not None:
+                          if not isinstance(row[-1],list): raise TypeError("expected ACL array")
+                          row=row[:-1]+[sorted(row[-1])]
+                      rows.append(row)
+                  def record(name,records):
+                      entries=sorted(json.dumps(r,separators=(',',':'),ensure_ascii=True) for r in records)
+                      out[name]=(len(entries),hashlib.sha256(('eldion-access-v1/'+name+'\n'+'\n'.join(entries)).encode()).hexdigest())
+                  record(k,rows)
+                  if k=='defaults':
+                      record('scoped', [row for row in rows if row[1] in ('public','auth','storage','-','0')])
+
+                  if k not in ('roles','memberships'):
+                      record(k+'_owners',[row[:-1] for row in rows])
+                      record(k+'_acl',[row[-1] for row in rows])
+                  if k=='roles':
+                      record('names',[[row[0]] for row in rows])
+              return out
+
+          def settings(lines):
+              out={}
+              for line in lines.splitlines():
+                  p=line.split('|')
+                  if len(p)==6 and all(n.isdigit() for n in p): continue
+                  if len(p)!=3 or p[0] in out or not p[1].isdigit() or len(p[2])!=64: raise ValueError()
+                  out[p[0]]=hashlib.sha256(('eldion-config-v1/'+line).encode()).hexdigest()
+              if set(out)!=set('channels config jobs buckets files policies functions'.split()):raise ValueError()
+              return out
+
+          def require(ok):
+              if not ok:
+                  raise ValueError('invalid checkpoint')
+
+          def open_bundle(path):
+              raw=Path(path).read_bytes()
+              require(len(raw)==8348517 and hashlib.sha256(raw).hexdigest()=='bf88d30db830aaa54510f597b1701b4bbb7c12a79de8026c409c0dbdfddddc5f')
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  names={'access.json.gpg','configuration.tgz.gpg','database.dump.gpg','storage-files.json.gpg'}
+                  require(len(z.infolist())==5 and set(z.namelist())==names|{'SHA256SUMS'})
+                  require(sum(t.file_size for t in z.infolist()) < 12000000)
+                  manifest={n:h for h,n in (s.split() for s in z.read('SHA256SUMS').decode().splitlines())}
+                  require(set(manifest)==names and all(hashlib.sha256(z.read(n)).hexdigest()==manifest[n] for n in names))
+                  return z.read('access.json.gpg'),z.read('configuration.tgz.gpg')
+
+          def decrypt(data, password):
+              run=subprocess.run(['gpg','--no-options','--batch','--no-symkey-cache','--pinentry-mode','loopback',
+                                  '--passphrase-fd','0','--decrypt','/dev/fd/'+str(data.fileno())],
+                                  pass_fds=(data.fileno(),), input=password+b'\n', capture_output=True, timeout=30)
+              require(run.returncode==0 and 0<len(run.stdout)<10000000)
+              return run.stdout
+
+          def unpack(data):
+              files={}
+              wanted={'checkpoint','audit.sql','source-config/revision','source-config/project.toml',
+                      'source-config/application.toml','source-config/v204-rights'}
+              with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as tar:
+                  for t in tar:
+                      if t.isdir() and t.name.rstrip('/')=='source-config': continue
+                      require(t.isfile() and t.name in wanted and t.name not in files and t.size<1000000)
+                      files[t.name]=tar.extractfile(t).read()
+              require(set(files)==wanted)
+              return files
+
+          def check(source, files):
+              require(files['source-config/revision'].strip()==b'c7ad61b49e9ebd5680cc10fe5a1ef5ff0dde773d')
+              for f,digest in [('audit.sql','33ae5b60b74b6308f040252c03be192dd716829053ecdd0a872890b7f6426979'),
+                               ('source-config/project.toml','d8ab74f181f86bb358268d51b5d6b6cb12c70682aefd23572ff1c780b129811c'),
+                               ('source-config/application.toml','85afadb4daa5249af38f8300a67f2238c514610e35f065510819d4a249f7c05e')]:
+                  require(hashlib.sha256(files[f]).hexdigest()==digest)
+              print('PASS archive revision, audit SQL and both deployment TOMLs')
+              require(files['source-config/v204-rights'].strip()==b't|t|t|t|t|t|t')
+              print('PASS seven effective permissions')
+              observed=summary(source)
+              cfg=settings(files['checkpoint'].decode())
+              require(observed['defaults'][0]==30)
+              extra=observed['defaults'][0]-observed['scoped'][0]
+              print('AUDIT default rules outside local scope',extra)
+              for k,item in local_access.items():
+                  print('AUDIT access',k,'local',item[0],'archive',observed[k][0],'equal' if item==observed[k] else 'different')
+              for k,item in local_checks.items():
+                  print('AUDIT settings',k,'equal' if cfg[k]==item else 'different')
+              # A completed comparison is distinct from equivalence of the two dates.
+              full=all(observed[k]==item for k,item in local_access.items())
+              shared=all(observed[k]==item for k,item in local_access.items() if k!='defaults')
+              print('AUDIT complete; full-access-equal',full,'shared-scope-equal',shared,'all-settings-equal',cfg==local_checks)
+
+          if __name__=='__main__':
+              phase='integrity'
+              try:
+                  password=os.environ.pop('ARCHIVE_PASSWORD').encode()
+                  require(bool(password))
+                  encrypted=open_bundle('bundle.zip')
+                  print('PASS pinned encrypted bundle and all four checksums')
+                  phase='metadata decryption'
+                  opened=[]
+                  for item in encrypted:
+                      with os.fdopen(os.memfd_create('sealed'),'wb+') as fd:
+                          fd.write(item)
+                          fd.seek(0)
+                          opened.append(decrypt(fd,password))
+                  del password
+                  phase='inventory comparison'
+                  check(json.loads(opened[0]),unpack(opened[1]))
+              except Exception:
+                  print('Verification failed at',phase)
+                  sys.exit(1)
+          PY
