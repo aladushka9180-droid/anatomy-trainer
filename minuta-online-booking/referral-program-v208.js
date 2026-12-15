@@ -11,7 +11,7 @@
     const codeButton=node('button','Получить код',{type:'button',class:'secondary-button'});
     const bindCode=node('input','',{type:'text',maxlength:'12',required:'',autocomplete:'off',pattern:'[A-Fa-f0-9]{12}'});
     const bindForm=node('form'),bind=node('button','Применить код',{type:'submit',class:'primary'});
-    const label=(title,control)=>{const el=node('label',title);el.append(control);return el;};
+    const label=(title,control)=>{const el=node('label',title);control.setAttribute('aria-label',title);el.append(control);return el;};
     bindForm.append(label('Новый клиент',newClient),label('Код пригласившего',bindCode),bind);
     const codeSection=node('div');codeSection.append(label('Пригласивший клиент',codeClient),codeButton,codeValue);
     const list=node('div'),retry=node('button','Повторить последнее действие',{type:'button',class:'secondary-button'});retry.hidden=true;

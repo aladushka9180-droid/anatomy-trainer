@@ -6,7 +6,7 @@
     const scopeKey=()=>{const s=getScope();return s?.organizationId&&s?.userId?JSON.stringify([s.organizationId,s.userId,s.generation,s.role]):'';};
     const frames=async()=>{await loadScript('journal-app-frames.js');await loadScript('journal-apps-ui.js');};
     const holder=(id,parent)=>{let el=document.getElementById(id);if(!el){el=document.createElement('div');el.id=id;parent.append(el);}return el;};
-    function reset(){epoch++;active='';guest?.destroy();guest=null;guestForm=null;manager?.destroy();manager=null;journal?.destroy();journal=null;visit?.destroy();visit=null;clientHolder?.remove();clientHolder=null;}
+    function reset(){epoch++;active='';if(guestForm?.isConnected&&guest?.snapshot())guestForm.dataset.guestContextInvalid='true';guest?.destroy();guest=null;guestForm=null;manager?.destroy();manager=null;journal?.destroy();journal=null;visit?.destroy();visit=null;clientHolder?.remove();clientHolder=null;}
     function context(){const next=scopeKey();if(active!==next){reset();active=next;}return next;}
     function valid(key,version){return active===key&&scopeKey()===key&&epoch===version;}
     async function organization(){
@@ -28,9 +28,10 @@
       await loadScript('client-guests.js');if(!valid(key,version)||currentBooking!==bookingRevision||guestForm!==form||!form.isConnected)return;
       const container=document.createElement('div');container.id='newBookingGuest';
       const fields=form.querySelector('#newBookingClientFields');if(!fields)return;fields.after(container);
-      guest=window.MinutaClientGuests.createController({db,container,getScope,normalizePhone,onChange:saveDraft});
-      const sync=()=>{if(guestForm!==form||!valid(key,version))return;const phone=form.querySelector('#newBookingPhone')?.value||'';guest.setContact(phone,getClients().some(c=>c.phone===normalizePhone(phone)));};
-      form.addEventListener('input',sync);form.addEventListener('change',sync);sync();await guest.restore(draft);if(valid(key,version)&&currentBooking===bookingRevision)saveDraft();
+      let restoring=Boolean(draft);
+      guest=window.MinutaClientGuests.createController({db,container,getScope,normalizePhone,onChange(){form.dataset.guestExpected=guest.snapshot()?'true':'';saveDraft();}});
+      const sync=()=>{if(guestForm!==form||!valid(key,version))return;const phone=form.querySelector('#newBookingPhone')?.value||'';guest.setContact(phone,getClients().some(c=>c.phone===normalizePhone(phone)));if(!restoring)form.dataset.guestExpected=guest.snapshot()?'true':'';};
+      form.addEventListener('input',sync);form.addEventListener('change',sync);sync();await guest.restore(draft);restoring=false;if(valid(key,version)&&currentBooking===bookingRevision){if(draft&&!guest.snapshot())form.dataset.guestContextInvalid='true';saveDraft();}
     }
     async function client(phone){
       const key=context(),version=epoch;if(!key||!$('#clientProfileContent'))return;
@@ -66,7 +67,7 @@
       }catch{if(valid(key,version)&&recipient.isConnected)recipient.textContent='Получатель визита не подтверждён. Переоткройте запись для проверки.';}
     }
     return Object.freeze({organization,booking,client,bookingView,reset,
-      selection(phone){return guestForm?.isConnected?guest?.selection(phone)||null:null;},
+      selection(phone){const form=$('#newBookingForm');if(form?.dataset.guestContextInvalid==='true'||form?.dataset.guestExpected==='true'&&(!guest||!guest.snapshot()))throw Error('guest_context_unavailable');return guestForm?.isConnected?guest?.selection(phone)||null:null;},
       snapshot(){return guestForm?.isConnected?guest?.snapshot()||null:null;},
       close(){bookingRevision++;visitRevision++;guest?.destroy();guest=null;guestForm=null;visit?.destroy();visit=null;}
     });

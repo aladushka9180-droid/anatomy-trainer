@@ -11953,6 +11953,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     saveNewBookingDraft();
   });
   $('#newBookingOccurrences').addEventListener('change', () => { updateNewBookingSubmitCaption(); saveNewBookingDraft(); });
+  $('#newBookingForm').dataset.guestExpected=draft?.guest?'true':'';
   void providerFour('booking', $('#newBookingForm'), draft?.guest);
   $('#newBookingForm').addEventListener('submit', createNewBooking);
   $('#newBookingForm').addEventListener('input', saveNewBookingDraft);
@@ -12149,8 +12150,8 @@ async function createNewBooking(event) {
   const occurrenceCount = block ? 1 : Math.max(1, Number($('#newBookingOccurrences')?.value || 1));
   const intervalWeeks = Math.max(1, Number($('#newBookingInterval')?.value || 1));
   let guest;
-  try { guest=block?null:providerFourController?.selection(phone); }
-  catch { showFormError('#newBookingError','Выберите гостя заново и проверьте его имя.');return; }
+  try { if(!block&&submittedForm?.dataset.guestExpected==='true'&&!providerFourController)throw Error('guest_context_unavailable');guest=block?null:providerFourController?.selection(phone); }
+  catch { showFormError('#newBookingError','Откройте запись заново, выберите гостя и проверьте его имя.');return; }
   if(guest&&(bookingDeferredMode()||editingOfflineBookingId||occurrenceCount>1||newBookingHistoricalMode||date<businessTodayIso())){showFormError('#newBookingError','Для гостя создайте один будущий визит при подключении к сети.');return;}
   const selectedButtonTime = $('[data-new-booking-time].active')?.dataset.newBookingTime || '';
   newBookingTime = newBookingTime || selectedButtonTime;
