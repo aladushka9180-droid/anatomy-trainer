@@ -649,7 +649,16 @@
     $('[data-client]').addEventListener('change',chooseClient);$('[data-benefit]').addEventListener('change',preview);
     let searchTimer; $('[data-search]').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => history(false), 180); });
     $('[data-status]').addEventListener('change', () => history(false)); $('[data-more]').addEventListener('click', () => history(true));
+    let editorScope = null;
     async function setOrganization(value) {
+      // Background sync can deliver the same membership while the user is editing.
+      const next = capture();
+      if (workspace && !viewing && value?.id && editorScope && current(editorScope)
+          && editorScope.org === value.id && editorScope.role === value.current_role
+          && next.user === editorScope.user && next.generation === editorScope.generation) {
+        organization = value;
+        return;
+      }
       cancelDetection();$('[data-detection]').textContent='';
       ++revision; ++renderRevision; ++historyRevision; ++draftsRevision; activeDraft=null;draftIntent=null;draftsCursor=null;$('[data-drafts]').replaceChildren();organization = value || null; workspace = null; template = null; image = null; record = null; intent = null;
       viewing=false; for (const face of loadedFonts.values()) document.fonts.delete(face); loadedFonts.clear(); loadingFonts.clear();
@@ -657,6 +666,7 @@
       $('[data-history]').replaceChildren(); $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
       $('[data-form]').reset(); $('[data-download]').textContent='Скачать PNG'; root.hidden = !organization;
       $('[data-number-mode]').value=options.defaultNumber?'manual':'auto';
+      editorScope = organization ? { ...capture(), role:organization.current_role } : null;
       if (!organization) { lock(false); return; }
       try { const stored = localStorage.getItem(intentKey()); if (stored) intent = JSON.parse(stored); } catch { fail(new Error('storage_failed')); return; }
       await loadWorkspace();

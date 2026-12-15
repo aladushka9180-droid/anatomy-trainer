@@ -101,6 +101,12 @@ try{
       await f.page.waitForFunction(()=>scrollY===0);
       assert.equal(await f.page.locator('[data-tab="create"]').isVisible(),true);checks++;
       if(output)await f.page.screenshot({path:resolve(output,'provider-certificate-'+width+'.png'),fullPage:true});
+      // The same organization's sync keeps edits. A role change must discard them.
+      await f.page.locator('[data-sessions]').fill('7');
+      await f.page.evaluate(()=>certificateController.setOrganization({...activeOrg}));
+      assert.equal(await f.page.locator('[data-sessions]').inputValue(),'7');
+      await f.page.evaluate(()=>certificateController.setOrganization({...activeOrg,current_role:'admin'}));
+      assert.equal(await f.page.locator('[data-sessions]').inputValue(),'1');checks+=2;
       f.check();
     }finally{await f.page.close();}
   }
