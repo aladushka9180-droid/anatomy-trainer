@@ -337,34 +337,25 @@
       return result.data;
     }
 
+    function currentLocation() {
+      const branch = global.MinutaStatisticsBranchRuntime;
+      return branch?.enabled && branch.locationId || '';
+    }
+
     async function readScreen({ period = 'current_month', masterId = '', cursor = '' } = {}) {
       if (!isManager()) return { available:false, financeEnabled:false, resultReliable:false, availabilityMessage:'Финансы доступны только владельцу и администратору.' };
       const requestGeneration = generation;
       const requestScope = selectedScope;
+      const locationId = currentLocation();
       const requestOrganization = organization.id, requestRole = organization.current_role;
       const request = cursor ? rangeRequest : ++rangeRequest;
       if (!cursor) effectiveScope = null;
       const assertContext = () => {
-        if (requestGeneration !== generation || requestScope !== selectedScope || request !== rangeRequest || !isManager()
+        if (locationId !== currentLocation() || requestGeneration !== generation || requestScope !== selectedScope || request !== rangeRequest || !isManager()
             || requestOrganization !== organization?.id || requestRole !== organization?.current_role)
           throw Object.assign(new Error('stale_finance_context'), { name:'AbortError' });
       };
       let bounds = selectedScope?.bounds || periodBounds(period);
-      const branchScope = global.MinutaStatisticsBranchRuntime;
-      if (branchScope?.enabled && branchScope.locationId) {
-        const result = await branchScope.readLegacy('get_minuta_finance_screen_v163', { p_start:bounds.start, p_end:bounds.end, p_performer:masterId || null, p_limit:30 });
-        assertContext();
-        if (result.error?.code !== 'S10_METRIC_UNAVAILABLE') throw userError(result.error || new Error('branch_finance_scope_rejected'), 'Не удалось подтвердить филиал.');
-        const branchFinanceUnavailable = result.error.message === 'ledger_expenses_have_no_location_attribution';
-        return {
-          available:false,
-          resultReliable:false,
-          branchFinanceUnavailable,
-          availabilityMessage:branchFinanceUnavailable
-            ? 'В финансовом журнале нет полной привязки операций и расходов к филиалам. Чтобы увидеть суммы по организации, выберите «Все филиалы».'
-            : 'Финансовые данные выбранного филиала недоступны.'
-        };
-      }
       let parsedCursor = null;
       try { parsedCursor = cursor ? JSON.parse(cursor) : null; } catch (_) { parsedCursor = null; }
       const readRaw = (bounds, includeCursor = true) => {
@@ -434,15 +425,29 @@
       try { raw = metadata && bounds.start === bounds.end && !cursor ? metadata : await readRaw(bounds); }
       catch (error) {
         assertContext();
+        if (locationId && error?.code === 'S10_METRIC_UNAVAILABLE')
+          return { available:false, branchFinanceUnavailable:true, availabilityMessage:'Для сумм по организации выберите «Все филиалы».' };
         if (!metadata || error?.name === 'AbortError') throw error;
         return { available:false, availabilityMessage:`За всё время: финансовый источник не подтвердил суммы за ${bounds.start} — ${bounds.end}. Обновите данные.` };
       }
       assertContext();
+      if (String(raw?.location_id || '') !== locationId || locationId && raw?.date_basis !== 'operations')
+        return { available:false, availabilityMessage:'Не удалось подтвердить филиал отчёта. Обновите данные.' };
       if (raw?.period?.start !== bounds.start || raw?.period?.end !== bounds.end || String(raw?.selected_performer_id || '') !== masterId)
         return { available:false, availabilityMessage:'Источник не подтвердил выбранные даты и сотрудника. Обновите данные.' };
       let normalized = normalizeFinanceScreen(raw, { organizationId:organization.id, period, bounds, contextToken:selectedScope?.contextToken });
       lastDirectory = new Map((normalized.expenseDirectory || []).map(item => [item.id, item.name]));
       lastSelectedMaster = masterId || '';
+      // Never replace a scoped result with organization-wide journal or pending-payment rows.
+      if (locationId && normalized.available) {
+        normalized.locationId = locationId;
+        normalized.locationName = String(raw.location_name || 'Выбранный филиал');
+        normalized.dateBasis = 'operations';
+        normalized.pendingPayments = { known:false, rows:[], message:'Для сверки всех оплат выберите «Все филиалы».' };
+        if (selectedScope?.period === 'all')
+          effectiveScope = { generation, request, scope:selectedScope, organizationId:organization.id, role:organization.current_role, bounds:{ ...bounds } };
+        return normalized;
+      }
       if (cursor || !normalized.available) return normalized;
       const previousBounds = comparisonBounds(bounds, period);
       const expectedGeneration = requestGeneration;
@@ -594,7 +599,11 @@
         const categoryName = lastDirectory.get(payload.categoryId) || 'Расход';
         const note = String(payload.note || '').trim();
         const title = (note ? `${categoryName}: ${note}` : categoryName).slice(0, 160);
-        return rpc('record_minuta_manual_expense_v163', {
+        const locationId = currentLocation();
+        if (locationId !== (payload.locationId || '') || payload.expenseOrganizationId && payload.expenseOrganizationId !== organization.id)
+          throw Object.assign(new Error('stale_expense_scope'), { userMessage:'Филиал изменился. Откройте расход заново.' });
+        return rpc(locationId ? 'record_minuta_branch_expense_v201' : 'record_minuta_manual_expense_v163', {
+          ...(locationId ? { p_location:locationId } : {}),
           p_organization:organization.id,
           p_category:payload.categoryId,
           p_source_label:categoryName.slice(0, 160),
@@ -636,11 +645,11 @@
         // Native Money callers also pass the common report range. An omitted
         // performer preserves the explicit scope supplied by the overview.
         const nextMaster = masterId === undefined ? selectedScope?.masterId || '' : masterId === 'all' ? '' : masterId || '';
-        const nextScope = { bounds:{ start:range.start, end:range.end }, period:range.period || 'custom', masterId:nextMaster,
+        const nextScope = { locationId:currentLocation(), bounds:{ start:range.start, end:range.end }, period:range.period || 'custom', masterId:nextMaster,
           contextToken:contextToken === undefined ? selectedScope?.contextToken || null : contextToken };
         // The UI does not reload an identical scope; keep its pending read valid.
         const resolvedAlias = effectiveScope?.scope === selectedScope && effectiveScope.request === rangeRequest
-          && nextScope.period === 'all' && selectedScope?.period === 'all'
+          && nextScope.locationId === selectedScope?.locationId && nextScope.period === 'all' && selectedScope?.period === 'all'
           && nextScope.contextToken === selectedScope.contextToken
           && nextScope.masterId === selectedScope.masterId && nextScope.bounds.end === selectedScope.bounds.end
           && nextScope.bounds.start === effectiveScope.bounds.start;

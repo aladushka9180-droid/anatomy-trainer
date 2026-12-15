@@ -35,4 +35,41 @@ await check('explicit admission mounts one common control, selection purges stat
 await check('stale caller organization rejected before RPC instead of silently retargeted',async()=>{const f=fixture();f.runtime.setLocation('a');f.actor.organizationId='new-org';const result=await f.runtime.readLegacy('get_minuta_staff_report_bookings_v97',{p_organization:'org',p_start:range.start,p_end:range.end});assert.equal(result.error.code,'S10_SCOPE_REJECTED');assert.match(result.error.message,/stale_request_organization/);assert.equal(f.calls.length,0)});
 await check('demoted caller performer rejected before RPC instead of retargeted to self',async()=>{const f=fixture({actor:{...identity,role:'specialist'}});f.runtime.setLocation('a');const result=await f.runtime.readLegacy('get_minuta_staff_report_bookings_v97',{p_organization:'org',p_performer:'other',p_start:range.start,p_end:range.end});assert.equal(result.error.code,'S10_SCOPE_REJECTED');assert.match(result.error.message,/staff_report_access_denied/);assert.equal(f.calls.length,0)});
 await check('missing actor in legacy adapter returns rejection without unhandled throw',async()=>{const f=fixture();f.actor.userId=null;const result=await f.runtime.readLegacy('get_minuta_staff_report_bookings_v97',{p_organization:'org',p_start:range.start,p_end:range.end});assert.equal(result.error.code,'S10_SCOPE_REJECTED');assert.equal(f.calls.length,0)});
+await check('branch cash is scoped; a stale expense form never writes to the next branch', async()=>{
+  const f=fixture({reply:async(name,args,envelope)=>({data:{...envelope(args),data:{
+    schema:'minuta-finance-screen-v1',ledger_version:163,organization_id:'org',currency:'RUB',
+    location_id:args.p_location,location_name:'Test',date_basis:'operations',finance_enabled:true,
+    period:{start:args.p_start,end:args.p_end},summary:{received_minor:240000,expense_minor:30000}
+  }}})});
+  const writes=[];
+  const context={MinutaStatisticsBranchRuntime:f.runtime};
+  vm.createContext(context);
+  const source=read('finance-center-provider.js').replace('return { load, setOrganization, reset, financialBounds,',
+    'return { adapter, load, setOrganization, reset, financialBounds,');
+  vm.runInContext(source,context);
+  const {createController}=context.MinutaFinanceProvider;
+  const controller=createController({db:{
+    rpc(name,args){writes.push([name,args]);return {data:{}};},
+    from(){throw Error('organization scan forbidden');}
+  },$:()=>null,notify(){},requireWrites:()=>true});
+  controller.setOrganization({id:'org',current_role:'owner'});
+  f.runtime.setLocation('a');
+  const data=await controller.adapter.readDashboard();
+  assert.equal(data.dateBasis,'operations');
+  assert.equal(data.locationId,'a');
+  assert.equal(data.summary.receivedMinor,240000);
+  assert.equal(data.summary.expenseMinor,30000);
+  const cost={locationId:'a',expenseOrganizationId:'org',amountMinor:1000,requestId:'test'};
+  await controller.adapter.createExpense(cost);
+  assert.equal(writes[0][0],'record_minuta_branch_expense_v201');
+  assert.equal(writes[0][1].p_location,'a');
+  f.runtime.setLocation('b');
+  await assert.rejects(controller.adapter.createExpense(cost),/stale_expense_scope/);
+  f.runtime.setLocation('');
+  await assert.rejects(controller.adapter.createExpense(cost),/stale_expense_scope/);
+  assert.equal(writes.length,1);
+  await controller.adapter.createExpense({...cost,locationId:''});
+  assert.equal(writes[1][0],'record_minuta_manual_expense_v163');
+  assert.equal('p_location' in writes[1][1],false);
+});
 console.log(JSON.stringify({suite:'s10-branch-js',passed:count,browserUsed:false,productionUsed:false}));

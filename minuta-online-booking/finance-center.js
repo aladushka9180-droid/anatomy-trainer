@@ -100,6 +100,7 @@
       availabilityMessage:text(raw.availabilityMessage),
       branchFinanceUnavailable:raw.branchFinanceUnavailable === true,
       organizationId:text(raw.organizationId),
+      locationId:text(raw.locationId), locationName:text(raw.locationName),
       contextToken:raw.contextToken || null,
       today:text(raw.today),
       periodLabel:text(raw.periodLabel, 'Выбранный период'),
@@ -309,7 +310,7 @@
     set('[data-finance-goods-note]', data?.goods.known ? `Продажи на ${formatRubles(data.goods.amountMinor)}` : unavailableLabel);
     set('[data-finance-received-note]', !available ? unavailableLabel : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? 'После возвратов' : 'Отметки оплаты · по визитам');
     set('[data-finance-date-basis]', !available ? data?.availabilityMessage || 'Движение денег за эти даты не подтверждено. Обновите данные.' : data.dateBasis === 'operations'
-      ? 'Деньги — по дате операции. Визиты ниже — по дате визита.'
+      ? (data.locationId ? 'Показаны только операции этого филиала. Общие расходы видны при выборе «Все филиалы».' : 'Деньги — по дате операции. Визиты ниже — по дате визита.')
       : 'Часть оплат — по датам визитов. Движение денег пока не подтверждено.');
     const pendingCount = data.pendingPayments?.known ? data.pendingPayments.totalCount : data.summary.unpostedVisits;
     set('[data-finance-data-state]', resultKnown && data.pendingPayments?.known && !pendingCount && data.resultReliable ? 'Данные полные' : available ? 'Учтена часть данных' : 'Не рассчитано');
@@ -398,6 +399,7 @@
         <dialog class="finance-center__dialog" data-finance-dialog aria-labelledby="financeExpenseTitle">
           <form method="dialog" class="finance-center__dialog-card" data-finance-form>
             <div class="finance-center__dialog-head"><div><p>Новая операция</p><h3 id="financeExpenseTitle">Добавить расход</h3></div><button type="button" data-finance-close aria-label="Закрыть">\u00d7</button></div>
+            <p class="finance-center__form-note" data-expense-scope></p>
             <div class="finance-center__form-row">
               <label><span>Категория</span><select name="categoryId" required data-finance-category></select></label>
               <label><span>Списать с</span><select name="paymentAccountId" required data-finance-account></select></label>
@@ -955,13 +957,24 @@
     }
 
     function fillExpenseChoices(rows, accounts) {
+      // A background refresh must not clear the selections of an open expense.
+      const editing = elements.dialog.open
+        && elements.form.dataset.locationId === (state.data.locationId || '')
+        && elements.form.dataset.expenseOrganizationId === (state.data.organizationId || '');
+      const categoryId = editing && elements.category.value;
+      const accountId = editing && elements.account.value;
+      const unchanged = (select, items) => select.options.length === items.length + 1
+        && items.every(({ id, name }, i) => select.options[i+1].value === id && select.options[i+1].textContent === name);
+      if (editing && unchanged(elements.category, rows) && unchanged(elements.account, accounts)) return;
       elements.category.replaceChildren();
       const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = rows.length ? 'Выберите категорию' : 'Категории недоступны'; elements.category.append(placeholder);
       rows.forEach(item => { const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; elements.category.append(option); });
       elements.account.replaceChildren();
       const accountPlaceholder = document.createElement('option'); accountPlaceholder.value = ''; accountPlaceholder.textContent = accounts.length ? 'Выберите счёт' : 'Счета недоступны'; elements.account.append(accountPlaceholder);
       accounts.forEach(item => { const option = document.createElement('option'); option.value = item.id; option.textContent = item.name; elements.account.append(option); });
-      if (accounts.length === 1) elements.account.value = accounts[0].id;
+      if (categoryId && rows.some(item => item.id === categoryId)) elements.category.value = categoryId;
+      if (accountId && accounts.some(item => item.id === accountId)) elements.account.value = accountId;
+      if (!editing && accounts.length === 1) elements.account.value = accounts[0].id;
       elements.submit.disabled = !rows.length || !accounts.length;
     }
 
@@ -1048,6 +1061,10 @@
         setLoading(false, 'Для добавления расхода нужны доступная категория и счёт списания.');
         return;
       }
+      elements.form.dataset.locationId = state.data.locationId || '';
+      elements.form.dataset.expenseOrganizationId = state.data.organizationId || '';
+      elements.form.querySelector('[data-expense-scope]').textContent = state.data.locationId
+        ? 'Филиал — ' + state.data.locationName : 'Общий расход организации без привязки к филиалу';
       elements.formError.hidden = true; elements.formError.textContent = '';
       if (!elements.form.elements.occurredOn.value) elements.form.elements.occurredOn.value = state.data.today || (typeof options.today === 'function' ? options.today() : todayInTimezone(state.data.timezone));
       if (typeof elements.dialog.showModal === 'function') elements.dialog.showModal(); else elements.dialog.setAttribute('open', '');
@@ -1058,6 +1075,7 @@
 
     function expensePayload() {
       const fields = new FormData(elements.form); return {
+        locationId:elements.form.dataset.locationId, expenseOrganizationId:elements.form.dataset.expenseOrganizationId,
         requestId:state.requestId || requestUuid(),
         categoryId:text(fields.get('categoryId')), paymentAccountId:text(fields.get('paymentAccountId')), amountMinor:parseRubles(fields.get('amount')),
         occurredOn:text(fields.get('occurredOn')), note:text(fields.get('note'))
