@@ -165,6 +165,7 @@ jobs:
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
         env:
+          CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == 'b8d9ae3ad710e88a5dbc37b0eefffbb7af0964dc' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
@@ -187,6 +188,10 @@ jobs:
               bash -eu -c 'exec "$@" --dbname="$SUPABASE_DB_URL"' -- "$@" 2>>private-diagnostics
           }
           stage=checkpoint
+          if [[ "$GITHUB_EVENT_NAME" == push && "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$GITHUB_SHA" && "$CHECK_PAYROLL_CONNECTIONS" == true ]]; then
+            read_db psql -X -qAt -v ON_ERROR_STOP=1 < "$GITHUB_WORKSPACE/minuta-online-booking/recovery/connection-counts-v202.sql" > counts.txt
+            grep -Ex 'external=[0-9]+,webhooks=[0-9]+,yandex=[0-9]+,payment=[0-9]+,telegram=[0-9]+,other_channels=[0-9]+,jobs=[0-9]+,successful=[0-9]+' counts.txt
+          fi
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint
           test "$(wc -l < checkpoint)" -eq 8
           grep -q '^files|6|' checkpoint
@@ -235,3 +240,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - name: Rehearse v202 with restored permissions and v203 on the encrypted checkpoint
+        if: github.event_name == 'push' && github.event.before == 'b8d9ae3ad710e88a5dbc37b0eefffbb7af0964dc'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          import os,sys,textwrap
+          from pathlib import Path
+          verify=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          assert len(verify)==2
+          script=textwrap.dedent(verify[1].split('        run: |\n',1)[1])
+          assert script.count('$RUNNER_TEMP/encrypted/')==1
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          script+='\nsource "$GITHUB_WORKSPACE/minuta-online-booking/tests/payroll-v202-restore.sh"\n'
+          (Path(os.environ['RUNNER_TEMP'])/'payroll-check.sh').write_text(script)
+          PY
+          bash -n "$RUNNER_TEMP/payroll-check.sh"
+          bash "$RUNNER_TEMP/payroll-check.sh"
