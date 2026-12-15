@@ -36,7 +36,7 @@
     async function write(intent=pending){
       if(busy||!active||!state)return;
       if(pending&&intent!==pending)return;
-      try{requireWrites();}catch{return;}
+      try{if(requireWrites()===false)return;}catch{return;}
       if(!intent||intent.scope!==active||active!==scopeKey())return;
       const snapshot=active,version=epoch;let succeeded=false;pending=intent;busy=true;lock();status.textContent='Сохраняем…';
       try{

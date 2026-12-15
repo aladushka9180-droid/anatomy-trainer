@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const context=vm.createContext({window:{}});
 vm.runInContext(readFileSync(new URL('../referral-program-v208.js',import.meta.url),'utf8'),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(){
+function fixture(allowed=true){
  let scope={organizationId:'orgA',userId:'owner',generation:1,role:'owner'},resolveWrite;
  const nodes=[],calls=[];
  const doc={createElement(tag){const n={tag,children:[],listeners:{},attributes:{},value:'',checked:false,open:false,
@@ -14,7 +14,7 @@ function fixture(){
    nodes.push(n);return n;}};
  const container=doc.createElement('div');container.ownerDocument=doc;
  const db={async rpc(name,params){calls.push({name,params});if(name==='get_minuta_referrals_v208')return{data:{organization_id:scope.organizationId,enabled:true,revision:1,referrals:[]}};return new Promise(resolve=>resolveWrite=resolve);}};
- const c=context.window.MinutaReferrals.createController({db,container,getScope:()=>scope,requireWrites(){},notify(){}});
+ const c=context.window.MinutaReferrals.createController({db,container,getScope:()=>scope,requireWrites:()=>allowed,notify(){}});
  const clients=[{id:'one',client_name:'Synthetic first'},{id:'two',client_name:'Synthetic second'}];c.setContext(clients);
  return{c,nodes,calls,scope:v=>scope=v,clients,finish:v=>resolveWrite(v),button:text=>nodes.find(n=>n.tag==='button'&&n.textContent===text),panel:nodes.find(n=>n.tag==='details'),async load(){this.panel.open=true;this.panel.listeners.toggle();await tick();}};
 }
@@ -35,5 +35,8 @@ function fixture(){
 {
  const f=fixture();await f.load();f.button('Получить код').listeners.click();f.finish({data:{organization_id:'orgB',client_account_id:'one',code:'ABCDEF123456'}});await tick();assert.equal(f.button('Повторить последнее действие').hidden,false);
  f.c.destroy();assert.equal(f.panel.removed,true);
+}
+{
+ const f=fixture(false);await f.load();f.button('Получить код').listeners.click();assert.equal(f.calls.length,1,'Write availability false must not issue a code');
 }
 console.log('Referral UI lazy read, exact unknown retry, actor change and receipt checks PASS');

@@ -24,7 +24,7 @@
     async function load(){if(!active||busy||pending)return;const snapshot=active,version=epoch;busy=true;lock();status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(!current(snapshot,version))return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');model=r.data;status.textContent='';render();if(!appId)edit();}catch{if(current(snapshot,version))status.textContent='Приложения не загрузились. Повторите обновление списка.';}finally{if(current(snapshot,version)){busy=false;lock();if(model&&!appId)edit();}}}
     async function write(intent=pending){
       if(busy||!model?.can_manage||!intent||pending&&pending!==intent||active!==key(getScope))return;
-      try{requireWrites();}catch{return;}
+      try{if(requireWrites()===false)return;}catch{return;}
       const snapshot=active,version=epoch;pending=intent;busy=true;lock();status.textContent='Сохраняем приложение…';let succeeded=false;
       try{const r=await db.rpc('save_minuta_journal_app_v209',intent);if(!current(snapshot,version))return;if(r.error){if(/^(42501|22023|40001)$/.test(String(r.error.code||''))){pending=null;status.textContent='Сохранение отклонено. Обновите список и проверьте адрес и права.';}else status.textContent='Сохранение не подтверждено. Повторите это же действие.';return;}
         if(r.data?.id!==intent.p_app||!Number.isInteger(r.data?.revision))throw Error('invalid_receipt');
