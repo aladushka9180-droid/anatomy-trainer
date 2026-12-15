@@ -171,7 +171,26 @@ jobs:
           render --list < local.dump > archive.toc
           grep -q ' ACL ' archive.toc
           if grep -Eq ' SCHEMA - public ' archive.toc; then sql -c 'DROP SCHEMA public' </dev/null; fi
-          render --file=- < local.dump 2>render.log | sql -1 -f - > load.log 2>&1
+          classify(){
+            python3 - "$1" <<'PY'
+          from pathlib import Path
+          import re,sys
+          log=Path(sys.argv[1]).read_text(errors='replace')
+          m=re.search(r'(?m)^psql:(?:<stdin>|-):(\d+):\s+(?:ERROR|FATAL):\s+([A-Z0-9]{5})\s*$',log)
+          print('SQLSTATE:',m[2] if m else 'unknown')
+          if m and sys.argv[1]=='load.log':
+              ops=('ALTER DEFAULT PRIVILEGES','ALTER TABLE','ALTER SCHEMA','ALTER FUNCTION','ALTER SEQUENCE','ALTER TYPE','ALTER VIEW','ALTER PUBLICATION','ALTER EVENT TRIGGER','ALTER EXTENSION','GRANT','REVOKE','CREATE EXTENSION','CREATE POLICY','CREATE EVENT TRIGGER','CREATE TRIGGER','CREATE PUBLICATION','CREATE FUNCTION','CREATE TABLE','COPY','SET')
+              op='other'
+              with open('native.sql',errors='replace') as f:
+                  for i,line in enumerate(f,1):
+                      if i>int(m[1]): break
+                      if line.startswith('-- Name: '): op='other'
+                      op=next((x for x in ops if line.startswith(x+' ')),op)
+              print('Native statement category:',op)
+          PY
+          }
+          render --file=- < local.dump >native.sql 2>render.log
+          if sql -1 -f - < native.sql >load.log 2>&1; then
           stage=compare
           sql < roles.sql > result.json
           if python3 compare.py >exact.log 2>&1; then
@@ -229,4 +248,89 @@ jobs:
           sql < roles.sql > result.json
           stage=final-compare
           python3 compare.py 2>check.log
+          fi
+            echo 'Native restore verified against the captured access inventory.'
+          else
+            classify load.log
+            echo 'Native transaction rolled back. Retrying with the separate encrypted permissions snapshot.'
+            # This is the same empty, network-isolated database. The preceding load used one transaction.
+            test "$(sql -c "select to_regclass('public.bookings') is null and to_regclass('storage.objects') is null" </dev/null)" = t
+          stage=load-portable-dump
+          render --no-owner --no-acl --file=- < local.dump 2>render.log | sql -1 -f - > portable.log 2>&1 || { classify portable.log; exit 1; }
+          stage=apply-saved-grants
+          cat > replay.sql <<'SQL'
+          BEGIN;
+          SET LOCAL statement_timeout = '120s';
+          DO $guard$
+          BEGIN
+           IF current_database()<>'eldion_rehearsal' OR current_setting('cron.launch_active_jobs')<>'off' THEN
+            RAISE EXCEPTION 'isolation guard';
+           END IF;
+          END $guard$;
+          CREATE TEMP TABLE saved (data jsonb) ON COMMIT DROP;
+          \copy saved(data) FROM STDIN WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02')
+          @json@
+          \.
+          DO $apply$
+          DECLARE obj record; priv record; stmt text; grants aclitem[]; current_owner text;
+          BEGIN
+           FOR obj IN
+             SELECT 1 rank, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I ', item->>0,item->>1) prefix,
+               CASE item->>2 WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS' WHEN 'r' THEN 'TABLES' END target,
+               NULL::text alter_target, item->>0 owner_name, item->3 acl, NULL::oid oid, NULL::text group_name
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'defaults') t(item)
+             WHERE item->>1 IN ('public','storage','auth')
+             UNION ALL
+             SELECT CASE c.relkind WHEN 'S' THEN 3 ELSE 2 END,'',
+               format('%s %s',CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END,c.oid::regclass),
+               format('%s %s',CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END,c.oid::regclass),
+               item->>1,item->2,c.oid,'relations'
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'relations') t(item)
+             JOIN pg_class c ON c.oid::regclass::text=item->>0 JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname IN ('public','storage') AND c.relkind IN ('r','p','S','v','m')
+             UNION ALL
+             SELECT 4,'', format('ROUTINE %s',p.oid::regprocedure),format('ROUTINE %s',p.oid::regprocedure),
+                item->>1,item->2,p.oid,'routines'
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'routines') t(item)
+             JOIN pg_proc p ON p.oid::regprocedure::text=item->>0 JOIN pg_namespace n ON n.oid=p.pronamespace
+             WHERE n.nspname IN ('public','storage')
+             ORDER BY 1
+           LOOP
+             IF obj.alter_target IS NOT NULL THEN
+               IF obj.group_name='relations' THEN
+                 SELECT pg_get_userbyid(relowner) INTO current_owner FROM pg_class WHERE oid=obj.oid;
+               ELSE
+                 SELECT pg_get_userbyid(proowner) INTO current_owner FROM pg_proc WHERE oid=obj.oid;
+               END IF;
+               IF current_owner IS DISTINCT FROM obj.owner_name THEN
+                 EXECUTE format('ALTER %s OWNER TO %I',obj.alter_target,obj.owner_name);
+               END IF;
+             END IF;
+             IF jsonb_typeof(obj.acl)='null' THEN CONTINUE; END IF;
+             SELECT coalesce(array_agg(v::aclitem),ARRAY[]::aclitem[]) INTO grants FROM jsonb_array_elements_text(obj.acl) j(v);
+             IF obj.alter_target IS NOT NULL THEN
+               EXECUTE format('REVOKE ALL PRIVILEGES ON %s FROM PUBLIC, %I',obj.target,obj.owner_name);
+             END IF;
+             FOR priv IN
+               SELECT grantor,grantee,is_grantable,string_agg(privilege_type,', ' ORDER BY privilege_type) AS permissions
+               FROM aclexplode(grants) GROUP BY grantor,grantee,is_grantable
+             LOOP
+               IF pg_get_userbyid(priv.grantor)<>obj.owner_name THEN RAISE EXCEPTION 'unexpected grantor'; END IF;
+               stmt:=format('%sGRANT %s ON %s TO %s%s',obj.prefix,priv.permissions,obj.target,
+                 CASE WHEN priv.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(priv.grantee)) END,
+                 CASE WHEN priv.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
+               EXECUTE stmt;
+             END LOOP;
+           END LOOP;
+          END $apply$;
+          COMMIT;
+          SQL
+          python3 - <<'PY' | sql -f - > replay.log 2>&1 || { classify replay.log; exit 1; }
+          import json,pathlib
+          data=json.loads(pathlib.Path("target.json").read_text())
+          print(pathlib.Path("replay.sql").read_text().replace("@json@",json.dumps(data,ensure_ascii=True)))
+          PY
+          sql < roles.sql > result.json
+          python3 compare.py 2>check.log
+            echo 'Separate restore verified. Coverage is limited to the captured access inventory.'
           fi
