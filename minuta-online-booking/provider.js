@@ -524,6 +524,7 @@ let shiftController = null;
 let payrollController = null;
 let benefitController = null;
 let clientBenefitLifecycleController = null;
+let certificateController=null,clientCertificateController=null,clientCertificateRevision=0;
 let loyaltyController = null;
 let inventoryController = null;
 let retentionController = null;
@@ -13145,6 +13146,7 @@ function renderClientFavoriteServices(bookings) {
 
 function setClientProfileDetailMode(active) {
   const enabled = active === true;
+  if(!enabled)resetClientCertificates();
   if (!enabled) closeClientProfileDialogs();
   $('#clientsLayout')?.classList.toggle('is-detail', enabled);
   document.body.classList.toggle('client-profile-detail-open', enabled);
@@ -13576,6 +13578,7 @@ async function loadClientCommerceHistory(client) {
 }
 
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
+  resetClientCertificates();
   const client = buildClients().find(item => item.phone === phone);
   if (!client) return;
   if (!preserveReturn) resetClientProfileReturnContext();
@@ -13651,6 +13654,7 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   $('#clientLastVisit').textContent = lastVisitDate ? new Date(`${lastVisitDate}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric',month:'short',year:'numeric' }) : '—';
   void loadClientProfileDetails(client);
   void clientBenefitLifecycleController?.setClient(client, organizationController?.getActiveOrganization?.());
+  void loadClientCertificates(client).catch(()=>{});
   void loadClientCommerceHistory(client);
   void ensureOrganizationFeature('loyaltyPanel').then(controller => controller?.setClient?.(client)).catch(() => {
     milestoneCard.hidden = false;
@@ -14713,6 +14717,7 @@ if (readProviderBookingAttempt(userId)) logoutWarnings.push('Результат 
 if (logoutWarnings.length && !confirm(`${logoutWarnings.join('\n')} При выходе защитные данные будут удалены. Всё равно выйти?`)) return;
 providerSessionTrust='none';offlineBookingInputsReady=false;offlineBookingAccessReady=false;
 ++sessionGeneration;clientResultsController.reset();clientRecordsController.reset();clientBenefitLifecycleController?.reset();
+resetClientCertificates();void certificateController?.setOrganization(null);
 window.dispatchEvent(new CustomEvent('minuta:provider-session-reset'));bookingsSnapshotSavedAt='';bookingsSnapshotFromCache=false;offlineBookingInputsReady=false;offlineBookingAccessReady=false;clearTimeout(displayPreferencesSaveTimer);++displayPreferencesSaveRevision;synchronizationQueued=false;clearTimeout(synchronizationRetryTimer);synchronizationRetryTimer=null;
 stopLiveUpdates();stopReportDemoUpdates();
 setWritesAllowed(false);setBookingCreationReady(false);
@@ -14758,6 +14763,7 @@ async function handleSession(session) {
   clientResultsController.reset();
   clientRecordsController.reset();
   clientBenefitLifecycleController?.reset();
+  resetClientCertificates();void certificateController?.setOrganization(null);
   resetReportSessionState();
   window.dispatchEvent(new CustomEvent('minuta:provider-session-reset'));
   window.MinutaProviderOnboarding?.reset();
@@ -17936,6 +17942,7 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
 teamCalendarController.bind();
 
 const organizationFeatureDefinitions = new Map([
+  ['certificateDesignerPanel',{style:'certificates',before:'certificate-renderer.js',script:'certificate-designer.js',api:()=>window.MinutaCertificateDesigner,get:()=>certificateController,set:v=>{certificateController=v},admin:false}],
   ['resourcesPanel', { script:'resource-management.js', api:() => window.MinutaResources, get:() => resourceController, set:value => { resourceController = value; }, admin:false }],
 ['shiftsPanel',{before:'team-schedule-ui.js',script:'shift-management.js',api:()=>window.MinutaShifts,get:()=>shiftController,set:v=>{shiftController=v},admin:false}],
   ['payrollPanel', { script:'payroll-management.js', api:() => window.MinutaPayroll, get:() => payrollController, set:value => { payrollController = value; }, admin:false }],
@@ -17953,7 +17960,8 @@ function organizationFeatureOptions() {
     getSessionGeneration: () => sessionGeneration,
     sessionIsCurrent,
     applyWriteAvailability,
-    requestConfirmation:requestProviderConfirmation
+    requestConfirmation:requestProviderConfirmation,
+    onIssued:()=>clientCertificateController?.reload()
   };
 }
 
@@ -18014,6 +18022,7 @@ async function ensureOrganizationFeature(sectionId) {
     || (definition.admin && !['owner', 'admin'].includes(organization.current_role))) return null;
   let controller = definition.get();
   if (!controller) {
+    if(definition.style)await window.MinutaProviderFeatureAssets?.ensure(definition.style);
     if (definition.before) await loadProviderFeatureScript(definition.before);
     await loadProviderFeatureScript(definition.script);
     if (!sessionIsCurrent(userId, generation) || revision !== organizationFeatureContextRevision
@@ -18131,6 +18140,32 @@ clientBenefitLifecycleController = window.MinutaBenefitLifecycle?.createClientCo
 }) || { bind() {}, load() { return Promise.resolve({ ok:false, optional:true }); }, setClient() {}, reset() {} };
 clientBenefitLifecycleController.bind();
 
+function resetClientCertificates(){++clientCertificateRevision;clientCertificateController?.reset();}
+async function loadClientCertificates(client){
+  const revision=++clientCertificateRevision,userId=currentUser?.id,generation=sessionGeneration;
+  const organization=organizationController?.getActiveOrganization?.();
+  if(!userId||!client?.phone||!organization?.id)return;
+  const current=()=>revision===clientCertificateRevision&&sessionIsCurrent(userId,generation)&&organizationController?.getActiveOrganization?.()?.id===organization.id;
+  await window.MinutaProviderFeatureAssets?.ensure('certificates');
+  await loadProviderFeatureScript('certificate-renderer.js');
+  await loadProviderFeatureScript('certificate-client-card.js');
+  if(!current())return;
+  if(!clientCertificateController)clientCertificateController=window.MinutaCertificateClientCard.createController({...organizationFeatureOptions(),onOpen:openClientCertificate});
+  await clientCertificateController.setClient(client,organization);
+}
+async function openClientCertificate(item,organization){
+  const userId=currentUser?.id,generation=sessionGeneration,phone=selectedClientPhone;
+  const current=()=>selectedClientPhone===phone&&sessionIsCurrent(userId,generation)&&organization?.id===organizationController?.getActiveOrganization?.()?.id;
+  try{
+    if(!userId||!organization?.id||!current())return;
+    await setProviderView('organization')?.updateCallbackDone;
+    if(!current())return;
+    scrollToProviderSection($('[data-section-target="certificateDesignerPanel"]'));
+    await activateOrganizationSectionFeature($('#certificateDesignerPanel'),{retry:true});
+    if(current())await certificateController?.openIssued(item,current);
+  }catch{if(current())notify('Не удалось открыть сертификат. Попробуйте ещё раз.');}
+}
+
 const clientRecordsController = window.MinutaClientRecords?.createController({
   db, requireWrites, getContext:() => ({userId:currentUser?.id,sessionGeneration})
 }) || {bind() {},reset() {},setOrganization() {},setClient() {}};
@@ -18198,6 +18233,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
     const clientOrganizationChanged = nextClientOrganizationId !== activeClientOrganizationId;
@@ -18236,6 +18272,7 @@ const organizationController = window.MinutaOrganization.createController({
     shiftController?.setOrganization(organization);
     payrollController?.setOrganization(organization);
     benefitController?.setOrganization(organization);
+    void certificateController?.setOrganization(organization);
     loyaltyController?.setOrganization(organization);
     inventoryController?.setOrganization(organization);
     retentionController?.setOrganization(organization);

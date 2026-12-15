@@ -106,8 +106,12 @@ function providerOrganizationRequests(release) {
   const providerAssetVersion = runInNewContext(versionExpression, { URL, document:{ currentScript:{ src:currentScript } }, location:{ href:currentScript } });
   assert.ok(providerAssetVersion, 'Provider header must supply the lazy asset version');
   const paths = [...definitions.matchAll(/\b(?:before|script)\s*:\s*'([^']+)'/g)].map(match => match[1]);
-  assert.equal(paths.length, 11, 'The agreed organization feature scope is eleven script/before paths');
-  assert.equal(new Set(paths).size, 11, 'Organization feature paths must be unique');
+  assert.deepEqual([...paths].sort(), [
+    'benefit-management.js', 'certificate-designer.js', 'certificate-renderer.js',
+    'commerce-management.js', 'inventory-management.js', 'inventory-soft-ui.js',
+    'loyalty-program-v166.js', 'payroll-management.js', 'resource-management.js',
+    'retention-management.js', 'retention-mobile-ui.js', 'shift-management.js', 'team-schedule-ui.js'
+  ], 'Organization features must retain every lazy script and dependency exactly once');
   assert.ok(paths.every(path => /^[a-z0-9][a-z0-9/-]*\.js$/.test(path)), 'Unexpected organization feature path');
   const requests = Object.fromEntries(paths.map(path => [path, `./${runInNewContext(loaderExpression, { path, providerAssetVersion, encodeURIComponent })}`]));
   for (const path of paths) if (!release.files.has(path)) release.files.set(path, newFile(path));
