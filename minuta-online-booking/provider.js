@@ -7134,7 +7134,7 @@ async function openProviderMessageForBooking(bookingId) {
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
 function setProviderViewImmediate(view, focusHeading = false) {
-  if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset();
+  if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
   if (view === 'bookings' && bookingUsesDemoData()) {
@@ -18252,7 +18252,7 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) bookingEditorRevision += 1;
     if (clientOrganizationChanged) bookingMetadataRevision += 1;
     if (clientOrganizationChanged) {
-      if (typeof telegramPairing !== 'undefined') telegramPairing?.reset();
+      if (typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
       importedClients = [];
       importedBookingHistory = [];
       importantNotificationState = { key:'', rows:[], status:'idle' };
