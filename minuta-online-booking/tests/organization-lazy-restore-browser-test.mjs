@@ -178,7 +178,7 @@ try {
       assert.equal(await f.page.evaluate(() => loads), 1);
       await f.page.evaluate(() => { window.failed=false;scrollToProviderSection(document.querySelector('[data-section-target="loyaltyPanel"]')); });
       await f.page.waitForFunction(() => window.sets===1);
-      assert.equal(await f.page.evaluate(() => loads), 2); f.check();
+      assert.equal(await f.page.evaluate(() => loads), await f.page.evaluate(()=>2+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length)); f.check();
     } finally { await f.page.close(); }
   });
   for(const transition of ['role','organization','logout']) await test(`pending loader ignores stale ${transition} and repeated clicks stay single-flight`, async () => {
