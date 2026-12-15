@@ -48,6 +48,7 @@ async function fixture(width = 390, role = 'owner', visible = true) {
     let sectionNavigationFrame=0,currentUser={id:'u1'},sessionGeneration=1;
     let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Separate feature fixture covers these optional tools.
     const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     const notify=value=>notices.push(value),requireWrites=()=>Boolean(currentUser&&['owner','admin'].includes(window.role)),applyWriteAvailability=()=>{},requestProviderConfirmation=async()=>false;
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;

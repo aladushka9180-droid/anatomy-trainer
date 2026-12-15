@@ -48,6 +48,7 @@ async function fixture(width=390,{role='specialist',selected='organizationOvervi
     let sectionNavigationFrame=0,currentUser={id:'user-a'},sessionGeneration=1,selectedClientPhone='';
     let certificateController=null,clientCertificateController=null,clientCertificateRevision=0,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Certificate-only source fixture; no unrelated tools.
     const organizationController={getActiveOrganization:()=>window.activeOrg};
     const escapeHtml=v=>String(v),notify=v=>notices.push(v),requireWrites=()=>true,applyWriteAvailability=()=>{},requestProviderConfirmation=async()=>false;
     const sessionIsCurrent=(id,g)=>currentUser?.id===id&&sessionGeneration===g;
