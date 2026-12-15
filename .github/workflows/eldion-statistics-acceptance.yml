@@ -1,0 +1,41 @@
+name: Eldion Pro statistics acceptance
+on:
+  push:
+    branches: ['codex/eldion-checkpoint-1215']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - run: npm install --no-save --ignore-scripts playwright@1.58.2
+      - name: Confirm cache and resource references
+        run: |
+          node minuta-online-booking/client-url-redirect-test.mjs
+          node minuta-online-booking/provider-startup-performance-v565-test.mjs
+      - name: Check real worker update, layout, navigation and finance with isolated fixtures
+        env:
+          MINUTA_BASELINE_REF: cbaa8b4743357d8f2e3b4c8523057253026b0217
+        run: |
+          set -eu
+          status=0
+          cd minuta-online-booking
+          for name in statistics-financial-dashboard-browser statistics-http-fixture-browser statistics-financial-overview-browser statistics-financial-clarity-browser statistics-income-result-browser manual-expense-edit-browser finance-center-ui-browser finance-report-scope-browser statistics-metric-hierarchy-browser statistics-theme-browser statistics-typography-n15-browser statistics-audit-ui-browser pwa-resource-update-browser organization-roles-a02-browser; do
+            echo "Testing $name"
+            if node "tests/$name-test.mjs" >/tmp/result.log 2>&1; then
+              echo "PASS $name"
+            else
+              echo "FAIL $name"
+              head -c 1600 /tmp/result.log
+              echo
+              status=1
+            fi
+          done
+          exit "$status"
