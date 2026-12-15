@@ -219,7 +219,7 @@ try{
     assert.match(await page.locator('#reportInsight').textContent(),/нет состоявшихся визитов/);
     assert.equal(await page.locator('.report-clients .report-metric-row').isVisible(),false);
     assert.equal(await page.locator('.report-retention').isVisible(),true,'Organization retention is independent of the empty visit period');
-    assert.match(await page.locator('.report-retention .report-scope-note').innerText(),/По всей организации.*Период и сотрудник выше не применяются/);
+    assert.equal(await page.locator('.report-retention .report-scope-note').innerText(),'Вся организация · за всё время, для всех сотрудников');
     await page.getByText('Условия отбора клиентов',{exact:true}).click();
     assert.match(await page.locator('#reportRetentionConditions').innerText(),/последнего завершённого визита.*предыдущего обращения.*согласие.*отсутствие предстоящей записи/);
     assert.doesNotMatch(await page.locator('#reportRetentionConditions').innerText(),/45 дн|90 дн/,'Normalized fallback values must not be presented as confirmed server thresholds');
