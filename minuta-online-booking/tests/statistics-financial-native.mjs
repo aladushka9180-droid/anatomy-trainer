@@ -244,7 +244,7 @@ export async function checkNativeStatistics(browser, output) {
       assert.ok(geometry.overflow <= 1, 'No horizontal overflow');
       assert.deepEqual(geometry.clipped, []);
       if (width === 390) {
-        assert.ok(geometry.bottom <= geometry.nav, 'Dates should be readable above the phone navigation');
+        assert.ok(geometry.bottom + 16 <= geometry.nav, 'Leave space between chart dates and phone navigation');
         await overview.locator('[data-finance-detail=rent]').first().click();
         const detail = page.locator('[data-finance-detail-dialog]');
         await detail.waitFor({ state: 'visible' });

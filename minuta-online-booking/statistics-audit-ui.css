@@ -344,7 +344,8 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard #analyt
   & .report-view-tabs { margin:8px 0 12px; }
   & .report-view-tabs>button { border-radius:0; }
   @media(min-width:1000px) {
-    & .report-view-tabs { grid-template-columns:repeat(4,minmax(7rem,max-content)); justify-content:start; }
+    & nav.report-view-tabs { display:flex; flex-wrap:wrap; justify-content:start; }
+    & nav.report-view-tabs>button { flex:0 1 auto; min-width:min(100%,7rem); }
     & .report-view-tabs>button { font-size:calc(1rem + var(--provider-text-step,0px)); padding-inline:18px; }
   }
   & .report-business-grid { gap:14px; align-items:start; }
@@ -411,7 +412,7 @@ body.provider-body[data-provider-layout] #analyticsView .report-clients {
   body.provider-body[data-provider-layout] #analyticsView .report-clients .report-metric-row {
     grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
     gap:8px;
-    & .report-segment-button {min-height:44px;align-content:space-between;}
+    & .report-segment-button {min-height:44px;align-content:space-between;padding-inline:8px;}
     & .report-segment-button:first-child {
       grid-column:1/-1;
       grid-template-columns:minmax(0,1fr) auto;
