@@ -394,3 +394,22 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard #analyt
     & .report-reference-controls {grid-row:3;}
   }
 }
+
+/* Give the two client groups enough space for whole words on phones. */
+body.provider-body[data-provider-layout] #analyticsView .report-clients {
+  container: statistics-clients / inline-size;
+}
+@container statistics-clients (max-width: 27rem) {
+  body.provider-body[data-provider-layout] #analyticsView .report-clients .report-metric-row {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+    gap:8px;
+    & .report-segment-button {min-height:44px;align-content:space-between;}
+    & .report-segment-button:first-child {
+      grid-column:1/-1;
+      grid-template-columns:minmax(0,1fr) auto;
+      align-items:center;
+      gap:2px 8px;
+    }
+    & .report-segment-button:first-child strong {grid-area:1/2/3/3;}
+  }
+}
