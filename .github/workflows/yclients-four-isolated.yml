@@ -39,5 +39,15 @@ jobs:
           console.log(fs.readFileSync('minuta-online-booking/tests/journal-apps-v209-native.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-journal-apps-v209.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-fixture.sql','utf8'));
+          const fields=fs.readFileSync('minuta-online-booking/supabase-migration-v89.sql','utf8');
+          const accessStart=fields.indexOf('create or replace function public.get_minuta_client_field_role(');
+          const accessEnd=fields.indexOf('create or replace function public.validate_minuta_client_field_definition(',accessStart);
+          if(accessStart<0||accessEnd<accessStart)throw Error('CRM authorization source not found');
+          console.log(fields.slice(accessStart,accessEnd));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-client-guests-v207.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
           NODE
           docker exec -i "$container" psql -X -U postgres -v ON_ERROR_STOP=1 < /tmp/yclients-four.sql

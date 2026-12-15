@@ -1,0 +1,122 @@
+begin;
+set local lock_timeout='5s';
+set local statement_timeout='30s';
+create table public.client_guests_v207(
+ id uuid primary key,
+ organization_id uuid not null references public.organizations(id) on delete restrict,
+ booker_account_id uuid not null references public.client_accounts(id) on delete restrict,
+ name text not null check(char_length(btrim(name)) between 1 and 120),
+ created_at timestamptz not null default now(),
+ unique(id,organization_id)
+);
+create table public.guest_bookings_v207(
+ booking_id uuid primary key references public.bookings(id) on delete restrict,
+ organization_id uuid not null,
+ guest_id uuid not null,
+ foreign key(guest_id,organization_id) references public.client_guests_v207(id,organization_id) on delete restrict
+);
+create table public.guest_booking_requests_v207(
+ request_id uuid primary key,
+ actor_id uuid not null references auth.users(id) on delete restrict,
+ organization_id uuid not null references public.organizations(id) on delete restrict,
+ fingerprint text not null,
+ receipt jsonb
+);
+alter table public.client_guests_v207 enable row level security;
+alter table public.guest_bookings_v207 enable row level security;
+alter table public.guest_booking_requests_v207 enable row level security;
+revoke all on public.client_guests_v207,public.guest_bookings_v207,public.guest_booking_requests_v207 from public,anon,authenticated,service_role;
+
+create function public.book_minuta_guest_v207(
+ p_request_id uuid,p_organization uuid,p_guest uuid,p_guest_name text,p_flow text,p_params jsonb
+) returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;
+ v_request public.guest_booking_requests_v207%rowtype;
+ v_guest public.client_guests_v207%rowtype;v_booking public.bookings%rowtype;
+begin
+ select m.role into v_role from public.organization_memberships m
+ join public.organizations o on o.id=m.organization_id and o.status='active'
+ where m.organization_id=p_organization and m.user_id=v_actor and m.active;
+ if v_role not in ('owner','admin','specialist') or v_role is null then raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+ if p_request_id is null or p_guest is null or p_flow is null or p_flow not in ('standard','visit','day','day_exception','repeat')
+   or jsonb_typeof(p_params) is distinct from 'object' or char_length(btrim(coalesce(p_guest_name,''))) not between 1 and 120 then
+   raise exception using errcode='22023',message='invalid_guest_booking';end if;
+ v_fingerprint:=encode(pg_catalog.sha256(convert_to(jsonb_build_array(p_organization,p_guest,btrim(p_guest_name),p_flow,p_params)::text,'UTF8')),'hex');
+ perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,20701));
+ select * into v_request from public.guest_booking_requests_v207 where request_id=p_request_id;
+ if found then
+   if v_request.actor_id<>v_actor or v_request.fingerprint<>v_fingerprint or v_request.receipt is null then
+     raise exception using errcode='P0001',message='guest_booking_request_conflict';end if;
+   return v_request.receipt;
+ end if;
+ if exists(select 1 from public.bookings where request_id=p_request_id) then
+   raise exception using errcode='P0001',message='guest_booking_request_conflict';end if;
+ -- No generic RPC execution. Each existing writer keeps its authorization,
+ -- slot locks, duration, payment snapshots and request identity.
+ insert into public.guest_booking_requests_v207(request_id,actor_id,organization_id,fingerprint)
+ values(p_request_id,v_actor,p_organization,v_fingerprint);
+ if p_flow='standard' then
+   v_receipt:=public.provider_book_appointment(p_request_id,(p_params->>'p_service')::uuid,(p_params->>'p_date')::date,
+     (p_params->>'p_time')::time,p_params->>'p_client_name',p_params->>'p_client_phone');
+ elsif p_flow='visit' then
+   v_receipt:=public.create_provider_visit_v198(p_request_id,p_organization,(p_params->>'p_location')::uuid,
+     (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+     p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_minute_rate')::integer,(p_params->>'p_duration_minutes')::integer);
+ elsif p_flow in ('day','day_exception') then
+   if p_flow='day' then
+     v_receipt:=public.book_minuta_provider_day_v192(p_organization,(p_params->>'p_location')::uuid,p_request_id,
+       (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+       p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_expected_price_rub')::integer,(p_params->>'p_expected_duration_minutes')::integer);
+   else
+     v_receipt:=public.book_minuta_day_exception_v192(p_organization,(p_params->>'p_location')::uuid,p_request_id,
+       (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+       p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_expected_price_rub')::integer,(p_params->>'p_expected_duration_minutes')::integer);
+   end if;
+ else
+   v_receipt:=public.provider_repeat_appointment_v164(p_request_id,(p_params->>'p_source_booking')::uuid,p_params->>'p_source_signature',
+     (p_params->>'p_date')::date,(p_params->>'p_time')::time,p_params->>'p_client_name',p_params->>'p_client_phone',
+     (p_params->>'p_total_price_rub')::integer,coalesce(p_params->>'p_comment',''));
+ end if;
+ select * into v_booking from public.bookings where request_id=p_request_id for update;
+ if not found or row(v_booking.performer_id,v_booking.organization_id) is distinct from row(v_actor,p_organization) or v_booking.client_account_id is null then
+   raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+ -- A shared telephone remains the booking contact. The guest has its own ID.
+ perform pg_advisory_xact_lock(hashtextextended(p_guest::text,20702));
+ select * into v_guest from public.client_guests_v207 where id=p_guest for update;
+ if found then
+   if row(v_guest.organization_id,v_guest.booker_account_id,v_guest.name) is distinct from
+      row(p_organization,v_booking.client_account_id,btrim(p_guest_name)) then
+     raise exception using errcode='42501',message='guest_contact_conflict';end if;
+ else
+   insert into public.client_guests_v207(id,organization_id,booker_account_id,name)
+     values(p_guest,p_organization,v_booking.client_account_id,btrim(p_guest_name));
+ end if;
+ insert into public.guest_bookings_v207(booking_id,organization_id,guest_id) values(v_booking.id,p_organization,p_guest);
+ v_receipt:=v_receipt||jsonb_build_object('guest_id',p_guest,'guest_name',btrim(p_guest_name));
+ update public.guest_booking_requests_v207 set receipt=v_receipt where request_id=p_request_id;
+ return v_receipt;
+end $$;
+
+create function public.get_minuta_client_guests_v207(p_organization uuid,p_phone text)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare v_role text;v_phone text:=public.normalize_client_phone(p_phone);
+begin
+ v_role:=public.require_minuta_client_field_access(p_organization,v_phone,false);
+ return jsonb_build_object('organization_id',p_organization,'guests',coalesce((
+   select jsonb_agg(jsonb_build_object('id',g.id,'name',g.name,'bookings',coalesce((
+     select jsonb_agg(jsonb_build_object('id',b.id,'booking_date',b.booking_date,'booking_time',b.booking_time,
+       'status',b.status,'service_id',b.service_id) order by b.booking_date desc,b.booking_time desc,b.id)
+     from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
+     where link.guest_id=g.id and b.organization_id=p_organization and (v_role in ('owner','admin') or b.performer_id=auth.uid())
+   ),'[]'::jsonb)) order by g.name,g.id)
+   from public.client_guests_v207 g join public.client_accounts a on a.id=g.booker_account_id
+   where g.organization_id=p_organization and a.normalized_phone=v_phone
+     and (v_role in ('owner','admin') or exists(select 1 from public.guest_bookings_v207 link
+       join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid() and b.organization_id=p_organization))
+ ),'[]'::jsonb));
+end $$;
+revoke all on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),
+ public.get_minuta_client_guests_v207(uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),
+ public.get_minuta_client_guests_v207(uuid,text) to authenticated;
+commit;
