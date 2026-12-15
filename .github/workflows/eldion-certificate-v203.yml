@@ -1,0 +1,121 @@
+name: Eldion Pro certificate registry v203
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-certificate-v203.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+
+jobs:
+  registry:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'acf5622a3673b3d695129316693a23f6ceaf03ca' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require reviewed SQL, fresh restored checkpoint, rollback rehearsal and isolated permission checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD^)" = 'acf5622a3673b3d695129316693a23f6ceaf03ca'
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-certificate-v203.yml
+          test "$(git hash-object minuta-online-booking/supabase-migration-v203-certificate-designer.sql)" = a67de0fcbab488a4e87e1911241a10ca95a26170
+          test "$(git hash-object minuta-online-booking/recovery/rollback-certificate-designer-v203.sql)" = 2961ff341164127fbf1be54b100a55824f18ad1b
+          test "$(git hash-object minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          gh api "$repo/actions/runs/49557731133" | jq -e '
+            .head_sha=="4b0e281173d324c7c05773a7180f9a8d55a34976" and .path==".github/workflows/eldion-full-recovery-check.yml" and .event=="push" and
+            .head_branch=="main" and .conclusion=="success" and .run_attempt==1 and
+            (now-(.created_at|fromdateiso8601) | .>=0 and .<7200)' >/dev/null
+          gh api "$repo/actions/runs/49557731133/artifacts" | jq -e 'any(.artifacts[]; .name=="eldion-full-49557731133-1" and .expired==false and .size_in_bytes>0)' >/dev/null
+          gh api "$repo/actions/runs/49560794678" | jq -e '
+            .head_sha=="acf5622a3673b3d695129316693a23f6ceaf03ca" and .path==".github/workflows/eldion-verify-archive-access.yml" and .conclusion=="success"' >/dev/null
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          command -v psql
+      - name: Apply only the new registry in one transaction and verify again read-only
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          log="$RUNNER_TEMP/certificate-result"
+          trap 'rm -f -- "$log"' EXIT
+          cat > "$RUNNER_TEMP/pre.sql" <<'PRE'
+          -- Fail closed on existing objects. This release creates a new registry only.
+          set local lock_timeout='5s';
+          set local statement_timeout='45s';
+          do $pre$
+          begin
+            if not pg_try_advisory_xact_lock(hashtextextended('eldion-v203-release',0)) then raise exception 'release_busy'; end if;
+            if exists(select from pg_class where relnamespace='public'::regnamespace and relname like 'certificate_design_%')
+               or exists(select from pg_proc where pronamespace='public'::regnamespace and proname like '%certificate%')
+            then raise exception 'existing_certificate_objects'; end if;
+            if not exists(select from pg_roles where rolname=current_user and (rolbypassrls or rolsuper))
+               or to_regprocedure('public.can_access_minuta_client_record(uuid,text,uuid)') is null
+               or to_regprocedure('public.normalize_client_phone(text)') is null then raise exception 'unexpected_database'; end if;
+          end $pre$;
+          PRE
+          cat > "$RUNNER_TEMP/post.sql" <<'POST'
+          do $post$
+          declare
+            r record;
+            n int := 0;
+            exposed int := 0;
+          begin
+            for r in select oid,relname,relrowsecurity,relforcerowsecurity from pg_class where relnamespace='public'::regnamespace
+              and relkind='r' and relname in ('certificate_design_drafts','certificate_design_templates','certificate_design_issues')
+            loop
+              n:=n+1;
+              if not r.relrowsecurity or not r.relforcerowsecurity
+                 or has_table_privilege('anon',r.oid,'select,insert,update,delete,truncate')
+                 or has_table_privilege('authenticated',r.oid,'insert,update,delete,truncate')
+                 or has_table_privilege('authenticated',r.oid,'select')<>(r.relname<>'certificate_design_drafts')
+                 then raise exception 'table_access_drift'; end if;
+            end loop;
+            if n<>3 or (select count(*) from pg_policy where polrelid in ('public.certificate_design_issues'::regclass,'public.certificate_design_templates'::regclass) and polcmd='r')<>2 then raise exception 'registry_drift';end if;
+            n:=0;
+            for r in select oid,proname from pg_proc where pronamespace='public'::regnamespace and proname like '%certificate%'
+            loop
+              n:=n+1;
+              if has_function_privilege('anon',r.oid,'execute') then raise exception 'anonymous_access';end if;
+              if has_function_privilege('authenticated',r.oid,'execute') then
+                if r.proname in ('minuta_certificate_today','minuta_certificate_role','minuta_certificate_valid_layout','minuta_certificate_next_number') then raise exception 'helper_access';end if;
+                exposed:=exposed+1;
+              end if;
+            end loop;
+            if n<>16 or exposed<>12 then raise exception 'rpc_drift';end if;
+          end $post$;
+          POST
+          {
+            echo 'begin;'
+            cat "$RUNNER_TEMP/pre.sql"
+            sed '1,/^begin;$/d; /^commit;$/,$d' supabase-migration-v203-certificate-designer.sql
+            cat "$RUNNER_TEMP/post.sql"
+            echo "notify pgrst, 'reload schema';"
+            echo 'commit;'
+          } > "$RUNNER_TEMP/apply.sql"
+          for phase in apply post; do
+            access=on
+            if [[ "$phase" == apply ]]; then access=off; fi
+            if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=3000 -c statement_timeout=45000" psql "$db" -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$RUNNER_TEMP/$phase.sql" >"$log" 2>&1; then
+              echo "Stopped at $phase; inspect database state before any further action."
+              grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+              exit 1
+            fi
+            echo "PASS certificate v203 $phase"
+          done
