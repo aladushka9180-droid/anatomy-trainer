@@ -26,6 +26,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare pinned verification and isolated restore tools
+        env:
+          REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
         run: |
           set -euo pipefail
           umask 077
@@ -76,6 +78,9 @@ jobs:
           print("Isolated Auth and PostgREST healthy; no deliveries or payment operations.")
           PY
           '''
+          # Run only on the pre-release checkpoint, before the isolated services exit.
+          if os.environ.get('REHEARSE_CERTIFICATES')=='true':
+              s+='\nsource "$GITHUB_WORKSPACE/minuta-online-booking/tests/certificate-v203-restore.sh"\n'
           (t/'restore.sh').write_text(s)
           GENERATE
           bash -n "$RUNNER_TEMP/restore.sh"
