@@ -1,0 +1,232 @@
+name: Eldion encrypted recovery checkpoint
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-full-recovery-check.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eldion-full-recovery
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare pinned verification and isolated restore tools
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-storage-backup-version-check.yml
+          test "$(git rev-parse "HEAD:$source_path")" = 34ff42dff442b9fa8b102404d5c7d71c25885454
+          test "$(git hash-object --no-filters "$source_path")" = 34ff42dff442b9fa8b102404d5c7d71c25885454
+          python3 - <<'GENERATE'
+          from pathlib import Path
+          import os,textwrap
+          t=Path(os.environ['RUNNER_TEMP'])
+          src=Path('.github/workflows/eldion-storage-backup-version-check.yml').read_text()
+          rid=os.environ['GITHUB_RUN_ID']
+          assert rid.isdecimal()
+          def tool(name):
+              marker="<<'ELDION_"+name+"'\n"
+              assert src.count(marker)==1
+              return textwrap.dedent(src.split(marker)[1].split('\n          ELDION_'+name+'\n')[0]).replace('47623139964',rid)+'\n'
+          for folder in ('eldion-restore-tools','eldion-verifier','eldion-test-copy-input','sealed'):
+              (t/folder).mkdir(mode=0o700)
+          for name,kind in [('compare.mjs','COMPARATOR'),('collect-verified-files.mjs','COLLECTOR'),('collect-and-stream.mjs','STREAM')]:
+              (t/'eldion-verifier'/name).write_text(tool(kind))
+          (t/'eldion-restore-tools/restore-files.py').write_text(tool('FILES'))
+          s=tool('RESTORE').split('stage=seed-synthetic-login')[0]
+          def cut(x,a,b):
+              assert x.count(a)==x.count(b)==1
+              return x[:x.index(a)]+x[x.index(b):]
+          s=cut(s,'docker pull "$browser_image"','stage=start-isolated-postgres')
+          s=s.replace('GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;','')
+          s=s.replace('stage=render-postgres-archive', 'grep -q " ACL " "$root/archive.toc"\nstage=render-postgres-archive')
+          s=s.replace('stage=configure-native-storage', '''stage=verify-snapshot
+          docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -U supabase_admin -d eldion_rehearsal < "$RUNNER_TEMP/audit.sql" >"$root/observed" 2>>"$root/restore.log"
+          cmp -s "$root/observed" "$RUNNER_TEMP/checkpoint"
+          echo "Verified core counts, settings, versions and RLS against source; grants are preserved in the archive."
+          stage=configure-native-storage''')
+          s+='''
+          stage=local-health
+          test "$storage_ready" = true
+          docker run --rm -i --network "container:$db" --read-only python:3.13-slim python - <<'PY'
+          import urllib.request,time
+          for endpoint in ("9999/health","3001/ready"):
+              for n in range(40):
+                  try:
+                      with urllib.request.urlopen("http://127.0.0.1:"+endpoint,timeout=3) as r:
+                          if r.status==200: break
+                  except Exception: pass
+                  time.sleep(1)
+              else: raise SystemExit("Local service unavailable")
+          print("Isolated Auth and PostgREST healthy; no deliveries or payment operations.")
+          PY
+          '''
+          (t/'restore.sh').write_text(s)
+          GENERATE
+          bash -n "$RUNNER_TEMP/restore.sh"
+          mkdir "$RUNNER_TEMP/source-config"
+          cp supabase/config.toml "$RUNNER_TEMP/source-config/project.toml"
+          cp minuta-online-booking/supabase/config.toml "$RUNNER_TEMP/source-config/application.toml"
+          git rev-parse HEAD > "$RUNNER_TEMP/source-config/revision"
+          cat > "$RUNNER_TEMP/audit.sql" <<'AUDIT'
+          begin read only;
+          set local statement_timeout='35s';
+          set local timezone='UTC';
+          set local search_path=pg_catalog,public;
+          with checkset as (
+          select 'channels' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select 'ch'||to_jsonb(t)::text v from public.organization_notification_channels t union all select 'fb'||to_jsonb(t)::text from public.organization_notification_fallbacks t) z
+          union all
+          select 'config' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select 0::text||to_jsonb(t)::text v from public.client_record_settings t
+          union all
+          select 1::text||to_jsonb(t)::text v from public.loyalty_program_settings_v166 t
+          union all
+          select 2::text||to_jsonb(t)::text v from public.message_center_settings_v162 t
+          union all
+          select 3::text||to_jsonb(t)::text v from public.organization_batch_booking_settings t
+          union all
+          select 4::text||to_jsonb(t)::text v from public.organization_benefit_settings t
+          union all
+          select 5::text||to_jsonb(t)::text v from public.organization_booking_policy_settings t
+          union all
+          select 6::text||to_jsonb(t)::text v from public.organization_client_field_settings t
+          union all
+          select 7::text||to_jsonb(t)::text v from public.organization_client_page_settings t
+          union all
+          select 8::text||to_jsonb(t)::text v from public.organization_finance_settings t
+          union all
+          select 9::text||to_jsonb(t)::text v from public.organization_group_booking_settings t
+          union all
+          select 10::text||to_jsonb(t)::text v from public.organization_inventory_settings t
+          union all
+          select 11::text||to_jsonb(t)::text v from public.organization_inventory_transfer_settings t
+          union all
+          select 12::text||to_jsonb(t)::text v from public.organization_loyalty_settings t
+          union all
+          select 13::text||to_jsonb(t)::text v from public.organization_notification_settings t
+          union all
+          select 14::text||to_jsonb(t)::text v from public.organization_payment_provider_settings t
+          union all
+          select 15::text||to_jsonb(t)::text v from public.organization_payroll_ledger_settings t
+          union all
+          select 16::text||to_jsonb(t)::text v from public.organization_payroll_settings t
+          union all
+          select 17::text||to_jsonb(t)::text v from public.organization_retention_settings t
+          union all
+          select 18::text||to_jsonb(t)::text v from public.organization_shift_settings t
+          union all select 'pol'||to_jsonb(p)::text from public.booking_policies p) z
+          union all
+          select 'jobs' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select jsonb_build_array(jobname,schedule,active)::text v from cron.job) z
+          union all
+          select 'files' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select jsonb_build_array(id,bucket_id,name,version,owner,owner_id,metadata,user_metadata)::text v from storage.objects where archived_at is null) z
+          union all
+          select 'buckets' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select jsonb_build_array(id,public,allowed_mime_types,file_size_limit)::text v from storage.buckets) z
+          union all
+          select 'policies' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select jsonb_build_array(schemaname,tablename,policyname,roles,cmd,qual,with_check)::text v from pg_policies where schemaname in ('public','storage')) z
+          union all
+          select 'functions' as section,count(*)::text as n,encode(sha256(convert_to(coalesce(string_agg(v,chr(10) order by v collate "C"),''),'utf8')),'hex') as digest from (select jsonb_build_array(proname,pg_get_function_identity_arguments(oid),prosecdef,replace(prosrc,E'\r',''))::text v from pg_proc where pronamespace='public'::regnamespace and proname in ('save_minuta_visit_terms_v197','ensure_minuta_integration_block_service_v142','get_minuta_statistics_branch_candidate','move_minuta_team_booking_v104','minuta_finance_event_rows_v163','minuta_branch_finance_v201','record_minuta_branch_expense_v201')) z
+          )
+          select section,n,digest from checkset order by section;
+          select (select count(*) from auth.users),(select count(*) from public.organizations),
+           (select count(*) from public.bookings),(select count(*) from public.services),
+           (select count(*) from public.payroll_periods),(select count(*) from public.financial_transactions);
+          rollback;
+          AUDIT
+          cat > "$RUNNER_TEMP/roles.sql" <<'ROLES'
+          begin read only;
+          select jsonb_build_object(
+           'roles',(select jsonb_agg(jsonb_build_array(rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls) order by rolname) from pg_roles where rolname !~ '^pg_'),
+           'memberships',(select jsonb_agg(jsonb_build_array(pg_get_userbyid(roleid),pg_get_userbyid(member),pg_get_userbyid(grantor),admin_option,inherit_option,set_option)) from pg_auth_members),
+           'db',(select jsonb_build_array(datname,pg_get_userbyid(datdba),datacl) from pg_database where datname=current_database()),
+           'defaults',(select jsonb_agg(jsonb_build_array(pg_get_userbyid(defaclrole),defaclnamespace::regnamespace::text,defaclobjtype,defaclacl)) from pg_default_acl),
+           'routines',(select jsonb_agg(jsonb_build_array(oid::regprocedure::text,pg_get_userbyid(proowner),proacl)) from pg_proc where pronamespace in ('public'::regnamespace,'storage'::regnamespace)),
+           'relations',(select jsonb_agg(jsonb_build_array(oid::regclass::text,pg_get_userbyid(relowner),relacl)) from pg_class where relnamespace in ('public'::regnamespace,'storage'::regnamespace) and relkind in ('r','p','S','v','m')));
+          rollback;
+          ROLES
+          docker pull postgres:17 >/dev/null
+      - name: Read and encrypt source database, settings, grants and six files
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          EXPECTED_MANIFEST_SHA256: 1a167df65c8200865835d5554391eb8da39069ff6b7bb7290aba2bf832dbbd7d
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          stage=setup
+          trap 'printf "Stopped at %s; source details withheld.\n" "$stage" >&2' ERR
+          test -n "$SUPABASE_DB_URL" && test -n "$BACKUP_ENCRYPTION_PASSWORD" && test -n "$SUPABASE_SERVICE_ROLE_KEY"
+          [[ "$SUPABASE_DB_URL" == *cawexmmrqjvothcbgjxr* ]]
+          pass="$BACKUP_ENCRYPTION_PASSWORD"
+          key="$SUPABASE_SERVICE_ROLE_KEY"
+          unset BACKUP_ENCRYPTION_PASSWORD SUPABASE_SERVICE_ROLE_KEY
+          seal(){ gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 --symmetric --cipher-algo AES256 --output "$1" 3< <(printf '%s\n' "$pass"); }
+          open_archive(){ gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 --decrypt "$1" 3< <(printf '%s\n' "$pass") 2>/dev/null; }
+          read_db(){
+            docker run --rm -i -e SUPABASE_DB_URL -e PGSSLMODE=require -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5000' postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$SUPABASE_DB_URL"' -- "$@" 2>>private-diagnostics
+          }
+          stage=checkpoint
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint
+          test "$(wc -l < checkpoint)" -eq 8
+          grep -q '^files|6|' checkpoint
+          stage=dump
+          b=eldion-test-copy-input
+          read_db pg_dump --format=custom --lock-wait-timeout=5s </dev/null | seal "$b/database.dump.gpg"
+          stage=permissions
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < roles.sql | seal sealed/access.json.gpg
+          open_archive sealed/access.json.gpg | jq -e '(.roles|length)>0 and (.memberships|length)>0' >/dev/null
+          stage=storage
+          open_archive "$b/database.dump.gpg" |
+            docker run --rm -i --network none --read-only --cap-drop ALL postgres:17 pg_restore --data-only --schema=storage --table=objects --file=- 2>>private-diagnostics |
+            SUPABASE_SERVICE_ROLE_KEY="$key" node eldion-verifier/collect-and-stream.mjs 2>>private-diagnostics |
+            seal "$b/storage-files.json.gpg"
+          unset key
+          stage=unchanged
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint.after
+          unset SUPABASE_DB_URL
+          cmp -s checkpoint checkpoint.after
+          (cd "$b" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
+          stage=configuration
+          tar -czf - checkpoint audit.sql source-config | seal sealed/configuration.tgz.gpg
+          open_archive sealed/configuration.tgz.gpg | tar -tzf - >/dev/null
+          unset pass
+          echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
+      - name: Restore isolated database, Auth, REST and Storage from encrypted files
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          cd "$RUNNER_TEMP"
+          bash restore.sh
+          cp eldion-test-copy-input/{database.dump.gpg,storage-files.json.gpg} sealed/
+          cd sealed
+          sha256sum *.gpg > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" = 4
+          sha256sum --strict -c SHA256SUMS
+      - name: Store only encrypted recovery files and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/sealed/*.gpg
+            ${{ runner.temp }}/sealed/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
