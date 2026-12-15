@@ -27,7 +27,7 @@
       try{if(requireWrites()===false)return;}catch{return;}
       const snapshot=active,version=epoch;pending=intent;busy=true;lock();status.textContent='Сохраняем приложение…';let succeeded=false;
       try{const r=await db.rpc('save_minuta_journal_app_v209',intent);if(!current(snapshot,version))return;if(r.error){if(/^(42501|22023|40001)$/.test(String(r.error.code||''))){pending=null;status.textContent='Сохранение отклонено. Обновите список и проверьте адрес и права.';}else status.textContent='Сохранение не подтверждено. Повторите это же действие.';return;}
-        if(r.data?.id!==intent.p_app||!Number.isInteger(r.data?.revision))throw Error('invalid_receipt');
+        if(r.data?.id!==intent.p_app||r.data?.organization_id!==intent.p_organization||!Number.isInteger(r.data?.revision))throw Error('invalid_receipt');
         pending=null;succeeded=true;status.textContent='Приложение сохранено.';
       }catch{if(current(snapshot,version))status.textContent='Сохранение не подтверждено. Повторите это же действие.';}
       finally{if(current(snapshot,version)){busy=false;lock();if(succeeded){appId='';editing=null;void load();}}}

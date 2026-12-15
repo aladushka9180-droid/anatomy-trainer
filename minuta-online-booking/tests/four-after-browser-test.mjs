@@ -33,7 +33,7 @@ try{
     if(name==='get_minuta_referral_code_v208')return{data:{organization_id:fourScope.organizationId,client_account_id:p.p_client_account,code:'ABCDEF123456'}};
     if(name==='bind_minuta_referral_v208')return{data:{id:'binding',recovered:false}};
     if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:fourScope.organizationId,can_manage:true,apps:window.fourApps||[]}};
-    if(name==='save_minuta_journal_app_v209'){const app={id:p.p_app,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:p.p_slots,enabled:p.p_enabled,revision:p.p_revision+1};window.fourApps=[app];return{data:app};}
+    if(name==='save_minuta_journal_app_v209'){const app={id:p.p_app,organization_id:p.p_organization,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:p.p_slots,enabled:p.p_enabled,revision:p.p_revision+1};window.fourApps=[app];return{data:app};}
     throw Error('Unexpected synthetic RPC '+name);
    }};
    window.fourLoyalty=MinutaLoyalty.createController({db:fourDb,$,escapeHtml:v=>String(v),notify(){},requireWrites:()=>true,getCurrentUser:()=>({id:auditIds.owner}),getSessionGeneration:()=>1,sessionIsCurrent:()=>true,applyWriteAvailability(){}});

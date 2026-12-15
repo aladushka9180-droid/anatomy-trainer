@@ -46,5 +46,14 @@ do $$begin
  if (select arguments from synthetic_guest_writer_calls where flow='repeat') is distinct from '["40000000-0000-0000-0000-000000000001","snapshot",630,"Synthetic repeat"]'::jsonb then raise exception 'repeat snapshot changed';end if;
  if has_table_privilege('authenticated','public.client_guests_v207','select') then raise exception 'guest direct read admitted';end if;
 end $$;
+-- Preserve the existing deletion of a future booking. Its guest profile and
+-- immutable request receipt remain; only the deleted booking's link disappears.
+delete from public.bookings where id='50000000-0000-0000-0000-000000000002';
+do $$begin
+ if exists(select 1 from public.guest_bookings_v207 where booking_id='50000000-0000-0000-0000-000000000002')
+  or (select count(*) from public.guest_bookings_v207)<>5
+  or (select count(*) from public.client_guests_v207)<>2
+  or (select count(*) from public.guest_booking_requests_v207)<>6 then raise exception 'guest link changed normal booking deletion or lost another history';end if;
+end $$;
 rollback;
 \echo Guest separate histories, exact retry, scope and atomic rollback checks PASS

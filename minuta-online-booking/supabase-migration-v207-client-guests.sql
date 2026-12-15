@@ -10,7 +10,7 @@ create table public.client_guests_v207(
  unique(id,organization_id)
 );
 create table public.guest_bookings_v207(
- booking_id uuid primary key references public.bookings(id) on delete restrict,
+ booking_id uuid primary key references public.bookings(id) on delete cascade,
  organization_id uuid not null,
  guest_id uuid not null,
  foreign key(guest_id,organization_id) references public.client_guests_v207(id,organization_id) on delete restrict
