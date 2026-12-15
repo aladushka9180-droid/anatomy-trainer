@@ -41,6 +41,15 @@ update public.booking_outcomes set amount_rub=0,payment_method='unpaid' where bo
 do $$begin
  if (select manual_progress from public.loyalty_program_accounts_v166 where client_account_id='00000000-0000-4000-8000-000000000020')<>-1 then raise exception 'consumed reward debt missing';end if;
 end $$;
+savepoint manual_debt;
+do $$declare p jsonb;begin
+ p:=public.preview_minuta_loyalty_adjustment_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1);
+ if p->>'before'<>'-1' or p->>'after'<>'0' or not (p->>'allowed')::boolean then raise exception 'existing preview cannot settle referral debt';end if;
+ perform public.confirm_minuta_loyalty_adjustment_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1,'Synthetic debt adjustment','90000000-0000-4000-8000-000000000088',
+  (p->>'before')::integer,(p->>'cycle_number')::integer,(p->>'rule_id')::uuid);
+ if (select manual_progress from public.loyalty_program_accounts_v166 where client_account_id='00000000-0000-4000-8000-000000000020')<>0 then raise exception 'confirmation did not settle referral debt';end if;
+end $$;
+rollback to manual_debt;
 update public.booking_outcomes set amount_rub=100,payment_method='cash' where booking_id='a0000000-0000-4000-8000-000000000021';
 do $$begin
  if (select manual_progress from public.loyalty_program_accounts_v166 where client_account_id='00000000-0000-4000-8000-000000000020')<>0 then raise exception 'restored credit did not settle debt';end if;

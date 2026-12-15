@@ -11,6 +11,25 @@ do $$begin
 end $$;
 create table public.referral_source_v208(id boolean primary key default true check(id),definition text not null);
 insert into public.referral_source_v208(definition) select pg_get_functiondef('public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure);
+create table public.referral_compat_source_v208(signature text primary key,definition text not null);
+revoke all on public.referral_compat_source_v208 from public,anon,authenticated,service_role;
+-- Existing confirmation/preview also acquire the v166 account lock. Qualify
+-- them before installing an organization-first writer, preserving their bodies.
+do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
+ for r in select * from (values ('public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','cfc75daaf71d2cfb0792bcdbe3fd5d2a7e8898347addf6dac84d22e870f2ac30'),('public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','e4dbb0254b765b2afc1c9d08b32ce4f773c7f6079b16366c4306ffa5cbf5cd8b')) as c(signature,expected_hash) loop
+  v_oid:=to_regprocedure(r.signature);
+  if v_oid is null then continue;end if;
+  select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
+  if encode(pg_catalog.sha256(convert_to(v_body,'UTF8')),'hex')<>r.expected_hash then
+   raise exception using errcode='55000',message='referral_preview_source_drift';end if;
+  v_definition:=pg_get_functiondef(v_oid);
+  insert into public.referral_compat_source_v208 values(r.signature,v_definition);
+  execute replace(v_definition,
+   $old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,
+   $new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$);
+ end loop;
+end $compat$;
 create table public.referral_settings_v208(
  organization_id uuid primary key references public.organizations(id) on delete restrict,
  enabled boolean not null default false,revision integer not null default 1,updated_by uuid references auth.users(id),updated_at timestamptz not null default now());

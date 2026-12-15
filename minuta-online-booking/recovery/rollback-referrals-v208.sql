@@ -19,6 +19,9 @@ do $restore$ declare d text;begin
  end if;
  execute d;
 end $restore$;
+do $compat$ declare r record;begin
+ for r in select definition from public.referral_compat_source_v208 loop execute r.definition;end loop;
+end $compat$;
 drop function public.set_minuta_referrals_v208(uuid,boolean,integer);
 drop function public.get_minuta_referral_code_v208(uuid,uuid);
 drop function public.bind_minuta_referral_v208(uuid,uuid,text);
@@ -32,4 +35,5 @@ drop table public.referrals_v208;
 drop table public.referral_codes_v208;
 drop table public.referral_settings_v208;
 drop table public.referral_source_v208;
+drop table public.referral_compat_source_v208;
 commit;

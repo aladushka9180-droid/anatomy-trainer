@@ -15,6 +15,13 @@ core=replaceOnce(core,'then v_progress else 0 end','then greatest(0,v_progress) 
 const hash=crypto.createHash('sha256').update(body).digest('hex');
 const protectedBody=replaceOnce(body,'v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);',"v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);\n  -- referral_legacy_scope_protection\n  if v_role is null then raise exception using errcode='42501',message='loyalty_program_management_denied';end if;");
 const protectedHash=crypto.createHash('sha256').update(protectedBody).digest('hex');
+const previewSource=fs.readFileSync(path.join(root,'supabase-candidate-loyalty-adjustment-preview.sql'),'utf8').replace(/\r\n/g,'\n');
+const compat=[['preview_minuta_loyalty_adjustment_v166','uuid,uuid,integer'],['confirm_minuta_loyalty_adjustment_v166','uuid,uuid,integer,text,uuid,integer,integer,uuid']].map(([name,args])=>{
+ const start=previewSource.indexOf('create function public.'+name+'('),end=previewSource.indexOf('revoke all on function public.'+name,start);
+ if(start<0||end<start)throw Error('Missing existing preview core');
+ const body=previewSource.slice(start,end).match(/\$\$([\s\S]*)\$\$/)[1];
+ return{signature:'public.'+name+'('+args+')',hash:crypto.createHash('sha256').update(body).digest('hex')};
+});
 const sql=`-- Generated from the existing v166 engine by scripts/build-referral-migration-v208.cjs.
 -- Rewards, balances and cycles remain in the existing loyalty tables.
 begin;
@@ -28,6 +35,25 @@ do $$begin
 end $$;
 create table public.referral_source_v208(id boolean primary key default true check(id),definition text not null);
 insert into public.referral_source_v208(definition) select pg_get_functiondef('public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure);
+create table public.referral_compat_source_v208(signature text primary key,definition text not null);
+revoke all on public.referral_compat_source_v208 from public,anon,authenticated,service_role;
+-- Existing confirmation/preview also acquire the v166 account lock. Qualify
+-- them before installing an organization-first writer, preserving their bodies.
+do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
+ for r in select * from (values ${compat.map(c=>`('${c.signature}','${c.hash}')`).join(',')}) as c(signature,expected_hash) loop
+  v_oid:=to_regprocedure(r.signature);
+  if v_oid is null then continue;end if;
+  select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
+  if encode(pg_catalog.sha256(convert_to(v_body,'UTF8')),'hex')<>r.expected_hash then
+   raise exception using errcode='55000',message='referral_preview_source_drift';end if;
+  v_definition:=pg_get_functiondef(v_oid);
+  insert into public.referral_compat_source_v208 values(r.signature,v_definition);
+  execute replace(v_definition,
+   $old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,
+   $new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$);
+ end loop;
+end $compat$;
 create table public.referral_settings_v208(
  organization_id uuid primary key references public.organizations(id) on delete restrict,
  enabled boolean not null default false,revision integer not null default 1,updated_by uuid references auth.users(id),updated_at timestamptz not null default now());
