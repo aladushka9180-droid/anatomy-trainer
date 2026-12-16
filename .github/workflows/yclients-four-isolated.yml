@@ -47,6 +47,7 @@ jobs:
           node minuta-online-booking/tests/journal-apps-ui-test.mjs
           node minuta-online-booking/tests/provider-booking-v131-browser-test.mjs
           node minuta-online-booking/tests/guest-profile-owner-test.mjs
+          node minuta-online-booking/scripts/build-guest-crm-compat-v207.cjs --check
       - name: Native PostgreSQL application registry checks without network
         shell: bash
         run: |
@@ -85,9 +86,21 @@ jobs:
           const accessEnd=fields.indexOf('create or replace function public.validate_minuta_client_field_definition(',accessStart);
           if(accessStart<0||accessEnd<accessStart)throw Error('CRM authorization source not found');
           console.log(fields.slice(accessStart,accessEnd));
+          const membership=fs.readFileSync('minuta-online-booking/supabase-migration-v65.sql','utf8');
+          const memberStart=membership.indexOf('create or replace function public.is_organization_member(');
+          const memberEnd=membership.indexOf('$$;',membership.indexOf('as $$',memberStart))+3;
+          if(memberStart<0||memberEnd<=memberStart)throw Error('CRM membership source not found');
+          console.log(membership.slice(memberStart,memberEnd));
+          const crm=fs.readFileSync('minuta-online-booking/supabase-migration-v134.sql','utf8');
+          const crmStart=crm.indexOf('create or replace function public.save_minuta_client_identity_v134(');
+          const crmEnd=crm.indexOf("notify pgrst",crmStart);
+          if(crmStart<0||crmEnd<=crmStart)throw Error('CRM rename source not found');
+          console.log(crm.slice(crmStart,crmEnd));
+          console.log("create temp table original_guest_crm as select pg_get_functiondef(oid) definition,proacl::text acl from pg_proc where oid='public.save_minuta_client_identity_v134(uuid,text,text,text)'::regprocedure;");
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-native.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-client-guests-v207.sql','utf8'));
+          console.log("do $$begin if to_regclass('public.guest_crm_source_v207') is not null or (select pg_get_functiondef(oid) from pg_proc where oid='public.save_minuta_client_identity_v134(uuid,text,text,text)'::regprocedure) is distinct from (select definition from original_guest_crm) or (select proacl::text from pg_proc where oid='public.save_minuta_client_identity_v134(uuid,text,text,text)'::regprocedure) is distinct from (select acl from original_guest_crm) then raise exception 'CRM rollback changed definition or ACL';end if;end $$;");
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
           console.log('create database referrals_test;');
           console.log('\\connect referrals_test');

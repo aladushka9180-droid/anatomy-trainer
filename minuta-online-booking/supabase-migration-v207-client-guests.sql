@@ -30,10 +30,36 @@ alter table public.guest_bookings_v207 enable row level security;
 alter table public.guest_booking_requests_v207 enable row level security;
 revoke all on public.client_guests_v207,public.guest_bookings_v207,public.guest_booking_requests_v207 from public,anon,authenticated,service_role;
 
+-- CRM_V134_COMPAT_BEGIN
+-- Generated from the pinned existing v134 rename; preserve its API and ACL.
+create table public.guest_crm_source_v207(id boolean primary key default true check(id),definition text not null);
+alter table public.guest_crm_source_v207 enable row level security;
+revoke all on public.guest_crm_source_v207 from public,anon,authenticated,service_role;
+do $crm$ declare v_oid oid;v_body text;v_definition text;begin
+ v_oid:=to_regprocedure('public.save_minuta_client_identity_v134(uuid,text,text,text)');
+ select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
+ if v_oid is null or encode(pg_catalog.sha256(convert_to(v_body,'UTF8')),'hex') is distinct from '7bbbd117c6a9f880dca8678f97bee237f3ace0e31683155b5366ff3a8b178701' then
+  raise exception using errcode='55000',message='guest_crm_source_drift';end if;
+ v_definition:=pg_get_functiondef(v_oid);
+ insert into public.guest_crm_source_v207(definition) values(v_definition);
+ v_definition:=replace(v_definition,chr(13),'');
+ v_definition:=replace(v_definition,$old$    or exists(select 1 from public.client_result_series result where result.organization_id=p_organization and result.client_phone=v_new_phone)$old$,$new$    or exists(select 1 from public.client_result_series result where result.organization_id=p_organization and result.client_phone=v_new_phone)
+    or exists(select 1 from public.client_guests_v207 guest where guest.organization_id=p_organization and guest.booker_phone=v_new_phone)$new$);
+ v_definition:=replace(v_definition,$old$  return jsonb_build_object($old$,$new$  -- Include every profile of this CRM contact, including profiles whose last
+  -- future booking was deleted. Never merge with another contact's metadata.
+  if v_new_phone<>v_old_phone then
+    update public.client_guests_v207 set booker_phone=v_new_phone
+    where organization_id=p_organization and booker_phone=v_old_phone;
+  end if;
+  return jsonb_build_object($new$);
+ execute v_definition;
+end $crm$;
+-- CRM_V134_COMPAT_END
+
 create function public.book_minuta_guest_v207(
  p_request_id uuid,p_organization uuid,p_guest uuid,p_guest_name text,p_flow text,p_params jsonb
 ) returns jsonb language plpgsql security definer set search_path='' as $$
-declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;v_phone text;
+declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;v_phone text;v_locked_phone text;
  v_request public.guest_booking_requests_v207%rowtype;
  v_guest public.client_guests_v207%rowtype;v_booking public.bookings%rowtype;
 begin
@@ -54,6 +80,12 @@ begin
  end if;
  if exists(select 1 from public.bookings where request_id=p_request_id) then
    raise exception using errcode='P0001',message='guest_booking_request_conflict';end if;
+ v_locked_phone:=public.normalize_client_phone(p_params->>'p_client_phone');
+ if v_locked_phone is null or v_locked_phone !~ '^7[0-9]{10}$' then
+   raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+ -- Same contact lock as the existing v134 rename, before any booking/profile
+ -- row is locked. Never acquire a second phone after delegating the write.
+ perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||v_locked_phone,134));
  -- No generic RPC execution. Each existing writer keeps its authorization,
  -- slot locks, duration, payment snapshots and request identity.
  insert into public.guest_booking_requests_v207(request_id,actor_id,organization_id,fingerprint)
@@ -84,7 +116,7 @@ begin
  if not found or row(v_booking.performer_id,v_booking.organization_id) is distinct from row(v_actor,p_organization) then
    raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
  v_phone:=public.normalize_client_phone(v_booking.client_phone);
- if v_phone is null or v_phone !~ '^7[0-9]{10}$' then
+ if v_phone is null or v_phone !~ '^7[0-9]{10}$' or v_phone is distinct from v_locked_phone then
    raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
  -- Derive the CRM key from the actual booking, never from a global phone
  -- identity lookup. Leave client_account_id, status and identity grants intact.
@@ -114,12 +146,19 @@ begin
      select jsonb_agg(jsonb_build_object('id',b.id,'booking_date',b.booking_date,'booking_time',b.booking_time,
        'status',b.status,'service_id',b.service_id) order by b.booking_date desc,b.booking_time desc,b.id)
      from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
-     where link.guest_id=g.id and b.organization_id=p_organization and (v_role in ('owner','admin') or b.performer_id=auth.uid())
+     where link.guest_id=g.id and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+       and public.normalize_client_phone(b.client_phone)=g.booker_phone and (v_role in ('owner','admin') or b.performer_id=auth.uid())
    ),'[]'::jsonb)) order by g.name,g.id)
    from public.client_guests_v207 g
    where g.organization_id=p_organization and g.booker_phone=v_phone
+     and (not exists(select 1 from public.guest_bookings_v207 link where link.guest_id=g.id)
+       or exists(select 1 from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
+         where link.guest_id=g.id and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+           and public.normalize_client_phone(b.client_phone)=g.booker_phone))
      and (v_role in ('owner','admin') or exists(select 1 from public.guest_bookings_v207 link
-       join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid() and b.organization_id=p_organization))
+       join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid()
+         and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+         and public.normalize_client_phone(b.client_phone)=g.booker_phone))
  ),'[]'::jsonb));
 end $$;
 create function public.get_minuta_booking_guest_v207(p_organization uuid,p_booking uuid)
@@ -132,7 +171,9 @@ declare b public.bookings%rowtype;v_role text;begin
   raise exception using errcode='42501',message='guest_booking_access_denied';end if;
  return jsonb_build_object('organization_id',p_organization,'booking_id',p_booking,'guest',(
   select jsonb_build_object('id',g.id,'name',g.name) from public.guest_bookings_v207 link
-  join public.client_guests_v207 g on g.id=link.guest_id where link.booking_id=p_booking));
+  join public.client_guests_v207 g on g.id=link.guest_id where link.booking_id=p_booking
+    and link.organization_id=p_organization and g.organization_id=p_organization
+    and g.booker_phone=public.normalize_client_phone(b.client_phone)));
 end $$;
 revoke all on function public.get_minuta_booking_guest_v207(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.get_minuta_booking_guest_v207(uuid,uuid) to authenticated;
