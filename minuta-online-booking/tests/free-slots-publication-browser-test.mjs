@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const { chromium }=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
+const playwrightModule=process.env.PLAYWRIGHT_MODULE || process.env.MINUTA_PLAYWRIGHT_MODULE;
+const { chromium }=await import(playwrightModule?pathToFileURL(playwrightModule).href:'playwright');
 const html=readFileSync(new URL('../provider.html',import.meta.url),'utf8');
 const start=html.indexOf('<dialog class="free-slots-dialog"');
 const dialog=html.slice(start,html.indexOf('</dialog>',start)+9);
@@ -48,6 +49,7 @@ try {
   // Organization reloads emit the same ID on every background synchronization.
   // Execute the production callback prefix, not a reimplementation of its guard.
   await page.evaluate(`(() => {
+    const $=selector=>document.querySelector(selector);
     const resetClientCertificates=()=>{},certificateController=null;
     const organizationFlowController=null;
     const freeSlotsController=window.controller;
