@@ -84,7 +84,8 @@ function fixture() {
     return { data:{ participant_id:'participant-a', booking_code:'OK-123', status:'confirmed' }, error:null };
   } };
   const window = { confirm:() => true };
-  runInNewContext(source, { window, crypto:webcrypto, console, setTimeout, clearTimeout });
+  runInNewContext(source, { window, crypto:webcrypto, console, setTimeout, clearTimeout,
+    FormData:class { constructor(form) { return Object.entries(form.fields); } } });
   const provider = window.MinutaGroupBookings.createProviderController({
     db, $:dom.$, escapeHtml, notify:message => notices.push(message), requireWrites:() => true,
     getCurrentUser:() => state.user ? { id:state.user } : null,
@@ -97,7 +98,7 @@ function fixture() {
   });
   provider.bind();
   publicController.bind();
-  return { ...dom, calls, notices, state, provider, publicController,
+  return { ...dom, db, calls, notices, state, provider, publicController,
     override:handler => { rpcOverride = handler; } };
 }
 async function readyProvider(f) {
@@ -541,3 +542,46 @@ for (const data of [null, { status:'confirmed', booking_code:'NO-PARTICIPANT' },
     assert.equal(f.notices.length, 0);
   });
 }
+
+async function filterProvider(f, fields) {
+  await f.elements.groupEventsPanel.dispatch('submit', {target:{matches:()=>true,fields}});
+  await flush();
+}
+const archive = {start:'2020-01-01',end:'2020-12-31',status:'',performer:'',location:'',search:''};
+test('provider: archive selection reaches the existing range RPC and narrows status, staff, branch and title', async()=>{
+  const f=fixture(); await readyProvider(f);
+  f.override(name=>name==='get_minuta_group_booking_admin'?{data:{...workspace(),events:[
+    {...eventRecord('archived','Архив йоги'),status:'closed'},
+    {...eventRecord('draft','Другой'),status:'draft'},
+    {...eventRecord('foreign','Архив йоги'),status:'closed',location_id:'elsewhere'}
+  ]}}:undefined);
+  await filterProvider(f,{...archive,status:'closed',performer:'performer',location:'location',search:'ЙОГИ'});
+  const call=f.calls.at(-1);
+  assert.equal(call.args.p_start,archive.start);assert.equal(call.args.p_end,archive.end);
+  const html=f.elements.groupEventsList.innerHTML;
+  assert.ok(html.includes('data-edit-group-event="archived"'));
+  assert.ok(!html.includes('data-edit-group-event="draft"'));
+  assert.ok(!html.includes('data-edit-group-event="foreign"'));
+});
+for(const end of ['2019-01-01','2025-01-01','bad'])test('provider: invalid archive range does not query '+end,async()=>{
+  const f=fixture();await readyProvider(f);const count=f.calls.length;
+  await filterProvider(f,{...archive,end});assert.equal(f.calls.length,count);assert.equal(f.notices.length,1);
+});
+test('provider: a changed organization clears archive filters and a specialist has no audit affordance',async()=>{
+  const f=fixture();await readyProvider(f);await filterProvider(f,archive);
+  await f.provider.setOrganization({id:'org-b',current_role:'specialist'});
+  assert.notEqual(f.calls.at(-1).args.p_start,archive.start);
+  assert.ok(!f.elements.groupEventsList.innerHTML.includes('data-group-audit="'));
+});
+test('provider: audit is read only, scoped, escaped and ignores a late reply after role change',async()=>{
+  const f=fixture();await readyProvider(f);const wait=deferred(),calls=[];
+  const target={dataset:{},isConnected:true,textContent:'',innerHTML:''};
+  const details={open:true,dataset:{groupAudit:'event-a'},matches:()=>true,querySelector:()=>target};
+  const query={select(...a){calls.push(['select',...a]);return this;},eq(...a){calls.push(['eq',...a]);return this;},order(){return this;},limit(){return wait.promise;}};
+  f.db.from=table=>{calls.push(['from',table]);return query;};
+  await f.elements.groupEventsPanel.dispatch('toggle',{target:details});
+  assert.deepEqual(calls.filter(x=>x[0]==='eq'),[['eq','organization_id','org-a'],['eq','event_id','event-a']]);
+  await f.provider.setOrganization({id:'org-a',current_role:'specialist'});
+  wait.resolve({data:[{id:1,action:'<img>',created_at:'2020-01-01'}]});await flush();
+  assert.equal(target.innerHTML,'');assert.equal(target.dataset.loaded,undefined);
+});
