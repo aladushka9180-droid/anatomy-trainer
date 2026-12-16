@@ -63,6 +63,17 @@ jobs:
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-journal-apps-v209.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-fixture.sql','utf8'));
+          const identity=fs.readFileSync('minuta-online-booking/supabase-migration-v155.sql','utf8');
+          const identityStart=identity.indexOf('create or replace function public.assign_booking_client_account()');
+          const identityEnd=identity.indexOf('$$;',identity.indexOf('as $$',identityStart))+3;
+          if(identityStart<0||identityEnd<=identityStart)throw Error('v155 identity trigger source not found');
+          console.log(identity.slice(identityStart,identityEnd));
+          console.log('create trigger bookings_assign_client_account before insert or update on public.bookings for each row execute function public.assign_booking_client_account();');
+          const deletion=fs.readFileSync('minuta-online-booking/supabase-migration-v184.sql','utf8');
+          const deletionStart=deletion.indexOf('create or replace function public.provider_delete_booking(');
+          const deletionEnd=deletion.indexOf('comment on function public.provider_delete_booking',deletionStart);
+          if(deletionStart<0||deletionEnd<=deletionStart)throw Error('v184 deletion source not found');
+          console.log(deletion.slice(deletionStart,deletionEnd));
           const fields=fs.readFileSync('minuta-online-booking/supabase-migration-v89.sql','utf8');
           const accessStart=fields.indexOf('create or replace function public.get_minuta_client_field_role(');
           const accessEnd=fields.indexOf('create or replace function public.validate_minuta_client_field_definition(',accessStart);
