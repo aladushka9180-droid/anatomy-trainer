@@ -29,7 +29,8 @@ const test = async (name, run) => { try { await run(); cases.push({ name, status
 function governanceFixture() {
   const elements = new Map();
   const $ = id => {
-    if (!elements.has(id)) elements.set(id, { value: '', disabled: false, hidden: false, textContent: '', innerHTML: '', dataset: {} });
+    if (!elements.has(id)) elements.set(id, { value: '', disabled: false, hidden: false, textContent: '', innerHTML: '', dataset: {},
+      replaceChildren() { this.textContent=''; this.innerHTML=''; } });
     return elements.get(id);
   };
   $('#dataExportFrom').value = '2026-10-01'; $('#dataExportTo').value = '2026-10-02';
@@ -52,11 +53,13 @@ await test('data current owner control', async () => {
   const f = governanceFixture(); f.controller.setOrganization({ id: 'SYNTHETIC_A', current_role: 'owner' });
   f.complete(0, 'owner', 101); await flush();
   assert.deepEqual(f.view(), { owner: 'true', disabled: false, value: 101 });
+  assert.equal(f.$('[data-visit-report-history]').hidden, false);
 });
 await test('data current viewer control', async () => {
   const f = governanceFixture(); f.controller.setOrganization({ id: 'SYNTHETIC_B', current_role: 'viewer' });
   f.complete(0, 'viewer', 202); await flush();
   assert.deepEqual(f.view(), { owner: 'false', disabled: true, value: 202 });
+  assert.equal(f.$('[data-visit-report-history]').hidden, true);
 });
 await test('data old organization result cannot replace current viewer', async () => {
   const f = governanceFixture();
@@ -68,7 +71,11 @@ await test('data old organization result cannot replace current viewer', async (
 await test('data reset disables controls and rejects late response', async () => {
   const f = governanceFixture();
   f.controller.setOrganization({ id: 'SYNTHETIC_A', current_role: 'owner' }); f.complete(0, 'owner', 101); await flush();
+  f.$('[data-visit-report-rows]').textContent='synthetic';
+  f.$('[data-visit-report-history]').open=true;
   f.controller.setOrganization({ id: 'SYNTHETIC_A', current_role: 'owner' }); f.controller.setOrganization(null);
+  assert.equal(f.$('[data-visit-report-rows]').textContent,'');
+  assert.equal(f.$('[data-visit-report-history]').open,false);
   const disabledImmediately = f.view().disabled;
   f.complete(1, 'owner', 303); await flush();
   assert(disabledImmediately); assert.equal(f.view().owner, 'false'); assert(f.view().disabled);

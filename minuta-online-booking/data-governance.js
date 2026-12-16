@@ -92,6 +92,8 @@ const exportDialog = $('#fullDataExportDialog');
 const exportConfirm = $('#fullDataExportConfirm');
 const fullExportButton = $('#exportOrganizationDataBtn');
 const excelExportButton = $('#exportBookingsExcelBtn');
+const history = $('[data-visit-report-history]');
+let historyRevision = 0, historyCursor = null, historyBusy = false;
 const setStatus = (message, tone = '') => { status.textContent = message; status.dataset.tone = tone; };
 const call = async (name, params) => { const { data, error } = await db.rpc(name, params); if (error) throw error; return data; };
 const requireOwner = () => { if (!organization?.id || workspace?.role !== 'owner') throw new Error('Экспорт доступен только владельцу организации.'); };
@@ -131,6 +133,85 @@ const item = items.find(entry => String(entry.action_type || entry.action || '')
 output.textContent = item?.created_at ? `Последняя выгрузка: ${new Date(item.created_at).toLocaleString('ru-RU')}.` : 'Последних выгрузок в журнале нет.';
       }
 
+function historyAllowed() {
+  return Boolean(organization?.id && organization.current_role === 'owner' && workspace?.role === 'owner');
+}
+function clearHistory() {
+  if (!history) return;
+  ++historyRevision;
+  historyBusy = false;
+  historyCursor = null;
+  $('[data-visit-report-rows]').replaceChildren();
+  $('[data-visit-report-status]').textContent = '';
+  $('[data-visit-report-more]').hidden = true;
+  $('[data-visit-report-refresh]').disabled = false;
+}
+function historyRow(item) {
+  const f = item.filters;
+  const segment = { all:'Все клиенты', new:'Новые клиенты', returning:'Повторные клиенты' }[f.segment];
+  const phone = { none:'без телефонов', masked:'телефоны скрыты частично', full:'телефоны полностью' }[f.phone_mode];
+  const result = { requested:'Формируется', prepared:'Сформирован', failed:'Не сформирован', unconfirmed:'Результат не подтверждён' }[item.result];
+  if (!segment || !phone || !result || item.report !== 'visits' || !['csv','pdf','xlsx'].includes(f.format)) throw Error('invalid_report');
+  const branch = organization.locations?.find(row => row.id === f.location);
+  const member = organization.members?.find(row => row.user_id === f.performer);
+  const author = item.author || (item.actor ? 'Сотрудник · ' + item.actor.slice(-6) : 'Удалённый аккаунт');
+  const performer = !f.performer ? 'Все специалисты' : member?.display_name || member?.name || 'Специалист · ' + f.performer.slice(-6);
+  const location = !f.location ? 'Все филиалы' : branch?.name || 'Филиал · ' + f.location.slice(-6);
+  const date = value => new Date(value+'T12:00:00').toLocaleDateString('ru-RU');
+  const row = document.createElement('div'), label = document.createElement('span');
+  row.className = 'data-request-row';
+  label.style.overflowWrap = 'anywhere';
+  const heading = document.createElement('strong');
+  heading.textContent = 'Визиты · ' + f.format.toUpperCase() + ' · ' + result;
+  label.append(heading);
+  for (const text of [
+    new Date(item.created_at).toLocaleString('ru-RU') + ' · ' + author,
+    date(f.start) + ' — ' + date(f.end), location + ' · ' + performer, segment + ' · ' + phone
+  ]) {
+    const line = document.createElement('small');
+    line.textContent = text;
+    label.append(line);
+  }
+  row.append(label);
+  return row;
+}
+async function loadReportHistory(more = false) {
+  if (!history?.open || !historyAllowed() || historyBusy || (more && !historyCursor)) return;
+  const context = contextRevision, revision = ++historyRevision, id = organization.id;
+  const current = () => context === contextRevision && revision === historyRevision
+    && history.open && historyAllowed() && organization.id === id;
+  const target = $('[data-visit-report-rows]'), message = $('[data-visit-report-status]');
+  const next = $('[data-visit-report-more]'), refresh = $('[data-visit-report-refresh]');
+  const before = more ? historyCursor : null;
+  historyBusy = next.disabled = refresh.disabled = true;
+  message.textContent = 'Загружаем историю…';
+  try {
+    const data = await call('list_minuta_report_files', { p_organization:id, p_before:before });
+    if (!current()) return;
+    if (data?.organization_id !== id || !Array.isArray(data.items) || data.items.length > 21) throw Error('invalid_response');
+    let cursor = before;
+    for (const item of data.items) {
+      if (typeof item.id !== 'string' || !/^[1-9]\d*$/.test(item.id)
+        || (cursor && BigInt(item.id) >= BigInt(cursor))) throw Error('invalid_page');
+      cursor = item.id;
+    }
+    const rows = data.items.slice(0,20).map(historyRow);
+    if (more) target.append(...rows);
+    else target.replaceChildren(...rows);
+    historyCursor = data.items.length > 20 ? data.items[19].id : null;
+    next.hidden = !historyCursor;
+    message.textContent = target.childElementCount ? '' : 'Запросов пока нет.';
+  } catch {
+    if (!current()) return;
+    target.replaceChildren();
+    historyCursor = null;
+    next.hidden = true;
+    message.textContent = 'История недоступна. Проверьте права и обновите список.';
+  } finally {
+    if (revision === historyRevision) historyBusy = next.disabled = refresh.disabled = false;
+  }
+}
+
 const render = () => {
 const settings = workspace?.settings || {};
 ['bookingRetentionMonths', 'visitorRetentionDays', 'auditRetentionMonths', 'deletionGraceDays'].forEach(id => {
@@ -140,6 +221,10 @@ element.value = settings[key] ?? element.value;
 element.disabled = workspace?.role !== 'owner';
         });
 card.dataset.owner = workspace?.role === 'owner' ? 'true' : 'false';
+if (history) {
+  history.hidden = !historyAllowed();
+  if (history.hidden) { history.open = false; clearHistory(); }
+}
 validateRange();
 renderLastExport();
 const list = $('#dataGovernanceRequests');
@@ -232,6 +317,9 @@ await load();
 
 function bind() {
 setDefaultRange();
+history?.addEventListener('toggle', () => history.open ? void loadReportHistory() : clearHistory());
+$('[data-visit-report-refresh]')?.addEventListener('click', () => void loadReportHistory());
+$('[data-visit-report-more]')?.addEventListener('click', () => void loadReportHistory(true));
 exportFrom?.addEventListener('change', validateRange);
 exportTo?.addEventListener('change', validateRange);
 excelExportButton?.addEventListener('click', () => exportBookings().catch(error => notify(error.message || 'Не удалось подготовить Excel.')));
