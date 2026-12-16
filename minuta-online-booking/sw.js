@@ -50,7 +50,7 @@ const ASSETS = [
   './booking-policy-management.js?v=811',
   './team-calendar.js?v=1134',
   './free-slots-share.js?v=1047',
-  './group-bookings.js?v=1134',
+  './group-bookings.js?v=1136',
   './booking-widgets.js?v=811',
   './onboarding.js?v=811',
   './provider-read-fetch.js?v=1004',
@@ -68,6 +68,9 @@ const ASSETS = [
 ];
 
 const OPTIONAL_ASSETS = [
+  './group-management.css?v=1136',
+  './group-management.js?v=1136',
+  './notification-center.js?v=1136',
   './voice-wake.js?v=1134',
   './client-guests.js?v=1134',
   './four-provider-tools.js?v=1134',
@@ -186,7 +189,7 @@ const OPTIONAL_ASSETS = [
   './provider-integrations.css?v=1008',
   './finance-center.css?v=1134',
   './finance-center.js?v=1134',
-  './finance-center-provider.js?v=1134',
+  './finance-center-provider.js?v=1136',
   './client-records.css?v=811',
   './client-records.js?v=811',
   './messages.html',

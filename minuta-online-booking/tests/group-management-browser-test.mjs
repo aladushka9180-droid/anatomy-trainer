@@ -4,7 +4,7 @@ process.env.NATIVE_CAPTURE_ADDITIONAL='1';process.env.NATIVE_CAPTURE_DATE='2026-
 const {serveNativeCaptureFixture}=await import(pathToFileURL(process.env.GROUP_NATIVE_FIXTURE).href),{chromium}=await import(pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href);
 const f=await serveNativeCaptureFixture(),sha=execFileSync('git',['rev-parse','HEAD']).toString().trim();assert.equal(new URL(f.origin).hostname,'127.0.0.1');
 const org='33333333-3333-4333-8333-333333333333',uid='11111111-1111-4111-8111-111111111111',loc='44444444-4444-4444-8444-444444444444',id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
-const report={sha,proof:'Pinned original Pro assets, test HTML includes proposed JS/CSS hookup. Synthetic isolated HTTP writes only; no production API or delivery.',widths:[],issues:[],blocked:[],commands:[]};let browser,page;const staticFiles=new Set();
+const report={sha,proof:'Pinned original Pro assets, unmodified release HTML includes integrated JS/CSS hookup. Synthetic isolated HTTP writes only; no production API or delivery.',widths:[],issues:[],blocked:[],commands:[]};let browser,page;const staticFiles=new Set();
 try{
  browser=await chromium.launch({headless:true});
  for(const width of [390,760,1440]){
@@ -25,7 +25,11 @@ try{
     let bytes;try{bytes=execFileSync('git',['cat-file','blob',sha+':minuta-online-booking/'+file],{maxBuffer:20000000});}catch{return r.abort();}
     if(file==='provider.html'){
      const html=bytes.toString(),marker=/<script src="group-bookings\.js[^\"]*"[^>]*><\/script>/;
-     assert.ok(marker.test(html));bytes=Buffer.from(html.replace(marker,m=>'<link rel="stylesheet" href="group-management.css"><script src="group-management.js" defer></script>'+m));
+     assert.ok(marker.test(html));
+     const before=html.slice(0,html.search(marker));
+     assert.match(before,/<link rel="stylesheet" href="group-management\.css\?v=\d+">/);
+     assert.match(before,/<script src="group-management\.js\?v=\d+" defer><\/script>/);
+     assert.equal(html.split('src="group-management.js?').length,2);
     }
     staticFiles.add(file);return r.fulfill({body:bytes,contentType:({html:'text/html',js:'application/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png',woff2:'font/woff2',webmanifest:'application/manifest+json',json:'application/json',webp:'image/webp'})[file.split('.').pop()]});
    }
