@@ -27,8 +27,30 @@ function reportExportFullConsent() {
   return Boolean(document.querySelector('.report-export-review .report-audit-consent input:checked'));
 }
 const reportExportPending = new Map();
+const reportExportButtons = new WeakMap();
+function reportExportBusyButton(button) {
+  if (!button) return () => {};
+  let state = reportExportButtons.get(button);
+  if (!state) {
+    const label = button.querySelector('strong');
+    state = { count:0, disabled:button.disabled, label, text:label?.textContent };
+    reportExportButtons.set(button, state);
+  }
+  state.count += 1;
+  button.disabled = true;
+  if (state.label) state.label.textContent = 'Готовим…';
+  return () => {
+    state.count -= 1;
+    if (state.count) return;
+    reportExportButtons.delete(button);
+    button.disabled = state.disabled;
+    if (state.label) state.label.textContent = state.text;
+  };
+}
 function reportExportOnce(format, privacy, work) {
   const scope = reportExportScope();
+  // The review dialog clears its checkbox on close after confirmation.
+  // Consent belongs to this request; role and scope are still rechecked before delivery.
   const consent = privacy === 'full' && reportExportFullConsent();
   const key = JSON.stringify([format, privacy, consent, scope]);
   if (reportExportPending.has(key)) return reportExportPending.get(key);
@@ -169,34 +191,32 @@ async function reportExportXlsxInBackground(privacy, scope, consent) {
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
   const button = $('[data-report-export="xlsx"]');
-  const originalText = button?.querySelector('strong')?.textContent || '';
-  if (button) button.disabled = true;
-  if (button?.querySelector('strong')) button.querySelector('strong').textContent = 'Готовим…';
-  let worker;
+  const releaseButton = reportExportBusyButton(button);
+  let worker, workerTimeout;
   try {
+    let result;
+    try {
       worker = new Worker('./report-worker.js?v=811');
-    const result = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('report_worker_timeout')), 20000);
-      worker.onmessage = event => {
-        clearTimeout(timeout);
-        if (event.data?.error || !event.data?.blob) reject(new Error(event.data?.error || 'report_worker_failed'));
-        else resolve(event.data.blob);
-      };
-      worker.onerror = event => { clearTimeout(timeout); reject(event.error || new Error('report_worker_failed')); };
-      worker.postMessage({ sheets:reportExportSheets(data) });
-    });
+      result = await new Promise((resolve, reject) => {
+        workerTimeout = setTimeout(() => reject(new Error('report_worker_timeout')), 20000);
+        worker.onmessage = event => {
+          clearTimeout(workerTimeout);
+          if (event.data?.error || !event.data?.blob) reject(new Error(event.data?.error || 'report_worker_failed'));
+          else resolve(event.data.blob);
+        };
+        worker.onerror = event => { clearTimeout(workerTimeout); reject(event.error || new Error('report_worker_failed')); };
+        worker.postMessage({ sheets:reportExportSheets(data) });
+      });
+    } catch {
+      if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
+      result = reportProfessionalWorkbook(reportExportSheets(data));
+    }
     if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
     reportExportDownload(result, reportExportFilename(data.range, 'xlsx'));
     notify('Готовый отчёт Excel скачан');
-  } catch {
-    if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-    const fallback = reportProfessionalWorkbook(reportExportSheets(data));
-    if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-    reportExportDownload(fallback, reportExportFilename(data.range, 'xlsx'));
-    notify('Готовый отчёт Excel скачан');
   } finally {
+    clearTimeout(workerTimeout);
     worker?.terminate();
-    if (button) button.disabled = false;
-    if (button?.querySelector('strong')) button.querySelector('strong').textContent = originalText;
+    releaseButton();
   }
 }

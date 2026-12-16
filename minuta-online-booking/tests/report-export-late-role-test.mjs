@@ -101,6 +101,13 @@ await check('specialist stale all performer rejected before RPC',async()=>{
  assert.equal(h.calls.some(c=>c.name==='get_minuta_report_export_bookings'),false);
 });
 await check('full owner without consent denied',async()=>{const h=harness();h.state.consent=false;await h.run("exportBookingsCsv('full')");assert.equal(h.built.length,0);assert.equal(h.downloads.length,0)});
+await check('confirmed full consent survives the normal review-dialog close reset',async()=>{
+ const h=harness();const pending=h.run("exportBookingsXlsxInBackground('full')");
+ for(let turn=0;turn<80&&!h.state.worker;turn++)await Promise.resolve();assert.ok(h.state.worker);
+ h.state.consent=false; // statistics-audit-ui clears the checkbox when confirmation closes the dialog.
+ h.state.worker.onmessage({data:{blob:new Blob(['fictional consented file'])}});await pending;
+ assert.equal(h.downloads.length,1);
+});
 await check('unknown branch denied',async()=>{const h=harness({location:'foreign'});await h.run("exportBookingsCsv('masked')");assert.equal(h.downloads.length,0)});
 for(const mismatch of ['phone','branch'])await check(`bad RPC ${mismatch} rejected`,async()=>{
  const h=harness({location:'branch-a'});h.state.mismatch=mismatch;await h.run("exportBookingsCsv('masked')");assert.equal(h.downloads.length,0);
