@@ -18369,10 +18369,20 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
   onTeamProfile:item => openClientProfileFromBooking(item.id,item.client_phone),
   attachVisitLinks:(item,orgId,root) => batchBookingsController?.attachLinks?.({...item,organization_id:orgId},root),
   onTeamSale:async (item,orgId,role,current) => {
+    const {data:stores,error} = await db.from('inventory_warehouses')
+      .select('id,organization_id,location_id,active').eq('organization_id',orgId)
+      .eq('location_id',item.location_id).eq('active',true).limit(2);
+    if (!current()) return;
+    const store = stores?.[0];
+    if (error || stores?.length !== 1 || !store?.active || store.organization_id !== orgId
+        || !item.location_id || store.location_id !== item.location_id) {
+      notify('Не найден активный склад филиала записи. Проверьте склады и доступ.');
+      return;
+    }
     const controller = await ensureOrganizationFeature('commercePanel');
     const active = organizationController?.getActiveOrganization?.();
     if (!current() || !controller || active?.id !== orgId || active.current_role !== role) return;
-    if (!controller.startTeamSale?.(item,orgId,role)) {
+    if (!controller.startTeamSale?.(item,orgId,role,store)) {
       notify('Не удалось связать продажу с записью. Проверьте раздел продаж и доступ к складу.');
       return;
     }
