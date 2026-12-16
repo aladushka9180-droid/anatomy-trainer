@@ -175,7 +175,8 @@ test('F1: trailing-zero pending transfer retry preserves exact RPC payload and r
 test('inventory operation scanner names the item without changing its mode', async () => {
   const html = readFileSync(new URL('../provider.html', import.meta.url), 'utf8');
   assert.match(html, /id="inventoryMovementScan"[^>]*>Сканировать товар<\/button>/);
-  assert.match(html, /id="inventoryMovementScan"[^>]*data-code-scan-mode="sale"[^>]*data-code-scan-title="Товар для операции"/);
+  assert.match(html, /id="inventoryMovementScan"[^>]*data-code-scan-mode="inventory"[^>]*data-code-scan-title="Товар для операции"/);
+  assert.doesNotMatch(html, /id="inventoryMovementScan"[^>]*data-code-scan-preset="sale"/);
   const h = createHarness(); await h.ready();
   assert.equal(h.node('inventoryMovementScan').textContent, 'Сканировать товар');
   assert.equal(h.node('inventoryMovementScan').dataset.codeScanMode, 'inventory');
