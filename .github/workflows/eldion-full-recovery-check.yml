@@ -23,7 +23,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
       - name: Prepare pinned verification and isolated restore tools
@@ -256,7 +256,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
         if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
