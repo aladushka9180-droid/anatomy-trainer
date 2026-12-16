@@ -57,7 +57,8 @@ fail=once(fail,'begin\n  select queue.*',`begin
  v_context:=coalesce(current_setting('minuta.group_notification_context_candidate',true),'');
  perform set_config('minuta.group_notification_context_candidate','fail:'||p_outbox::text||':'||p_lock_token::text,true);
  select queue.*`);
-fail=once(fail,'  v_retry:=coalesce(p_retryable,true)',`  if v_error_code ~* '(network_error|delivery_unknown|timeout|_(408|5[0-9]{2})$)' then
+fail=once(fail,'  v_retry:=coalesce(p_retryable,true)',`  if v_error_code ~* '(network_error|delivery_unknown|timeout|_(408|5[0-9]{2})$)'
+   or (v_error_code ~* '^telegram_([0-9]+|NaN|-?Infinity|-[0-9]+)$' and v_error_code !~* '^telegram_4[0-9]{2}$') then
    v_error_code:='group_delivery_unknown';p_retryable:=false;
   end if;
   if v_error_code='telegram_403' then

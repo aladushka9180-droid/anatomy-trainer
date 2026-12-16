@@ -207,12 +207,15 @@ try{
  equal(await scalar(`select public.fail_group_notification_candidate('${tgB.outbox_id}','${tgB.lock_token}','telegram_403','synthetic',false,null)`),'failed');
  await db.exec('reset role');equal(await scalar(`select active from public.notification_recipient_endpoints where channel='telegram'`),false);
  // Direct SQL callers cannot downgrade a transport-unknown error to retryable.
- for(const code of ['sms_network_error','sms_504','sms_500']){
+ for(const code of ['sms_network_error','sms_504','sms_500','telegram_200','telegram_204','telegram_299','telegram_NaN','telegram_Infinity','telegram_-1']){
   await db.exec(`reset role;update public.group_booking_events set start_time=start_time+interval '1 minute' where id='${event}'`);
   await role('service_role');await enqueue();const uncertain=(await claim()).rows[0];assert.ok(uncertain);checks++;
   equal(await scalar(`select public.fail_group_notification_candidate('${uncertain.outbox_id}','${uncertain.lock_token}','${code}','synthetic',true,null)`),'failed');
   await db.exec('reset role');equal(await scalar(`select last_error_code from public.notification_outbox where id='${uncertain.outbox_id}'`),'group_delivery_unknown');
+  await role('authenticated');await error(`select public.retry_group_reminder_candidate('${uncertain.outbox_id}')`,'notification_retry_blocked_ambiguous_delivery');
+  await role('service_role');equal(Number(await enqueue()),0);equal((await claim()).rows.length,0);
  }
+ await db.exec('reset role');
  if(native){
   // 500 already-covered subjects plus a no-op failed row and a busy eligible
   // subject must not retain prefix locks or block the next eligible subject.

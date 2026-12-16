@@ -22,7 +22,9 @@ export async function runGroupNotificationCandidate({enabled,testMode,channels,l
   }catch{response={ok:false,errorCode:'group_delivery_unknown',errorMessage:'Результат попытки неизвестен',retryable:false};}
   // Gateway adapters may resolve a transport failure as a retryable object.
   // Without a qualified idempotent provider this is as ambiguous as a throw.
-  if(!response.ok && /(?:network_error|delivery_unknown|timeout|_(?:408|5[0-9]{2})$)/i.test(response.errorCode||'')){
+  const code=response.errorCode||'';
+  const telegramUnconfirmed=/^telegram_(?:[0-9]+|NaN|-?Infinity|-[0-9]+)$/i.test(code) && !/^telegram_4[0-9]{2}$/i.test(code);
+  if(!response.ok && (telegramUnconfirmed || /(?:network_error|delivery_unknown|timeout|_(?:408|5[0-9]{2})$)/i.test(code))){
    response={ok:false,errorCode:'group_delivery_unknown',errorMessage:'Результат попытки неизвестен',retryable:false};
   }
   if(response.ok){

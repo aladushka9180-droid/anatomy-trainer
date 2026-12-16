@@ -174,6 +174,22 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
   }
   let body: Record<string, unknown> = {};
   try { body = await response.json(); } catch { /* status is enough */ }
+  if (job.kind === "group_reminder") {
+    // A successful HTTP exchange alone is not a Bot API acknowledgment.
+    // Keep this stricter group contract out of the legacy booking path.
+    const object = body !== null && typeof body === "object" && !Array.isArray(body);
+    const result = object ? body.result as Record<string, unknown> | null | undefined : undefined;
+    const accepted = response.ok && object && body.ok === true
+      && result !== null && typeof result === "object" && !Array.isArray(result)
+      && typeof result.message_id === "number" && Number.isSafeInteger(result.message_id) && result.message_id > 0;
+    const rejected = !response.ok && object && body.ok === false
+      && Number.isInteger(body.error_code) && body.error_code === response.status
+      && response.status >= 400 && response.status < 500 && response.status !== 408;
+    if (!accepted && !rejected) return {
+      ok:false,errorCode:"telegram_delivery_unknown",
+      errorMessage:"Подтверждение Telegram неоднозначно; повтор заблокирован",retryable:false,
+    };
+  }
   if (!response.ok || body.ok !== true) return {
     ok: false,
     errorCode: `telegram_${Number(body.error_code || response.status)}`,

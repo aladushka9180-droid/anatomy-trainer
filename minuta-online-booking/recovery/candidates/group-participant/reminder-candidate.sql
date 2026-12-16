@@ -530,7 +530,8 @@ begin
  select queue.* into v_job from public.notification_outbox queue
   where queue.id=p_outbox and queue.status='sending' and queue.lock_token=p_lock_token for update;
   if not found then raise exception using errcode='P0001',message='notification_lease_lost'; end if;
-  if v_error_code ~* '(network_error|delivery_unknown|timeout|_(408|5[0-9]{2})$)' then
+  if v_error_code ~* '(network_error|delivery_unknown|timeout|_(408|5[0-9]{2})$)'
+   or (v_error_code ~* '^telegram_([0-9]+|NaN|-?Infinity|-[0-9]+)$' and v_error_code !~* '^telegram_4[0-9]{2}$') then
    v_error_code:='group_delivery_unknown';p_retryable:=false;
   end if;
   if v_error_code='telegram_403' then
