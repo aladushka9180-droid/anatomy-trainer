@@ -2,11 +2,18 @@
 begin;
 set local lock_timeout='2s';
 set local statement_timeout='30s';
+lock table public.bookings,public.services in share row exclusive mode;
 lock table public.booking_reviews in access exclusive mode;
 lock table public.minuta_review_actions in access exclusive mode;
+lock table public.minuta_review_bindings in access exclusive mode;
 do $guard$
 declare src record; f regprocedure;
 begin
+  if exists(select from public.booking_reviews r
+    left join public.bookings b on b.id=r.booking_id
+    left join public.organizations o on o.id=b.organization_id
+    where o.id is null or not public.minuta_review_matches(r,b))
+    then raise exception 'review_binding_rollback_failed'; end if;
   if exists(select from public.minuta_review_actions)
     or exists(select from public.booking_reviews where portfolio_removed or widget_approved or moderation_revision<>0)
     then raise exception 'review_history_present'; end if;

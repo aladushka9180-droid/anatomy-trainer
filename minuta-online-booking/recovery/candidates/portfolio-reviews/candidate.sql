@@ -2,6 +2,9 @@
 begin;
 set local lock_timeout='2s';
 set local statement_timeout='30s';
+-- Keep the preflight and original identity snapshot in the same write-free window.
+lock table public.bookings,public.services in share row exclusive mode;
+lock table public.booking_reviews in access exclusive mode;
 do $guard$
 begin
   if not exists(select from pg_class where oid='public.booking_reviews'::regclass and relrowsecurity)
@@ -11,6 +14,14 @@ begin
       and prosecdef and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')
       ='344e07477a6f904f4b3143af1c9b71d764d94786bdca72ede5011dab664d5339')
     then raise exception 'unexpected_review_schema'; end if;
+  if exists(select from public.booking_reviews r
+    left join public.bookings b on b.id=r.booking_id
+    left join public.services s on s.id=r.service_id
+    left join public.organizations o on o.id=b.organization_id
+    where o.id is null or b.client_account_id is distinct from r.client_account_id
+      or b.performer_id is distinct from r.performer_id or s.performer_id is distinct from r.performer_id
+      or b.service_id is distinct from r.service_id)
+    then raise exception 'review_binding_preflight_failed'; end if;
 end
 $guard$;
 
@@ -90,9 +101,15 @@ begin
   changed:=row(new.review_text,new.rating) is distinct from row(old.review_text,old.rating);
   select k.organization_id,public.minuta_review_matches(old::public.booking_reviews,b) into org,matches
     from public.minuta_review_bindings k join public.bookings b on b.id=k.booking_id where k.review_id=old.id;
-  if pg_trigger_depth()=1 and not exists(select from public.bookings b
-      where b.id=old.booking_id and public.minuta_review_matches(old::public.booking_reviews,b) for share) then
-    raise exception using errcode='42501',message='review_identity_changed';
+  -- The v61 writer already owns the review. Never wait here for v155's booking lock.
+  if pg_trigger_depth()=1 then
+    begin
+      perform 1 from public.bookings b where b.id=old.booking_id
+        and public.minuta_review_matches(old::public.booking_reviews,b) for share nowait;
+      if not found then raise exception using errcode='42501',message='review_identity_changed'; end if;
+    exception when lock_not_available then
+      raise exception using errcode='55P03',message='review_busy';
+    end;
   end if;
   if matches is not true then
     if pg_trigger_depth()<2 or new.published or changed or old.portfolio_removed<>new.portfolio_removed then
@@ -248,7 +265,7 @@ begin
   select v.* into r from public.booking_reviews v join public.bookings b on b.id=v.booking_id
     where v.id=p_review and v.performer_id=actor and b.performer_id=actor and b.organization_id=p_organization
       and public.minuta_review_matches(v,b)
-    for update of v for share of b;
+    for update of v nowait for share of b nowait;
   if not found then raise exception using errcode='42501',message='review_access_denied'; end if;
   if r.moderation_revision is distinct from p_revision or r.portfolio_removed<>(p_action='restore')
     or (p_action='show' and r.published) or (p_action='hide' and not r.published)
@@ -264,7 +281,7 @@ begin
           and p_permission_confirmed is true
           and encode(public.minuta_review_edition(r,p_organization,s.name),'hex')=p_edition
           and (r.review_text||' '||s.name) !~* '(@|https?://|www\.|([0-9][^[:alpha:]]*){7})'))
-    for share of s,bo)
+    for share of s,bo nowait)
     then raise exception using errcode='22023',message='review_not_eligible'; end if;
   update public.booking_reviews set portfolio_removed=(p_action='remove'),
     published=case when p_action='show' then true when p_action in ('remove','restore','hide') then false else published end,
@@ -276,6 +293,8 @@ begin
            case when p_action='approve' then 'performer_confirmed_permission' end);
   return jsonb_build_object('organization_id',p_organization,'actor_id',actor,'review_id',p_review,
     'revision',r.moderation_revision::text,'action',p_action);
+exception when lock_not_available then
+  raise exception using errcode='55P03',message='review_busy';
 end $$;
 
 -- Bind the public link to the organization even if a slug is reassigned. No author, booking, phone, identifier, or private metadata.

@@ -201,6 +201,9 @@
         const reply=await db.rpc('moderate_minuta_portfolio_review',{p_organization:s.org,p_review:row.review_id,
           p_revision:row.revision,p_action:action,p_edition:action==='approve'?row.edition:null,p_permission_confirmed:action==='approve'});
         if(!current(token,version))return;
+        if(reply.error?.code==='55P03'){
+          notify('Отзыв сейчас изменяют. Обновите список и повторите действие.');failure();return;
+        }
         if(reply.error||reply.data?.review_id!==row.review_id||reply.data.actor_id!==s.actor||
            reply.data.organization_id!==s.org||reply.data.action!==action||
            reply.data.revision!==String(BigInt(row.revision)+1n))throw Error('unconfirmed');

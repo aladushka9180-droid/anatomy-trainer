@@ -1,5 +1,4 @@
-// No connection strings. PGlite uses a new in-memory filesystem on every call.
-const {PGlite}=require('@electric-sql/pglite');
+// Default: PGlite in memory. Native adapter verifies its disposable cluster before fixture creation.
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const read=file=>require('node:fs').readFileSync(path.join(__dirname,'..',file),'utf8').replaceAll('\r\n','\n');
@@ -9,8 +8,7 @@ const key=(slug,organization=org)=>require('node:crypto').createHash('sha256').u
 const org='33333333-3333-4333-8333-333333333333',user='11111111-1111-4111-8111-111111111111';
 const candidate=read('recovery/candidates/portfolio-reviews/candidate.sql');
 const rollback=read('recovery/candidates/portfolio-reviews/rollback.sql');
-async function fixture(){
-  const db=new PGlite();
+async function fixture(db=new (require('@electric-sql/pglite').PGlite)()){
   const v61=read('supabase-migration-v61.sql'), v159=read('supabase-migration-v159.sql');
   const sql=s=>db.exec(s);
   const rows=async(s,args=[])=>(await db.query(s,args)).rows;
@@ -103,16 +101,20 @@ if(require.main===module)(async()=>{
     await sql("begin;alter function public.get_client_bookings_v3(text) security invoker");
     await deny(sql(candidate),'P0002');await sql('rollback');
     eq(await legacy(),original);
-    await rows('update bookings set client_account_id=null where id=$1',[id(10)]);
-    await sql(candidate);
-    eq((await feed()).items.length,2);
-    eq((await old()).length,2);
-    eq((await service()).length,1);
-    eq((await as(null,"select review_text from get_client_bookings_v3('synthetic')"))[0].review_text,null);
-    await sql(rollback);
-    await rows('update bookings set client_account_id=$1 where id=$2',[id(40),id(10)]);
+    for(const [field,next] of [['client_account_id',null],['client_account_id',id(41)],['service_id',id(91)],['performer_id',id(30)],['organization_id',null]]){
+      await sql('begin');
+      await rows('update bookings set '+field+'=$1 where id=$2',[next,id(10)]);
+      await assert.rejects(sql(candidate),/review_binding_preflight_failed/);checks++;
+      await sql('rollback');eq(await legacy(),original);
+    }
     await sql(candidate);eq((await feed()).items.length,3);eq(await widget(),[]);
     eq(await permissions(),acl);
+    for(const [field,next] of [['client_account_id',null],['client_account_id',id(41)],['service_id',id(90)],['performer_id',id(30)],['organization_id',id(50)]]){
+      await sql('begin');
+      await rows('update bookings set '+field+'=$1 where id=$2',[next,id(11)]);
+      await assert.rejects(sql(rollback),/review_binding_rollback_failed/);checks++;
+      await sql('rollback');eq(await permissions(),acl);
+    }
     await deny(as(user,'select * from minuta_review_bindings'));
     await deny(as(null,"select * from get_minuta_portfolio_reviews($1)",[org]));
     await deny(as(null,"select * from get_provider_booking_reviews()"));
