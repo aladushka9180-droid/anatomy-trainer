@@ -55,7 +55,8 @@ try {
 // v1131 archive navigation and recent contacts add 10235 measured bytes without adding a core file.
   // v1132 calendar title reuse adds 402 measured bytes without adding a core file.
   // v1133 owner report history adds 5872 measured bytes without adding a core file.
-  assert.ok(precacheBytes <= 3_836_067, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
+  assert.ok(precacheBytes <= 3_852_260, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
