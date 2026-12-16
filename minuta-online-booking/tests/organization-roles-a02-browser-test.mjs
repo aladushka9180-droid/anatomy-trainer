@@ -52,8 +52,8 @@ try {
   // Four approved additions: 13 formatter-export bytes + 3,449 shell-hook bytes.
   // Match the exact measured startup cap; no new core assets or spare allowance.
   // v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
-// v1131 archive navigation adds 4621 measured bytes without adding a core file.
-  assert.ok(precacheBytes <= 3_824_179, `Core precache is too large: ${precacheBytes} bytes`);
+// v1131 archive navigation and recent contacts add 10235 measured bytes without adding a core file.
+  assert.ok(precacheBytes <= 3_829_793, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');

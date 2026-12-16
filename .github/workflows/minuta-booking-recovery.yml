@@ -88,6 +88,8 @@ jobs:
       - run: node --check minuta-online-booking/group-bookings.js
       - run: node --check minuta-online-booking/benefit-management.js
       - run: node minuta-online-booking/tests/group-bookings-recovery-test.mjs
+      - run: node minuta-online-booking/tests/recent-client-test.mjs
+      - run: node minuta-online-booking/tests/four-booking-startup-test.mjs
       - run: node minuta-online-booking/tests/benefit-expiry-boundary-test.mjs
       - run: node minuta-online-booking/tests/benefit-client-connection-test.mjs
       - run: node minuta-online-booking/tests/benefit-issue-recovery-test.mjs

@@ -6,10 +6,11 @@ const source = fs.readFileSync(new URL('../provider.js', import.meta.url), 'utf8
 const code = source.slice(source.indexOf('let providerFourController = null;'), source.indexOf('async function providerBookingFingerprint('));
 function fixture(org = null) {
   const form = { isConnected:true, dataset:{} }, sheet = { hidden:false };
-  const state = { org, form, mounts:[], notices:[], loads:0, hold:null };
+  const state = { org, form, mounts:[], recents:[], notices:[], loads:0, hold:null };
   const controller = { async organization() {}, async booking(form, draft) { state.mounts.push({form,draft}); } };
   const box = {
     currentUser:{id:'actor-a'}, sessionGeneration:1,
+    bindNewBookingRecents:request=>state.recents.push(request.form),
     organizationController:{getActiveOrganization:()=>state.org},
     $:id=>id === '#newBookingForm' ? state.form : id === '#bookingSheet' ? sheet : null,
     sessionIsCurrent:(user,generation)=>box.currentUser?.id === user && box.sessionGeneration === generation,
@@ -28,15 +29,18 @@ await check('an early form receives its original guest draft once workspace beco
   const f=fixture(), draft={id:'guest-a',name:'Saved guest'};
   await f.call('booking',f.form,draft);
   assert.equal(f.state.mounts.length,0);
+  assert.equal(f.state.recents.length,0);
   f.state.org=orgA;await f.call('organization');
   assert.equal(f.state.mounts.length,1);
   assert.equal(f.state.mounts[0].form,f.form);assert.equal(f.state.mounts[0].draft,draft);
   await Promise.all([f.call('organization'),f.call('organization')]);
   assert.equal(f.state.mounts.length,1,'workspace refresh must preserve an edited guest');
+  assert.deepEqual(f.state.recents,[f.form]);
 });
 await check('a ready workspace still mounts normally only once',async()=>{
   const f=fixture(orgA);await f.call('booking',f.form,null);await f.call('organization');
   assert.equal(f.state.mounts.length,1);
+  assert.deepEqual(f.state.recents,[f.form]);
 });
 for(const change of ['closed','replaced','detached','logout','session'])await check('ignore pending form after '+change,async()=>{
   const f=fixture();await f.call('booking',f.form,{name:'old'});
@@ -46,6 +50,7 @@ for(const change of ['closed','replaced','detached','logout','session'])await ch
   if(change==='logout')f.box.currentUser={id:'actor-b'};
   if(change==='session')f.box.sessionGeneration++;
   f.state.org=orgA;await f.call('organization');assert.equal(f.state.mounts.length,0);
+  assert.equal(f.state.recents.length,0);
 });
 for(const change of ['closed','replaced','organization','session'])await check('ignore in-flight load after '+change,async()=>{
   const f=fixture(orgA);let release;
@@ -63,5 +68,6 @@ await check('replacement form keeps its own draft',async()=>{
   const draft={name:'new'};await f.call('booking',form,draft);
   f.state.org=orgA;await f.call('organization');
   assert.equal(f.state.mounts.length,1);assert.equal(f.state.mounts[0].form,form);assert.equal(f.state.mounts[0].draft,draft);
+  assert.deepEqual(f.state.recents,[form]);
 });
 console.log(`PASS ${passed} startup and lifecycle scenarios`);
