@@ -76,7 +76,12 @@ const reviews=()=>[5,3,4].map((rating,i)=>({review_id:id(i+1),client_name:'Уч�
       page.on('pageerror',e=>errors.push(e.message));
       page.on('download',d=>downloads.push(d));
       const l=s=>page.locator(s).first(),base=f.origin+'/minuta-online-booking/provider.html';
-      const shot=async label=>{if(out)await page.screenshot({path:path.join(out,stage+'-'+width+'-'+label+'.png')})};
+      const shot=async label=>{
+        if(!out)return;
+        const focus=label==='archive'?l('[data-prv-id]'):l('.provider-reviews-panel');
+        await focus.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+        await page.screenshot({path:path.join(out,stage+'-'+width+'-'+label+'.png')});
+      };
       await page.goto(base+'?section=bookings');
       await l('#loginEmail').fill(f.credentials.email);await l('#loginPassword').fill(f.credentials.password);
       await l('#loginForm button[type=submit]').click();
@@ -143,7 +148,9 @@ const reviews=()=>[5,3,4].map((rating,i)=>({review_id:id(i+1),client_name:'Уч�
         await action('remove').click();await confirm();await visible(2);
         if(!await find('[name=state]').isVisible())await click('[data-prv-toggle]');
         await choose('state','removed');await visible(1);await first.locator('[data-prv-more]').click();await overflow();
-        assert.match(await first.innerText(),/История действий/);await shot('archive');
+        assert.match(await first.innerText(),/История действий/);
+        await first.locator('.prv-extra small').last().scrollIntoViewIfNeeded();
+        await shot('archive');
         await action('restore').click();await confirm();await visible(0);await choose('state','hidden');await visible(2);await waitAction('show');
         assert.deepEqual(writes,['approve','withdraw','approve','hide','show','remove','restore']);
         info.writes=writes;

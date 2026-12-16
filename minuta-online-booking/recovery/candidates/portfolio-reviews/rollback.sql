@@ -18,11 +18,11 @@ begin
 end
 $guard$;
 drop function public.get_minuta_review_widget(text);
-drop function public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text);
+drop function public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text,text);
 drop function public.get_minuta_portfolio_reviews(uuid);
 drop trigger minuta_review_guard on public.booking_reviews;
 drop function public.minuta_review_guard();
 drop table public.minuta_review_actions;
 alter table public.booking_reviews drop constraint minuta_review_publication_state,
-  drop column portfolio_removed, drop column widget_approved, drop column moderation_revision;
+  drop column portfolio_removed, drop column widget_approved, drop column widget_context, drop column moderation_revision;
 commit;

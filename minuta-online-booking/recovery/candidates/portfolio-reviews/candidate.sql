@@ -17,9 +17,11 @@ $guard$;
 alter table public.booking_reviews
   add column portfolio_removed boolean not null default false,
   add column widget_approved boolean not null default false,
+  add column widget_context bytea,
   add column moderation_revision bigint not null default 0,
   add constraint minuta_review_publication_state check
-    ((not portfolio_removed or not published) and (not widget_approved or published));
+    ((not portfolio_removed or not published) and (not widget_approved or published)
+      and widget_approved = (widget_context is not null));
 
 create table public.minuta_review_actions(
   id bigint generated always as identity primary key,
@@ -42,6 +44,7 @@ begin
   if not new.published or row(new.review_text,new.rating,new.service_id,new.performer_id,new.booking_id,new.client_account_id)
     is distinct from row(old.review_text,old.rating,old.service_id,old.performer_id,old.booking_id,old.client_account_id)
     then new.widget_approved:=false; end if;
+  if not new.widget_approved then new.widget_context:=null; end if;
   new.moderation_revision:=old.moderation_revision+1;
   return new;
 end $$;
@@ -76,6 +79,7 @@ begin
     'service_id',s.id,'service_name',s.name,'revision',r.moderation_revision::text,
     'approved',r.widget_approved,'eligible',coalesce(enabled and s.active and b.status<>'cancelled'
       and bo.visit_status='completed' and bookable and s.performer_id=actor and b.service_id=s.id
+      and (not r.widget_approved or r.widget_context=sha256(convert_to(b.organization_id::text||s.name,'UTF8')))
       and (r.review_text||' '||s.name) !~* '(@|https?://|www\.|([0-9][^[:alpha:]]*){7})',false),
     'history',coalesce((select jsonb_agg(jsonb_build_object('action',h.operation,'at',h.occurred_at)
       order by h.revision desc) from public.minuta_review_actions h
@@ -91,7 +95,7 @@ begin
 end $$;
 
 create function public.moderate_minuta_portfolio_review(
-  p_organization uuid,p_review uuid,p_revision bigint,p_action text
+  p_organization uuid,p_review uuid,p_revision bigint,p_action text,p_service_name text default null
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare actor uuid:=auth.uid(); member_role text; bookable boolean; r public.booking_reviews%rowtype;
 begin
@@ -105,7 +109,7 @@ begin
     then raise exception using errcode='42501',message='review_access_denied'; end if;
   select v.* into r from public.booking_reviews v join public.bookings b on b.id=v.booking_id
     where v.id=p_review and v.performer_id=actor and b.performer_id=actor and b.organization_id=p_organization
-    for update of v;
+    for update of v for share of b;
   if not found then raise exception using errcode='42501',message='review_access_denied'; end if;
   if r.moderation_revision is distinct from p_revision or r.portfolio_removed<>(p_action='restore')
     or (p_action='show' and r.published) or (p_action='hide' and not r.published)
@@ -118,11 +122,14 @@ begin
     where b.id=r.booking_id and b.organization_id=p_organization and b.status<>'cancelled'
       and bo.visit_status='completed' and (p_action='show' or
         (o.public_booking_enabled and bookable and s.active and b.service_id=s.id and s.performer_id=actor
-          and (r.review_text||' '||s.name) !~* '(@|https?://|www\.|([0-9][^[:alpha:]]*){7})')))
+          and s.name=p_service_name
+          and (r.review_text||' '||s.name) !~* '(@|https?://|www\.|([0-9][^[:alpha:]]*){7})'))
+    for share of s,bo)
     then raise exception using errcode='22023',message='review_not_eligible'; end if;
   update public.booking_reviews set portfolio_removed=(p_action='remove'),
     published=case when p_action='show' then true when p_action in ('remove','restore','hide') then false else published end,
-    widget_approved=(p_action='approve')
+    widget_approved=(p_action='approve'),
+    widget_context=case when p_action='approve' then sha256(convert_to(p_organization::text||p_service_name,'UTF8')) end
     where id=p_review returning * into r;
   insert into public.minuta_review_actions(organization_id,review_id,actor_id,operation,revision)
     values(p_organization,p_review,actor,p_action,r.moderation_revision);
@@ -143,14 +150,15 @@ create function public.get_minuta_review_widget(p_slug text) returns table(
     join public.organization_memberships m on m.organization_id=o.id and m.user_id=r.performer_id and m.active and m.is_bookable
     where o.public_slug=p_slug and o.status='active' and o.public_booking_enabled
       and s.active and r.published and r.widget_approved and not r.portfolio_removed
+      and r.widget_context=sha256(convert_to(o.id::text||s.name,'UTF8'))
       and (r.review_text||' '||s.name) !~* '(@|https?://|www\.|([0-9][^[:alpha:]]*){7})'
       and b.status<>'cancelled' and bo.visit_status='completed'
     order by r.created_at desc,r.id desc limit 12
 $$;
 revoke all on function public.get_minuta_portfolio_reviews(uuid),
-  public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text),
+  public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text,text),
   public.get_minuta_review_widget(text) from public,anon,authenticated,service_role;
 grant execute on function public.get_minuta_portfolio_reviews(uuid),
-  public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text) to authenticated;
+  public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text,text) to authenticated;
 grant execute on function public.get_minuta_review_widget(text) to anon,authenticated;
 commit;

@@ -59,7 +59,7 @@ async function fixture(){
   async function rpc(actor,name,p={}){
     switch(name){
       case 'get_minuta_portfolio_reviews':return (await as(actor,'select public.get_minuta_portfolio_reviews($1) data',[p.p_organization]))[0].data;
-      case 'moderate_minuta_portfolio_review':return (await as(actor,'select public.moderate_minuta_portfolio_review($1,$2,$3,$4) data',[p.p_organization,p.p_review,p.p_revision,p.p_action]))[0].data;
+      case 'moderate_minuta_portfolio_review':return (await as(actor,'select public.moderate_minuta_portfolio_review($1,$2,$3,$4,$5) data',[p.p_organization,p.p_review,p.p_revision,p.p_action,p.p_service_name??null]))[0].data;
       case 'get_minuta_review_widget':return as(null,'select * from public.get_minuta_review_widget($1)',[p.p_slug]);
       default:throw Error('unknown fixture operation');
     }
@@ -74,7 +74,7 @@ if(require.main===module)(async()=>{
   function eq(a,b){assert.deepEqual(a,b);checks++}
   async function deny(p,code='42501'){await assert.rejects(p,e=>e.code===code);checks++}
   const feed=(actor=user,scope=org)=>rpc(actor,'get_minuta_portfolio_reviews',{p_organization:scope});
-  const change=(action,rev,actor=user,scope=org,review=id(1))=>rpc(actor,'moderate_minuta_portfolio_review',{p_organization:scope,p_review:review,p_revision:rev,p_action:action});
+  const change=(action,rev,actor=user,scope=org,review=id(1))=>rpc(actor,'moderate_minuta_portfolio_review',{p_organization:scope,p_review:review,p_revision:rev,p_action:action,p_service_name:action==='approve'?'Массаж спины':null});
   const widget=(slug='local-native-fixture')=>rpc(null,'get_minuta_review_widget',{p_slug:slug});
   const old=()=>as(user,'select * from get_provider_booking_reviews()');
   const service=()=>as(null,'select * from get_public_service_reviews_v159($1)',[id(90)]);
@@ -88,7 +88,17 @@ if(require.main===module)(async()=>{
     await deny(change('remove',0,id(30)));await deny(change('remove',0,user,id(50)));
     await deny(as(user,'select * from minuta_review_actions'));await deny(as(null,'select * from booking_reviews'));
     eq((await feed(user,id(50))).items,[]);eq((await feed(id(30))).items,[]);
+    await rows("update services set name='Другая услуга' where id=$1",[id(90)]);
+    await deny(change('approve',0),'22023');
+    await rows("update services set name='Массаж спины' where id=$1",[id(90)]);
     eq((await change('approve',0)).revision,'1');eq((await widget()).length,1);eq(await widget('other-org'),[]);
+    await rows("update services set name='Переименование' where id=$1",[id(90)]);
+    eq(await widget(),[]);eq((await feed()).items[0].eligible,false);
+    await rows("update services set name='Массаж спины' where id=$1",[id(90)]);
+    await rows('update bookings set organization_id=$1 where id=$2',[id(50),id(10)]);
+    eq(await widget('other-org'),[]);eq(await widget(),[]);
+    await rows('update bookings set organization_id=$1 where id=$2',[org,id(10)]);
+    eq((await widget()).length,1);
     eq(Object.keys((await widget())[0]).sort(),['created_at','rating','review_text','service_name']);
     await deny(change('approve',0),'22023');
     await change('withdraw',1);eq(await widget(),[]);eq((await service()).length,2);
