@@ -4,7 +4,33 @@
   const actions = {show:'Опубликовать на сайте',hide:'Скрыть с сайта',approve:'Добавить в виджет',
     withdraw:'Убрать из виджета',remove:'Удалить',restore:'Восстановить'};
   const titles = {show:'Опубликован на сайте',hide:'Скрыт с сайта',approve:'Добавлен в виджет',
-    withdraw:'Снят с виджета',remove:'Удалён',restore:'Восстановлен скрытым'};
+    withdraw:'Снят с виджета',remove:'Удалён',restore:'Восстановлен скрытым',revoke:'Разрешение отозвано'};
+  const reasons={binding_changed:'Изменилась привязка визита',content_changed:'Изменился отзыв',
+    service_changed:'Изменилась услуга',removed:'Отзыв удалён',hidden:'Отзыв скрыт',withdrawn:'Снят вручную'};
+  function confirmEdition(row){
+    const dialog=document.createElement('dialog');
+    if(typeof dialog.showModal!=='function')return Promise.resolve(false);
+    dialog.className='provider-confirm-dialog prv-confirm';
+    dialog.setAttribute('aria-labelledby','prvConfirmTitle');
+    dialog.innerHTML=`<form method="dialog" class="provider-confirm-form">
+      <h2 id="prvConfirmTitle">Добавить в виджет?</h2>
+      <div class="prv-preview"><strong></strong><p></p><blockquote></blockquote></div>
+      <p>Виджет покажет текст отзыва, название услуги, оценку и дату. Проверьте, что в отзыве и названии услуги нет личных данных.</p>
+      <label><input type="checkbox">У меня есть разрешение автора разместить именно эту версию отзыва на внешнем сайте.</label>
+      <div class="provider-confirm-actions"><button class="secondary-button" value="cancel" type="submit" autofocus>Отмена</button>
+      <button class="provider-confirm-submit" value="approve" type="submit" disabled>Добавить</button></div>
+    </form>`;
+    const q=s=>dialog.querySelector(s),box=q('input');
+    q('strong').textContent=row.service_name;
+    q('.prv-preview p').textContent='Оценка '+row.rating+' из 5 · '+date(row.created_at);
+    q('blockquote').textContent=row.review_text||'Отзыв без текста';
+    box.onchange=()=>{q('[value=approve]').disabled=!box.checked};
+    document.body.append(dialog);
+    return new Promise(resolve=>{
+      dialog.onclose=()=>{const ok=box.checked&&dialog.returnValue==='approve';dialog.remove();resolve(ok)};
+      dialog.showModal();
+    });
+  }
   const date = value => new Date(value).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
   const day = value => {
     const d = new Date(value);
@@ -64,6 +90,7 @@
     let active='', data=null, epoch=0, busy=false, loading=null;
     const valid=(token,version)=>Boolean(token && token===active && version===epoch && token===key());
     function clear(){
+      document.querySelector('.prv-confirm[open]')?.close('cancel');
       ++epoch;active='';data=null;busy=false;loading=null;
       tools.hidden=true;list.replaceChildren();count.textContent='';
       field('service').replaceChildren();field('state').querySelector('[value=removed]')?.remove();
@@ -95,11 +122,12 @@
         field('service').value=old;
       }
       if(data.role==='owner'&&!field('state').querySelector('[value=removed]'))field('state').add(new Option('Удалённые','removed'));
-      const enabled=data.enabled && /^[a-z0-9][a-z0-9-]{2,62}$/.test(data.slug);
+      const enabled=data.enabled && /^[a-z0-9][a-z0-9-]{2,62}$/.test(data.slug) && /^[a-f0-9]{64}$/.test(data.widget_key);
       q('[data-prv-code]').hidden=!enabled;
       if(!enabled)toggle('[data-prv-code]','#prvEmbed',false);
       const url=new URL('review-widget.html',location.href);
       url.searchParams.set('org',data.slug);
+      url.searchParams.set('key',data.widget_key);
       q('textarea').value=enabled?'<iframe title="Отзывы клиентов" src="'+url.href+'" width="100%" height="420" loading="lazy" referrerpolicy="no-referrer" style="border:0"></iframe>':'';
       tools.hidden=false;
     }
@@ -117,7 +145,7 @@
         ${more?'<button type="button" data-prv-more aria-expanded="false">Ещё</button>':''}</div>
         ${more?`<div class="prv-extra" hidden>${archive?button('remove'):''}
         ${r.history.length?'<strong>История действий</strong>':''}
-        ${r.history.map(h=>'<small>'+esc(titles[h.action]||'Изменение')+' · '+esc(new Date(h.at).toLocaleString('ru-RU'))+'</small>').join('')}</div>`:''}
+        ${r.history.map(h=>'<small>'+esc(titles[h.action]||'Изменение')+(h.action==='revoke'?' · '+esc(reasons[h.reason]||'Изменение'):'')+' · '+esc(new Date(h.at).toLocaleString('ru-RU'))+'</small>').join('')}</div>`:''}
       </article>`;
     }
     function paint(){
@@ -165,13 +193,13 @@
         if(!row || !Object.hasOwn(actions,action))return;
         if(['remove','restore'].includes(action)&&data.role!=='owner')return;
         const messages={remove:'Отзыв исчезнет с сайта и из виджета. Его можно вернуть из фильтра «Удалённые».',
-          restore:'Отзыв вернётся в список скрытых. Публикация останется выключенной.',
-          approve:'Текст отзыва и название услуги станут доступны на внешних сайтах. Убедитесь, что в них нет личных данных.'};
+          restore:'Отзыв вернётся в список скрытых. Публикация останется выключенной.'};
+        if(action==='approve'&&(!/^[a-f0-9]{64}$/.test(row.edition)||!await confirmEdition(row)))return;
         if(messages[action]&&!await confirm({title:actions[action]+'?',message:messages[action],confirmLabel:actions[action],initialFocus:'cancel'}))return;
         if(!current(token,version)||!canWrite()||selected!==JSON.stringify(filters()))return;
         const s=scope();
         const reply=await db.rpc('moderate_minuta_portfolio_review',{p_organization:s.org,p_review:row.review_id,
-          p_revision:row.revision,p_action:action,p_service_name:action==='approve'?row.service_name:null});
+          p_revision:row.revision,p_action:action,p_edition:action==='approve'?row.edition:null,p_permission_confirmed:action==='approve'});
         if(!current(token,version))return;
         if(reply.error||reply.data?.review_id!==row.review_id||reply.data.actor_id!==s.actor||
            reply.data.organization_id!==s.org||reply.data.action!==action||

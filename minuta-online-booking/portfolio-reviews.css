@@ -1,3 +1,9 @@
+.provider-body .prv-confirm .provider-confirm-form {max-height:calc(100dvh - 34px);overflow:auto;box-sizing:border-box;min-width:0}
+.provider-body .prv-confirm .prv-preview {margin-top:12px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.provider-body .prv-confirm blockquote {margin:8px 0;padding:12px;border-radius:12px;background:var(--theme-surface-alt,#faf7f8);font-size:15px}
+.provider-body .prv-confirm label {display:flex;align-items:flex-start;gap:12px;margin-top:16px;line-height:1.5;font-size:14px}
+.provider-body .prv-confirm label input {width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--theme-accent,#aa2465)}
+.provider-body .prv-confirm [disabled] {opacity:.55}
 .provider-body .provider-reviews-panel .prv { margin: 14px 0 6px; min-width: 0; }
 .provider-body .provider-reviews-panel .prv-bar { display:flex; flex-wrap:wrap; gap:6px; }
 .provider-body .provider-reviews-panel .prv button,

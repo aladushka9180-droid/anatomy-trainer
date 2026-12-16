@@ -59,7 +59,7 @@ const reviews=()=>[5,3,4].map((rating,i)=>({review_id:id(i+1),client_name:'Уч�
           const p=q.postDataJSON();
           if(name==='get_minuta_portfolio_reviews')info.reads++;
           if(name==='get_minuta_review_widget'){
-            assert.deepEqual(Object.keys(p),['p_slug']);
+            assert.deepEqual(Object.keys(p).sort(),['p_key','p_slug']);
             assert.equal(q.headers().authorization,undefined);
           }
           if(name==='moderate_minuta_portfolio_review')writes.push(p.p_action);
@@ -133,13 +133,28 @@ const reviews=()=>[5,3,4].map((rating,i)=>({review_id:id(i+1),client_name:'Уч�
         assert.notEqual(new URL(host.url()).origin,f.origin);
         const frame=host.frameLocator('iframe'),empty=()=>frame.getByText('Пока нет опубликованных отзывов.').waitFor();
         await empty();await click('[data-prv-code]');
-        await action('approve').click();await confirm();await waitAction('withdraw');
+        const approve=async cancel=>{
+          await action('approve').click();
+          const modal=l('.prv-confirm[open]'),submit=modal.locator('[value=approve]');
+          await modal.waitFor();assert.equal(await submit.isDisabled(),true);
+          assert.equal(await modal.locator('strong').textContent(),'Массаж спины');
+          assert.equal(await modal.locator('blockquote').textContent(),'Очень бережно, спасибо!');
+          assert.match(await modal.locator('.prv-preview p').innerText(),/Оценка 5 из 5/);
+          assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth));
+          if(cancel){
+            await shot('permission');await modal.locator('[value=cancel]').click();await modal.waitFor({state:'hidden'});
+            await page.waitForFunction(()=>!document.querySelector('[data-prv-csv]').disabled);
+            assert.equal(writes.length,0);return;
+          }
+          await modal.locator('input').check();await submit.click();await waitAction('withdraw');
+        };
+        await approve(true);await approve(false);
         await host.reload();await frame.getByText('Очень бережно, спасибо!').waitFor();
         assert.equal(await frame.locator('article').count(),1);
         assert.doesNotMatch(await frame.locator('body').innerText(),/Учебный клиент|Удобная запись|10000000-/);
         if(out)await host.screenshot({path:path.join(out,'widget-'+width+'.png')});
         await action('withdraw').click();await waitAction('approve');await host.reload();await empty();
-        await action('approve').click();await confirm();await waitAction('withdraw');
+        await approve(false);
         await action('hide').click();await waitAction('show');await host.reload();await empty();
         await visible(3);await action('show').click();await waitAction('approve');
         await host.reload();await empty();await host.close();
@@ -155,6 +170,23 @@ const reviews=()=>[5,3,4].map((rating,i)=>({review_id:id(i+1),client_name:'Уч�
         assert.deepEqual(writes,['approve','withdraw','approve','hide','show','remove','restore']);
         info.writes=writes;
         if(width===390){
+          const tricky='<b>Учебная услуга</b>',bodyText='<em>Только текст</em> '+ 'я'.repeat(950);
+          await fixture.rows('update services set name=$1 where id=$2',[tricky,id(90)]);
+          await fixture.rows('update booking_reviews set review_text=$1 where id=$2',[bodyText,id(1)]);
+          await action('show').click();await find('[data-prv-retry]').waitFor();await visible(0);
+          await click('[data-prv-retry]');await visible(3);await waitAction('show');
+          await action('show').click();await waitAction('approve');
+          await action('approve').click();
+          const exact=l('.prv-confirm[open]');await exact.waitFor();
+          assert.equal(await exact.locator('strong').textContent(),tricky);
+          assert.equal(await exact.locator('blockquote').textContent(),bodyText);
+          assert.equal(await exact.locator('em,b').count(),0);
+          assert.ok(await exact.locator('form').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight>el.clientHeight));
+          await exact.locator('[value=cancel]').click();await exact.waitFor({state:'hidden'});
+          await page.waitForFunction(()=>!document.querySelector('[data-prv-csv]').disabled);
+          assert.equal(writes.length,9);info.longText=true;info.staleRevisionRejected=true;
+          if(!await find('[name=state]').isVisible())await click('[data-prv-toggle]');
+          await choose('state','hidden');await visible(1);
           let unlock;delay={wait:new Promise(r=>{unlock=r})};
           await click('[data-prv-csv]');
           for(let i=0;i<100&&!delay.read;i++)await page.waitForTimeout(20);
