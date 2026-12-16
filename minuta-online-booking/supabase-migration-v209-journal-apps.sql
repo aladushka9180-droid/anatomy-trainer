@@ -46,7 +46,7 @@ begin
     if row(v_existing.title,v_existing.app_url,v_existing.slots,v_existing.enabled)
        is not distinct from row(btrim(p_title),p_url,p_slots,p_enabled)
        and v_existing.revision in (p_revision,p_revision+1) then
-      return jsonb_build_object('id',p_app,'revision',v_existing.revision,'recovered',true);
+      return jsonb_build_object('id',p_app,'organization_id',p_organization,'revision',v_existing.revision,'recovered',true);
     end if;
     if v_existing.revision<>p_revision then
       raise exception using errcode='40001',message='journal_app_revision_conflict';
@@ -58,7 +58,7 @@ begin
     insert into public.journal_apps_v209(id,organization_id,title,app_url,origin,slots,enabled,updated_by)
       values(p_app,p_organization,btrim(p_title),p_url,v_origin,p_slots,p_enabled,v_actor) returning * into v_row;
   end if;
-  return jsonb_build_object('id',p_app,'revision',v_row.revision,'recovered',false);
+  return jsonb_build_object('id',p_app,'organization_id',p_organization,'revision',v_row.revision,'recovered',false);
 end $$;
 
 create function public.get_minuta_journal_apps_v209(p_organization uuid)

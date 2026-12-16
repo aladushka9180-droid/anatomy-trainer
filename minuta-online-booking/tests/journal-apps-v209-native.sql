@@ -4,9 +4,9 @@ set local role authenticated;
 set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000001';
 do $$ declare v jsonb;begin
   v:=public.save_minuta_journal_app_v209('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Синтетическое приложение','https://app.example.test/view',array['journal','booking'],false,0);
-  if v->>'revision'<>'1' then raise exception 'insert failed';end if;
+  if v is distinct from jsonb_build_object('id','20000000-0000-0000-0000-000000000001','organization_id','10000000-0000-0000-0000-000000000001','revision',1,'recovered',false) then raise exception 'insert receipt invalid: %',v;end if;
   v:=public.save_minuta_journal_app_v209('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Синтетическое приложение','https://app.example.test/view',array['journal','booking'],false,0);
-  if v->>'recovered'<>'true' then raise exception 'replay failed';end if;
+  if v is distinct from jsonb_build_object('id','20000000-0000-0000-0000-000000000001','organization_id','10000000-0000-0000-0000-000000000001','revision',1,'recovered',true) then raise exception 'replay receipt invalid: %',v;end if;
   begin
     perform public.save_minuta_journal_app_v209('10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','Changed','https://app.example.test/view',array['journal'],false,0);
     raise exception 'stale revision admitted';

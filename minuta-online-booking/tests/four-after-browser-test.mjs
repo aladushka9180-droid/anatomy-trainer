@@ -33,7 +33,12 @@ try{
     if(name==='get_minuta_referral_code_v208')return{data:{organization_id:fourScope.organizationId,client_account_id:p.p_client_account,code:'ABCDEF123456'}};
     if(name==='bind_minuta_referral_v208')return{data:{id:'binding',recovered:false}};
     if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:fourScope.organizationId,can_manage:true,apps:window.fourApps||[]}};
-    if(name==='save_minuta_journal_app_v209'){const app={id:p.p_app,organization_id:p.p_organization,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:p.p_slots,enabled:p.p_enabled,revision:p.p_revision+1};window.fourApps=[app];return{data:app};}
+    if(name==='save_minuta_journal_app_v209'){
+     const previous=window.fourApps?.find(a=>a.id===p.p_app);
+     if(!previous){window.fourSavedIntent=JSON.stringify(p);window.fourApps=[{id:p.p_app,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:p.p_slots,enabled:p.p_enabled,revision:1}];return{error:{message:'Synthetic response lost after commit'}};}
+     if(JSON.stringify(p)!==window.fourSavedIntent)throw Error('Replay changed the frozen intent');
+     return{data:{id:p.p_app,organization_id:p.p_organization,revision:previous.revision,recovered:true}};
+    }
     throw Error('Unexpected synthetic RPC '+name);
    }};
    window.fourLoyalty=MinutaLoyalty.createController({db:fourDb,$,escapeHtml:v=>String(v),notify(){},requireWrites:()=>true,getCurrentUser:()=>({id:auditIds.owner}),getSessionGeneration:()=>1,sessionIsCurrent:()=>true,applyWriteAvailability(){}});
@@ -54,6 +59,10 @@ try{
    window.fourJournal=MinutaJournalAppsUI.createSlot({db:fourDb,container:host,getScope:()=>fourScope,slot:'journal'});fourJournal.setContext();
   });
   const apps=page.locator('#fourAppsHost'),manager=apps.locator('.journal-apps');await manager.locator('summary').click();await manager.getByLabel('Название',{exact:true}).fill('Тестовый инструмент');await manager.getByLabel('Адрес HTTPS без параметров').fill('https://app.audit.test/view');await manager.getByLabel('Разрешить открытие приложения').check();await manager.getByRole('button',{name:'Сохранить приложение'}).click();await page.waitForFunction(()=>fourApps?.length===1);
+  await manager.getByRole('button',{name:'Повторить сохранение'}).click();
+  await page.waitForFunction(()=>fourCalls.filter(c=>c.name==='save_minuta_journal_app_v209').length===2&&document.querySelector('.journal-apps input[type="url"]').disabled===false);
+  assert.equal(await manager.getByRole('button',{name:'Повторить сохранение'}).isHidden(),true,'Exact SQL receipt must clear the pending write');
+  assert.equal(await manager.getByRole('button',{name:'Изменить',exact:true}).count(),1,'Replay must not create another application');
   const slot=apps.locator('.journal-apps-slot');await slot.locator('summary').click();await slot.getByRole('button',{name:'Открыть приложение'}).click();
   const external=slot.locator('iframe');await external.waitFor();assert.equal(await external.getAttribute('sandbox'),'allow-scripts');assert.equal(await external.getAttribute('referrerpolicy'),'no-referrer');
   const child=await external.elementHandle().then(el=>el.contentFrame());await child.locator('#access').waitFor();assert.equal(await child.locator('#access').textContent(),'blocked');assert.equal(await child.evaluate(()=>document.referrer),'');

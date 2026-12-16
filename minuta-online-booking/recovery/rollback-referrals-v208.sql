@@ -29,6 +29,7 @@ drop function public.get_minuta_referrals_v208(uuid);
 drop function public.sync_minuta_referral_v208();
 drop function public.lock_minuta_referral_scope_v208();
 drop function public.reconcile_minuta_referral_v208(uuid);
+drop function public.reverse_minuta_loyalty_unit_v208(uuid,integer,uuid,uuid,boolean);
 drop function public.apply_minuta_loyalty_progress_v208(uuid,uuid,integer,text,uuid,boolean);
 drop table public.referral_credits_v208;
 drop table public.referrals_v208;

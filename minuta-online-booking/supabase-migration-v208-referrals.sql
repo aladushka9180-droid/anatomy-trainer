@@ -16,7 +16,259 @@ revoke all on public.referral_compat_source_v208 from public,anon,authenticated,
 -- Existing confirmation/preview also acquire the v166 account lock. Qualify
 -- them before installing an organization-first writer, preserving their bodies.
 do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
- for r in select * from (values ('public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','cfc75daaf71d2cfb0792bcdbe3fd5d2a7e8898347addf6dac84d22e870f2ac30'),('public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','e4dbb0254b765b2afc1c9d08b32ce4f773c7f6079b16366c4306ffa5cbf5cd8b')) as c(signature,expected_hash) loop
+ for r in select * from (values ('public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','cfc75daaf71d2cfb0792bcdbe3fd5d2a7e8898347addf6dac84d22e870f2ac30',$old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,$new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$),('public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','e4dbb0254b765b2afc1c9d08b32ce4f773c7f6079b16366c4306ffa5cbf5cd8b',$old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,$new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$),('public.reconcile_minuta_loyalty_booking_v166(uuid)','842a173e47e6409a940b493e046353aab5bf096c72debf679a4c96d9d31988b9',$old$
+declare
+  v_booking public.bookings%rowtype; v_outcome public.booking_outcomes%rowtype;
+  v_visit public.loyalty_program_visits_v166%rowtype;
+  v_rule public.loyalty_program_rules_v166%rowtype;
+  v_account public.loyalty_program_accounts_v166%rowtype;
+  v_reward public.loyalty_program_rewards_v166%rowtype;
+  v_replacement public.loyalty_program_visits_v166%rowtype;
+  v_qualifies boolean; v_progress integer; v_count integer;
+begin
+  if p_booking is null then return; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_booking::text,16601));
+  select * into v_booking from public.bookings booking where booking.id=p_booking;
+  if v_booking.id is null or v_booking.organization_id is null or v_booking.client_account_id is null then return; end if;
+  select * into v_outcome from public.booking_outcomes outcome where outcome.booking_id=p_booking;
+  v_qualifies:=v_booking.status<>'cancelled' and v_outcome.visit_status='completed'
+    and v_booking.booking_date+v_booking.booking_time<=timezone('Europe/Samara',now());
+  select * into v_visit from public.loyalty_program_visits_v166 visit where visit.booking_id=p_booking for update;
+
+  if not v_qualifies then
+    if v_visit.booking_id is null or v_visit.reversed_at is not null then return; end if;
+    update public.loyalty_program_visits_v166 set reversed_at=now(),reversal_reason=
+      case when v_booking.status='cancelled' then 'Запись отменена' else 'Визит больше не завершён' end
+    where booking_id=p_booking returning * into v_visit;
+    select * into v_account from public.loyalty_program_accounts_v166 where id=v_visit.account_id for update;
+    select * into v_reward from public.loyalty_program_rewards_v166
+      where organization_id=v_visit.organization_id and account_id=v_visit.account_id and cycle_number=v_visit.cycle_number for update;
+    if v_reward.status='pending' then
+      select * into v_replacement from public.loyalty_program_visits_v166 visit
+      where visit.account_id=v_visit.account_id and visit.cycle_number>v_visit.cycle_number and visit.reversed_at is null
+      order by visit.cycle_number,visit.credited_at,visit.booking_id limit 1 for update;
+      if v_replacement.booking_id is not null then
+        -- Keep a still-valid pending entitlement by moving the earliest later
+        -- completed visit into the gap left by this reversal.
+        update public.loyalty_program_visits_v166 set cycle_number=v_visit.cycle_number,rule_id=v_visit.rule_id
+        where booking_id=v_replacement.booking_id;
+      else
+        update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=v_reward.id;
+        insert into public.loyalty_program_history_v166(
+          organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,reason,details
+        ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+          v_reward.id,'reward_voided','Завершённый визит отменён или изменён',jsonb_build_object('cycle_number',v_visit.cycle_number));
+        if v_account.cycle_number=v_visit.cycle_number+1 and v_account.manual_progress=0 then
+          update public.loyalty_program_accounts_v166 set cycle_number=v_visit.cycle_number,
+            current_rule_id=v_visit.rule_id,updated_at=now() where id=v_account.id;
+          v_account.cycle_number:=v_visit.cycle_number;
+        end if;
+      end if;
+    elsif v_reward.status in ('redeemed','expired') and v_account.cycle_number>v_visit.cycle_number then
+      -- A final reward stays in history; compensate its invalidated source by
+      -- requiring one additional completed visit in the current cycle.
+      update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now()
+      where id=v_account.id returning * into v_account;
+    end if;
+    select count(*)+case when v_account.cycle_number=v_visit.cycle_number then v_account.manual_progress else 0 end into v_progress
+    from public.loyalty_program_visits_v166 visit
+    where visit.account_id=v_visit.account_id and visit.cycle_number=v_visit.cycle_number and visit.reversed_at is null;
+    insert into public.loyalty_program_history_v166(
+      organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details
+    ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+      'visit_reversed',-1,greatest(0,v_progress),v_visit.reversal_reason,jsonb_build_object(
+        'cycle_number',v_visit.cycle_number,'replacement_booking_id',v_replacement.booking_id));
+    return;
+  end if;
+
+  if v_visit.booking_id is not null and v_visit.reversed_at is null then return; end if;
+  if not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=v_booking.organization_id),false) then return; end if;
+  select * into v_rule from public.loyalty_program_rules_v166
+  where organization_id=v_booking.organization_id and active;
+  -- The completion event is authoritative. A booking may have been scheduled
+  -- before the program was enabled and still be the first visit completed
+  -- afterwards. Existing outcomes are never backfilled by this migration.
+  if v_rule.id is null then return; end if;
+
+  insert into public.loyalty_program_accounts_v166(organization_id,client_account_id,current_rule_id)
+  values(v_booking.organization_id,v_booking.client_account_id,v_rule.id)
+  on conflict(organization_id,client_account_id) do nothing;
+  select * into v_account from public.loyalty_program_accounts_v166
+  where organization_id=v_booking.organization_id and client_account_id=v_booking.client_account_id for update;
+  select * into v_rule from public.loyalty_program_rules_v166 where id=v_account.current_rule_id;
+
+  if v_visit.booking_id is null then
+    insert into public.loyalty_program_visits_v166(
+      booking_id,organization_id,account_id,client_account_id,rule_id,cycle_number
+    ) values(p_booking,v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number);
+  else
+    update public.loyalty_program_visits_v166 set reversed_at=null,reversal_reason=null,credited_at=now(),
+      account_id=v_account.id,rule_id=v_rule.id,cycle_number=v_account.cycle_number
+    where booking_id=p_booking;
+  end if;
+  select count(*)+v_account.manual_progress into v_progress
+  from public.loyalty_program_visits_v166 visit
+  where visit.account_id=v_account.id and visit.cycle_number=v_account.cycle_number and visit.reversed_at is null;
+  insert into public.loyalty_program_history_v166(
+    organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,details
+  ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,
+    'visit_counted',1,least(v_progress,v_rule.goal_visits),jsonb_build_object('cycle_number',v_account.cycle_number));
+
+  if v_progress>=v_rule.goal_visits then
+    insert into public.loyalty_program_rewards_v166(
+      organization_id,account_id,client_account_id,rule_id,cycle_number,reward_kind,reward_value,
+      reward_title,reward_terms,expires_at
+    ) values(
+      v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number,
+      v_rule.reward_kind,v_rule.reward_value,v_rule.reward_title,v_rule.reward_terms,
+      case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end
+    ) on conflict(organization_id,account_id,cycle_number) do update set
+      status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+      redemption_request_id=null,redemption_reason=null,updated_at=now()
+      where public.loyalty_program_rewards_v166.status='voided'
+    returning * into v_reward;
+    if v_reward.id is not null then
+      insert into public.loyalty_program_history_v166(
+        organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,progress_after,details
+      ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,v_reward.id,
+        'reward_issued',0,jsonb_build_object('cycle_number',v_account.cycle_number,'reward_title',v_rule.reward_title));
+      select * into v_rule from public.loyalty_program_rules_v166
+        where organization_id=v_booking.organization_id and active;
+      update public.loyalty_program_accounts_v166 set cycle_number=cycle_number+1,current_rule_id=v_rule.id,
+        manual_progress=0,updated_at=now() where id=v_account.id;
+    end if;
+  end if;
+end $old$,$new$
+declare
+  v_booking public.bookings%rowtype; v_outcome public.booking_outcomes%rowtype;
+  v_visit public.loyalty_program_visits_v166%rowtype;
+  v_rule public.loyalty_program_rules_v166%rowtype;
+  v_account public.loyalty_program_accounts_v166%rowtype;
+  v_reward public.loyalty_program_rewards_v166%rowtype;
+  v_replacement public.loyalty_program_visits_v166%rowtype;
+  v_qualifies boolean; v_progress integer; v_count integer;
+begin
+  if p_booking is null then return; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_booking::text,16601));
+  select * into v_booking from public.bookings booking where booking.id=p_booking;
+  if v_booking.id is null or v_booking.organization_id is null or v_booking.client_account_id is null then return; end if;
+  select * into v_outcome from public.booking_outcomes outcome where outcome.booking_id=p_booking;
+  v_qualifies:=v_booking.status<>'cancelled' and v_outcome.visit_status='completed'
+    and v_booking.booking_date+v_booking.booking_time<=timezone('Europe/Samara',now());
+  select * into v_visit from public.loyalty_program_visits_v166 visit where visit.booking_id=p_booking for update;
+
+  if not v_qualifies then
+    if v_visit.booking_id is null or v_visit.reversed_at is not null then return; end if;
+    update public.loyalty_program_visits_v166 set reversed_at=now(),reversal_reason=
+      case when v_booking.status='cancelled' then 'Запись отменена' else 'Визит больше не завершён' end
+    where booking_id=p_booking returning * into v_visit;
+    -- Referral accounts use the same cancellation path for both contribution
+    -- kinds. Non-referral accounts retain their existing cycle handling.
+    if exists(select 1 from public.referral_credits_v208 where account_id=v_visit.account_id) then
+      perform public.reverse_minuta_loyalty_unit_v208(v_visit.account_id,v_visit.cycle_number,p_booking,null,false);
+      return;
+    end if;
+    select * into v_account from public.loyalty_program_accounts_v166 where id=v_visit.account_id for update;
+    select * into v_reward from public.loyalty_program_rewards_v166
+      where organization_id=v_visit.organization_id and account_id=v_visit.account_id and cycle_number=v_visit.cycle_number for update;
+    if v_reward.status='pending' then
+      select * into v_replacement from public.loyalty_program_visits_v166 visit
+      where visit.account_id=v_visit.account_id and visit.cycle_number>v_visit.cycle_number and visit.reversed_at is null
+      order by visit.cycle_number,visit.credited_at,visit.booking_id limit 1 for update;
+      if v_replacement.booking_id is not null then
+        -- Keep a still-valid pending entitlement by moving the earliest later
+        -- completed visit into the gap left by this reversal.
+        update public.loyalty_program_visits_v166 set cycle_number=v_visit.cycle_number,rule_id=v_visit.rule_id
+        where booking_id=v_replacement.booking_id;
+      else
+        update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=v_reward.id;
+        insert into public.loyalty_program_history_v166(
+          organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,reason,details
+        ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+          v_reward.id,'reward_voided','Завершённый визит отменён или изменён',jsonb_build_object('cycle_number',v_visit.cycle_number));
+        if v_account.cycle_number=v_visit.cycle_number+1 and v_account.manual_progress=0 then
+          update public.loyalty_program_accounts_v166 set cycle_number=v_visit.cycle_number,
+            current_rule_id=v_visit.rule_id,updated_at=now() where id=v_account.id;
+          v_account.cycle_number:=v_visit.cycle_number;
+        end if;
+      end if;
+    elsif v_reward.status in ('redeemed','expired') and v_account.cycle_number>v_visit.cycle_number then
+      -- A final reward stays in history; compensate its invalidated source by
+      -- requiring one additional completed visit in the current cycle.
+      update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now()
+      where id=v_account.id returning * into v_account;
+    end if;
+    select count(*)+case when v_account.cycle_number=v_visit.cycle_number then v_account.manual_progress else 0 end into v_progress
+    from public.loyalty_program_visits_v166 visit
+    where visit.account_id=v_visit.account_id and visit.cycle_number=v_visit.cycle_number and visit.reversed_at is null;
+    insert into public.loyalty_program_history_v166(
+      organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details
+    ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+      'visit_reversed',-1,greatest(0,least(100,v_progress)),v_visit.reversal_reason,jsonb_build_object(
+        'cycle_number',v_visit.cycle_number,'replacement_booking_id',v_replacement.booking_id));
+    return;
+  end if;
+
+  if v_visit.booking_id is not null and v_visit.reversed_at is null then return; end if;
+  if not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=v_booking.organization_id),false) then return; end if;
+  select * into v_rule from public.loyalty_program_rules_v166
+  where organization_id=v_booking.organization_id and active;
+  -- The completion event is authoritative. A booking may have been scheduled
+  -- before the program was enabled and still be the first visit completed
+  -- afterwards. Existing outcomes are never backfilled by this migration.
+  if v_rule.id is null then return; end if;
+
+  insert into public.loyalty_program_accounts_v166(organization_id,client_account_id,current_rule_id)
+  values(v_booking.organization_id,v_booking.client_account_id,v_rule.id)
+  on conflict(organization_id,client_account_id) do nothing;
+  select * into v_account from public.loyalty_program_accounts_v166
+  where organization_id=v_booking.organization_id and client_account_id=v_booking.client_account_id for update;
+  select * into v_rule from public.loyalty_program_rules_v166 where id=v_account.current_rule_id;
+
+  if v_visit.booking_id is null then
+    insert into public.loyalty_program_visits_v166(
+      booking_id,organization_id,account_id,client_account_id,rule_id,cycle_number
+    ) values(p_booking,v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number);
+  else
+    update public.loyalty_program_visits_v166 set reversed_at=null,reversal_reason=null,credited_at=now(),
+      account_id=v_account.id,rule_id=v_rule.id,cycle_number=v_account.cycle_number
+    where booking_id=p_booking;
+  end if;
+  select count(*)+v_account.manual_progress into v_progress
+  from public.loyalty_program_visits_v166 visit
+  where visit.account_id=v_account.id and visit.cycle_number=v_account.cycle_number and visit.reversed_at is null;
+  insert into public.loyalty_program_history_v166(
+    organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,details
+  ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,
+    'visit_counted',1,greatest(0,least(v_progress,v_rule.goal_visits)),jsonb_build_object('cycle_number',v_account.cycle_number));
+
+  if v_progress>=v_rule.goal_visits then
+    insert into public.loyalty_program_rewards_v166(
+      organization_id,account_id,client_account_id,rule_id,cycle_number,reward_kind,reward_value,
+      reward_title,reward_terms,expires_at
+    ) values(
+      v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number,
+      v_rule.reward_kind,v_rule.reward_value,v_rule.reward_title,v_rule.reward_terms,
+      case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end
+    ) on conflict(organization_id,account_id,cycle_number) do update set
+      status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+      redemption_request_id=null,redemption_reason=null,updated_at=now()
+      where public.loyalty_program_rewards_v166.status='voided'
+    returning * into v_reward;
+    if v_reward.id is not null then
+      insert into public.loyalty_program_history_v166(
+        organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,progress_after,details
+      ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,v_reward.id,
+        'reward_issued',0,jsonb_build_object('cycle_number',v_account.cycle_number,'reward_title',v_rule.reward_title));
+      select * into v_rule from public.loyalty_program_rules_v166
+        where organization_id=v_booking.organization_id and active;
+      update public.loyalty_program_accounts_v166 set cycle_number=cycle_number+1,current_rule_id=v_rule.id,
+        manual_progress=0,updated_at=now() where id=v_account.id;
+    end if;
+  end if;
+end $new$)) as c(signature,expected_hash,old_source,new_source) loop
   v_oid:=to_regprocedure(r.signature);
   if v_oid is null then continue;end if;
   select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
@@ -24,10 +276,7 @@ do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
    raise exception using errcode='55000',message='referral_preview_source_drift';end if;
   v_definition:=pg_get_functiondef(v_oid);
   insert into public.referral_compat_source_v208 values(r.signature,v_definition);
-  execute replace(v_definition,
-   $old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,
-   $new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
-  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$);
+  execute replace(replace(v_definition,chr(13),''),r.old_source,r.new_source);
  end loop;
 end $compat$;
 create table public.referral_settings_v208(
@@ -134,11 +383,86 @@ create or replace function public.adjust_minuta_loyalty_progress_v166(
  return public.apply_minuta_loyalty_progress_v208(p_organization,p_client_account,p_delta,p_reason,p_request_id,false);
 end $$;
 
+-- One missing contribution follows the existing v166 cycles. No second reward
+-- ledger: pending/final rewards, visits and account debt stay in v166 tables.
+create function public.reverse_minuta_loyalty_unit_v208(
+ p_account uuid,p_cycle integer,p_booking uuid,p_credit uuid,p_manual boolean
+) returns void language plpgsql security definer set search_path='' as $$
+declare a public.loyalty_program_accounts_v166%rowtype;w public.loyalty_program_rewards_v166%rowtype;
+ v_hole integer:=p_cycle;v_donor integer;v_open_progress integer;v_count integer;v_goal integer;
+ v_visit uuid;v_referral uuid;
+begin
+ select * into a from public.loyalty_program_accounts_v166 where id=p_account for update;
+ if a.id is null then raise exception 'referral_account_missing';end if;
+ loop
+  select * into w from public.loyalty_program_rewards_v166 where account_id=a.id and cycle_number=v_hole for update;
+  if w.status is distinct from 'pending' then
+   -- An ordinary open-cycle visit has already been removed from the count.
+   -- A referral is manual progress; a final reward always needs compensation.
+   if v_hole<>a.cycle_number or p_manual then
+    update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
+   end if;
+   exit;
+  end if;
+  select min(cycle_number) into v_donor from public.loyalty_program_rewards_v166
+   where account_id=a.id and cycle_number>v_hole and cycle_number<a.cycle_number and status<>'voided';
+  select count(*)+a.manual_progress into v_open_progress from public.loyalty_program_visits_v166
+   where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+  if v_donor is null and v_open_progress<=0 then
+   -- Reopen the last pending cycle with its original rule. Open-cycle debt
+   -- and visits survive; closed-cycle manual/referral progress is goal-1.
+   select goal_visits into v_goal from public.loyalty_program_rules_v166 where id=w.rule_id;
+   update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=w.id;
+   update public.loyalty_program_visits_v166 set cycle_number=v_hole,rule_id=w.rule_id
+    where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+   update public.referral_credits_v208 set cycle_number=v_hole
+    where account_id=a.id and cycle_number=a.cycle_number and active;
+   select count(*) into v_count from public.loyalty_program_visits_v166
+    where account_id=a.id and cycle_number=v_hole and reversed_at is null;
+   update public.loyalty_program_accounts_v166 set cycle_number=v_hole,current_rule_id=w.rule_id,
+    manual_progress=v_goal-1+v_open_progress-v_count,updated_at=now() where id=a.id;
+   insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,reward_id,event_type,reason,details)
+    values(a.organization_id,a.client_account_id,a.id,w.rule_id,w.id,'reward_voided','Вклад в программу отменён',jsonb_build_object('referral_credit',p_credit,'booking_id',p_booking));
+   exit;
+  end if;
+  v_donor:=coalesce(v_donor,a.cycle_number);v_visit:=null;v_referral:=null;
+  select booking_id into v_visit from public.loyalty_program_visits_v166
+   where account_id=a.id and cycle_number=v_donor and reversed_at is null order by credited_at,booking_id limit 1 for update;
+  if v_visit is not null then
+   update public.loyalty_program_visits_v166 set cycle_number=v_hole,rule_id=w.rule_id where booking_id=v_visit;
+  else
+   select id into v_referral from public.referral_credits_v208
+    where account_id=a.id and cycle_number=v_donor and active order by created_at,id limit 1 for update;
+   if v_referral is not null then update public.referral_credits_v208 set cycle_number=v_hole where id=v_referral;end if;
+   -- Closed cycles encode the rest as manual progress. Record the transfer
+   -- below and continue through the donor reward, including manual-only ones.
+   if v_donor=a.cycle_number then
+    update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
+   end if;
+  end if;
+  insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,event_type,progress_delta,progress_after,reason,details)
+   values(a.organization_id,a.client_account_id,a.id,w.rule_id,'manual_adjustment',0,0,'Перенос прогресса после отмены вклада',
+    jsonb_build_object('referral_credit',p_credit,'from_cycle',v_donor,'to_cycle',v_hole,'booking_id',v_visit,'moved_referral_credit',v_referral));
+  if v_donor=a.cycle_number then exit;end if;
+  v_hole:=v_donor;
+ end loop;
+ select * into a from public.loyalty_program_accounts_v166 where id=p_account;
+ select count(*)+a.manual_progress into v_count from public.loyalty_program_visits_v166
+  where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+ insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details)
+  values(a.organization_id,a.client_account_id,a.id,a.current_rule_id,p_booking,
+   case when p_manual then 'manual_adjustment' else 'visit_reversed' end,-1,greatest(0,least(100,v_count)),
+   'Отмена вклада в программу',jsonb_build_object('referral_credit',p_credit,'cycle_number',p_cycle));
+end $$;
+revoke all on function public.reverse_minuta_loyalty_unit_v208(uuid,integer,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+
+
 create function public.reconcile_minuta_referral_v208(p_referral uuid)
 returns void language plpgsql security definer set search_path='' as $$
 declare r public.referrals_v208%rowtype;c public.referral_credits_v208%rowtype;
  a public.loyalty_program_accounts_v166%rowtype;w public.loyalty_program_rewards_v166%rowtype;
  v_booking uuid;v_credit uuid;v_cycle integer;v_count integer;v_goal integer;v_result jsonb;v_replacement uuid;
+
 begin
  select * into r from public.referrals_v208 where id=p_referral;
  if not found then return;end if;
@@ -155,32 +479,8 @@ begin
  if c.id is not null then
   perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
   select * into a from public.loyalty_program_accounts_v166 where id=c.account_id for update;
-  select * into w from public.loyalty_program_rewards_v166 where account_id=a.id and cycle_number=c.cycle_number for update;
-  v_replacement:=null;
-  if w.status='pending' and a.cycle_number>c.cycle_number then
-   select booking_id into v_replacement from public.loyalty_program_visits_v166
-    where account_id=a.id and cycle_number>c.cycle_number and reversed_at is null order by cycle_number,credited_at,booking_id limit 1 for update;
-  end if;
-  if v_replacement is not null then
-   update public.loyalty_program_visits_v166 set cycle_number=c.cycle_number,rule_id=w.rule_id where booking_id=v_replacement;
-  elsif w.status='pending' and a.cycle_number=c.cycle_number+1 and a.manual_progress=0 then
-   select goal_visits into v_goal from public.loyalty_program_rules_v166 where id=w.rule_id;
-   select count(*) into v_count from public.loyalty_program_visits_v166 where account_id=a.id and cycle_number=c.cycle_number and reversed_at is null;
-   update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=w.id;
-   update public.loyalty_program_accounts_v166 set cycle_number=c.cycle_number,current_rule_id=w.rule_id,
-    manual_progress=v_goal-v_count-1,updated_at=now() where id=a.id;
-   insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,reward_id,event_type,reason,details)
-    values(r.organization_id,r.inviter_account_id,a.id,w.rule_id,w.id,'reward_voided','Реферальный визит отменён',jsonb_build_object('referral_credit',c.id));
-  else
-   -- Consumed rewards stay in history. Existing negative progress carries debt.
-   update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
-  end if;
-  select * into a from public.loyalty_program_accounts_v166 where id=a.id;
-  select count(*)+a.manual_progress into v_count from public.loyalty_program_visits_v166 where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
-  insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details)
-    values(r.organization_id,r.inviter_account_id,a.id,a.current_rule_id,c.booking_id,'manual_adjustment',-1,greatest(0,least(100,v_count)),
-    'Отмена реферального прогресса',jsonb_build_object('referral_credit',c.id));
   update public.referral_credits_v208 set active=false,reversed_at=now() where id=c.id;
+  perform public.reverse_minuta_loyalty_unit_v208(c.account_id,c.cycle_number,c.booking_id,c.id,true);
  end if;
  if v_booking is null or not coalesce((select enabled from public.referral_settings_v208 where organization_id=r.organization_id),false)
    or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false)

@@ -20,8 +20,23 @@ const compat=[['preview_minuta_loyalty_adjustment_v166','uuid,uuid,integer'],['c
  const start=previewSource.indexOf('create function public.'+name+'('),end=previewSource.indexOf('revoke all on function public.'+name,start);
  if(start<0||end<start)throw Error('Missing existing preview core');
  const body=previewSource.slice(start,end).match(/\$\$([\s\S]*)\$\$/)[1];
- return{signature:'public.'+name+'('+args+')',hash:crypto.createHash('sha256').update(body).digest('hex')};
+ return{signature:'public.'+name+'('+args+')',hash:crypto.createHash('sha256').update(body).digest('hex'),old:'perform pg_advisory_xact_lock(hashtextextended(p_organization::text||\':\'||p_client_account::text,16602));',next:'perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));\n  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||\':\'||p_client_account::text,16602));'};
 });
+const visitStart=base.indexOf('create or replace function public.reconcile_minuta_loyalty_booking_v166(');
+const visitEnd=base.indexOf('revoke all on function public.reconcile_minuta_loyalty_booking_v166',visitStart);
+if(visitStart<0||visitEnd<visitStart)throw Error('Missing existing visit engine');
+const visitBody=base.slice(visitStart,visitEnd).match(/\$\$([\s\S]*)\$\$/)[1];
+const visitOld="'visit_counted',1,least(v_progress,v_rule.goal_visits)";
+let visitNext=replaceOnce(visitBody,visitOld,"'visit_counted',1,greatest(0,least(v_progress,v_rule.goal_visits))");
+visitNext=replaceOnce(visitNext,"'visit_reversed',-1,greatest(0,v_progress)","'visit_reversed',-1,greatest(0,least(100,v_progress))");
+visitNext=replaceOnce(visitNext,'where booking_id=p_booking returning * into v_visit;',`where booking_id=p_booking returning * into v_visit;
+    -- Referral accounts use the same cancellation path for both contribution
+    -- kinds. Non-referral accounts retain their existing cycle handling.
+    if exists(select 1 from public.referral_credits_v208 where account_id=v_visit.account_id) then
+      perform public.reverse_minuta_loyalty_unit_v208(v_visit.account_id,v_visit.cycle_number,p_booking,null,false);
+      return;
+    end if;`);
+compat.push({signature:'public.reconcile_minuta_loyalty_booking_v166(uuid)',hash:crypto.createHash('sha256').update(visitBody).digest('hex'),old:visitBody,next:visitNext});
 const sql=`-- Generated from the existing v166 engine by scripts/build-referral-migration-v208.cjs.
 -- Rewards, balances and cycles remain in the existing loyalty tables.
 begin;
@@ -40,7 +55,7 @@ revoke all on public.referral_compat_source_v208 from public,anon,authenticated,
 -- Existing confirmation/preview also acquire the v166 account lock. Qualify
 -- them before installing an organization-first writer, preserving their bodies.
 do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
- for r in select * from (values ${compat.map(c=>`('${c.signature}','${c.hash}')`).join(',')}) as c(signature,expected_hash) loop
+ for r in select * from (values ${compat.map(c=>`('${c.signature}','${c.hash}',$old$${c.old}$old$,$new$${c.next}$new$)`).join(',')}) as c(signature,expected_hash,old_source,new_source) loop
   v_oid:=to_regprocedure(r.signature);
   if v_oid is null then continue;end if;
   select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
@@ -48,10 +63,7 @@ do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
    raise exception using errcode='55000',message='referral_preview_source_drift';end if;
   v_definition:=pg_get_functiondef(v_oid);
   insert into public.referral_compat_source_v208 values(r.signature,v_definition);
-  execute replace(v_definition,
-   $old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,
-   $new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
-  perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$);
+  execute replace(replace(v_definition,chr(13),''),r.old_source,r.new_source);
  end loop;
 end $compat$;
 create table public.referral_settings_v208(
@@ -90,11 +102,14 @@ create or replace function public.adjust_minuta_loyalty_progress_v166(
  return public.apply_minuta_loyalty_progress_v208(p_organization,p_client_account,p_delta,p_reason,p_request_id,false);
 end $$;
 
+${fs.readFileSync(path.join(root,'scripts/referral-reversal-v208.sql'),'utf8')}
+
 create function public.reconcile_minuta_referral_v208(p_referral uuid)
 returns void language plpgsql security definer set search_path='' as $$
 declare r public.referrals_v208%rowtype;c public.referral_credits_v208%rowtype;
  a public.loyalty_program_accounts_v166%rowtype;w public.loyalty_program_rewards_v166%rowtype;
  v_booking uuid;v_credit uuid;v_cycle integer;v_count integer;v_goal integer;v_result jsonb;v_replacement uuid;
+
 begin
  select * into r from public.referrals_v208 where id=p_referral;
  if not found then return;end if;
@@ -111,32 +126,8 @@ begin
  if c.id is not null then
   perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
   select * into a from public.loyalty_program_accounts_v166 where id=c.account_id for update;
-  select * into w from public.loyalty_program_rewards_v166 where account_id=a.id and cycle_number=c.cycle_number for update;
-  v_replacement:=null;
-  if w.status='pending' and a.cycle_number>c.cycle_number then
-   select booking_id into v_replacement from public.loyalty_program_visits_v166
-    where account_id=a.id and cycle_number>c.cycle_number and reversed_at is null order by cycle_number,credited_at,booking_id limit 1 for update;
-  end if;
-  if v_replacement is not null then
-   update public.loyalty_program_visits_v166 set cycle_number=c.cycle_number,rule_id=w.rule_id where booking_id=v_replacement;
-  elsif w.status='pending' and a.cycle_number=c.cycle_number+1 and a.manual_progress=0 then
-   select goal_visits into v_goal from public.loyalty_program_rules_v166 where id=w.rule_id;
-   select count(*) into v_count from public.loyalty_program_visits_v166 where account_id=a.id and cycle_number=c.cycle_number and reversed_at is null;
-   update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=w.id;
-   update public.loyalty_program_accounts_v166 set cycle_number=c.cycle_number,current_rule_id=w.rule_id,
-    manual_progress=v_goal-v_count-1,updated_at=now() where id=a.id;
-   insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,reward_id,event_type,reason,details)
-    values(r.organization_id,r.inviter_account_id,a.id,w.rule_id,w.id,'reward_voided','Реферальный визит отменён',jsonb_build_object('referral_credit',c.id));
-  else
-   -- Consumed rewards stay in history. Existing negative progress carries debt.
-   update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
-  end if;
-  select * into a from public.loyalty_program_accounts_v166 where id=a.id;
-  select count(*)+a.manual_progress into v_count from public.loyalty_program_visits_v166 where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
-  insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details)
-    values(r.organization_id,r.inviter_account_id,a.id,a.current_rule_id,c.booking_id,'manual_adjustment',-1,greatest(0,least(100,v_count)),
-    'Отмена реферального прогресса',jsonb_build_object('referral_credit',c.id));
   update public.referral_credits_v208 set active=false,reversed_at=now() where id=c.id;
+  perform public.reverse_minuta_loyalty_unit_v208(c.account_id,c.cycle_number,c.booking_id,c.id,true);
  end if;
  if v_booking is null or not coalesce((select enabled from public.referral_settings_v208 where organization_id=r.organization_id),false)
    or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false)

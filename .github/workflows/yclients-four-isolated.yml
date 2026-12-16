@@ -81,6 +81,7 @@ jobs:
           console.log(fs.readFileSync('minuta-online-booking/supabase-candidate-loyalty-adjustment-preview.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-cycle-reversals.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-referrals-v208.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
           console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-concurrency-setup.sql','utf8'));
