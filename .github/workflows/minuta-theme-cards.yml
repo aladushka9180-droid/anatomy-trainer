@@ -229,6 +229,24 @@ jobs:
       - run: node minuta-online-booking/tests/work-hours-weekly-overflow-browser-test.mjs
       - run: node minuta-online-booking/tests/work-hours-save-hit-browser-test.mjs
       - run: node minuta-online-booking/tests/portfolio-soft-ui-browser-test.mjs
+      - name: Verify group archive and scoped delivery exports
+        env:
+          GROUP_QA_OUTPUT: ${{ runner.temp }}/workspace-regression/groups
+          DELIVERY_TEST_OUT: ${{ runner.temp }}/workspace-regression/delivery
+          NATIVE_CAPTURE_DATE: '2026-12-14'
+        run: |
+          export GROUP_NATIVE_FIXTURE="$GITHUB_WORKSPACE/minuta-online-booking/help/tools/native-capture-fixture.mjs"
+          export MINUTA_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/playwright/index.mjs"
+          mkdir -p "$GROUP_QA_OUTPUT" "$DELIVERY_TEST_OUT"
+          node minuta-online-booking/tests/group-workspace-browser-test.mjs
+          node minuta-online-booking/tests/delivery-report-browser-test.cjs
+      - name: Retain isolated workspace evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: workspace-regression-evidence
+          path: ${{ runner.temp }}/workspace-regression/
+          if-no-files-found: error
       - name: Upload layout regression evidence
         if: failure()
         uses: actions/upload-artifact@v6
