@@ -253,7 +253,8 @@ begin
       v_rule.reward_kind,v_rule.reward_value,v_rule.reward_title,v_rule.reward_terms,
       case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end
     ) on conflict(organization_id,account_id,cycle_number) do update set
-      status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+      status='pending',rule_id=excluded.rule_id,reward_kind=excluded.reward_kind,reward_value=excluded.reward_value,
+      reward_title=excluded.reward_title,reward_terms=excluded.reward_terms,issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
       redemption_request_id=null,redemption_reason=null,updated_at=now()
       where public.loyalty_program_rewards_v166.status='voided'
     returning * into v_reward;
@@ -317,7 +318,13 @@ begin
      or char_length(btrim(coalesce(p_reason,''))) not between 3 and 500 then
     raise exception using errcode='22023',message='invalid_loyalty_progress_adjustment';
   end if;
-  if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then
+  -- A verified persistent referral link is the automated organization scope.
+  -- Deleting the inviter's last future booking cannot reject someone else's
+  -- paid visit. Public manual adjustment retains its original booking gate.
+  if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account)
+     and not (p_automated is true and exists(select 1 from public.referrals_v208 r
+       join public.referral_codes_v208 c on c.organization_id=r.organization_id and c.inviter_account_id=r.inviter_account_id
+       where r.organization_id=p_organization and r.inviter_account_id=p_client_account)) then
     raise exception using errcode='42501',message='loyalty_client_not_in_organization';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));
@@ -356,7 +363,8 @@ begin
     ) values(p_organization,v_account.id,p_client_account,v_rule.id,v_account.cycle_number,v_rule.reward_kind,v_rule.reward_value,
       v_rule.reward_title,v_rule.reward_terms,case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end)
     on conflict(organization_id,account_id,cycle_number) do update set
-      status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+      status='pending',rule_id=excluded.rule_id,reward_kind=excluded.reward_kind,reward_value=excluded.reward_value,
+      reward_title=excluded.reward_title,reward_terms=excluded.reward_terms,issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
       redemption_request_id=null,redemption_reason=null,updated_at=now()
       where public.loyalty_program_rewards_v166.status='voided'
     returning * into v_reward;
@@ -573,7 +581,10 @@ declare v_inviter uuid;r public.referrals_v208%rowtype;begin
   if r.inviter_account_id<>v_inviter then raise exception using errcode='23505',message='referral_already_bound';end if;
   return jsonb_build_object('id',r.id,'recovered',true);
  end if;
- if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then raise exception using errcode='42501',message='referral_client_scope_denied';end if;
+ -- An existing relationship survives loss of a future booking (replay above).
+ -- A new relationship still requires both clients in this organization.
+ if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=v_inviter)
+  or not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then raise exception using errcode='42501',message='referral_client_scope_denied';end if;
  if exists(select 1 from public.bookings b join public.booking_outcomes o on o.booking_id=b.id where b.organization_id=p_organization
    and b.client_account_id=p_client_account and b.status<>'cancelled' and o.visit_status='completed') then
   raise exception using errcode='22023',message='referral_requires_new_client';end if;

@@ -88,6 +88,61 @@ do $$begin
 end $$;
 select pg_temp.pay(21);select pg_temp.expect_state(3,0,0);
 rollback to scenario;
+-- Codes/links outlive the inviter's last future booking. The authenticated
+-- manual API still refuses a client without a booking, while the verified
+-- private referral contribution cannot roll back the invitee's paid outcome.
+delete from public.bookings where client_account_id='00000000-0000-4000-8000-000000000020';
+insert into public.client_accounts values('00000000-0000-4000-8000-000000000024');
+insert into public.bookings(id,organization_id,client_account_id,status,booking_date,booking_time)
+ values('b0000000-0000-4000-8000-000000000024','00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000024','active',current_date+2,'10:00');
+do $$declare code text;receipt jsonb;begin
+ select c.code into code from public.referral_codes_v208 c where inviter_account_id='00000000-0000-4000-8000-000000000020';
+ receipt:=public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000021',code);
+ if receipt->>'recovered'<>'true' then raise exception 'existing affiliation replay lost';end if;
+ begin
+  perform public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000024',code);
+  raise exception 'new affiliation accepted after inviter left';
+ exception when insufficient_privilege then null;end;
+ begin
+  perform public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000099','00000000-0000-4000-8000-000000000024',code);
+  raise exception 'foreign organization accepted saved code';
+ exception when insufficient_privilege then null;end;
+end $$;
+select pg_temp.pay(21);select pg_temp.expect_state(0,0,1);
+select pg_temp.pay(21);select pg_temp.expect_state(0,0,1);
+do $$begin
+ if (select count(*) from public.referral_credits_v208 where active)<>1 then raise exception 'deleted-inviter booking caused duplicate or missing credit';end if;
+ begin
+  perform public.adjust_minuta_loyalty_progress_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1,'Synthetic manual scope','90000000-0000-4000-8000-000000000007');
+  raise exception 'manual scope expanded';
+ exception when insufficient_privilege then null;end;
+ if has_function_privilege('authenticated','public.apply_minuta_loyalty_progress_v208(uuid,uuid,integer,text,uuid,boolean)','execute') then raise exception 'private automated core exposed';end if;
+end $$;
+select pg_temp.pay(21,false);select pg_temp.expect_state(0,0,0);
+select pg_temp.pay(21);select pg_temp.expect_state(0,0,1);
+rollback to scenario;
+-- Two backwards cycle reopens followed by a different active rule must revive
+-- the reward with the COMPLETE snapshot of the rule actually used this time.
+select pg_temp.visit(20,true),pg_temp.pay(21);
+select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,3,'discount_percent',17,'B reward','B terms',7,'90000000-0000-4000-8000-000000000005');
+select pg_temp.visit(100,true),pg_temp.visit(101,true);
+select pg_temp.visit(100,false),pg_temp.visit(101,false),pg_temp.pay(21,false);
+select pg_temp.expect_state(0,0,1);
+select pg_temp.pay(21);select pg_temp.expect_state(1,0,0);
+select pg_temp.visit(100,true),pg_temp.visit(101,true),pg_temp.visit(102,true);
+select pg_temp.expect_state(2,0,0);
+do $$declare w public.loyalty_program_rewards_v166%rowtype;r public.loyalty_program_rules_v166%rowtype;begin
+ select * into w from public.loyalty_program_rewards_v166 where client_account_id='00000000-0000-4000-8000-000000000020' and cycle_number=2;
+ select * into r from public.loyalty_program_rules_v166 where organization_id='00000000-0000-4000-8000-000000000010' and active;
+ if row(w.rule_id,w.reward_kind,w.reward_value,w.reward_title,w.reward_terms) is distinct from row(r.id,r.reward_kind,r.reward_value,r.reward_title,r.reward_terms)
+  or w.expires_at is null or w.expires_at<now()+interval '6 days' or w.expires_at>now()+interval '8 days' then raise exception 'revived reward has a mixed rule snapshot';end if;
+end $$;
+select pg_temp.pay(21,false);select pg_temp.expect_state(1,0,2);
+do $$begin
+ if (select r.goal_visits from public.loyalty_program_accounts_v166 a join public.loyalty_program_rules_v166 r on r.id=a.current_rule_id where a.client_account_id='00000000-0000-4000-8000-000000000020')<>3 then raise exception 'repeat reversal used old reward rule';end if;
+end $$;
+select pg_temp.pay(21);select pg_temp.expect_state(2,0,0);
+rollback to scenario;
 -- Goal 100 with two units of debt needs 102 physical visits. Cancelling one
 -- must retain the real 99, while every displayed history value stays 0..100.
 select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,100,'text',null,'Large reward','Synthetic terms',null,'90000000-0000-4000-8000-000000000004');

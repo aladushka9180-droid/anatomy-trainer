@@ -41,7 +41,10 @@ declare v_inviter uuid;r public.referrals_v208%rowtype;begin
   if r.inviter_account_id<>v_inviter then raise exception using errcode='23505',message='referral_already_bound';end if;
   return jsonb_build_object('id',r.id,'recovered',true);
  end if;
- if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then raise exception using errcode='42501',message='referral_client_scope_denied';end if;
+ -- An existing relationship survives loss of a future booking (replay above).
+ -- A new relationship still requires both clients in this organization.
+ if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=v_inviter)
+  or not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then raise exception using errcode='42501',message='referral_client_scope_denied';end if;
  if exists(select 1 from public.bookings b join public.booking_outcomes o on o.booking_id=b.id where b.organization_id=p_organization
    and b.client_account_id=p_client_account and b.status<>'cancelled' and o.visit_status='completed') then
   raise exception using errcode='22023',message='referral_requires_new_client';end if;

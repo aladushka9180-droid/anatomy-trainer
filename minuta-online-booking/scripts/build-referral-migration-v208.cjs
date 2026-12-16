@@ -12,6 +12,16 @@ core=replaceOnce(core,'v_role:=public.get_minuta_loyalty_program_role_v166(p_org
 core=replaceOnce(core,'if v_progress<0 or v_progress>v_rule.goal_visits then','if (v_progress<0 and not p_automated) or v_progress>v_rule.goal_visits then');
 core=replaceOnce(core,"'manual_adjustment',p_delta,v_progress,btrim(p_reason)","'manual_adjustment',p_delta,greatest(0,v_progress),btrim(p_reason)");
 core=replaceOnce(core,'then v_progress else 0 end','then greatest(0,v_progress) else 0 end');
+const reviveOld="status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,";
+const reviveNext="status='pending',rule_id=excluded.rule_id,reward_kind=excluded.reward_kind,reward_value=excluded.reward_value,\n      reward_title=excluded.reward_title,reward_terms=excluded.reward_terms,issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,";
+core=replaceOnce(core,reviveOld,reviveNext);
+core=replaceOnce(core,'if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then',`-- A verified persistent referral link is the automated organization scope.
+  -- Deleting the inviter's last future booking cannot reject someone else's
+  -- paid visit. Public manual adjustment retains its original booking gate.
+  if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account)
+     and not (p_automated is true and exists(select 1 from public.referrals_v208 r
+       join public.referral_codes_v208 c on c.organization_id=r.organization_id and c.inviter_account_id=r.inviter_account_id
+       where r.organization_id=p_organization and r.inviter_account_id=p_client_account)) then`);
 const hash=crypto.createHash('sha256').update(body).digest('hex');
 const protectedBody=replaceOnce(body,'v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);',"v_role:=public.get_minuta_loyalty_program_role_v166(p_organization);\n  -- referral_legacy_scope_protection\n  if v_role is null then raise exception using errcode='42501',message='loyalty_program_management_denied';end if;");
 const protectedHash=crypto.createHash('sha256').update(protectedBody).digest('hex');
@@ -28,6 +38,7 @@ if(visitStart<0||visitEnd<visitStart)throw Error('Missing existing visit engine'
 const visitBody=base.slice(visitStart,visitEnd).match(/\$\$([\s\S]*)\$\$/)[1];
 const visitOld="'visit_counted',1,least(v_progress,v_rule.goal_visits)";
 let visitNext=replaceOnce(visitBody,visitOld,"'visit_counted',1,greatest(0,least(v_progress,v_rule.goal_visits))");
+visitNext=replaceOnce(visitNext,reviveOld,reviveNext);
 visitNext=replaceOnce(visitNext,"'visit_reversed',-1,greatest(0,v_progress)","'visit_reversed',-1,greatest(0,least(100,v_progress))");
 visitNext=replaceOnce(visitNext,'where booking_id=p_booking returning * into v_visit;',`where booking_id=p_booking returning * into v_visit;
     -- Referral accounts use the same cancellation path for both contribution
