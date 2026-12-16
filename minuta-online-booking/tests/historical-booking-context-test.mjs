@@ -117,7 +117,8 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   };
   state.refreshNewBookingCard = () => {}; // Presentation is covered by the isolated booking-card browser test.
   const context = vm.createContext(state);
-  vm.runInContext(lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
+  const history = source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+  vm.runInContext(history + lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
   const originalForm = nodes.get('#newBookingForm'), button = nodes.get('#newBookingSubmit');
   nodes.get('#bookingSheet').hidden = hidden;
   storage.set(context.bookingDraftKey(actorA), 'original A draft');
