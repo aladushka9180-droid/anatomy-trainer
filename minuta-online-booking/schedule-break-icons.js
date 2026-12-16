@@ -105,13 +105,24 @@
   let ratio = 1, floor = 75, bridge, gesture, suppressUntil = 0, mounted = false;
   const mobile = () => matchMedia('(max-width:760px)').matches;
   const clamp = value => Math.max(1, Math.min(3, Math.round(value * 20) / 20));
+  let lastScale, lastOverride, textStep;
+  function gridTextStep() {
+    const body = document.body;
+    const scale = body.dataset?.providerTextScale;
+    const override = body.style?.getPropertyValue('--provider-text-step');
+    if (textStep === undefined || scale !== lastScale || override !== lastOverride) {
+      textStep = Math.max(0, parseFloat(getComputedStyle(body).getPropertyValue('--provider-text-step')) || 0);
+      lastScale = scale;
+      lastOverride = override;
+    }
+    return textStep;
+  }
   function height(items, isMobile) {
     if (!isMobile) return 76;
     const durations = items.filter(item => !item.automatic_break && !isScheduleBlock(item))
       .map(item => Number(item.duration_minutes || item.services?.duration_minutes || 60))
       .filter(duration => duration > 1 && duration <= 30);
-    const textStep = Math.max(0, parseFloat(getComputedStyle(document.body).getPropertyValue('--provider-text-step')) || 0);
-    floor = durations.length ? Math.max(75, (34 + 3 * textStep) * 60 / Math.min(...durations)) : 75;
+    floor = durations.length ? Math.max(75, (34 + 3 * gridTextStep()) * 60 / Math.min(...durations)) : 75;
     return floor * ratio;
   }
   function refresh() {

@@ -27,6 +27,11 @@ on:
       - 'minuta-online-booking/provider-reference-screens.css'
       - 'minuta-online-booking/provider-mobile-targets-static-test.mjs'
       - 'minuta-online-booking/tests/historical-booking-context-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-deferred-submit-test.mjs'
+      - 'minuta-online-booking/tests/provider-offline-flexible-test.mjs'
+      - 'minuta-online-booking/tests/provider-journal-refresh-test.mjs'
+      - 'minuta-online-booking/tests/provider-render-work-test.mjs'
+      - 'minuta-online-booking/tests/provider-report-retry-test.mjs'
       - 'minuta-online-booking/sw.js'
       - 'minuta-online-booking/provider.html'
       - 'minuta-online-booking/index.html'
@@ -57,6 +62,11 @@ on:
       - 'minuta-online-booking/provider-reference-screens.css'
       - 'minuta-online-booking/provider-mobile-targets-static-test.mjs'
       - 'minuta-online-booking/tests/historical-booking-context-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-deferred-submit-test.mjs'
+      - 'minuta-online-booking/tests/provider-offline-flexible-test.mjs'
+      - 'minuta-online-booking/tests/provider-journal-refresh-test.mjs'
+      - 'minuta-online-booking/tests/provider-render-work-test.mjs'
+      - 'minuta-online-booking/tests/provider-report-retry-test.mjs'
       - 'minuta-online-booking/sw.js'
       - 'minuta-online-booking/provider.html'
       - 'minuta-online-booking/index.html'
@@ -84,12 +94,19 @@ jobs:
       - run: node minuta-online-booking/benefit-management-controller-test.mjs
       - run: node minuta-online-booking/client-url-redirect-test.mjs
       - run: node minuta-online-booking/provider-mobile-targets-static-test.mjs
+      - name: Verify provider rendering, retries and deferred submissions
+        run: |
+          node minuta-online-booking/tests/provider-deferred-submit-test.mjs
+          node minuta-online-booking/tests/provider-offline-flexible-test.mjs
+          node minuta-online-booking/tests/provider-journal-refresh-test.mjs
+          node minuta-online-booking/tests/provider-render-work-test.mjs
+          node minuta-online-booking/tests/provider-report-retry-test.mjs
 
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      MINUTA_BASELINE_REF: d1d8efee04fd62c97ae436f06db39df5acb86572
+      MINUTA_BASELINE_REF: 197fbc00c2f7146fcc062742ea7fc6f3eaa18d3e
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

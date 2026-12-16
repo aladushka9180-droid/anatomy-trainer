@@ -53,7 +53,8 @@ test('manual and visible repeat booking share exact-row recovery; hidden legacy 
   assert.match(create, /bookingCode:bookingCodeFromRpcResult\(bookingRpcResult\)/);
   assert.match(create, /ensureCreatedBookingVisible\(createdCriteria\)/);
   assert.match(create, /clearProviderBookingAttempt\(providerAttempt\.requestId, userId\)/);
-  assert.ok(create.indexOf('const unresolvedProviderAttempt = readProviderBookingAttempt(userId)') < create.indexOf('if (editingOfflineBookingId)'), 'unresolved online write must block a new offline draft');
+  const check = create.indexOf('const unresolvedProviderAttempt = readProviderBookingAttempt(userId)');
+  assert.ok(check >= 0 && check < create.indexOf('await queueOfflineBooking('), 'unresolved online write must block a new offline draft');
   assert.doesNotMatch(create, /db\.rpc\('book_appointment'/);
   assert.doesNotMatch(html, /repeatBookingForm|client-repeat-legacy|id="repeatService"|id="repeatTimes"/);
   assert.doesNotMatch(provider, /createRepeatBooking|loadRepeatSlots|populateRepeatServices|data-repeat-time/);

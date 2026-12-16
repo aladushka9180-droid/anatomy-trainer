@@ -180,15 +180,15 @@
 }
 
 /* Minimal schedule navigation: one set of week controls, attached to the dates. */
-.provider-body .date-navigation:has([data-calendar-view="day"].active)>.date-nav-button,
-.provider-body .date-navigation:has([data-calendar-view="week"].active)>.date-nav-button,
-.provider-body .date-navigation:has([data-calendar-view="month"].active)>.date-nav-button {
+.provider-body .date-navigation:has([data-calendar-view="day"].is-calendar-period)>.date-nav-button,
+.provider-body .date-navigation:has([data-calendar-view="week"].is-calendar-period)>.date-nav-button,
+.provider-body .date-navigation:has([data-calendar-view="month"].is-calendar-period)>.date-nav-button {
   display:none!important;
 }
 
 /* v823: reference-led mobile schedule with compact relative date emphasis and flat fills. */
 @media (max-width:760px) {
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .date-strip-frame {
     margin-top:4px!important;
     margin-bottom:4px!important;
@@ -346,7 +346,7 @@
   .provider-body .date-strip-frame:has(>.date-strip[hidden]) { display:none!important; }
 }
 
-#dashboard[data-active-view="bookings"] .schedule-context:has(.calendar-view-toggle :is([data-calendar-view="week"],[data-calendar-view="month"]).active) .date-strip-frame {
+#dashboard[data-active-view="bookings"] .schedule-context:has(.calendar-view-toggle :is([data-calendar-view="week"],[data-calendar-view="month"]).is-calendar-period) .date-strip-frame {
   display:none!important;
 }
 
@@ -1349,10 +1349,10 @@ html body.provider-body[data-provider-theme][data-provider-layout]
 }
 
 @media (max-width:760px) {
-  .provider-body .date-navigation:has([data-calendar-view="week"].active) {
+  .provider-body .date-navigation:has([data-calendar-view="week"].is-calendar-period) {
     grid-template-columns:minmax(96px,.72fr) minmax(0,1fr)!important;
   }
-  .provider-body .date-navigation:has([data-calendar-view="month"].active) {
+  .provider-body .date-navigation:has([data-calendar-view="month"].is-calendar-period) {
     grid-template-columns:minmax(96px,.72fr) minmax(0,1fr)!important;
   }
   .provider-body .schedule-card:has(#providerBookings.calendar-overview-week) .schedule-toolbar {
@@ -1414,7 +1414,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
 
 @media (max-width:760px) {
 
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .date-strip-frame {
     margin-top:8px!important;
     border-bottom:1px solid color-mix(in srgb,var(--theme-line) 62%,transparent)!important;
@@ -1427,7 +1427,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
     display:grid!important;
   }
 
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .schedule-toolbar:not(:has(.booking-filters:not([hidden]))) {
     grid-template-rows:44px!important;
     height:60px!important;
@@ -1842,7 +1842,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
   .provider-body[data-provider-theme][data-provider-layout] .date-strip-frame>.date-strip-shift {
     height:76px!important;
   }
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .schedule-toolbar:not(:has(.booking-filters:not([hidden]))) {
     height:46px!important;
     min-height:46px!important;
@@ -2124,7 +2124,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
   }
 
   .provider-body[data-provider-theme][data-provider-layout] .schedule-card:has(#dateStrip:not([hidden])) .date-strip-frame,
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active) .date-strip-frame,
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period) .date-strip-frame,
   .provider-body[data-provider-theme][data-provider-layout] .date-strip-frame {
     grid-template-columns:44px minmax(0,1fr) 44px!important;
     grid-template-rows:58px!important;
@@ -2158,7 +2158,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
   html body.provider-body[data-provider-theme][data-provider-layout] .schedule-card:has(#dateStrip:not([hidden])) .schedule-toolbar,
   #dashboard[data-active-view="bookings"] .schedule-toolbar:has(.booking-filters:not([hidden])),
   #dashboard[data-active-view="bookings"] .schedule-toolbar:not(:has(.booking-filters:not([hidden]))),
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .schedule-toolbar:not(:has(.booking-filters:not([hidden]))) {
     grid-template-columns:minmax(0,1fr) auto!important;
     grid-template-rows:auto!important;
@@ -2572,7 +2572,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
     left:5px!important;
   }
 
-  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].active)
+  #dashboard[data-active-view="bookings"] .schedule-card:has(.calendar-view-toggle [data-calendar-view="day"].is-calendar-period)
     .schedule-toolbar:not(:has(.booking-filters:not([hidden]))) {
     grid-template-rows:44px!important;
     height:48px!important;
@@ -2587,7 +2587,7 @@ html body.provider-body[data-provider-theme][data-provider-layout]
     transform:none!important;
   }
   #dashboard[data-active-view="bookings"] .schedule-toolbar:not(:has(.booking-filters:not([hidden]))) .schedule-controls { padding:0!important; }
-  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"] .schedule-card:has([data-calendar-view="day"].active) .date-strip-frame { margin-bottom:2px!important; }
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"] .schedule-card:has([data-calendar-view="day"].is-calendar-period) .date-strip-frame { margin-bottom:2px!important; }
 
   #dashboard[data-active-view="bookings"] .journal-mode-toggle {
     box-sizing:border-box!important;
@@ -2601,16 +2601,16 @@ html body.provider-body[data-provider-theme][data-provider-layout]
     position:relative;z-index:1;place-items:center!important;
     height:44px!important;
   }
-  #dashboard .schedule-card:has([data-calendar-view="day"].active) .journal-mode-toggle {
+  #dashboard .schedule-card:has([data-calendar-view="day"].is-calendar-period) .journal-mode-toggle {
     position:relative;overflow:visible!important;border:0!important;background:transparent!important;
   }
-  #dashboard .schedule-card:has([data-calendar-view="day"].active) .journal-mode-toggle::before {
+  #dashboard .schedule-card:has([data-calendar-view="day"].is-calendar-period) .journal-mode-toggle::before {
     content:"";position:absolute;inset:4px 0;border-radius:11px;background:var(--theme-surface-alt);
   }
-  #dashboard .schedule-card:has(#dateStrip):has([data-calendar-view="day"].active) .journal-mode-toggle button.active {
+  #dashboard .schedule-card:has(#dateStrip):has([data-calendar-view="day"].is-calendar-period) .journal-mode-toggle button.active {
     position:relative;isolation:isolate;border:0!important;background:transparent!important;box-shadow:none!important;
   }
-  #dashboard .schedule-card:has([data-calendar-view="day"].active) .journal-mode-toggle button.active::before {
+  #dashboard .schedule-card:has([data-calendar-view="day"].is-calendar-period) .journal-mode-toggle button.active::before {
     content:"";position:absolute;z-index:-1;inset:6px 1px;border-radius:9px;background:var(--porcelain-action-bg,var(--schedule-active-color));
   }
 

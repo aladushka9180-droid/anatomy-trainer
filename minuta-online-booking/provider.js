@@ -512,6 +512,7 @@ let manualSynchronizationPromise = null;
 let offlineBookingQueue = [];
 let offlineBookingFlushPromise = null;
 let offlineBookingSavePromise = Promise.resolve();
+const offlineBookingLocalSaves = new WeakMap();
 let offlineBookingCompletion = null;
 let providerBookingWritePromise = null;
 let offlineBookingInputsReady = false;
@@ -866,22 +867,6 @@ function applyCachedBookings(cached, render = true) {
   bookingsSnapshotFromCache = true;
   if (render) renderBookingData();
   return true;
-}
-function bookingDataSignature(items = allBookings) {
-  let hash = 2166136261;
-  const add = value => {
-    const text = String(value ?? '');
-    for (let index = 0; index < text.length; index += 1) {
-      hash ^= text.charCodeAt(index);
-      hash = Math.imul(hash, 16777619);
-    }
-  };
-  items.forEach(item => {
-    [item.id, item.booking_date, item.booking_time, item.status, item.duration_minutes, item.total_price_rub,
-      item.client_name, item.client_phone, item.services?.name, item.services?.price_rub, item.provider_note, bookingColors.get(item.id)]
-      .forEach(add);
-  });
-  return `${items.length}:${hash >>> 0}`;
 }
 async function hydrateOfflineBookingInputs(userId, generation, cachedBookings) {
   if (!userId) return false;
@@ -1239,9 +1224,18 @@ function offlineBookingStatusText() {
 async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = sessionGeneration, verify = false } = {}) {
   if (!userId || !reliability?.put || !reliability?.get || !sessionIsCurrent(userId, generation)) return false;
   const key = offlineBookingQueueKey(userId);
-  const payload = offlineBookingQueue.filter(item => item?.userId === userId);
+  // Freeze membership now so a later draft cannot ride along with this write.
+  // Earlier drafts are still tentative until their own read-back has finished.
+  const entries = offlineBookingQueue.filter(item => item?.userId === userId)
+    .map(item => [item, offlineBookingLocalSaves.get(item)]);
   const save = offlineBookingSavePromise.catch(() => {}).then(async () => {
     try {
+      if (!sessionIsCurrent(userId, generation)) return false;
+      const payload = [];
+      for (const [item, prior] of entries) {
+        if (!prior || await prior.pending) payload.push(item);
+        else if (prior.previousItem?.userId === userId) payload.push(prior.previousItem);
+      }
       if (!sessionIsCurrent(userId, generation)) return false;
       await reliability.put(key, payload);
       if (!sessionIsCurrent(userId, generation)) return false;
@@ -1403,11 +1397,17 @@ function renderOfflineBookingQueue() {
 }
 async function queueOfflineBooking(payload) {
   const userId = currentUser?.id;
+  const generation = sessionGeneration;
   const editingIndex = offlineBookingQueue.findIndex(item => item.id === editingOfflineBookingId && item.userId === userId && item.status === 'conflict');
-  if (!userId || (editingIndex < 0 && !canQueueOfflineBooking())) return { ok:false };
+  if (!userId || (editingIndex < 0 && (editingOfflineBookingId || !canQueueOfflineBooking()))) return { ok:false };
   const duplicate = offlineBookingQueue.find((item, index) => index !== editingIndex && item.serviceId === payload.serviceId && item.date === payload.date && item.time === payload.time && normalizePhone(item.clientPhone) === normalizePhone(payload.clientPhone));
-  if (duplicate) return { ok:editingIndex < 0, duplicate:true };
-  const previousQueue = offlineBookingQueue.map(item => ({ ...item }));
+  if (duplicate) {
+    if (editingIndex >= 0) return { ok:false, duplicate:true };
+    // A second form may open while the first write is still being verified.
+    const saved = await offlineBookingLocalSaves.get(duplicate)?.pending;
+    return { ok:saved !== false && sessionIsCurrent(userId, generation) && offlineBookingQueue.includes(duplicate), duplicate:true };
+  }
+  const previousItem = offlineBookingQueue[editingIndex];
   const nextItem = {
     id:editingIndex >= 0 && offlineBookingQueue[editingIndex].reason !== 'booking_deleted' ? offlineBookingQueue[editingIndex].id : createOfflineBookingId(), userId, createdAt:Date.now(), status:'pending', attempts:0,
     clientName:String(payload.clientName || '').slice(0, 80), clientPhone:String(payload.clientPhone || '').slice(0, 40),
@@ -1416,8 +1416,16 @@ async function queueOfflineBooking(payload) {
   };
   if (editingIndex >= 0) offlineBookingQueue[editingIndex] = nextItem;
   else offlineBookingQueue.push(nextItem);
-  const saved = await saveOfflineBookingQueue(userId, { verify:true });
-  if (!saved) { offlineBookingQueue = previousQueue; return { ok:false }; }
+  const pending = saveOfflineBookingQueue(userId, { generation, verify:true });
+  offlineBookingLocalSaves.set(nextItem, { pending, previousItem });
+  const saved = await pending;
+  offlineBookingLocalSaves.delete(nextItem);
+  if (!sessionIsCurrent(userId, generation)) return { ok:false };
+  if (!saved) {
+    const index = offlineBookingQueue.indexOf(nextItem);
+    if (index >= 0) offlineBookingQueue.splice(index, 1, ...(previousItem ? [previousItem] : []));
+    return { ok:false };
+  }
   renderOfflineBookingQueue();
   return { ok:true, edited:editingIndex >= 0 };
 }
@@ -1479,6 +1487,8 @@ async function flushOfflineBookings({ retryConflicts = false } = {}) {
   const generation = sessionGeneration;
   const run = (async () => {
     for (const item of [...offlineBookingQueue]) {
+      const localSave = offlineBookingLocalSaves.get(item)?.pending;
+      if (localSave && !(await localSave)) continue;
       if (!sessionIsCurrent(userId, generation) || providerSessionTrust !== 'verified' || !navigator.onLine) break;
       if (item.status === 'conflict' && !retryConflicts) continue;
       if (item.status === 'notification_pending' && !retryConflicts && Date.now() < Number(item.notificationNextAttemptAt || 0)) continue;
@@ -1764,7 +1774,7 @@ function finishConnectionGuidanceRecovery(bookingReady, complete) {
   }, 15000);
   return true;
 }
-function renderProviderConnectionGuidance() {
+function renderProviderConnectionGuidance(atPaint = false) {
   const panel = $('#providerConnectionGuidance');
   if (!panel) return;
   if (connectionGuidanceActor && connectionGuidanceActor !== currentUser?.id) {
@@ -1780,7 +1790,18 @@ function renderProviderConnectionGuidance() {
     canQueueBooking:canQueueOfflineBooking(), hasSavedSchedule,
     serverUnavailable:bookingReadConnectionUnavailable, recovery:connectionGuidanceRecovery
   });
-  panel.hidden = !state;
+  // The cached and verified sessions can arrive in one frame. Recheck the
+  // pending banner just before paint. Access gates and the sync label stay synchronous.
+  if (state?.kind === 'session' && panel.hidden && !atPaint && typeof requestAnimationFrame === 'function') {
+    if (!renderProviderConnectionGuidance.frame) {
+      renderProviderConnectionGuidance.frame = requestAnimationFrame(() => {
+        renderProviderConnectionGuidance.frame = 0;
+        renderProviderConnectionGuidance(true);
+      });
+    }
+    return;
+  }
+  if (panel.hidden !== !state) panel.hidden = !state;
   if (!state) return;
   $('#providerConnectionGuidanceTitle').textContent = state.title;
   $('#providerConnectionGuidanceDescription').textContent = state.description;
@@ -1917,8 +1938,8 @@ function renderBookingData() {
   });
 }
 
-function renderProviderBookingView(view) {
-  if (providerBookingViewRevisions.get(view) === providerBookingRenderRevision) return;
+function renderProviderBookingView(view, force = false) {
+  if (!force && providerBookingViewRevisions.get(view) === providerBookingRenderRevision) return;
   if (view === 'bookings') renderBookings();
   if (view === 'clients') {
     renderClients();
@@ -1936,16 +1957,18 @@ function localIsoDate(date) {
   return `${year}-${month}-${day}`;
 }
 function businessTodayIso(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+  const formatter = businessTodayIso.formatter ??= new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Samara', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(date);
+  });
+  const parts = formatter.formatToParts(date);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}`;
 }
 function businessClock(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
+  const formatter = businessClock.formatter ??= new Intl.DateTimeFormat('en-GB', {
     timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
-  }).formatToParts(date);
+  });
+  const parts = formatter.formatToParts(date);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const hour = String(values.hour || '00').padStart(2, '0');
   const minute = String(values.minute || '00').padStart(2, '0');
@@ -1961,12 +1984,16 @@ function updateScheduleNowMarkers(now = new Date()) {
     const start = +marker.dataset.start;
     const end = +marker.dataset.end;
     const hourHeight = +marker.dataset.hourHeight;
-    marker.hidden = !(clock.minutes >= start && clock.minutes <= end);
+    const hidden = !(clock.minutes >= start && clock.minutes <= end);
+    if (marker.hidden !== hidden) marker.hidden = hidden;
     if (marker.hidden) return;
+    const time = marker.querySelector('time');
+    if (time.textContent === clock.label) return;
     marker.style.top = `${((clock.minutes - start) / 60) * hourHeight}px`;
     marker.toggleAttribute('data-now-top', clock.minutes - start < 15);
     marker.setAttribute('aria-label', `Сейчас ${clock.label}`);
-    marker.querySelector('time').textContent = clock.label;
+    if (time.firstChild?.nodeType === 3 && !time.firstChild.nextSibling) time.firstChild.data = clock.label;
+    else time.textContent = clock.label;
   });
 }
 function renderTopbarDateTime() {
@@ -1974,9 +2001,17 @@ function renderTopbarDateTime() {
   if (businessTodayIso(now) !== renderedBusinessToday) refreshBusinessDay();
   const dateLabel = $('#todayLabel');
   const timeLabel = $('#currentTimeLabel');
-  if (dateLabel) dateLabel.textContent = new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' }).format(now);
+  if (dateLabel) {
+    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' });
+    const text = format.format(now);
+    if (dateLabel.textContent !== text) dateLabel.textContent = text;
+  }
   if (timeLabel) {
-      timeLabel.textContent = new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false }).format(now);
+    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+    // Keep the text node so the dashboard's childList observer only reacts to structural changes.
+    const text = format.format(now);
+    if (timeLabel.firstChild?.nodeType === 3 && !timeLabel.firstChild.nextSibling) timeLabel.firstChild.data = text;
+    else timeLabel.textContent = text;
     timeLabel.dateTime = now.toISOString();
   }
   if (typeof updateScheduleNowMarkers === 'function') updateScheduleNowMarkers(now);
@@ -1985,6 +2020,17 @@ function stopTopbarClock() {
   clearTimeout(topbarClockTimer);
   topbarClockTimer = null;
 }
+function syncProviderDisplayTimers() {
+  clearInterval(notificationTimer);
+  notificationTimer = null;
+  if (!currentUser || document.hidden) {
+    stopTopbarClock();
+    return;
+  }
+  notificationTimer = setInterval(renderNotifications, 60000);
+  startTopbarClock();
+}
+document.addEventListener('visibilitychange', syncProviderDisplayTimers);
 function startTopbarClock() {
   stopTopbarClock();
   const tick = () => {
@@ -2982,29 +3028,39 @@ function classifyVisitHistory(referenceTimestamp, completedTimestamps, currentCo
 function bookingCountsAsCompletedVisit(item) {
   return !isScheduleBlock(item) && item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'completed';
 }
-function bookingVisitContext(item) {
+function bookingVisitContext(item, visits = {}) {
   const phone = normalizePhone(item?.client_phone);
   if (!phone || isScheduleBlock(item)) return null;
   const reference = bookingStart(item).getTime();
-  const completedTimestamps = allBookings
-    .filter(other => other.id !== item.id && normalizePhone(other.client_phone) === phone && bookingCountsAsCompletedVisit(other))
+  // Owned by one render only. A changed outcome, phone or account must be reflected immediately.
+  if (!visits.byPhone) {
+    visits.byPhone = new Map();
+    for (const other of allBookings) {
+      if (!bookingCountsAsCompletedVisit(other)) continue;
+      const key = normalizePhone(other.client_phone);
+      if (!visits.byPhone.has(key)) visits.byPhone.set(key, []);
+      visits.byPhone.get(key).push(other);
+    }
+  }
+  const times = (visits.byPhone.get(phone) || []).filter(other => other.id !== item.id)
     .map(other => bookingStart(other).getTime());
-  const context = classifyVisitHistory(reference, completedTimestamps, bookingCountsAsCompletedVisit(item));
-  return context;
+  return classifyVisitHistory(reference, times, bookingCountsAsCompletedVisit(item));
 }
 function compactClientTypeLabel(value) {
   return String(value || '').replace(/ клиент$/u, '');
 }
-function bookingVisitSummaryMarkup(item, className = 'booking-client-visit') {
-  const context = bookingVisitContext(item);
+function bookingVisitSummaryMarkup(item, className = 'booking-client-visit', visits) {
+  if (!displayPreferences.show_client_type && !displayPreferences.show_visit_number) return '';
+  const context = bookingVisitContext(item, visits);
   if (!context) return '';
   const parts = [];
   if (displayPreferences.show_client_type) parts.push(compactClientTypeLabel(context.clientType));
   if (displayPreferences.show_visit_number) parts.push(`${context.visitNumber}-й визит`);
   return parts.length ? `<span class="${className} ${context.isRegular ? 'is-regular' : context.clientType === 'Новый клиент' ? 'is-new' : ''}">${escapeHtml(parts.join(' · '))}</span>` : '';
 }
-function bookingVisitSummaryText(item) {
-  const context = bookingVisitContext(item);
+function bookingVisitSummaryText(item, visits) {
+  if (!displayPreferences.show_client_type && !displayPreferences.show_visit_number) return '';
+  const context = bookingVisitContext(item, visits);
   if (!context) return '';
   return [displayPreferences.show_client_type ? compactClientTypeLabel(context.clientType) : '', displayPreferences.show_visit_number ? `${context.visitNumber}-й визит` : ''].filter(Boolean).join(' · ');
 }
@@ -3371,15 +3427,21 @@ async function flushPendingMetadata() {
   metadataFlush = flight;
   try { return await run; } finally { if (metadataFlush === flight) metadataFlush = null; }
 }
-async function loadRemoteBookingColors(userId, generation) {
+async function loadRemoteBookingColors(userId, generation, onChange) {
   const { data, error } = await db.from('bookings').select('id,color_key,provider_note').eq('performer_id', userId);
   if (error || !sessionIsCurrent(userId, generation)) return false;
+  let changed = false;
   (data || []).forEach(item => {
+    const watch = onChange && !changed;
+    const color = watch && bookingColors.get(item.id);
+    const note = watch && bookingNotes.get(item.id);
     if (!pendingBookingColors.has(item.id)) bookingColors.set(item.id, validBookingColor(item.color_key));
     if (!pendingBookingNotes.has(item.id)) bookingNotes.set(item.id, String(item.provider_note || '').slice(0, 1000));
+    if (watch && (color !== bookingColors.get(item.id) || note !== bookingNotes.get(item.id))) changed = true;
   });
   persistBookingColors(userId);
   persistBookingNotes(userId);
+  if (changed) onChange?.();
   return true;
 }
 function isScheduleBlock(item) {
@@ -3388,7 +3450,7 @@ function isScheduleBlock(item) {
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
 }
-function money(value) { return `${new Intl.NumberFormat('ru-RU').format(value)} ₽`; }
+function money(value) { return `${(money.formatter ??= new Intl.NumberFormat('ru-RU')).format(value)} ₽`; }
 function serviceName(value) { return value === 'Общий массаж задней поверхности' ? 'Массаж задней поверхности тела' : value; }
 function timelineServiceNameMarkup(value, serviceId = '') {
   const name = serviceScheduleName(value || 'Услуга', serviceId);
@@ -4248,15 +4310,17 @@ async function loadReportAvailability(range, performerId) {
   const generation = sessionGeneration;
   const organizationId = reportOrganizationId();
   const key = reportSessionKey(organizationId, range.start, range.end, performerId);
-  if (!organizationId || reportAvailabilityState.key === key && ['loading','ready'].includes(reportAvailabilityState.status)) return;
-  reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
-  const { data, error } = await db.rpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId });
-  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState.key !== key) return;
+  if (!organizationId || reportAvailabilityState.key === key && (['loading','ready'].includes(reportAvailabilityState.status) || reportAvailabilityState.retryAfter > Date.now())) return;
+  const request = reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
+  let data, error;
+  try { ({ data, error } = await db.rpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId })); }
+  catch (cause) { error = cause || true; }
+  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState !== request) return;
   const configured = Number(data?.configured_performers || 0);
   const total = Number(data?.total_performers || 0);
   const complete = Number(data?.completeness_version || 0) >= 2 && data?.complete === true;
   reportAvailabilityState = error
-    ? { key, status:'failed', availableMinutes:null, configured:0, total:0, complete:false }
+    ? { key, status:'failed', retryAfter:Date.now()+15000, availableMinutes:null, configured:0, total:0, complete:false }
     : { key, status:'ready', availableMinutes:Number(data?.available_minutes || 0), configured, total, complete };
   renderAnalytics();
 }
@@ -4394,6 +4458,7 @@ function renderReportTeamRows(rows) {
   controls.forEach(button => {
     const active = button.dataset.reportTeamMetric === reportTeamMetric;
     button.classList.toggle('active', active);
+    button.classList.toggle('is-team-metric', active);
     button.setAttribute('aria-pressed', String(active));
     button.onclick = () => {
       reportTeamMetric = button.dataset.reportTeamMetric || 'revenue';
@@ -5524,15 +5589,19 @@ function renderReportEvents(rows) {
 async function loadReportEvents(range) {
   const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId(),key=reportSessionKey(organizationId,range.start,range.end);
   if(!organizationId||!currentUser||!navigator.onLine){renderReportEvents(reportEventState.key===key?reportEventState.rows:[]);return;}if(reportEventState.key===key&&reportEventState.status==='ready'){renderReportEvents(reportEventState.rows);return;}
-  reportEventState={key,rows:[],status:'loading'};
+  if (reportEventState.key===key && (reportEventState.status==='loading'||reportEventState.retryAfter>Date.now())) return;
+  const request=reportEventState={key,rows:[],status:'loading'};
   const rows=[];let error=null;const pageSize=500,maxRows=100000;
   for(let offset=0;offset<=maxRows;offset+=pageSize){
-    let response=await db.rpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
-    if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await db.rpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
-    if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;
+    let response;
+    try {
+      response=await db.rpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
+      if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await db.rpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
+    } catch (cause) { response={error:cause||true}; }
+    if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;
     const data=response.data;error=response.error;if(error)break;rows.push(...(Array.isArray(data?.events)?data.events:[]));if(!data?.has_more)break;if(rows.length>=maxRows){error=new Error('Слишком большой объём журнала');break;}
   }
-  if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;reportEventState=error?{key,rows:[],status:'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
+  if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;reportEventState=error?{key,rows:[],retryAfter:Date.now()+15000,status:'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
 }
 
 function reportXmlText(value) {
@@ -6858,7 +6927,8 @@ function syncProviderSectionSelector(nav, selected = null) {
     if (option.hidden !== unavailable) option.hidden = unavailable;
   });
   const current = selected || preferredProviderSectionTarget(buttons, rememberedProviderSection(nav));
-  if (current) selector.value = current.dataset.sectionTarget;
+  // The enhanced select reads computed styles on every value assignment.
+  if (current && selector.value !== current.dataset.sectionTarget) selector.value = current.dataset.sectionTarget;
 }
 
 function preferredProviderSectionTarget(buttons, rememberedTarget = '') {
@@ -6892,16 +6962,17 @@ function setProviderSectionElementVisible(element, visible) {
   }
   const original = providerSectionPresentation.get(element);
   if (visible) {
-    element.style.display = original.display;
-    if (original.ariaHidden === null) element.removeAttribute('aria-hidden');
-    else element.setAttribute('aria-hidden', original.ariaHidden);
-    if (original.inert) element.setAttribute('inert', '');
-    else element.removeAttribute('inert');
+    if (element.style.display !== original.display) element.style.display = original.display;
+    if (element.getAttribute('aria-hidden') !== original.ariaHidden) {
+      if (original.ariaHidden === null) element.removeAttribute('aria-hidden');
+      else element.setAttribute('aria-hidden', original.ariaHidden);
+    }
+    if (original.inert !== element.hasAttribute('inert')) element.toggleAttribute('inert', original.inert);
     return;
   }
-  element.style.display = 'none';
-  element.setAttribute('aria-hidden', 'true');
-  element.setAttribute('inert', '');
+  if (element.style.display !== 'none') element.style.display = 'none';
+  if (element.getAttribute('aria-hidden') !== 'true') element.setAttribute('aria-hidden', 'true');
+  if (!element.hasAttribute('inert')) element.setAttribute('inert', '');
 }
 
 function restoreProviderSectionDisclosure(nav) {
@@ -6924,7 +6995,7 @@ function refreshProviderSectionDisclosure(nav) {
   const previousTarget = nav.dataset?.activeSectionTarget || '';
   const selectedTarget = selected?.dataset.sectionTarget || '';
   const selectionChanged = previousTarget !== selectedTarget;
-  if (nav.dataset) nav.dataset.activeSectionTarget = selectedTarget;
+  if (nav.dataset && selectionChanged) nav.dataset.activeSectionTarget = selectedTarget;
   buttons.forEach(button => {
     const active = button === selected;
     button.classList.toggle('active', active);
@@ -6938,8 +7009,9 @@ function refreshProviderSectionDisclosure(nav) {
     const accountDetails = document.getElementById('accountSettingsCard')?.nextElementSibling;
     if (accountDetails?.matches('details')) accountDetails.open = true;
   }
+  if (!selectionChanged || !selected) return;
   requestAnimationFrame(() => {
-    if (!selectionChanged || !selected || !nav.clientWidth) return;
+    if (!nav.clientWidth) return;
     const itemRect = selected.getBoundingClientRect();
     const navRect = nav.getBoundingClientRect();
     if (itemRect.left < navRect.left || itemRect.right > navRect.right) {
@@ -6953,7 +7025,7 @@ function refreshSectionNavigation() {
     const buttons = [...nav.querySelectorAll('[data-section-target]')];
     buttons.forEach(button => {
       const target = document.getElementById(button.dataset.sectionTarget);
-      if (target) button.setAttribute('aria-controls', target.id);
+      if (target && button.getAttribute('aria-controls') !== target.id) button.setAttribute('aria-controls', target.id);
       const shouldHide = !target || (target.hidden && !target.dataset.lazyOrganizationFeature);
       if (button.hidden !== shouldHide) button.hidden = shouldHide;
       if (shouldHide) {
@@ -7168,7 +7240,7 @@ async function openProviderMessageForBooking(bookingId) {
   const selected = await controller?.openBooking?.(String(bookingId)).catch(() => false);
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
-function setProviderViewImmediate(view, focusHeading = false) {
+function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
@@ -7176,7 +7248,8 @@ function setProviderViewImmediate(view, focusHeading = false) {
     prepareDemoBookingContext();
     providerBookingViewRevisions.delete('bookings');
   }
-  renderProviderBookingView(view);
+  // Reports and notifications render after their panel is visible below.
+  if (view !== 'analytics' && view !== 'notifications') renderProviderBookingView(view);
   $$('[data-provider-view]').forEach(button => {
     const active = button.dataset.providerView === view;
     button.classList.toggle('active', active);
@@ -7199,9 +7272,10 @@ function setProviderViewImmediate(view, focusHeading = false) {
     mobileCreate.hidden = !['bookings', 'clients'].includes(view);
     if (bookingUsesDemoData()) mobileCreate.hidden = true;
   }
-  if (view === 'notifications') { renderNotificationTemplates(); renderNotifications(); void loadImportantNotificationEvents(); }
+  if (view === 'notifications') renderNotificationTemplates();
+  if (view === 'analytics' || view === 'notifications') renderProviderBookingView(view, true);
+  if (view === 'notifications') void loadImportantNotificationEvents();
   if (view === 'messages') void loadProviderMessagesCenter();
-  if (view === 'analytics') renderAnalytics();
   if (view === 'clients' && currentUser && navigator.onLine && !clientAvatarsLoaded) void loadClientAvatars();
   if (view === 'portfolio') { renderPortfolio(); renderProviderReviews(); }
   if (view === 'settings' && !document.querySelector('.settings-nav-scroll-shell')) {
@@ -7221,12 +7295,27 @@ function setProviderViewImmediate(view, focusHeading = false) {
   }
   renderBookingDataSourceNotice();
   refreshSectionNavigation();
-  window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  window.scrollTo({ top:returnTop, left:0, behavior:returnTop ? 'instant' : 'auto' });
   if (document.scrollingElement) document.scrollingElement.scrollLeft = 0;
   document.body.scrollLeft = 0;
   if (focusHeading) focusProviderViewHeading(view);
 }
-function setProviderView(view, { historyMode = 'push', focusHeading = true } = {}) {
+let scheduleScroll = null;
+function scheduleReturnTop(previous, next, navigation) {
+  if (previous !== 'bookings' && next !== 'bookings') return 0;
+  const saved = scheduleScroll;
+  scheduleScroll = null;
+  if (providerSectionMobileQuery.matches || !currentUser || $('#dashboard').hidden || previous === next) return 0;
+  if (next === 'bookings' && (!navigation || !saved)) return 0;
+  const context = [sessionGeneration, currentUser.id, organizationController?.getActiveOrganization?.()?.id,
+    reportDataSource, selectedDate, calendarView, journalMode, currentFilter, window.innerWidth];
+  if (previous === 'bookings' && window.scrollY > 0) {
+    scheduleScroll = { context, top:window.scrollY };
+  }
+  // Direct links to a record, explicit date changes and account switches keep their own targets.
+  return navigation && next === 'bookings' && saved && context.every((v, i) => v === saved.context[i]) ? saved.top : 0;
+}
+function setProviderView(view, { historyMode = 'push', focusHeading = true, returnToSchedule = false } = {}) {
   const nextView = PROVIDER_VIEW_ORDER.includes(view) ? view : 'bookings';
   if (nextView === 'more' && providerSectionMobileQuery.matches) {
     openProviderMobileMore({ historyMode });
@@ -7238,7 +7327,8 @@ function setProviderView(view, { historyMode = 'push', focusHeading = true } = {
   const currentPanel = $$('[data-provider-panel]').find(panel => !panel.hidden);
   const previousView = currentPanel?.dataset.providerPanel;
   const changed = previousView !== nextView;
-  const update = () => setProviderViewImmediate(nextView, focusHeading && changed);
+  const returnTop = scheduleReturnTop(previousView, nextView, returnToSchedule);
+  const update = () => setProviderViewImmediate(nextView, focusHeading && changed, returnTop);
   if (changed || effectiveHistoryMode === 'replace' || providerViewFromLocation() !== nextView) syncProviderViewHistory(nextView, effectiveHistoryMode);
   if (previousView && changed && !$('#dashboard').hidden) {
     const previousIndex = PROVIDER_VIEW_ORDER.indexOf(previousView);
@@ -7265,8 +7355,6 @@ function setFilter(filter, { render = true } = {}) {
     button.setAttribute('aria-pressed', String(active));
   });
   updateCalendarViewControls();
-  updateJournalModeButtons();
-  updateBookingQueryTools();
   syncScheduleContextHistory();
   if (render) renderBookings();
 }
@@ -7316,8 +7404,6 @@ function restoreDefaultScheduleView() {
     button.setAttribute('aria-pressed', String(active));
   });
   updateCalendarViewControls();
-  updateJournalModeButtons();
-  updateBookingQueryTools();
   syncScheduleContextHistory();
   renderDateStrip({ forceCenter:true });
   renderBookings();
@@ -7448,13 +7534,17 @@ function calendarRange(view = calendarView, value = selectedDate) {
 function updateCalendarViewControls() {
   $$('[data-calendar-view]').forEach(button => {
     const active = button.dataset.calendarView === calendarView;
+    // Keep :has() tied to the period controls, not each active date and menu item.
+    button.classList.toggle('is-calendar-period', active);
     button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
+    if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
   });
   const strip = $('#dateStrip');
-  if (strip) strip.hidden = calendarView !== 'day' || currentFilter !== 'day';
+  const hideStrip = calendarView !== 'day' || currentFilter !== 'day';
+  if (strip && strip.hidden !== hideStrip) strip.hidden = hideStrip;
   const filters = $('.booking-filters');
-  if (filters) filters.hidden = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  const hideFilters = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  if (filters && filters.hidden !== hideFilters) filters.hidden = hideFilters;
   const labels = calendarView === 'day'
     ? ['Показать предыдущий день', 'Показать следующий день']
     : calendarView === 'week'
@@ -7492,6 +7582,7 @@ function setCalendarView(view) {
   renderBookings();
 }
 
+let dateSelectionRevision = 0;
 function selectScheduleDate(value) {
   const date = parseLocalIsoDate(value);
   if (!date) return;
@@ -7501,16 +7592,18 @@ function selectScheduleDate(value) {
   renderDateStrip({ instantCenter:true });
   setFilter('day', { render:false });
   renderSelectedDateTitle(calendarView);
-  requestAnimationFrame(() => {
-    if (selectedDate === nextDate) renderBookings();
-  });
+  const revision = ++dateSelectionRevision;
   const userId = currentUser?.id;
   const generation = sessionGeneration;
-  if (userId) void loadAutomaticBookingBreaks(nextDate, userId, generation).then(result => {
-    if (result.ok && selectedDate === nextDate && sessionIsCurrent(userId, generation)) {
-      renderBookings();
+  const current = () => revision === dateSelectionRevision && selectedDate === nextDate && generation === sessionGeneration;
+  requestAnimationFrame(() => {
+    if (!current()) return;
+    renderBookings();
+    if (userId) void loadAutomaticBookingBreaks(nextDate, userId, generation, current).then(result => {
+      if (!result.ok || !result.changed || !current()) return;
+      if (bookingPolicy.booking_buffer_enabled && calendarView === 'day' && currentFilter === 'day') renderBookings();
       void saveProviderOfflineSnapshot(userId, generation);
-    }
+    });
   });
 }
 
@@ -7557,12 +7650,13 @@ function updateDateStripEmphasis(dateStrip) {
   const activeIndex = buttons.findIndex(button => button.classList.contains('active'));
   buttons.forEach((button, index) => {
     const distance = activeIndex < 0 ? 3 : Math.min(3, Math.abs(index - activeIndex));
-    button.dataset.dateDistance = String(distance);
+    if (button.dataset.dateDistance !== String(distance)) button.dataset.dateDistance = String(distance);
   });
 }
 
 function centerDateStripSelection(dateStrip, options = {}) {
-  if (!dateStrip || dateStrip.scrollWidth <= dateStrip.clientWidth) return;
+  if (!dateStrip || dateStrip.hidden) return;
+  if (dateStrip.scrollWidth <= dateStrip.clientWidth) return updateDateStripTodayVisibility(dateStrip);
   if (dateStrip.dataset.mobileTouchGestureActive === 'true') return;
   const active = dateStrip.querySelector('[data-booking-date].active');
   if (!active) return;
@@ -7612,7 +7706,9 @@ function dateStripRangeHasRunway(dateStrip, value, runwayDays = 28) {
 function syncScheduleDateDisplay() {
   const day=$('#scheduleDatePicker'),text=$('#scheduleDateDisplay');
   if(!day||!text)return;
-  text.textContent=day.value?new Date(day.value+'T12:00').toLocaleDateString('ru',{month:'long',year:'numeric'}).slice(0,-3):'';
+  const format=syncScheduleDateDisplay.format??=new Intl.DateTimeFormat('ru',{month:'long',year:'numeric'});
+  const label=day.value?format.format(new Date(day.value+'T12:00')).slice(0,-3):'';
+  if(text.textContent!==label)text.textContent=label;
   day.closest('.schedule-date-picker')?.classList.toggle('has-date-display',!!day.value);
 }
 
@@ -7647,13 +7743,15 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
   const selectionChanged = previousSelectedDate !== selectedDate;
   if (rebuildStrip) {
     const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
+    const full = new Intl.DateTimeFormat('ru-RU', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+    const month = new Intl.DateTimeFormat('ru-RU', { month:'short' });
     dateStrip.innerHTML = Array.from({ length: rangeDays }, (_, index) => {
       const date = new Date(rangeStart);
       date.setDate(rangeStart.getDate() + index);
       const iso = localIsoDate(date);
       const label = weekday.format(date).replace('.', '');
-      const fullDate = date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      return `<button type="button" data-booking-date="${iso}" aria-label="${fullDate}"><span>${label}</span><strong>${date.getDate()}</strong><small>${date.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '')}</small></button>`;
+      const fullDate = full.format(date);
+      return `<button type="button" data-booking-date="${iso}" aria-label="${fullDate}"><span>${label}</span><strong>${date.getDate()}</strong><small>${month.format(date).replace('.', '')}</small></button>`;
     }).join('');
     dateStrip.dataset.rangeMode = rangeMode;
     dateStrip.dataset.rangeStart = rangeStartIso;
@@ -7662,6 +7760,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
   }
   dateStrip.querySelectorAll('[data-booking-date]').forEach(button => {
     const active = button.dataset.bookingDate === selectedDate;
+    if (!rebuildStrip && !active && button.dataset.bookingDate !== previousSelectedDate) return;
     const isToday = button.dataset.bookingDate === todayIso;
     button.classList.toggle('active', active);
     button.classList.toggle('is-today', isToday);
@@ -7670,19 +7769,20 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     else button.removeAttribute('aria-current');
   });
   updateDateStripEmphasis(dateStrip);
-  updateDateStripTodayVisibility(dateStrip);
-  dateStrip.dataset.selectedDate = selectedDate;
+  if (selectionChanged) dateStrip.dataset.selectedDate = selectedDate;
   const picker = $('#scheduleDatePicker');
-  if (picker) picker.value = selectedDate;
+  if (picker && picker.value !== selectedDate) picker.value = selectedDate;
   syncScheduleDateDisplay();
   const todayButton = $('[data-date-today]');
   if (todayButton) {
     const current = selectedDate === todayIso && currentFilter === 'day';
-    todayButton.hidden = false;
+    if (todayButton.hidden) todayButton.hidden = false;
     todayButton.classList.toggle('is-current', current);
     todayButton.setAttribute('aria-pressed', String(current));
   }
-  if (rebuildStrip || selectionChanged || forceCenter) {
+  const needsCenter = rebuildStrip || selectionChanged || forceCenter;
+  if (!dateStrip.hidden && !(needsCenter && (instantCenter || mobileCenteredRange))) updateDateStripTodayVisibility(dateStrip);
+  if (needsCenter) {
     const fixedMobileCenter = mobileCenteredRange;
     const immediateCenter = instantCenter || fixedMobileCenter;
     const smoothSelection = !immediateCenter && selectionChanged && !rebuildStrip && Boolean(previousSelectedDate);
@@ -7709,18 +7809,28 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     let mobileSettleTimer = 0;
     let mobileScrollFrame = 0;
     const nearestMobileDate = () => {
-      const buttons = [...dateStrip.querySelectorAll('[data-booking-date]')];
+      const buttons = dateStrip.children;
       const stripRect = dateStrip.getBoundingClientRect();
       const center = (stripRect.left + stripRect.right) / 2;
-      return buttons.reduce((closest, button) => {
-        const rect = button.getBoundingClientRect();
-        const distance = Math.abs((rect.left + rect.right) / 2 - center);
-        return !closest || distance < closest.distance ? { button, distance } : closest;
-      }, null)?.button || null;
+      // The strip is a single chronological row. Keep the earlier day on ties.
+      let lo = 0, hi = buttons.length - 1, closest = null, best = Infinity;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const rect = buttons[mid].getBoundingClientRect();
+        const offset = (rect.left + rect.right) / 2 - center;
+        if (Math.abs(offset) < best || (Math.abs(offset) === best && offset < 0)) {
+          closest = buttons[mid];
+          best = Math.abs(offset);
+        }
+        if (offset < 0) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      return closest;
     };
     const previewMobileDate = () => {
       if (!window.matchMedia('(max-width: 760px)').matches) return null;
       const candidate = nearestMobileDate();
+      if (candidate?.classList.contains('is-swipe-candidate')) return candidate;
       dateStrip.classList.toggle('is-swipe-scrolling', Boolean(candidate));
       dateStrip.querySelectorAll('.is-swipe-candidate').forEach(button => button.classList.remove('is-swipe-candidate'));
       candidate?.classList.add('is-swipe-candidate');
@@ -7844,6 +7954,8 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     dateStrip.addEventListener('pointercancel', finishDrag);
     dateStrip.addEventListener('touchstart', event => {
       if (event.touches.length !== 1) return;
+      // Some browsers omit the synthetic click after a native swipe.
+      suppressClick = false;
       dateStrip.dataset.programmaticCenterUntil = '0';
       dateStrip.dataset.mobileTouchGestureActive = 'true';
       touchStartX = event.touches[0].clientX;
@@ -7888,6 +8000,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
       clearMobileDatePreview();
     }, { passive:true });
     dateStrip.addEventListener('click', event => {
+      if (event.detail === 0) suppressClick = false;
       if (event.target.closest('[data-booking-date]') && !suppressClick) cancelMobileDateSettle();
       if (!suppressClick) return;
       suppressClick = false;
@@ -9089,10 +9202,10 @@ function automaticBookingBreaks(items, dateIso = selectedDate) {
   }));
 }
 
-async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = currentUser?.id, generation = sessionGeneration) {
+async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = currentUser?.id, generation = sessionGeneration, current = () => true) {
   if (!userId || !parseLocalIsoDate(dateIso)) return { ok:false };
   const result = await db.rpc('get_minuta_provider_automatic_breaks_v158', { p_date:dateIso });
-  if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true };
+  if (!sessionIsCurrent(userId, generation) || !current()) return { ok:false, stale:true };
   if (result.error) {
     const missing = isMissingRpc(result.error, 'get_minuta_provider_automatic_breaks_v158');
     if (missing) {
@@ -9101,9 +9214,12 @@ async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = curre
     }
     return { ok:false, missing, failure:providerCoreReadFailure(result.error) };
   }
-  automaticBookingBreakSegments.set(dateIso, Array.isArray(result.data) ? result.data : []);
+  const segments = Array.isArray(result.data) ? result.data : [];
+  const previous = automaticBookingBreakSegments.get(dateIso);
+  const changed = !automaticBookingBreaksRemoteAvailable || !previous || JSON.stringify(previous) !== JSON.stringify(segments);
+  if (changed) automaticBookingBreakSegments.set(dateIso, segments);
   automaticBookingBreaksRemoteAvailable = true;
-  return { ok:true };
+  return { ok:true, changed };
 }
 
 const SCHEDULE_CREATE_HINT_STORAGE_PREFIX = 'minuta-schedule-create-hint-v1';
@@ -9149,6 +9265,7 @@ function timelineEmptyHintOffsetMinutes(start, end, mobileTimeline) {
 }
 
 function renderTimeline(sourceItems) {
+  const visits = {};
   const operationalItems = sourceItems.filter(item => !item.is_imported_history);
   const items = [...sourceItems, ...automaticBookingBreaks(operationalItems)];
   const holder = $('#providerBookings');
@@ -9203,8 +9320,8 @@ function renderTimeline(sourceItems) {
     const block = isScheduleBlock(item);
     const note = bookingDisplayNote(item);
     const notePresence = Boolean(note && (compactBookingCardsEnabled() || displayPreferences.show_notes));
-    const visitText = block ? '' : bookingVisitSummaryText(item);
-    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, 'timeline-client-visit');
+    const visitText = block ? '' : bookingVisitSummaryText(item, visits);
+    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, 'timeline-client-visit', visits);
     const clientDetails = block ? (item.automatic_break ? 'Автоматический перерыв' : 'Занятое время') : [item.client_name, visitText, `${duration} мин`].filter(Boolean).join(' · ');
     const timelinePhoneMarkup = block || !displayPreferences.show_phone || !item.client_phone
       ? ''
@@ -9279,6 +9396,7 @@ function renderTimeline(sourceItems) {
 }
 
 function renderBookingList(items, emptyMessage = 'На выбранный период всё свободно.') {
+  const visits = {};
   const holder = $('#providerBookings');
   const mobileList = window.matchMedia('(max-width: 760px)').matches;
   holder.className = 'provider-bookings schedule-list';
@@ -9301,11 +9419,11 @@ function renderBookingList(items, emptyMessage = 'На выбранный пер
     const block = isScheduleBlock(item);
     const note = bookingDisplayNote(item);
     const notePresence = bookingNotePresenceMarkup(note, 'provider-booking-note-presence');
-    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item);
+    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, undefined, visits);
     const fullTitle = block ? (item.client_name || 'Перерыв') : serviceName(item.services?.name || 'Услуга');
     const title = block ? fullTitle : bookingScheduleName(item, fullTitle);
     const breakOrigin = item.automatic_break ? 'Автоматический · по правилам' : 'Ручной';
-    const details = block ? `${breakOrigin} перерыв` : [item.client_name, displayPreferences.show_phone ? item.client_phone : '', bookingVisitSummaryText(item)].filter(Boolean).join(', ');
+    const details = block ? `${breakOrigin} перерыв` : [item.client_name, displayPreferences.show_phone ? item.client_phone : '', bookingVisitSummaryText(item, visits)].filter(Boolean).join(', ');
     const openAttributes = item.automatic_break
       ? `data-open-automatic-break data-automatic-break-date="${escapeHtml(item.booking_date)}" data-automatic-break-start="${time}" data-automatic-break-end="${endTime}" data-automatic-break-color="${escapeHtml(item.automatic_break_color || 'neutral')}" data-automatic-break-source-count="${Number(item.automatic_break_source_count) || 1}" data-automatic-break-fingerprint="${escapeHtml(item.automatic_break_fingerprint || '')}" data-booking-duration="${duration}" aria-haspopup="dialog" aria-controls="bookingSheet"`
       : `data-open-booking="${escapeHtml(item.id)}"`;
@@ -11287,6 +11405,10 @@ function updateNewBookingSubmitCaption() {
   refreshNewBookingCard();
   const submit = $('#newBookingSubmit');
   if (!submit) return;
+  if ($('#newBookingForm')?.dataset.offlineSaving) {
+    submit.disabled = true;
+    return;
+  }
   const historicalState = $('#newBookingForm')?.dataset.historicalCreateState;
   if (historicalState) {
     submit.disabled = true;
@@ -12144,7 +12266,7 @@ async function ensureCreatedBookingVisible(criteria) {
 async function createNewBooking(event) {
   event.preventDefault();
   const submittedForm = event.currentTarget || $('#newBookingForm');
-  if (submittedForm?.dataset.historicalCreateState) return;
+  if (submittedForm?.dataset.historicalCreateState || submittedForm?.dataset.offlineSaving) return;
   if (submittedForm?.dataset.creationUncertain) {
     showFormError('#newBookingError', 'Проверьте созданные записи в журнале. Для следующей записи откройте новую форму.');
     return;
@@ -12284,24 +12406,6 @@ async function createNewBooking(event) {
       : 'Сначала подключитесь и завершите восстановление предыдущей записи с теми же данными. После этого откройте новую форму.');
     return;
   }
-  if (editingOfflineBookingId) {
-    const queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time:newBookingTime, latestTime, note, color });
-    button.disabled = false;
-    updateNewBookingSubmitCaption();
-    if (!queued.ok) {
-      showFormError('#newBookingError', queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Не удалось надёжно сохранить исправление. Данные остались в форме — попробуйте ещё раз.');
-      return;
-    }
-    clearNewBookingDraft(userId);
-    closeBookingSheet();
-    renderOfflineBookingQueue();
-    notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
-    if (!bookingDeferredMode()) {
-      await synchronizeProvider();
-      if (bookingCreationReady) await flushOfflineBookings();
-    }
-    return;
-  }
   if (bookingDeferredMode()) {
     if (block || occurrenceCount > 1) {
       button.disabled = false;
@@ -12309,17 +12413,40 @@ async function createNewBooking(event) {
       showFormError('#newBookingError', block ? 'Без интернета можно отложить только запись клиента, но не блокировку времени.' : 'Без интернета можно отложить одну запись. Серии создаются после подключения.');
       return;
     }
-    const queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time:newBookingTime, latestTime, note, color });
+  }
+  if (editingOfflineBookingId || bookingDeferredMode()) {
+    const editor = bookingEditorRevision;
+    const editing = editingOfflineBookingId;
+    const time = newBookingTime;
+    const isCurrent = () => sessionIsCurrent(userId, generation) && bookingEditorRevision === editor
+      && submittedForm === $('#newBookingForm') && !$('#bookingSheet').hidden;
+    if (!isCurrent()) return;
+    submittedForm.dataset.offlineSaving = 'true';
+    let queued;
+    try {
+      queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time, latestTime, note, color });
+    } finally {
+      delete submittedForm.dataset.offlineSaving;
+    }
+    if (!isCurrent()) return;
     button.disabled = false;
     updateNewBookingSubmitCaption();
     if (!queued.ok) {
-      showFormError('#newBookingError', 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.');
+      showFormError('#newBookingError', !editing ? 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.'
+        : queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Не удалось надёжно сохранить исправление. Данные остались в форме — попробуйте ещё раз.');
       return;
     }
     clearNewBookingDraft(userId);
     closeBookingSheet();
-    renderOfflineBookingQueue();
-    recordConnectionEvent('offline', `Запись на ${date} ${newBookingTime} сохранена до подключения`);
+    if (editing) {
+      notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
+      if (!bookingDeferredMode()) {
+        await synchronizeProvider();
+        if (sessionIsCurrent(userId, generation) && bookingCreationReady) await flushOfflineBookings();
+      }
+      return;
+    }
+    recordConnectionEvent('offline', `Запись на ${date} ${time} сохранена до подключения`);
     notify(queued.duplicate ? 'Такая запись уже ожидает подключения' : 'Запись сохранена на устройстве · при подключении проверим время и создадим её');
     return;
   }
@@ -12804,7 +12931,7 @@ function renderSelectedDateTitle(view = calendarView) {
   holder.append(defaultLabel, mobileLabel);
 }
 
-function calendarOverviewBookingMarkup(item, compact) {
+function calendarOverviewBookingMarkup(item, compact, visits) {
   const time = String(item.booking_time || '').slice(0, 5);
   const block = isScheduleBlock(item);
   const fullTitle = block ? (item.client_name || 'Перерыв') : serviceName(item.services?.name || 'Услуга');
@@ -12812,7 +12939,7 @@ function calendarOverviewBookingMarkup(item, compact) {
   const client = block ? 'Занятое время' : item.client_name;
   const statusClass = bookingStatusClass(item);
   const phone = block || !displayPreferences.show_phone ? '' : String(item.client_phone || '');
-  const visitText = block ? '' : bookingVisitSummaryText(item);
+  const visitText = block ? '' : bookingVisitSummaryText(item, visits);
   const rawNote = block ? '' : bookingDisplayNote(item);
   const notePresence = bookingNotePresenceMarkup(rawNote, 'calendar-overview-note-presence');
   const badgeText = block || !displayPreferences.show_client_labels ? '' : clientBadgeText(item.client_phone);
@@ -12828,13 +12955,13 @@ function calendarOverviewBookingMarkup(item, compact) {
   return `<button class="calendar-overview-booking status-${statusClass} color-${bookingColor(item)}${item.is_imported_history ? ' is-imported-history' : ''}${item.id === recentlyCreatedBookingId ? ' booking-created-highlight' : ''}" type="button" data-open-booking="${escapeHtml(item.id)}" aria-label="${escapeHtml(details)}. Открыть запись"><time>${escapeHtml(time)}</time><span class="calendar-overview-booking-copy"><strong>${escapeHtml(title)}</strong>${cardDetails}</span></button>`;
 }
 
-function calendarMonthMobileAgendaMarkup(days, byDate) {
+function calendarMonthMobileAgendaMarkup(days, byDate, visits) {
   const groups = days.map(date => {
     const iso = localIsoDate(date);
     const items = byDate.get(iso) || [];
     if (!items.length) return '';
     const label = date.toLocaleDateString('ru-RU', { weekday:'long', day:'numeric', month:'long' });
-    return `<section class="calendar-month-agenda-day"><button class="calendar-month-agenda-date" type="button" data-calendar-open-date="${iso}">${escapeHtml(label)}</button><div>${items.map(item => calendarOverviewBookingMarkup(item, false)).join('')}</div></section>`;
+    return `<section class="calendar-month-agenda-day"><button class="calendar-month-agenda-date" type="button" data-calendar-open-date="${iso}">${escapeHtml(label)}</button><div>${items.map(item => calendarOverviewBookingMarkup(item, false, visits)).join('')}</div></section>`;
   }).filter(Boolean).join('');
   return groups ? `<div class="calendar-month-mobile-agenda" aria-label="Записи месяца">${groups}</div>` : '';
 }
@@ -12912,6 +13039,7 @@ function calendarWeekTimelineMarkup(days, byDate, today) {
 }
 
 function renderCalendarOverview(view) {
+  const visits = {};
   const holder = $('#providerBookings');
   const range = calendarRange(view);
   const start = parseLocalIsoDate(range.start);
@@ -12939,12 +13067,12 @@ function renderCalendarOverview(view) {
       const monthCount = [dayStatus, bookingCount].filter(Boolean).join(' · ') || 'Свободно';
       return `<article class="calendar-overview-day${iso === today ? ' is-today' : ''}${iso === selectedDate ? ' is-selected' : ''}" data-calendar-date="${iso}">
         <button class="calendar-overview-date" type="button" data-calendar-open-date="${iso}" ${iso === today ? 'aria-current="date"' : ''} aria-label="${escapeHtml(fullDate)}. ${view === 'month' ? `${escapeHtml(monthCount)}. ` : ''}Открыть день"><span>${view === 'week' ? escapeHtml(date.toLocaleDateString('ru-RU', { weekday:'short' }).replace('.', '')) : ''}</span><strong>${date.getDate()}</strong>${view === 'week' ? `<small>${escapeHtml(date.toLocaleDateString('ru-RU', { month:'short' }).replace('.', ''))}</small>` : `<small class="calendar-overview-count">${escapeHtml(monthCount)}</small>`}</button>
-        <div class="calendar-overview-items">${items.slice(0, limit).map(item => calendarOverviewBookingMarkup(item, view === 'month')).join('')}${hiddenCount ? `<button class="calendar-overview-more" type="button" data-calendar-open-date="${iso}">+ ещё ${seriesBookingCountLabel(hiddenCount)}</button>` : ''}</div>
+        <div class="calendar-overview-items">${items.slice(0, limit).map(item => calendarOverviewBookingMarkup(item, view === 'month', visits)).join('')}${hiddenCount ? `<button class="calendar-overview-more" type="button" data-calendar-open-date="${iso}">+ ещё ${seriesBookingCountLabel(hiddenCount)}</button>` : ''}</div>
       </article>`;
     })
   ];
   const weekdayHeader = view === 'month' ? `<div class="calendar-overview-weekdays" aria-hidden="true">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(day => `<span>${day}</span>`).join('')}</div>` : '';
-  const mobileMonthAgenda = view === 'month' ? calendarMonthMobileAgendaMarkup(days, byDate) : '';
+  const mobileMonthAgenda = view === 'month' ? calendarMonthMobileAgendaMarkup(days, byDate, visits) : '';
   holder.className = `provider-bookings calendar-overview calendar-overview-${view}`;
   holder.innerHTML = view === 'week'
     ? `${calendarWeekTimelineMarkup(days, byDate, today)}<div class="calendar-overview-grid calendar-week-mobile-list" role="grid" aria-label="${escapeHtml(calendarRangeTitle(view))}">${dayCells.join('')}</div>`
@@ -13738,6 +13866,20 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
     outcome:bookingOutcome,status:bookingStatus,value:bookingCalculatedValue,money,serviceName});
 }
 
+let metadataRenderFrame = 0;
+function refreshBookingMetadataViews(labelsChanged = false) {
+  // Notes affect the schedule. Labels also affect directory filters and badges.
+  providerBookingViewRevisions.delete('bookings');
+  if (labelsChanged) providerBookingViewRevisions.delete('clients');
+  if (metadataRenderFrame || providerBookingRenderFrame) return;
+  metadataRenderFrame = requestAnimationFrame(() => {
+    metadataRenderFrame = 0;
+    if (providerBookingRenderFrame || !currentUser) return;
+    const view = $('#dashboard')?.dataset.activeView;
+    if (view === 'bookings' || view === 'clients') renderProviderBookingView(view);
+  });
+}
+
 async function loadClientNotes() {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
@@ -13747,8 +13889,7 @@ async function loadClientNotes() {
   if (error) return { ok: false };
   clientNotes = new Map((data || []).map(item => [normalizePhone(item.client_phone), item.note]));
   for (const [phone, note] of pendingClientNotes) clientNotes.set(phone, note);
-  renderBookings();
-  renderClients();
+  refreshBookingMetadataViews();
   return { ok: true };
 }
 
@@ -13887,9 +14028,7 @@ async function loadClientLabels() {
     });
     persistClientLabels(userId);
   }
-  renderBookings();
-  renderClients();
-  if (selectedClientPhone) renderClientDetail(selectedClientPhone);
+  refreshBookingMetadataViews(true);
   const unsupported = Boolean(error)
     && ['PGRST205', '42P01'].includes(String(error.code || ''))
     && /client_labels/i.test(`${error.message || ''} ${error.details || ''}`);
@@ -14421,7 +14560,9 @@ async function synchronizeProviderTables(tables, userId, generation) {
     ['client_avatars', loadClientAvatars], ['booking_outcomes', loadBookingOutcomes],
     ['booking_session_items', loadBookingSessionItems], ['booking_waitlist_requests', loadWaitlist], ['organization_waitlist_requests', loadWaitlist]
   ]);
-  const tasks = tables.filter(table => loaders.has(table)).map(table => Promise.resolve().then(loaders.get(table)));
+  // Both waitlist tables use the same loader. Collapse only this event batch.
+  const reads = new Set(tables.map(table => loaders.get(table)).filter(Boolean));
+  const tasks = Array.from(reads, load => Promise.resolve().then(load));
   if (tables.some(table => table === 'portfolio_items' || table === 'portfolio_photos')) {
     // Item changes affect the sidebar count; photo-only updates can wait until the section opens.
     tasks.push(synchronizePortfolio({ force:tables.includes('portfolio_items') }));
@@ -14934,10 +15075,7 @@ async function handleSession(session) {
   if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId);
   else if (!currentUser && previousUserId) await clearProviderDeviceData(previousUserId, { preserveOfflineBookings:true });
   if (generation !== sessionGeneration) return;
-  clearInterval(notificationTimer);
-  notificationTimer = currentUser ? setInterval(renderNotifications, 60000) : null;
-  if (currentUser) startTopbarClock();
-  else stopTopbarClock();
+  syncProviderDisplayTimers();
   if (recoveryMode) { showRecoveryReset(); return; }
   $('#authCard').hidden = Boolean(currentUser);
   $('#dashboard').hidden = !currentUser;
@@ -16889,60 +17027,68 @@ function providerCoreReadOutage(results) {
   return failures.includes('connection') && failures.every(failure => failure === 'connection');
 }
 
+// Compare the entire JSON response, including joined services, series and payment fields.
+function sameBookingData(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (!sameBookingData(left[i], right[i])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameBookingData(left[key], right[key])) return false;
+  }
+  return true;
+}
+
 async function loadBookings(options = {}) {
   const holder = $('#providerBookings');
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   const revision = ++bookingsRequestRevision;
   if (!userId) return { ok: false };
-  const cachePromise = readProviderCache('bookings', userId);
-  let cached = null;
-  let cacheShown = false;
-  let networkFinished = false;
-  const showCached = async () => {
-    const candidate = await cachePromise;
-    if (networkFinished || !candidate?.data || !sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return null;
-    cached = candidate;
-    if (bookingDataSignature(candidate.data) !== bookingDataSignature()) {
-      applyCachedBookings(candidate);
-      cacheShown = true;
-    }
-    return candidate;
-  };
+  const isCurrent = () => sessionIsCurrent(userId, generation) && revision === bookingsRequestRevision;
   if (!options.silent) holder.innerHTML = '<div class="loading-state"><i></i><span>Загружаем записи…</span></div>';
   if (!navigator.onLine) {
-    const offlineCache = await showCached();
-    return offlineCache ? { ok: false, cached: true, savedAt: offlineCache.savedAt } : { ok: false };
+    const cached = await readProviderCache('bookings', userId);
+    if (!isCurrent()) return { ok:false, stale:true };
+    if (!cached?.data) return { ok:false };
+    applyCachedBookings(cached, !options.silent || !sameBookingData(allBookings, cached.data));
+    return { ok:false, cached:true, savedAt:cached.savedAt };
   }
   let { data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,series_id,series_occurrence,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,provider_note,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_series(occurrence_count)');
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes)'));
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
-  networkFinished = true;
-  if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
+  if (!isCurrent()) return { ok:false, stale:true };
   if (error) {
-    cached ||= await cachePromise;
-    if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok:false, stale:true };
+    const cached = await readProviderCache('bookings', userId);
+    if (!isCurrent()) return { ok:false, stale:true };
     if (cached?.data) {
-      if (!cacheShown) applyCachedBookings(cached);
+      applyCachedBookings(cached);
       return { ok: false, cached: true, savedAt:cached.savedAt, failure:providerCoreReadFailure(error) };
     }
     holder.innerHTML = '<div class="provider-empty"><strong>Не удалось загрузить записи</strong><small>Соединение с сервером не установлено. Попробуйте ещё раз.</small></div>';
     return { ok: false, failure:providerCoreReadFailure(error) };
   }
-  const previousSignature = bookingDataSignature();
+  const automaticBreakResult = await loadAutomaticBookingBreaks(selectedDate, userId, generation, isCurrent);
+  if (!isCurrent()) return { ok:false, stale:true };
+  let changed = !options.silent || !providerBookingRenderRevision || automaticBreakResult.changed || automaticBreakResult.missing
+    || !sameBookingData(allBookings, data || []);
   allBookings = data || [];
-  const automaticBreakResult = await loadAutomaticBookingBreaks(selectedDate, userId, generation);
-  if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   if (!automaticBreakResult.ok && !automaticBreakResult.missing)
     return { ok:false, failure:automaticBreakResult.failure || 'other' };
-  if (!options.deferPresentation) await loadRemoteBookingColors(userId, generation);
+  if (!options.deferPresentation) await loadRemoteBookingColors(userId, generation, () => { changed = true; });
   if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   const savedSnapshot = await saveProviderCache('bookings', allBookings, userId);
   if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   bookingsSnapshotSavedAt = String(savedSnapshot?.savedAt || new Date().toISOString());
   bookingsSnapshotFromCache = false;
-  if (!providerBookingRenderRevision || previousSignature !== bookingDataSignature()) renderBookingData();
+  if (changed) renderBookingData();
   if (!options.skipTimelineMoveRecovery) {
     const recover = () => { void recoverPendingTimelineBookingMove(); };
     if (typeof queueMicrotask === 'function') queueMicrotask(recover);
@@ -16994,20 +17140,22 @@ const userId = currentUser?.id;
 const generation = sessionGeneration;
 const organizationId = organizationController.getActiveOrganization()?.id || null;
 if (!userId) return { ok: false, optional: true };
-const { data, error } = await db.from('booking_waitlist_requests')
+const personal = db.from('booking_waitlist_requests')
     .select('id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name)')
     .eq('performer_id', userId)
     .in('status', ['waiting', 'contacted'])
     .order('desired_date', { ascending: true })
     .order('created_at', { ascending: true });
-let scoped = { data:[],error:null };
-if (organizationId && !bookingUsesDemoData()) {
-scoped = await db.from('organization_waitlist_requests')
+const includeOrganization = Boolean(organizationId && !bookingUsesDemoData());
+const organization = includeOrganization
+  ? db.from('organization_waitlist_requests')
       .select('id,organization_id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name),locations(name),performer_profiles(display_name)')
       .eq('organization_id',organizationId).in('status',['waiting','contacted'])
-      .order('desired_date',{ascending:true}).order('created_at',{ascending:true});
-  }
-if (loadRevision !== waitlistLoadRevision || !sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId) return { ok:false,optional:true,stale:true };
+      .order('desired_date',{ascending:true}).order('created_at',{ascending:true})
+  : { data:[],error:null };
+const [{ data, error }, scoped] = await Promise.all([personal, organization]);
+if (loadRevision !== waitlistLoadRevision || !sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId
+    || includeOrganization !== Boolean(organizationId && !bookingUsesDemoData())) return { ok:false,optional:true,stale:true };
 waitlistRemoteAvailable = !error && !scoped.error;
 waitlistLoaded = true;
 waitlistRequests = waitlistRemoteAvailable ? [...(data || []),...(scoped.data || [])]
@@ -17319,7 +17467,7 @@ document.addEventListener('click', async event => {
       dismissProviderMobileMore();
       return;
     }
-    const transition = setProviderView(view.dataset.providerView);
+    const transition = setProviderView(view.dataset.providerView, { returnToSchedule:!!view.closest('.provider-nav') });
     if (view.matches('[data-edit-provider-business]')) {
       Promise.resolve(transition).then(() => requestAnimationFrame(() => {
         const overviewButton = $('[data-provider-panel="organization"] .provider-section-nav [data-section-target="organizationOverviewSection"]');
@@ -17960,11 +18108,15 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
   const item = offlineBookingQueue.find(entry => entry.id === button.dataset.removeOfflineBooking);
   if (item?.status === 'syncing' || item?.status === 'server_check_pending') { notify('Запись уже проверяется на сервере · дождитесь результата'); return; }
   if (!item || !confirm(`Удалить отложенную запись ${item.clientName} на ${item.date} в ${item.time}?`)) return;
-  const previousQueue = offlineBookingQueue;
-  offlineBookingQueue = offlineBookingQueue.filter(entry => entry.id !== item.id);
-  const saved = await saveOfflineBookingQueue(currentUser?.id, { verify:true });
+  const userId = currentUser?.id;
+  const generation = sessionGeneration;
+  const index = offlineBookingQueue.indexOf(item);
+  const remaining = offlineBookingQueue.filter(entry => entry.id !== item.id);
+  offlineBookingQueue = remaining;
+  const saved = await saveOfflineBookingQueue(userId, { generation, verify:true });
+  if (!sessionIsCurrent(userId, generation) || offlineBookingQueue !== remaining) return;
   if (!saved) {
-    offlineBookingQueue = previousQueue;
+    if (!remaining.some(entry => entry.id === item.id)) remaining.splice(index, 0, item);
     renderOfflineBookingQueue();
     notify('Не удалось надёжно удалить запись с устройства · попробуйте ещё раз');
     return;
@@ -19567,7 +19719,7 @@ window.addEventListener('popstate', event => {
   });
   const historyView = providerViewFromLocation();
   if (!(preserveMobileMoreScroll && $('#dashboard').dataset.activeView === historyView)) {
-    setProviderView(historyView, { historyMode:'none', focusHeading:true });
+    setProviderView(historyView, { historyMode:'none', focusHeading:true, returnToSchedule:true });
   }
   updateCalendarViewControls();
   renderDateStrip();
@@ -19614,7 +19766,18 @@ const examples = $('.voice-assistant-examples');
 $$('#voiceAssistantStarters>button:nth-child(n+5)').forEach(button => examples?.append(button));
 }
 initializeProviderUx();
-new MutationObserver(refreshSectionNavigation).observe($('#dashboard'), { attributes:true, subtree:true, attributeFilter:['hidden'] });
+// Only disclosure targets and their navigation buttons drive this menu. Calendar
+// controls change their hidden state on every date selection.
+function refreshChangedSectionNavigation(records) {
+  const targets = new Set();
+  for (const {target, oldValue} of records) {
+    if ((oldValue !== null) === target.hasAttribute('hidden')) continue;
+    if (target.matches('[data-section-target]')) return refreshSectionNavigation();
+    if (target.id) targets.add(target.id);
+  }
+  if (targets.size && $$('.provider-section-nav [data-section-target]').some(button => targets.has(button.dataset.sectionTarget))) refreshSectionNavigation();
+}
+new MutationObserver(refreshChangedSectionNavigation).observe($('#dashboard'), { attributes:true, subtree:true, attributeFilter:['hidden'], attributeOldValue:true });
 updateProviderClientLinks();
 refreshSectionNavigation();
 refreshInstallAppCard();

@@ -32,7 +32,8 @@ function create(p){
    try{
      const date=new Date(c.date+'T12:00:00Z');const shift=n=>{const d=new Date(date);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
      const data=await rpc('list_minuta_provider_days_v192',{...params(c),p_start:shift(-31),p_end:shift(31)});
-     if(!Array.isArray(data)||data.some(d=>!iso.test(d.date)||typeof d.working!=='boolean'||!Array.isArray(d.closures)))throw Error('day_response_invalid');
+     // Rendering schedules another load. Without the requested day this would repeat every frame.
+     if(!Array.isArray(data)||!data.some(d=>d?.date===c.date)||data.some(d=>!iso.test(d.date)||typeof d.working!=='boolean'||!Array.isArray(d.closures)))throw Error('day_response_invalid');
      if(scope!==revision||generation!==epoch||key(context()||{})!==key(c))return;
      for(const day of data)rows.set(day.date,day);available=true;force=false;p.render();
    }catch{if(scope===revision){available=false;failedRange=c.date;}}

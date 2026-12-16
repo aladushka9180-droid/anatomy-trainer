@@ -1,5 +1,7 @@
 // Preservation proof: actual classic-script core -> optional extension load order.
-// Baseline hashes freeze the 19 admitted S10 function bodies before relocation.
+// Hashes pin the 19 admitted S10 bindings after relocation. The two report loaders
+// include reviewed v1128 retry/request-identity changes; behavior is covered by
+// provider-report-retry-test.mjs. The other 17 bindings retain their original pins.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import crypto from 'node:crypto';

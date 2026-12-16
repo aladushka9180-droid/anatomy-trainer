@@ -40,6 +40,8 @@ jobs:
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
       - name: Install the Chrome channel required by the existing overview test
         run: npx playwright install chrome
+      - run: node minuta-online-booking/tests/code-scanner-browser-test.cjs
+      - run: node minuta-online-booking/tests/inventory-scanner-context-browser-test.mjs
       - run: node minuta-online-booking/tests/new-booking-card-browser-test.mjs
         env:
           MINUTA_SCREENSHOT_DIR: ${{ runner.temp }}/theme-regression/approved-safe-routes/new-booking

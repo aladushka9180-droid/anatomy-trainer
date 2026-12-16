@@ -136,6 +136,7 @@ test('manual check is single-flight and never claims a missing offline copy', as
   let completeSync;
   const waiting = new Promise(resolve => { completeSync = resolve; });
   let calls = 0;
+  let resourceCalls = 0;
   const button = { disabled:false, classList:{ add() {}, remove() {} } };
   const context = vm.createContext({
     currentUser:{ id:'actor' }, navigator:{ onLine:false }, offlineBookingAccessReady:false,
@@ -143,11 +144,13 @@ test('manual check is single-flight and never claims a missing offline copy', as
     offlineBookingInputsReady:false, offlineBookingSnapshotFresh:() => false,
     notify:text => messages.push(text), recordConnectionEvent() {},
     $:() => button, manualSynchronizationPromise:null, synchronizationPromise:null,
+    resourceController:{load:async () => { resourceCalls++; return {ok:true}; }},
     synchronizeProvider:() => { calls++; return waiting; }, bookingCreationReady:false,
     pendingBookingColors:new Set(), pendingBookingNotes:new Set(), pendingClientLabels:new Set(), pendingClientNotes:new Map()
   });
   vm.runInContext(providerSource.slice(start, end), context);
   assert.equal(await context.manualSynchronizeProvider(), false);
+  assert.equal(resourceCalls, 0);
   assert.deepEqual(messages, ['Нет интернета · проверьте подключение']);
   context.navigator.onLine = true;
   const first = context.manualSynchronizeProvider();
@@ -157,5 +160,6 @@ test('manual check is single-flight and never claims a missing offline copy', as
   assert.equal(await first, true);
   assert.equal(await second, true);
   assert.equal(calls, 1);
+  assert.equal(resourceCalls, 1);
   assert.equal(button.disabled, false);
 });

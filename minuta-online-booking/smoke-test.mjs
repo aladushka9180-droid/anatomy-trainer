@@ -124,7 +124,7 @@ assert.match(provider, /postgres_changes/, 'Кабинет не подписан
 assert.match(provider, /SERVICE_SYNC_INTERVAL_MS = 300000/, 'Резервная сверка должна дополнять Realtime без полной загрузки архива каждые 30 секунд');
 assert.match(provider, /PROVIDER_CACHE_MAX_AGE = 7 \* 24 \* 60 \* 60 \* 1000/, 'Офлайн-копия записей хранится недостаточно долго');
 assert.doesNotMatch(provider, /removeMatching\?\.\('provider:', ':bookings'\)/, 'Офлайн-копия записей периодически удаляется');
-assert.match(provider, /const cachePromise = readProviderCache\('bookings', userId\)[\s\S]*if \(!navigator\.onLine\)[\s\S]*await showCached\(\)/, 'Записи не показываются из кэша до сетевого запроса');
+assert.match(provider, /async function loadBookings\([^]*?if \(!navigator\.onLine\) \{\s*const cached = await readProviderCache\('bookings', userId\);[^]*?applyCachedBookings\(cached,[^]*?return \{ ok:false, cached:true,[^]*?await queryAllProviderBookings\(/, 'Офлайн-журнал должен показать локальные записи до сетевого запроса');
 assert.match(provider, /bookingReady = primaryResults\.every[\s\S]*setBookingCreationReady\(bookingReady && providerSessionTrust === 'verified'\)[\s\S]*const secondaryResults/, 'Создание записи зависит от необязательных разделов кабинета или неподтверждённой сессии');
 assert.match(provider, /Связь прервалась\. Данные остались в форме/, 'Черновик записи теряется при обрыве связи');
 assert.match(providerHtml, /id="syncState"[\s\S]*id="manualSyncButton"/, 'В кабинете нет понятного ручного обновления');

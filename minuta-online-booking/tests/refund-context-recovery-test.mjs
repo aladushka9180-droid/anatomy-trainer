@@ -193,7 +193,7 @@ async function harness({ digestTicks = 0 } = {}) {
   ctx.window.MinutaPayments.createController = options => {
     optionsKeys = Object.keys(options).sort(); return actualCreate(options);
   };
-  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
+  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${declaration('syncProviderDisplayTimers')}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
   const controller = runInContext('paymentController', vm);
   async function switchOrg(organization, role = 'owner') {
     ctx.onOrgChange({ id: organization, current_role: role, public_slug: `fixture-${organization}` });

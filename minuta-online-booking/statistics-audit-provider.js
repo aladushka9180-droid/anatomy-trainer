@@ -197,15 +197,17 @@ async function loadReportAvailability(range, performerId) {
   const generation = sessionGeneration;
   const organizationId = reportOrganizationId();
   const key = reportSessionKey(organizationId, range.start, range.end, performerId);
-  if (!organizationId || reportAvailabilityState.key === key && ['loading','ready'].includes(reportAvailabilityState.status)) return;
-  reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
-  const { data, error } = await reportStatisticsRpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId });
-  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState.key !== key) return;
+  if (!organizationId || reportAvailabilityState.key === key && (['loading','ready'].includes(reportAvailabilityState.status) || reportAvailabilityState.retryAfter > Date.now())) return;
+  const request = reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
+  let data, error;
+  try { ({ data, error } = await reportStatisticsRpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId })); }
+  catch (cause) { error = cause || true; }
+  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState !== request) return;
   const configured = Number(data?.configured_performers || 0);
   const total = Number(data?.total_performers || 0);
   const complete = Number(data?.completeness_version || 0) >= 2 && data?.complete === true;
   reportAvailabilityState = error
-    ? { key, status:'failed', availableMinutes:null, configured:0, total:0, complete:false }
+    ? { key, status:'failed', retryAfter:Date.now()+15000, availableMinutes:null, configured:0, total:0, complete:false }
     : { key, status:'ready', availableMinutes:Number(data?.available_minutes || 0), configured, total, complete };
   renderAnalytics();
 }
@@ -474,15 +476,19 @@ function reportHeatmapAvailability(range, bands) {
 async function loadReportEvents(range) {
   const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId(),key=reportSessionKey(organizationId,range.start,range.end);
   if(!organizationId||!currentUser||!navigator.onLine){renderReportEvents(reportEventState.key===key?reportEventState.rows:[]);return;}if(reportEventState.key===key&&reportEventState.status==='ready'){renderReportEvents(reportEventState.rows);return;}
-  reportEventState={key,rows:[],status:'loading'};
+  if (reportEventState.key===key && (reportEventState.status==='loading'||reportEventState.retryAfter>Date.now())) return;
+  const request=reportEventState={key,rows:[],status:'loading'};
   const rows=[];let error=null;const pageSize=500,maxRows=100000;
   for(let offset=0;offset<=maxRows;offset+=pageSize){
-    let response=await reportStatisticsRpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
-    if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await reportStatisticsRpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
-    if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;
+    let response;
+    try {
+      response=await reportStatisticsRpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
+      if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await reportStatisticsRpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
+    } catch (cause) { response={error:cause||true}; }
+    if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;
     const data=response.data;error=response.error;if(error)break;rows.push(...(Array.isArray(data?.events)?data.events:[]));if(!data?.has_more)break;if(rows.length>=maxRows){error=new Error('Слишком большой объём журнала');break;}
   }
-  if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;reportEventState=error?{key,rows:[],status:error.code==='S10_METRIC_UNAVAILABLE'?'unavailable':'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
+  if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;reportEventState=error?{key,rows:[],retryAfter:Date.now()+15000,status:error.code==='S10_METRIC_UNAVAILABLE'?'unavailable':'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
 }
 // END S10 OPTIONAL BRANCH BINDINGS
 
@@ -833,6 +839,7 @@ async function loadReportEvents(range) {
     controls.forEach(button => {
       const active = button.dataset.reportTeamMetric === reportTeamMetric;
       button.classList.toggle('active', active);
+      button.classList.toggle('is-team-metric', active);
       button.setAttribute('aria-pressed', String(active));
       button.onclick = () => {
         reportTeamMetric = button.dataset.reportTeamMetric || 'revenue';
