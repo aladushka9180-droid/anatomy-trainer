@@ -46,7 +46,7 @@ try {
      }
      if(name==='set_minuta_group_event_status')events.find(e=>e.id===p.p_event).status=p.p_status;
      else events.flatMap(e=>e.participants).find(e=>e.id===p.p_participant).status=p.p_status;
-     return r.fulfill({json:null}); // Existing SQL status writers return void.
+     return r.fulfill({json:p.p_status}); // v80 status writers return the applied status text.
     }
    }
    return r.continue();
