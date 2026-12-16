@@ -9675,6 +9675,7 @@ function attachHistoryView(panel,key,bookingId='') {
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
+      if (key === 'all') organization.audit = organizationController.getAuditSnapshot?.(orgId);
       const opts = {db,organization,isCurrent};
       active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
         : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{

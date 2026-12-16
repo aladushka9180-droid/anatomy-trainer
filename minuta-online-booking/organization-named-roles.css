@@ -5,6 +5,8 @@
 .org-named-roles input[type=checkbox] { width:20px; height:20px; flex:none; }
 .org-named-roles :is(input[type=text],select,button) { box-sizing:border-box; width:100%; min-width:0; min-height:44px; border:1px solid color-mix(in srgb,currentColor 32%,transparent); border-radius:12px; padding:8px; background:transparent; color:inherit; font:inherit; }
 .org-named-roles button { cursor:pointer; font-weight:600; background:color-mix(in srgb,currentColor 6%,transparent); }
+#organizationNamedRoles > [data-history-host] { padding:0 16px 16px; }
+#organizationNamedRoles .org-named-roles label { font-size:14px; }
 .org-named-roles button:disabled { opacity:.55; cursor:default; }
 .org-named-roles [role=status]:empty { display:none; }
 .org-named-roles :is(h3,h4) { margin:16px 0 4px; }

@@ -1,3 +1,5 @@
+#organizationAuditPanel > [data-history-host], #organizationAuditPanel > details { padding:0 16px 16px; }
+#organizationAuditPanel .action-history label { font-size:14px; }
 .action-history { min-width:0; color:inherit; font:inherit; overflow-wrap:anywhere; }
 .action-history form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,152px),1fr)); gap:10px; align-items:end; }
 .action-history label { display:grid; gap:5px; font-size:14px; min-width:0; }
