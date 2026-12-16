@@ -883,7 +883,7 @@ return success;
       const count = status => history.filter(x => x.status === status).length;
       const date = value => value.split('-').reverse().join('.');
       const period = range.start === range.end ? date(range.start) : date(range.start)+' — '+date(range.end);
-      return `<section class="booking-sheet-block"><div>
+      return `<section class="booking-sheet-block"><span aria-hidden="true"><svg class="ui-icon"><use href="ui-icons.svg#icon-user"></use></svg></span><div>
         <small>Клиент · ${escapeHtml(item.client_name)}</small>
         <strong>Предпочтения и поля клиента</strong>
         ${pairs.join('') || (fields ? '<p>Нет заполненных полей</p>' : '<p>Поля клиента недоступны</p>')}
@@ -912,7 +912,8 @@ return success;
         clientButton?.setAttribute('aria-expanded','false');
       };
       async function activate(action) {
-        if (busy || !current()) return;
+        if (busy) return;
+        if (!current()) { hide(); notify('Запись обновилась. Откройте её заново.'); return; }
         if (action === 'contact' && !target.hidden) { hide(); return; }
         busy = true;
         controls.setAttribute('aria-busy','true');
