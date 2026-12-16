@@ -86,7 +86,7 @@ jobs:
           mkdir -p "$SHIFT_PDF_OUT"
           node minuta-online-booking/tests/team-schedule-pdf-browser-test.cjs
       - name: Retain isolated schedule PDF evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: schedule-pdf-evidence
           path: ${{ env.MINUTA_THEME_OUTPUT }}/schedule-pdf-evidence/
