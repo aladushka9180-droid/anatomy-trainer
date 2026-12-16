@@ -951,15 +951,34 @@ function clearProviderBookingAttempt(requestId = '', userId = currentUser?.id) {
   } catch { return false; }
 }
 let providerFourController = null;
+let providerFourBookingRequest = null;
+function providerFourBookingIsCurrent(request) {
+  return request === providerFourBookingRequest && request?.form?.isConnected
+    && request.form === $('#newBookingForm') && $('#bookingSheet')?.hidden === false
+    && sessionIsCurrent(request.userId, request.generation)
+    && (!request.organizationId || request.organizationId === organizationController?.getActiveOrganization?.()?.id);
+}
 async function providerFour(method, ...args) {
   const userId=currentUser?.id,generation=sessionGeneration,organizationId=organizationController?.getActiveOrganization?.()?.id;
+  const bookingRequest = method === 'booking' ? { form:args[0], draft:args[1], userId, generation, organizationId, started:false } : null;
+  if (bookingRequest) providerFourBookingRequest = bookingRequest;
+  if (providerFourBookingRequest && !providerFourBookingIsCurrent(providerFourBookingRequest)) providerFourBookingRequest = null;
   if(!userId||!organizationId)return;
+  if (bookingRequest) {
+    if (!providerFourBookingIsCurrent(bookingRequest)) return;
+    bookingRequest.started = true;
+  }
   try {
     await loadProviderFeatureScript('four-provider-tools.js');
     if(!sessionIsCurrent(userId,generation)||organizationController?.getActiveOrganization?.()?.id!==organizationId)return;
+    if (bookingRequest && !providerFourBookingIsCurrent(bookingRequest)) return;
     providerFourController ||= window.MinutaFourProviderTools.create({db,$,requireWrites,normalizePhone,getClients:buildClients,loadScript:loadProviderFeatureScript,saveDraft:saveNewBookingDraft,requestConfirmation:requestProviderConfirmation,
       getScope:()=>({organizationId:organizationController?.getActiveOrganization?.()?.id,userId:currentUser?.id,generation:sessionGeneration,role:organizationController?.getActiveOrganization?.()?.current_role})});
     await providerFourController[method](...args);
+    const pending = providerFourBookingRequest;
+    if (method === 'organization' && pending && !pending.started && providerFourBookingIsCurrent(pending)) {
+      await providerFour('booking', pending.form, pending.draft);
+    }
   } catch { notify('Дополнительный инструмент не загрузился. Повторите открытие раздела.'); }
 }
 async function providerBookingFingerprint(payload) {
@@ -12704,6 +12723,7 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  providerFourBookingRequest = null;
   providerFourController?.close();
   $('#bookingSheet').classList.remove('booking-sheet-reference');
   const returnFocus = $('#bookingSheet').dataset.assistantContext === 'automatic-break' ? automaticBreakSheetInvoker : null;
@@ -14825,6 +14845,7 @@ async function handleSession(session) {
   groupBookingsController.reset();
   paymentController.reset();
   integrationController.reset();
+  providerFourBookingRequest = null;
   providerFourController?.reset();
   notificationCenterController.reset();
   if (typeof commerceController !== 'undefined') commerceController?.reset();

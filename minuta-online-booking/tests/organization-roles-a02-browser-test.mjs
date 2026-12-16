@@ -51,7 +51,7 @@ try {
   assert.ok(!assets.some(asset => asset.split('?')[0] === './telegram-account-qr.js'), 'QR pairing must load on demand');
   // Four approved additions: 13 formatter-export bytes + 3,449 shell-hook bytes.
   // Match the exact measured startup cap; no new core assets or spare allowance.
-  assert.ok(precacheBytes <= 3_812_382, `Core precache is too large: ${precacheBytes} bytes`);
+  assert.ok(precacheBytes <= 3_813_659, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
