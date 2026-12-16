@@ -730,6 +730,7 @@ return services.find(service => service.performer_id === targetPerformer && serv
 
     function actionError(error) {
       const text = `${error?.message || ''} ${error?.details || ''}`;
+      if (/named_role_denied/i.test(text)) return 'Действие ограничено ролью';
       if (/team_booking_changed/i.test(text)) return 'Запись уже изменена другим администратором. Расписание обновлено, чужие изменения сохранены.';
       if (/atomic_team_booking_move_unavailable/i.test(text)) return 'Безопасная отмена переноса станет доступна после обновления базы. Запись не изменена.';
       if (/team_series_move_requires_scope/i.test(text)) return 'Эта запись входит в серию. Откройте управление серией и выберите область изменений.';

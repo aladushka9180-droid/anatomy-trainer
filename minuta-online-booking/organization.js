@@ -229,6 +229,8 @@
       $('#invitationsList').innerHTML = invitations.map(invitationCard).join('');
 
       $('#organizationAuditPanel').hidden = !canManage;
+      const rolePanel = $('#organizationNamedRoles');
+      if (rolePanel) rolePanel.hidden = !canManage || organization.current_role !== 'owner';
       $('#auditCount').textContent = String(audit.length);
       $('#organizationAuditList').innerHTML = audit.length ? audit.map(item => auditCard(item, members)).join('') : emptyState('Изменений пока нет', 'Здесь появится история действий с командой.');
       applyWriteAvailability();
