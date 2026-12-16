@@ -748,3 +748,414 @@ jobs:
           CHECK204
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
+      - name: Verify the exact offline SQL bundle for PR 165
+        if: github.event_name == 'push' && github.event.before == '1f0de868f55d6aeef3cbd0a54d710620fe7b644e'
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/four165"
+          cd "$RUNNER_TEMP/four165"
+          base='https://raw.githubusercontent.com/aladushka9180-droid/anatomy-trainer/1fb15b0f141da58da3cb085df3a05d69ddde4087'
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-client-guests-v207.sql" -o down207.sql
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-referrals-v208.sql" -o down208.sql
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-journal-apps-v209.sql" -o down209.sql
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/supabase-migration-v207-client-guests.sql" -o up207.sql
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/supabase-migration-v208-referrals.sql" -o up208.sql
+          curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/supabase-migration-v209-journal-apps.sql" -o up209.sql
+          cat >scenarios.sql <<'END165'
+          -- This file runs only inside the disconnected restoration rehearsal.
+          begin;
+          set local statement_timeout='55s';
+          do $$begin
+           if current_database()<>'eldion_rehearsal' or current_setting('cron.launch_active_jobs')<>'off'
+              or current_setting('max_worker_processes')<>'0' then raise exception 'isolation_required';end if;
+          end $$;
+          -- ISOLATED TEST DATABASE ONLY. Caller owns transaction and cleanup.
+          select set_config('v123.actor',gen_random_uuid()::text,false);
+          select set_config('v123.org',gen_random_uuid()::text,false);
+          select set_config('v123.loc',gen_random_uuid()::text,false);
+          select set_config('v123.service',gen_random_uuid()::text,false);
+          select set_config('v123.date',(current_date+30)::text,false);
+          -- Avoid Auth signup hooks in synthetic test setup only. Product triggers below
+          -- run normally; migration/RPC never changes session_replication_role.
+          set local session_replication_role=replica;
+          insert into auth.users(id,instance_id,aud,role,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+          values(current_setting('v123.actor')::uuid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
+           current_setting('v123.actor')||'@example.invalid',now(),'{}','{}',now(),now());
+          set local session_replication_role=origin;
+          insert into public.performer_profiles(id,display_name) values(current_setting('v123.actor')::uuid,'V123 isolated fixture');
+          insert into public.organizations(id,name,created_by) values(current_setting('v123.org')::uuid,'V123 isolated fixture',current_setting('v123.actor')::uuid);
+          insert into public.locations(id,organization_id,name,timezone,is_primary)
+          values(current_setting('v123.loc')::uuid,current_setting('v123.org')::uuid,'V123 branch','Europe/Samara',true);
+          insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active)
+          values(current_setting('v123.org')::uuid,current_setting('v123.actor')::uuid,'owner',true,true);
+          insert into public.services(id,performer_id,name,duration_minutes,price_rub,active)
+          values(current_setting('v123.service')::uuid,current_setting('v123.actor')::uuid,'V123 sixty minute technical reference',60,1000,true);
+          insert into public.provider_schedule(performer_id,weekday,enabled,start_time,end_time,slot_interval_minutes)
+          select current_setting('v123.actor')::uuid,day,true,'09:00','18:00',15 from generate_series(1,7) day
+          on conflict(performer_id,weekday) do update set enabled=true,start_time='09:00',end_time='18:00',break_start=null,break_end=null;
+          select set_config('request.jwt.claim.sub',current_setting('v123.actor'),true);
+
+          select set_config('qa165.one',gen_random_uuid()::text,true),
+                 set_config('qa165.two',gen_random_uuid()::text,true),
+                 set_config('qa165.three',gen_random_uuid()::text,true);
+          do $$declare phone text; i int;begin
+           for i in 1..2 loop
+            phone:='+79'||lpad((floor(random()*1000000000))::bigint::text,9,'0');
+            if phone is not distinct from current_setting('qa165.phone1',true)
+               or exists(select from public.bookings where public.normalize_client_phone(client_phone)=public.normalize_client_phone(phone))
+               or exists(select from public.client_accounts where normalized_phone=public.normalize_client_phone(phone))
+            then raise exception 'fixture_collision'; end if;
+            perform set_config('qa165.phone'||i,phone,true);
+           end loop;
+          end $$;
+          set local role authenticated;
+          do $guests$
+          declare org uuid:=current_setting('v123.org')::uuid; a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid();
+           p jsonb; k uuid; r jsonb; i int; history jsonb; wrong uuid:=gen_random_uuid();
+          begin
+           for i in 1..3 loop
+            k:=current_setting('qa165.'||(array['one','two','three'])[i])::uuid;
+            p:=jsonb_build_object('p_service',current_setting('v123.service'),'p_date',current_date+3,
+              'p_time',make_time(9+i,0,0),'p_client_name','QA synthetic','p_client_phone',current_setting('qa165.phone1'));
+            r:=public.book_minuta_guest_v207(k,org,case when i=2 then b else a end,case when i=2 then 'Test B' else 'Test A' end,'standard',p);
+            if r is distinct from public.book_minuta_guest_v207(k,org,case when i=2 then b else a end,case when i=2 then 'Test B' else 'Test A' end,'standard',p)
+             then raise exception 'replay'; end if;
+           end loop;
+           history:=public.get_minuta_client_guests_v207(org,current_setting('qa165.phone1'))->'guests';
+           if jsonb_array_length(history) is distinct from 2 or
+              (select jsonb_array_length(g->'bookings') from jsonb_array_elements(history) g where g->>'id'=a::text) is distinct from 2 or
+              (select jsonb_array_length(g->'bookings') from jsonb_array_elements(history) g where g->>'id'=b::text) is distinct from 1 then raise exception 'guest_split';end if;
+           begin
+            perform public.book_minuta_guest_v207(gen_random_uuid(),wrong,a,'Test A','standard',p);
+            raise exception 'scope_guest';
+           exception when insufficient_privilege then null;end;
+          end $guests$;
+          reset role;
+          do $$declare id3 uuid;begin
+           select id into strict id3 from public.bookings where request_id=current_setting('qa165.three')::uuid and organization_id=current_setting('v123.org')::uuid;
+           perform set_config('qa165.id3',id3::text,true);
+           if (select count(*) from public.guest_bookings_v207 where organization_id=current_setting('v123.org')::uuid)<>3 then raise exception 'guest_count';end if;
+          end $$;
+          set local role authenticated;
+          select public.provider_delete_booking(current_setting('qa165.id3')::uuid);
+          reset role;
+          do $$begin
+           if exists(select from public.bookings where id=current_setting('qa165.id3')::uuid)
+            or exists(select from public.guest_bookings_v207 where booking_id=current_setting('qa165.id3')::uuid)
+            or (select count(*) from public.guest_bookings_v207 where organization_id=current_setting('v123.org')::uuid)<>2 then raise exception 'v184';end if;
+          end $$;
+          set local role authenticated;
+          do $apps$
+          declare org uuid:=current_setting('v123.org')::uuid; app uuid:=gen_random_uuid(); r jsonb; b jsonb;
+          begin
+           r:=public.save_minuta_journal_app_v209(org,app,'Synthetic','https://example.invalid/app',array['journal','booking'],false,0);
+           b:=public.save_minuta_journal_app_v209(org,app,'Synthetic','https://example.invalid/app',array['journal','booking'],false,0);
+           if r->>'organization_id' is distinct from org::text or r->>'id' is distinct from app::text
+              or b->>'recovered' is distinct from 'true' or b->>'revision' is distinct from r->>'revision' then raise exception 'app_replay';end if;
+           begin
+            perform public.save_minuta_journal_app_v209(gen_random_uuid(),gen_random_uuid(),'Synthetic','https://example.invalid/app',array['journal'],false,0);
+            raise exception 'scope_app';
+           exception when insufficient_privilege then null;end;
+          end $apps$;
+          reset role;
+          do $$begin
+           if (select count(*) from public.journal_apps_v209 where not enabled)<>1 or exists(select from public.journal_apps_v209 where enabled)
+           then raise exception 'apps_active';end if;
+          end $$;
+
+          -- Use the regular writer for the second account. No external traffic or service account.
+          set local role authenticated;
+          select set_config('qa165.four',gen_random_uuid()::text,true);
+          select public.provider_book_appointment(current_setting('qa165.four')::uuid,current_setting('v123.service')::uuid,
+           current_date+3,'14:00'::time,'QA new',current_setting('qa165.phone2'));
+          select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,5,'text',null,'Synthetic reward','Synthetic terms',null,gen_random_uuid());
+          select public.set_minuta_referrals_v208(current_setting('v123.org')::uuid,true,0);
+          reset role;
+          do $$declare a uuid; b uuid; visit uuid; org uuid:=current_setting('v123.org')::uuid;begin
+           select client_account_id into strict a from public.bookings where request_id=current_setting('qa165.one')::uuid and organization_id=org;
+           select client_account_id,id into strict b,visit from public.bookings where request_id=current_setting('qa165.four')::uuid and organization_id=org;
+           if a is null or b is null or a=b then raise exception 'account_fixture';end if;
+           perform set_config('qa165.inviter',a::text,true);
+           perform set_config('qa165.invited',b::text,true);
+           perform set_config('qa165.visit',visit::text,true);
+          end $$;
+          set local role authenticated;
+          do $ref$
+          declare org uuid:=current_setting('v123.org')::uuid; a uuid:=current_setting('qa165.inviter')::uuid;
+           b uuid:=current_setting('qa165.invited')::uuid; c text; r jsonb; r2 jsonb;
+          begin
+           c:=public.get_minuta_referral_code_v208(org,a)->>'code';
+           r:=public.bind_minuta_referral_v208(org,b,c);
+           r2:=public.bind_minuta_referral_v208(org,b,c);
+           if r->>'id' is null or r2->>'id' is distinct from r->>'id' or r2->>'recovered' is distinct from 'true'
+           then raise exception 'bind_replay';end if;
+           begin
+            perform public.get_minuta_referral_code_v208(gen_random_uuid(),a);
+            raise exception 'scope_referrals';
+           exception when insufficient_privilege then null;end;
+          end $ref$;
+          reset role;
+          do $credit$
+          declare v uuid:=current_setting('qa165.visit')::uuid; actor uuid:=current_setting('v123.actor')::uuid;
+           org uuid:=current_setting('v123.org')::uuid; i int; initial_credit uuid;
+          begin
+           update public.bookings set booking_date=current_date-3,status='confirmed'
+           where id=v and request_id=current_setting('qa165.four')::uuid and organization_id=org and performer_id=actor;
+           if not found then raise exception 'fixture_lost';end if;
+           insert into public.booking_outcomes(booking_id,performer_id,visit_status,payment_method,amount_rub,
+                actual_duration_minutes,calculated_amount_rub,completed_performer_id)
+           values (v,actor,'completed','cash',1000,60,1200,actor);
+           if exists(select from public.referral_credits_v208 where active) then raise exception 'partial';end if;
+           for i in 1..2 loop
+            update public.booking_outcomes set amount_rub=1200 where booking_id=v;
+            if (select count(*) from public.referral_credits_v208 where booking_id=v and active)<>1 then raise exception 'count';end if;
+            if i=1 then select id into strict initial_credit from public.referral_credits_v208 where active;
+            elsif not exists(select from public.referral_credits_v208 where id=initial_credit and active) then raise exception 'double';end if;
+           end loop;
+           update public.booking_outcomes set amount_rub=0,payment_method='unpaid' where booking_id=v;
+           if exists(select from public.referral_credits_v208 where active) then raise exception 'refund';end if;
+           update public.booking_outcomes set amount_rub=1200,payment_method='cash' where booking_id=v;
+           if (select count(*) from public.referral_credits_v208 where booking_id=v and active)<>1 then raise exception 'repay';end if;
+           update public.bookings set status='cancelled' where id=v and organization_id=org;
+           if exists(select from public.referral_credits_v208 where active) then raise exception 'cancel';end if;
+          end $credit$;
+          set local role authenticated;
+          select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,6,'text',null,'Synthetic reward 2','Synthetic terms',null,gen_random_uuid());
+          reset role;
+          do $$begin
+           if exists(select from public.referral_credits_v208 where active) then raise exception 'rule_switch';end if;
+          end $$;
+          do $hold209$ begin
+           begin
+            if exists(select 1 from public.journal_apps_v209) then
+              raise exception using errcode='55000',message='journal_app_data_retention_hold';
+            end if;
+           raise exception 'expected_retention_hold';
+           exception when sqlstate '55000' then
+           if sqlerrm<>'journal_app_data_retention_hold' then raise;end if;
+           end;
+           if not exists(select from public.journal_apps_v209) then raise exception 'missing_fixture';end if;
+          end $hold209$;
+          do $hold208$ begin
+           begin
+           if exists(select 1 from public.referral_settings_v208) or exists(select 1 from public.referral_codes_v208)
+            or exists(select 1 from public.referrals_v208) or exists(select 1 from public.referral_credits_v208) then
+            raise exception using errcode='55000',message='referral_data_retention_hold';end if;
+           raise exception 'expected_retention_hold';
+           exception when sqlstate '55000' then
+           if sqlerrm<>'referral_data_retention_hold' then raise;end if;
+           end;
+           if not exists(select from public.referral_settings_v208) then raise exception 'missing_fixture';end if;
+          end $hold208$;
+          do $hold207$ begin
+           begin
+           if exists(select 1 from public.client_guests_v207) or exists(select 1 from public.guest_booking_requests_v207) then
+            raise exception using errcode='55000',message='client_guest_data_retention_hold';
+           end if;
+           raise exception 'expected_retention_hold';
+           exception when sqlstate '55000' then
+           if sqlerrm<>'client_guest_data_retention_hold' then raise;end if;
+           end;
+           if not exists(select from public.client_guests_v207) then raise exception 'missing_fixture';end if;
+          end $hold207$;
+
+          rollback;
+          \echo PASS-FOUR-OFFLINE
+          END165
+          cat >catalog.sql <<'END165'
+          begin read only;
+          do $$declare needed text;begin
+           foreach needed in array array['provider_book_appointment','provider_repeat_appointment_v164',
+           'create_provider_visit_v198','book_minuta_provider_day_v192','book_minuta_day_exception_v192',
+           'require_minuta_client_field_access','require_minuta_integration_owner_v142','provider_delete_booking',
+           'adjust_minuta_loyalty_progress_v166','preview_minuta_loyalty_adjustment_v166',
+           'confirm_minuta_loyalty_adjustment_v166','reconcile_minuta_loyalty_booking_v166',
+           'edit_minuta_manual_expense_v1'] loop
+            if not exists(select from pg_proc where pronamespace='public'::regnamespace and proname=needed)
+              then raise exception 'missing_prerequisite';end if;
+           end loop;
+           if current_database()<>'eldion_rehearsal' or current_setting('cron.launch_active_jobs')<>'off'
+              or current_setting('max_worker_processes')<>'0' then raise exception 'offline_only';end if;
+          end $$;
+          -- Compare by logical names, never by the OIDs created during this run.
+          select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname~'_v20[789]$';
+          select count(*) from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$';
+          select count(*) from pg_trigger where not tgisinternal and tgname~'_v20[789]$';
+          with bodies as (
+           select oid::regprocedure::text as signature,proowner::regrole::text as owner,proacl::text acl,
+             replace(pg_get_functiondef(oid),chr(13),'') as body,proname
+           from pg_proc where pronamespace='public'::regnamespace and prokind='f'
+          ), normalized as (
+           select signature, owner, acl,case when proname='adjust_minuta_loyalty_progress_v166' then
+           replace(body,E'\n  -- referral_legacy_scope_protection\n  if v_role is null then raise exception using errcode=''42501'',message=''loyalty_program_management_denied'';end if;','')
+           else body end as source from bodies
+          )
+          select md5(string_agg(to_jsonb(n)::text,chr(10) order by signature collate "C")) from normalized n;
+          select md5(string_agg(concat_ws('|',c.relname,c.relowner::regrole,c.relacl,c.relrowsecurity),chr(10) order by c.relname collate "C"))
+           from pg_class c where relnamespace='public'::regnamespace and relkind='r';
+          select (select count(*) from auth.users),(select count(*) from public.organizations),
+           (select count(*) from public.bookings),(select count(*) from public.client_accounts),
+           (select count(*) from public.booking_outcomes),(select count(*) from public.loyalty_program_accounts_v166),
+           (select count(*) from public.loyalty_program_rewards_v166),(select count(*) from public.financial_transactions);
+          rollback;
+          END165
+          cat >acl.sql <<'END165'
+          begin read only;
+          do $$
+          declare p record; a boolean;
+          begin
+           if (select count(*) from public.referral_compat_source_v208)<>3 then raise exception 'compat_missing';end if;
+           if exists(select from public.journal_apps_v209) or exists(select from public.referral_settings_v208)
+              or exists(select from public.client_guests_v207) or exists(select from public.guest_bookings_v207)
+              or exists(select from public.guest_booking_requests_v207) or exists(select from public.referrals_v208)
+              or exists(select from public.referral_credits_v208) or exists(select from public.referral_codes_v208)
+           then raise exception 'unexpected_seed';end if;
+           for p in select * from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$' loop
+            a:=p.proname in ('book_minuta_guest_v207','get_minuta_client_guests_v207','get_minuta_booking_guest_v207',
+            'set_minuta_referrals_v208','get_minuta_referral_code_v208','bind_minuta_referral_v208','get_minuta_referrals_v208',
+            'save_minuta_journal_app_v209','get_minuta_journal_apps_v209');
+            if has_function_privilege('authenticated',p.oid,'EXECUTE') is distinct from a
+               or has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE')
+              then raise exception 'unexpected_routine_access';end if;
+           end loop;
+           if exists(select from pg_class c cross join (values('anon'),('authenticated'),('service_role')) as r(who)
+             where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname~'_v20[789]$'
+             and has_table_privilege(r.who::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+           then raise exception 'unexpected_table_access';end if;
+          end $$;
+          rollback;
+          END165
+          cat >SHA256SUMS <<'END165'
+          128e0161dfe7273d7d95ca9b031be7c26c6674ea7c27f45ec13f5415f6bc25b3  down207.sql
+          e4b85a8b2d57c83f5f0a09cc70d1e2d067fdc2710eedab80653f495b93a1f507  down208.sql
+          2a08c99c0d59a251f452e5300cf0020571b70421aff79a7c665eb60f4ff8354b  down209.sql
+          76576d43cf7bca6981e995e59748d0c7e546d17d1b954b42ed9504ac29f6ccd8  up207.sql
+          d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
+          bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
+          3e5a95683e1f61f94227a692e176e4b9f31e7744890d8312a55b31ec1720fc4f  scenarios.sql
+          3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
+          42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
+          END165
+          sha256sum --strict -c SHA256SUMS
+      - name: Rehearse pinned v207 to v209 on the isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '1f0de868f55d6aeef3cbd0a54d710620fe7b644e'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          assert len(parts)==2
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          assert script.count('$RUNNER_TEMP/encrypted/')==1
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'access165.sh').write_text(script)
+          PY
+          cat >> "$RUNNER_TEMP/access165.sh" <<'CHECK165'
+
+          stage=four-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+            and current_setting('max_worker_processes')='0'
+            and to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is not null
+            and to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is not null
+            and to_regclass('public.certificate_design_issues') is not null" </dev/null)" = t
+          stage=four-access
+          rights="$RUNNER_TEMP/source-config/v204-rights"
+          if ! grep -Fxq 't|t|t|t|t|t|t' "$rights"; then
+            echo 'Required source capability missing. No grant inferred.'
+            exit 1
+          fi
+          # Each local grant is allowed only after the above read-only source proof.
+          check_rights(){ sql -f - < "$RUNNER_TEMP/v204-rights.sql" > observed-rights 2>rights.err; }
+          check_rights
+          IFS='|' read -r pu pc au ref cu ca uid < observed-rights
+          mirror(){
+            if [[ "$1" == f ]]; then
+              echo "Restoring missing local capability: $2"
+              sql -c "$3" </dev/null >grant.log 2>grant.err || { classify grant.err; exit 1; }
+            fi
+          }
+          mirror "$pu" postgres-public-usage 'GRANT USAGE ON SCHEMA public TO postgres'
+          mirror "$pc" postgres-public-create 'GRANT CREATE ON SCHEMA public TO postgres'
+          mirror "$au" postgres-auth-usage 'GRANT USAGE ON SCHEMA auth TO postgres'
+          mirror "$ref" postgres-auth-user-id-references 'GRANT REFERENCES (id) ON auth.users TO postgres'
+          mirror "$cu" authenticated-public-usage 'GRANT USAGE ON SCHEMA public TO authenticated'
+          mirror "$ca" authenticated-auth-usage 'GRANT USAGE ON SCHEMA auth TO authenticated'
+          mirror "$uid" authenticated-uid 'GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated'
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS seven required source capabilities matched on isolated database'
+          stage=check-offline-165
+          check165() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0'" </dev/null)" = t
+          }
+          check165
+          cd "$RUNNER_TEMP/four165"
+          sha256sum --strict -c SHA256SUMS > verified165
+          pg165() {
+            check165
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostic165 || {
+              classify diagnostic165
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostic165 | tail -1 || true
+              exit 1
+            }
+          }
+          snapshot165() {
+            pg165 supabase_admin catalog.sql "$1"
+            test "$(head -n3 "$1" | paste -sd,)" = "$2"
+          }
+          apply165() {
+            for n in 207 208 209; do
+              stage="four-$1-$n"
+              pg165 postgres "up$n.sql" applied.log
+            done
+            stage="four-$1-privileges"
+            pg165 supabase_admin acl.sql acl.log
+            snapshot165 "$1" '10,14,4'
+          }
+          stage=four-165-baseline
+          snapshot165 before '0,0,0'
+          echo 'PASS offline source compatibility prerequisites v89-v204'
+          apply165 installed
+          echo 'PASS isolated v207 v208 v209 and effective privileges'
+          for n in 209 208 207; do
+            stage="four-rollback-$n"
+            pg165 postgres "down$n.sql" rolled.log
+          done
+          stage=four-rollback-catalog
+          snapshot165 reverted '0,0,0'
+          cmp -s before reverted
+          test "$(sql -c "select encode(sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')='8aa71f2ab60a24cd5431c1e3e4ab274b6c857ff3d7df9bb415c7103626fe0d75' from pg_proc where oid='public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure" </dev/null)" = t
+          (cd "$private" && sql <roles.sql >result.json && python3 compare.py >compare165.out 2>&1)
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS rollback v209 v208 v207, protected v166, counts and ACL'
+          apply165 reapplied
+          cmp -s installed reapplied
+          echo 'PASS reapply and access comparison'
+          stage=four-synthetic-scenarios
+          pg165 supabase_admin scenarios.sql test.log
+          grep -Fxq 'PASS-FOUR-OFFLINE' test.log
+          stage=four-discard-synthetic
+          pg165 supabase_admin acl.sql acl.log
+          snapshot165 final '10,14,4'
+          cmp -s installed final
+          echo 'PASS isolated guests, v184 deletion, referrals, journal, retention holds, discard all synthetic changes'
+          CHECK165
+          bash -n "$RUNNER_TEMP/access165.sh"
+          bash "$RUNNER_TEMP/access165.sh"
