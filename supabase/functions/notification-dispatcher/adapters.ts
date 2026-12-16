@@ -1,20 +1,23 @@
 export const notificationChannels = ["telegram", "email", "sms", "max", "push"] as const;
 export type NotificationChannel = typeof notificationChannels[number];
 
-export type NotificationJob = {
+type NotificationBase = {
   outbox_id: string;
   lock_token: string;
   event_key: string;
   organization_id: string;
   performer_id: string;
-  booking_id: string;
-  kind: "booking_created" | "booking_confirmed" | "booking_confirmation_request" | "booking_rescheduled" | "booking_cancelled" | "booking_reminder";
   channel: NotificationChannel;
   audience: "provider" | "client";
   attempt_no: number;
   destination: Record<string, unknown> | null;
   message_payload: Record<string, unknown>;
 };
+export type NotificationJob = NotificationBase & (
+  { booking_id:string; group_participant_id?:never; subject_kind?:"booking";
+    kind:"booking_created"|"booking_confirmed"|"booking_confirmation_request"|"booking_rescheduled"|"booking_cancelled"|"booking_reminder" }
+  | { booking_id:null; group_participant_id:string; subject_kind:"group_participant"; kind:"group_reminder" }
+);
 
 export type DeliveryResult = {
   ok: boolean;
@@ -94,6 +97,7 @@ function eventTitle(job: NotificationJob): string {
     booking_rescheduled: "Запись перенесена",
     booking_cancelled: "Запись отменена",
     booking_reminder: "Напоминание о записи",
+    group_reminder: "Напоминание о групповом занятии",
   } as const)[job.kind];
 }
 
@@ -228,6 +232,7 @@ async function gatewayDelivery(job: NotificationJob, configuration: GatewayConfi
           event_key: job.event_key,
           organization_id: job.organization_id,
           booking_id: job.booking_id,
+          ...(job.kind === "group_reminder" ? {subject_kind:job.subject_kind,group_participant_id:job.group_participant_id} : {}),
         },
       }),
     });
