@@ -20,6 +20,21 @@ begin
 end
 $guard$;
 
+-- Keep file requests out of the v110 administrative summary, including its 20-row window.
+do $compat$
+declare
+  target regprocedure:='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+  definition text;
+begin
+  if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+     is distinct from '0f88d6ca3c2249c3fc6036775be0e70bace8ccca0d8d24e88fad26a6eefb7182' then raise exception 'unexpected_v110_workspace'; end if;
+  definition:=pg_get_functiondef(target);
+  execute replace(definition,$old$from public.minuta_personal_data_access_log where organization_id=p_organization order by$old$,$new$from public.minuta_personal_data_access_log where organization_id=p_organization and subject_type<>'booking_report_file' order by$new$);
+  if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+     is distinct from 'c2732674ac8ad61829613567b2dc271c1173b9397bb45064daa7a30bd696f447' then raise exception 'v110_summary_guard_failed'; end if;
+end
+$compat$;
+
 create unique index minuta_report_file_request_key
   on public.minuta_personal_data_access_log(organization_id,subject_id)
   where subject_type='booking_report_file';
@@ -27,7 +42,7 @@ create unique index minuta_report_file_request_key
 create function public.record_minuta_report_file(
   p_organization uuid, p_request uuid, p_start date, p_end date,
   p_performer uuid, p_location uuid, p_segment text,
-  p_phone_mode text, p_format text, p_result text
+  p_phone_mode text, p_format text, p_result text, p_attempt uuid default null
 ) returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare
   actor uuid := auth.uid();
@@ -45,6 +60,7 @@ begin
     or p_format is null or p_format not in ('csv','xlsx','pdf')
     or (p_format='pdf' and p_phone_mode<>'none')
     or p_segment is null or p_segment not in ('all','new','returning')
+    or (p_result='prepared') is distinct from (p_attempt is not null) or p_attempt=p_request
     or p_result is null or p_result not in ('requested','prepared','failed')
   then raise exception using errcode='22023',message='invalid_report_file'; end if;
 
@@ -54,13 +70,16 @@ begin
   select m.role into actor_role
     from public.organization_memberships m join public.organizations o on o.id=m.organization_id
     where m.organization_id=p_organization and m.user_id=actor and m.active and o.status='active';
+  if actor_role='specialist' and p_performer is null then p_performer:=actor; end if;
   if actor_role is null or actor_role not in ('owner','admin','specialist')
     or (p_phone_mode='full' and actor_role<>'owner')
     or (actor_role='specialist' and p_performer is distinct from actor)
     or (p_location is not null and not exists (
       select 1 from public.locations where id=p_location and organization_id=p_organization and active))
     or (p_performer is not null and not exists (
-      select 1 from public.organization_memberships where user_id=p_performer and organization_id=p_organization and active))
+      select 1 from public.organization_memberships where user_id=p_performer and organization_id=p_organization)
+      and not exists (select 1 from public.bookings where organization_id=p_organization and performer_id=p_performer)
+      and not exists (select 1 from public.organization_imported_booking_history where organization_id=p_organization and performer_id=p_performer))
   then raise exception using errcode='42501',message='access_denied'; end if;
   filters:=jsonb_build_object('start',p_start,'end',p_end,'performer',p_performer,'location',p_location,
     'segment',p_segment,'phone_mode',p_phone_mode,'format',p_format);
@@ -80,7 +99,7 @@ begin
         raise exception using errcode='22023',message='final_result_conflict';
       end if;
       update public.minuta_personal_data_access_log
-        set details=details||jsonb_build_object('result',p_result,'finished_at',t)
+        set details=details||jsonb_build_object('result',p_result,'finished_at',t,'attempt',p_attempt)
         where id=entry.id returning * into entry;
     end if;
   else
@@ -100,6 +119,7 @@ begin
       returning * into entry;
   end if;
   return jsonb_build_object('organization_id',p_organization,'actor_id',actor,'request_id',p_request,
+    'can_deliver',coalesce(p_result='prepared' and entry.details->>'attempt'=p_attempt::text,false),
     'id',entry.id::text,'result',entry.details->>'result','filters',entry.details->'filters');
 end
 $fn$;
@@ -132,8 +152,8 @@ begin
 end
 $fn$;
 
-revoke all on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text),
+revoke all on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid),
   public.list_minuta_report_files(uuid,bigint) from public,anon,authenticated,service_role;
-grant execute on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text),
+grant execute on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid),
   public.list_minuta_report_files(uuid,bigint) to authenticated;
 commit;

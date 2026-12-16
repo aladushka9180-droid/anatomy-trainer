@@ -7,8 +7,9 @@ const read=file=>fs.readFileSync(path.join(__dirname,file),'utf8');
 const candidate=read('../recovery/candidates/report-access/candidate.sql');
 const rollback=read('../recovery/candidates/report-access/rollback.sql');
 const v110=read('../supabase-migration-v110.sql');
-const log=v110.match(/create table if not exists public\.minuta_personal_data_access_log \([\s\S]*?\n\);/)[0];
-const permissions=v110.match(/alter table public\.minuta_personal_data_access_log enable row level security;/)[0];
+const tables=v110.slice(v110.indexOf('create table if not exists public.organization_data_governance'),v110.indexOf('create or replace function public.require_minuta_governance_role_v110'));
+const governance=v110.match(/create or replace function public\.require_minuta_governance_role_v110[\s\S]*?end \$\$;/)[0]+
+  v110.match(/create or replace function public\.get_minuta_data_governance_workspace_v110[\s\S]*?end \$\$;/)[0];
 const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const org=uid(1), other=uid(2), owner=uid(11), admin=uid(12), specialist=uid(13), outsider=uid(14);
 const db=new PGlite();
@@ -28,8 +29,8 @@ async function as(actor,fn,role='authenticated'){
 const args={organization:org,request:uid(101),start:'2026-09-01',end:'2026-09-30',
   performer:null,location:null,segment:'all',phone:'masked',format:'csv',result:'requested'};
 async function record(actor=owner, data={},role) {
-  const values=Object.values({...args,...data});
-  return as(actor,async()=>(await first('select public.record_minuta_report_file($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) r',values)).r,role);
+  const values=Object.values({...args,attempt:data.result==='prepared'?uid(901):null,...data});
+  return as(actor,async()=>(await first('select public.record_minuta_report_file($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) r',values)).r,role);
 }
 async function list(actor=owner,organization=org,before=null){
   return as(actor,async()=>(await first('select public.list_minuta_report_files($1,$2) r',[organization,before])).r.items);
@@ -39,12 +40,17 @@ async function run(){
   await sql(read('../supabase-migration-v191.sql'));
   await sql("create table auth.users(id uuid primary key);insert into auth.users select distinct user_id from organization_memberships;"+
     "create table public.performer_profiles(id uuid primary key,display_name text);insert into performer_profiles select id,'Owner test' from auth.users;"+
-    log+permissions+"revoke all on public.minuta_personal_data_access_log from public,anon,authenticated;"+
+    tables+governance+"revoke all on public.minuta_personal_data_access_log from public,anon,authenticated;"+
     "insert into public.minuta_personal_data_access_log(organization_id,action,subject_type) values('"+org+"','export','provider_transfer');");
   const prior=await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'");
+  const original=()=>first("select pg_get_functiondef(oid) body,proacl from pg_proc where oid='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure");
+  const originalWorkspace=await original();
+  const summary=actor=>as(actor,async()=>(await first('select public.get_minuta_data_governance_workspace_v110($1) w',[org])).w.recent_access);
+  const oldFeed=await summary(admin);
   await sql(candidate);
   eq(await list(),[]);
   await sql(rollback);
+  eq(await original(),originalWorkspace);
   eq((await first("select count(*) n from pg_proc where proname in ('list_minuta_report_files','record_minuta_report_file')")).n,0);
   eq(await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'"),prior);
   await sql(candidate);
@@ -53,7 +59,7 @@ async function run(){
   await deny(record(owner,{},'service_role'),'42501');
   await deny(record(outsider),'42501');
   await deny(record(owner,{organization:other}),'42501');
-  await deny(record(specialist),'42501');
+  await deny(record(specialist,{phone:'full'}),'42501');
   await deny(record(specialist,{performer:admin}),'42501');
   await deny(record(admin,{phone:'full'}),'42501');
   await deny(record(owner,{location:uid(23)}),'42501');
@@ -68,6 +74,9 @@ async function run(){
   eq(await count(),0);
   const a=await record();
   eq(a.result,'requested');
+  eq(a.can_deliver,false);
+  await deny(record(owner,{result:'prepared',attempt:null}),'22023');
+  await deny(record(owner,{result:'prepared',attempt:args.request}),'22023');
   eq(await record(),a);
   await deny(record(owner,{format:'xlsx'}),'22023');
   await deny(record(admin),'22023');
@@ -81,7 +90,10 @@ async function run(){
   eq(await count(),1);
   const finish=await record(owner,{result:'prepared'});
   eq(finish.result,'prepared');eq(finish.id,a.id);
-  eq(await record(),finish);eq(await record(owner,{result:'prepared'}),finish);
+  eq(finish.can_deliver,true);
+  eq(await record(),{...finish,can_deliver:false});
+  eq(await record(owner,{result:'prepared'}),finish);
+  eq(await record(owner,{result:'prepared',attempt:uid(902)}),{...finish,can_deliver:false});
   await deny(record(owner,{result:'failed'}),'22023');
   eq(await count(),1);
   const b={request:uid(102),phone:'none',format:'pdf',location:uid(21),performer:specialist,segment:'new'};
@@ -110,8 +122,16 @@ async function run(){
   const page=await list(), tail=await list(owner,org,page[19].id);
   eq(page.length,21);eq(tail.length,5);eq(page[20].id,tail[0].id);
   eq(new Set([...page.slice(0,20),...tail].map(row=>row.id)).size,25);
+  eq(await summary(owner),oldFeed);eq(await summary(admin),oldFeed);
+  await sql("update public.organization_memberships set active=false where user_id in ('"+admin+"','"+specialist+"')");
+  eq(await summary(admin),oldFeed);
+  await deny(record(admin,{request:uid(401)}),'42501');
+  eq((await record(owner,{request:uid(402),performer:specialist})).filters.performer,specialist);
+  await sql("update public.organization_memberships set active=true where user_id='"+specialist+"'");
+  eq((await record(specialist,{request:uid(403)})).filters.performer,specialist);
+  eq((await list()).some(item=>'attempt' in item),false);
   await deny(sql(rollback),'P0001');await sql('rollback');
-  eq(await count(),25);
+  eq(await count(),27);
   eq(await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'"),prior);
   console.log('PASS '+checks+' assertions in PGlite, v110 table and v191 readers, synthetic only');
 }
