@@ -25,6 +25,23 @@ assert.equal(await runtime.slots({p_service:'foreign',p_start:c.date,p_end:c.dat
 const old=c;c={...c,sessionGeneration:2};await assert.rejects(ports.saveHours(old,attempt),/context_changed/);assert.throws(()=>runtime.exception(form),/context_changed/);
 assert.equal(runtime.day(c.date),undefined,'cache invalidated across session generation');
 c={...c,organizationId:'other'};assert.equal(runtime.markup(c.date,'Выходной'),'');
+for (const missing of [[],[{date:'2026-11-26',working:true,closures:[]}]]){
+  let requests=0,renders=0,data=missing;
+  const isolated=window.PrimeTimeProviderDayRuntime.create({
+    db:{async rpc(){requests++;return {data,error:null};}},
+    getContext:()=>c,canWrite:()=>true,today:()=>c.date,render(){renders++}
+  });
+  for(let i=0;i<10;i++)await isolated.load();
+  assert.equal(requests,1,'an incomplete range must not issue a request on every render');
+  assert.equal(renders,0);
+  assert.equal(isolated.day(c.date),undefined);
+  data=[{date:c.date,working:true,closures:[]}];
+  isolated.invalidate();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests,2,'a fresh synchronization retries the failed range');
+  assert.equal(renders,1);
+  assert.equal(isolated.day(c.date)?.date,c.date);
+}
 console.log('PASS: dated-day runtime scope, persisted requests, unknown response, resolve-only retry, native RPC bindings and stale sessions');
 
 // Execute the native form's actual routing declaration: a repeat keeps its native writer.

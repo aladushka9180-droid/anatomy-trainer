@@ -178,14 +178,15 @@ console.log('Bundled SDK and journal checks passed: bounded attempts, single wri
   const h = harness(async () => json([]));
   const booking = { id:'test-booking', client_name:'Тестовый клиент', client_phone:'+70000000000' };
   let presentationReads = 0;
+  let cacheReads = 0;
   let renders = 0;
   const context = { currentUser:{ id:'test' }, sessionGeneration:1, bookingsRequestRevision:0, selectedDate:'2026-09-14',
     navigator:{ onLine:true }, window:h.window, $:() => ({ innerHTML:'' }),
-    readProviderCache:async () => null, sessionIsCurrent:() => true,
+    readProviderCache:async () => { cacheReads++; return null; }, sessionIsCurrent:() => true,
     queryAllProviderBookings:async () => ({ data:[booking], error:null }),
     loadAutomaticBookingBreaks:async () => ({ ok:true }),
     loadRemoteBookingColors:async () => { presentationReads++; return true; },
-    allBookings:[], bookingDataSignature:() => '', providerBookingRenderRevision:0,
+    allBookings:[], providerBookingRenderRevision:0,
     saveProviderCache:async () => ({ savedAt:'2026-09-05T10:00:00Z' }),
     renderBookingData:() => { renders++; }
   };
@@ -198,6 +199,7 @@ console.log('Bundled SDK and journal checks passed: bounded attempts, single wri
   assert.equal(context.allBookings[0].client_phone, booking.client_phone);
   assert.equal((await context.loadBookings({ silent:true })).ok, true);
   assert.equal(presentationReads, 1, 'non-priority callers preserve their existing complete load');
+  assert.equal(cacheReads, 0, 'successful online reloads never need the fallback snapshot');
 }
 console.log('Journal presentation checks passed: early render retains complete client data');
 
@@ -212,16 +214,16 @@ console.log('Journal presentation checks passed: early render retains complete c
   let painted = false;
   const context = { currentUser:{ id:'first' }, sessionGeneration:1, bookingsRequestRevision:0,
     navigator:{ onLine:true }, window:h.window, $:() => ({ innerHTML:'' }),
-    readProviderCache:() => cache,
+    readProviderCache:() => { enterFallback(); return cache; },
     sessionIsCurrent:(id, generation) => context.currentUser.id === id && context.sessionGeneration === generation,
     queryAllProviderBookings:() => query,
-    applyCachedBookings:() => { painted = true; }, cacheFallbackStarted:() => enterFallback()
+    applyCachedBookings:() => { painted = true; }
   };
   vm.createContext(context);
-  vm.runInContext(loadSource.replace('cached ||= await cachePromise;', 'cacheFallbackStarted(); cached ||= await cachePromise;'), context);
+  vm.runInContext(loadSource, context);
   const run = context.loadBookings({ silent:true });
   finishQuery({ data:null, error:{ code:'MINUTA_READ_TIMEOUT' } });
-  // Instrument only entry into the actual fallback; do not change its guard or result.
+  // Change accounts while the real fallback is waiting for its local read.
   await fallbackEntered;
   context.currentUser = { id:'second' };
   context.sessionGeneration++;

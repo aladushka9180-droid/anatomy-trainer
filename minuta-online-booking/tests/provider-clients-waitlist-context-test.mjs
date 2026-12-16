@@ -135,11 +135,13 @@ function waitlistFixture() {
 
 for (const oldResult of ['success','error']) test('waitlist: old same-scope ' + oldResult + ' cannot replace a newer completed load', async () => {
   const f = waitlistFixture(), old = f.box.loadWaitlist(), current = f.box.loadWaitlist();
-  assert.equal(f.reads.length, 2); f.reads[1].gate.resolve({ data:f.data(['synthetic-current']), error:null }); await f.flush();
-  assert.equal(f.reads.length, 3); f.reads[2].gate.resolve({ data:[],error:null }); await current;
+  assert.deepEqual(f.reads.map(r=>r.table), ['booking_waitlist_requests','organization_waitlist_requests','booking_waitlist_requests','organization_waitlist_requests']);
+  f.reads[3].gate.resolve({ data:[],error:null }); await f.flush();
+  assert.equal(f.renders.length,0);
+  f.reads[2].gate.resolve({ data:f.data(['synthetic-current']), error:null }); await current;
   const before = f.snapshot();
   f.reads[0].gate.resolve(oldResult === 'success' ? { data:f.data(['synthetic-stale']),error:null } : { data:null,error:{ code:'SYNTHETIC_FAILURE' } }); await f.flush();
-  assert.equal(f.reads.length, 4); f.reads[3].gate.resolve({ data:[],error:null }); await old;
+  assert.equal(f.reads.length, 4); f.reads[1].gate.resolve({ data:[],error:null }); await old;
   const after = f.snapshot(); record('waitlist-load-' + oldResult, before, after); assert.deepEqual(after, before);
 });
 

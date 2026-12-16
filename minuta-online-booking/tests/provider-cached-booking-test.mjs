@@ -18,9 +18,9 @@ function fixture(overrides = {}) {
     offlineBookingAccessReady:true, offlineBookingInputsReady:true,
     bookingsSnapshotSavedAt:new Date().toISOString(), PROVIDER_CACHE_MAX_AGE:7 * 86400000,
     ownServices:[{ id:'service', active:true }], writesAllowed:false, bookingCreationReady:false,
-    offlineBookingQueue:[], offlineBookingFlushPromise:null, ...overrides
+    offlineBookingQueue:[], offlineBookingFlushPromise:null, bookingEditorRevision:0, offlineBookingLocalSaves:new WeakMap(), ...overrides
   });
-  vm.runInContext(['offlineBookingSnapshotFresh', 'bookingDeferredMode', 'canQueueOfflineBooking',
+  vm.runInContext(['sessionIsCurrent', 'offlineBookingSnapshotFresh', 'bookingDeferredMode', 'canQueueOfflineBooking',
     'offlineBookingStatusText', 'flushOfflineBookings'].map(actual).join('\n'), box);
   return box;
 }
@@ -98,6 +98,7 @@ test('the booking form submits cached online creation through the local queue on
     newBookingOccurrences:'1', newBookingInterval:'1'
   }).map(([key, value]) => [`#${key}`, { value }]));
   fields['#newBookingForm'] = { dataset:{} };
+  fields['#bookingSheet'] = { hidden:false };
   fields['#newBookingSubmit'] = { disabled:false, textContent:'' };
   const messages = [];
   let saved;
