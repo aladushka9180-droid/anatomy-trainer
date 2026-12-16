@@ -14,6 +14,7 @@ assert.equal(new URL(f.origin).hostname,'127.0.0.1');
 const org='33333333-3333-4333-8333-333333333333',uid='11111111-1111-4111-8111-111111111111',loc='44444444-4444-4444-8444-444444444444';
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const report={sha:execFileSync('git',['rev-parse','HEAD']).toString().trim(),proof:'Original local UI; synthetic API only, no production writes or delivery',widths:[],issues:[],blocked:[],mutations:[]};
+const staticFiles=new Set();
 let browser;
 try {
  browser=await chromium.launch({headless:true});
@@ -27,6 +28,15 @@ try {
    const q=r.request(),u=new URL(q.url());
    if(u.origin!==f.origin){report.blocked.push(u.hostname);return r.abort();}
    if(u.pathname.startsWith('/functions/'))return r.abort();
+   // New worktrees may sparsely omit vendored files. Serve exact pinned Git bytes,
+   // including the SDK with its original SRI, rather than substituting an SDK stub.
+   if(u.pathname.startsWith('/minuta-online-booking/') && !u.pathname.endsWith('/config.js')){
+    const file=decodeURIComponent(u.pathname.slice('/minuta-online-booking/'.length));
+    if(!/^[-\w./]+\.(html|js|css|svg|png|woff2|webmanifest|json|webp)$/.test(file)||file.includes('..'))return r.abort();
+    const type={html:'text/html',js:'application/javascript',css:'text/css',svg:'image/svg+xml',png:'image/png',woff2:'font/woff2',webmanifest:'application/manifest+json',json:'application/json',webp:'image/webp'}[file.split('.').pop()];
+    try {const body=execFileSync('git',['cat-file','blob',report.sha+':minuta-online-booking/'+file],{maxBuffer:20000000});staticFiles.add(file);return r.fulfill({body,contentType:type});}
+    catch {report.issues.push('missing pinned static '+file);return r.abort();}
+   }
    if(u.pathname==='/rest/v1/group_booking_audit_log'){
     auditReads++;assert.equal(u.searchParams.get('organization_id'),'eq.'+org);assert.equal(u.searchParams.get('event_id'),'eq.'+id(102));
     return r.fulfill({json:[{id:1,action:'group_event_created',created_at:'2020-01-01T10:00:00Z'}]});
@@ -88,5 +98,5 @@ try {
  console.log('PASS group workspace archive/history/actions at 390/760/1440');
 } finally {
  await browser?.close();f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));
- fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
+ report.staticFiles=[...staticFiles];fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
 }
