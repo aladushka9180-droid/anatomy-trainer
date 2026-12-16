@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
         run: |
           set -euo pipefail
           umask 077
@@ -819,7 +819,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -854,7 +854,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=scope-fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $scope_fixture$;
@@ -885,7 +885,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -947,7 +947,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=crm-rename code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $crm_rename$;
@@ -969,7 +969,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=crm-rename-scope code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $crm_rename_scope$;
@@ -985,7 +985,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -1004,7 +1004,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -1028,7 +1028,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=apps code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $apps$;
@@ -1044,7 +1044,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -1064,9 +1064,10 @@ jobs:
           declare req uuid; b record; org uuid:=current_setting('v123.org')::uuid;
           begin
            foreach req in array array[current_setting('qa165.one')::uuid,current_setting('qa165.four')::uuid] loop
-            select id,client_account_id into strict b from public.bookings
+            select id,client_account_id,status into strict b from public.bookings
              where request_id=req and organization_id=org and performer_id=current_setting('v123.actor')::uuid;
             if b.client_account_id is not null then raise exception 'expected_unbound_new_booking';end if;
+            if b.status<>'new' then raise exception 'synthetic_status_not_new';end if;
             update public.bookings set status='confirmed' where id=b.id and organization_id=org and status='new';
             if not found then raise exception 'synthetic_confirmation_precondition';end if;
             perform set_config(case when req=current_setting('qa165.one')::uuid then 'qa165.enroll_inviter' else 'qa165.enroll_invited' end,b.id::text,true);
@@ -1079,7 +1080,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=prepare-identity code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $prepare_identity$;
@@ -1096,7 +1097,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=identity code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $identity$;
@@ -1116,7 +1117,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -1142,7 +1143,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=ref code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $ref$;
@@ -1178,7 +1179,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=credit code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $credit$;
@@ -1195,7 +1196,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=fixture code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $$;
@@ -1217,7 +1218,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=hold209 code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $hold209$;
@@ -1239,7 +1240,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=hold208 code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $hold208$;
@@ -1261,7 +1262,7 @@ jobs:
             select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
              from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
             raise exception using errcode=sqlstate,message='QA165 phase=hold207 code='||sqlstate||' reason='||
-             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition']) then sqlerrm else 'unclassified' end||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_precondition','synthetic_status_not_new']) then sqlerrm else 'unclassified' end||
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $hold207$;
@@ -2299,7 +2300,7 @@ jobs:
           58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          2aa78d2404eb6ccec0e0a789e7a79c9542de0f7947e0df00093ad0abc4f08c3a  scenarios.sql
+          a0efdf883af279e04f097a7f4cb9b386bc7588ed7fb0435a7735ce78b840d065  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
           d33a5f9ff010936aae3d9c4de98b6b30c86da1169ff603cff4a120615e0c715a  contract.sql
@@ -2307,7 +2308,7 @@ jobs:
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == 'ce720b36a2ed9138e7ecd714bea072258dcf9384'
+        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -2428,7 +2429,8 @@ jobs:
           cmp -s installed reapplied
           echo 'PASS reapply and access comparison'
           stage=four-synthetic-scenarios
-          pg165 supabase_admin scenarios.sql test.log
+          # Fixture-only writes use the isolated database owner; product RPCs explicitly SET ROLE authenticated.
+          pg165 postgres scenarios.sql test.log
           grep -Fxq 'PASS-FOUR-OFFLINE' test.log
           stage=four-discard-synthetic
           pg165 supabase_admin acl.sql acl.log
