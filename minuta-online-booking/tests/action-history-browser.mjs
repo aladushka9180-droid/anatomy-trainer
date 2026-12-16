@@ -10,7 +10,7 @@ try {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{
-    const file=route.request().url().split('/').pop();
+    const file=new URL(route.request().url()).pathname.split('/').pop();
     if(route.request().url()==='https://history.invalid/')return route.fulfill({contentType:'text/html',body:`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/action-history.css"><style>body{font:16px system-ui;color:#1b2032;margin:16px}main{max-width:900px;margin:auto}</style><main></main>`});
     if(!['action-history.mjs','action-history-ui.mjs','action-history.css'].includes(file))return route.abort();
     return route.fulfill({contentType:file.endsWith('css')?'text/css':'text/javascript',body:readFileSync(new URL('../'+file,import.meta.url))});
