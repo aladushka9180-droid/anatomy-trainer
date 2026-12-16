@@ -231,6 +231,12 @@ export async function checkNativeStatistics(browser, output) {
         { timeout: 10000 }
       );
     await ready();
+    const visitCard = overview.locator('[data-finance-detail=visit-paid]');
+    await visitCard.waitFor({state:'visible', timeout:5000});
+    await visitCard.click();
+    const paidDetail = page.locator('[data-finance-detail-dialog]');
+    assert.match(await paidDetail.innerText(), /Оплачено по визитам/);
+    await paidDetail.locator('[data-finance-detail-close]').click();
     for (const width of [390, 320, 760, 1440]) {
       const height = width === 390 ? 844 : width === 320 ? 720 : 1100;
       await page.setViewportSize({ width, height });
@@ -247,7 +253,8 @@ export async function checkNativeStatistics(browser, output) {
         return {
           overflow: document.documentElement.scrollWidth - innerWidth,
           top: rect('.finance-dashboard__movement').top,
-          balanceTop: rect('.finance-center__metric.is-profit').top,
+          balanceTop: rect('[data-finance-detail=visit-paid]').top,
+          balanceBottom: rect('[data-finance-detail=profit]').bottom,
           receivedTop: rect('[data-finance-detail=received]').top,
           bottom: rect('.finance-dashboard__dates').bottom,
           nav: nav?.height ? nav.top : innerHeight,
@@ -260,6 +267,7 @@ export async function checkNativeStatistics(browser, output) {
       assert.ok(geometry.overflow <= 1, 'No horizontal overflow');
       assert.deepEqual(geometry.clipped, []);
       assert.equal(geometry.balanceTop === geometry.receivedTop, width >= 710, 'Responsive balance row');
+      assert.ok(geometry.balanceBottom > geometry.balanceTop && (width >= 710 || geometry.balanceBottom <= geometry.receivedTop));
       if (width === 390) {
         assert.ok(geometry.bottom + 16 <= geometry.nav, 'Leave space between chart dates and phone navigation');
         await overview.locator('[data-finance-detail=rent]').first().click();

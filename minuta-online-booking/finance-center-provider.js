@@ -497,6 +497,9 @@
         normalized.pendingPayments = { known:false, rows:[], message:'Для сверки всех оплат выберите «Все филиалы».' };
         if (selectedScope?.period === 'all')
           effectiveScope = { generation, request, scope:selectedScope, organizationId:organization.id, role:organization.current_role, bounds:{ ...bounds } };
+        if (!cursor && selectedScope?.contextToken)
+          normalized = global.MinutaFinanceCenter.mergeVisitSnapshot?.(normalized,
+            global.MinutaStatisticsAuditProvider?.visitSnapshot?.({ bounds, organizationId:organization.id, masterId, contextToken:selectedScope.contextToken })) || normalized;
         return normalized;
       }
       if (cursor || !normalized.available) return normalized;
