@@ -50,6 +50,17 @@
     let formRevision = 0;
     let pendingSave = null;
     const pendingActions = new Set();
+    const DAY_MS = 86400000;
+    const PAGE_DAYS = 731; // v80 permits 730 days between the two inclusive endpoints.
+    const isoDay = ms => new Date(ms).toISOString().split('T')[0];
+    function period(start, end, page = 0) {
+      const first = Date.parse(start), last = Date.parse(end);
+      const count = Math.ceil(((last - first) / DAY_MS + 1) / PAGE_DAYS);
+      if (count === 1) return {start, end};
+      const from = first + page * PAGE_DAYS * DAY_MS;
+      return {start:isoDay(from), end:isoDay(Math.min(last,from + (PAGE_DAYS - 1) * DAY_MS)),
+        range:{start,end,page,count}};
+    }
     function defaultView() {
       const start = new Date(), end = new Date();
       start.setDate(start.getDate() - 30); end.setDate(end.getDate() + 365);
@@ -64,42 +75,56 @@
         && (!query || `${item.title || ''} ${item.description || ''}`.toLocaleLowerCase('ru').includes(query)));
     }
     function filtersMarkup() {
+      const bounds = view.range || view;
+      const label = date => date.split('-').reverse().join('.');
+      const dates = view.start === view.end ? label(view.start) : label(view.start) + ' — ' + label(view.end);
       const choices = (rows, selected) => rows.map(row => `<option value="${escapeHtml(row.id)}"${row.id === selected ? ' selected' : ''}>${escapeHtml(row.name)}</option>`).join('');
       return `<details class="group-event-filters"><summary>Период и фильтры</summary><form data-group-filters>
-        <label>С даты<input name="start" type="date" required value="${escapeHtml(view.start)}"></label>
-        <label>По дату<input name="end" type="date" required value="${escapeHtml(view.end)}"></label>
+        <label>С даты<input name="start" type="date" required value="${escapeHtml(bounds.start)}"></label>
+        <label>По дату<input name="end" type="date" required value="${escapeHtml(bounds.end)}"></label>
         <label>Статус<select name="status"><option value="">Все статусы</option>${choices([{id:'draft',name:'Черновик'},{id:'published',name:'Опубликовано'},{id:'closed',name:'Набор закрыт'},{id:'cancelled',name:'Отменено'}],view.status)}</select></label>
         <label>Специалист<select name="performer"><option value="">Все доступные</option>${choices(payload?.performers || [],view.performer)}</select></label>
         <label>Филиал<select name="location"><option value="">Все доступные</option>${choices(payload?.locations || [],view.location)}</select></label>
         <label>Название<input name="search" maxlength="120" value="${escapeHtml(view.search)}"></label>
         <button type="submit" class="secondary-button">Показать</button><button type="button" class="secondary-button" data-group-filter-reset>Сбросить</button>
-        <p>Можно выбрать до двух лет.</p>
+        <p>Длинные периоды открываются частями до двух лет.</p>
       </form></details>
       <div class="group-period" role="group" aria-label="Страницы архива">
-        <button type="button" class="secondary-button" data-group-period="-1" aria-label="Предыдущий период">Раньше</button>
-        <span aria-live="polite">${view.start.split('-').reverse().join('.')} — ${view.end.split('-').reverse().join('.')}</span>
-        <button type="button" class="secondary-button" data-group-period="1" aria-label="Следующий период">Позже</button>
+        <button type="button" class="secondary-button" data-group-period="-1" aria-label="Предыдущий период"${view.range?.page === 0 ? ' disabled' : ''}>Раньше</button>
+        <span aria-live="polite">${dates}${view.range ? `<br>Часть ${bounds.page + 1} из ${bounds.count}` : ''}</span>
+        <button type="button" class="secondary-button" data-group-period="1" aria-label="Следующий период"${view.range && bounds.page + 1 === bounds.count ? ' disabled' : ''}>Позже</button>
       </div>`;
     }
     async function shiftPeriod(direction) {
       if (available !== 'ready' || ![-1,1].includes(direction)) return;
-      // The server includes both boundary dates. Use whole calendar days, even across DST.
-      const start = Date.parse(view.start), end = Date.parse(view.end);
-      const offset = direction * (end - start + 86400000);
-      const dates = [start + offset, end + offset].map(ms => new Date(ms).toISOString().split('T')[0]);
-      if (dates.some(date => date.length !== 10 || date.startsWith('0000'))) return;
-      view = { ...view, start:dates[0], end:dates[1] };
+      if (view.range) {
+        const {start,end,page,count} = view.range;
+        if (page + direction < 0 || page + direction >= count) return;
+        view = {...view, ...period(start,end,page + direction)};
+      } else {
+        // Use whole calendar days, even across DST.
+        const start = Date.parse(view.start), end = Date.parse(view.end);
+        const offset = direction * (end - start + DAY_MS);
+        const dates = [start + offset, end + offset].map(isoDay);
+        if (dates.some(date => date.length !== 10 || date.startsWith('0000'))) return;
+        view = { ...view, start:dates[0], end:dates[1] };
+      }
       const result = await load();
-      if (result.ok) $('#groupEventsList')?.querySelector(`[data-group-period="${direction}"]`)?.focus({preventScroll:true});
+      if (result.ok) {
+        const list = $('#groupEventsList');
+        const next = list?.querySelector(`[data-group-period="${direction}"]:enabled`) || list?.querySelector('[data-group-period]:enabled');
+        next?.focus({preventScroll:true});
+      }
     }
     async function applyFilters(event) {
       event.preventDefault();
       const values = Object.fromEntries(new FormData(event.target));
-      const days = (Date.parse(values.end) - Date.parse(values.start)) / 86400000;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(values.start || '') || !/^\d{4}-\d{2}-\d{2}$/.test(values.end || '') || !Number.isFinite(days) || days < 0 || days > 730) {
-        notify('Выберите период не более двух лет.'); return;
+      const valid = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && !date.startsWith('0000')
+        && Number.isFinite(Date.parse(date)) && isoDay(Date.parse(date)) === date;
+      if (!valid(values.start) || !valid(values.end) || values.end < values.start) {
+        notify('Проверьте даты начала и окончания периода.'); return;
       }
-      view = { start:values.start,end:values.end,status:values.status || '',performer:values.performer || '',location:values.location || '',search:String(values.search || '').trim().slice(0,120) };
+      view = { ...period(values.start,values.end),status:values.status || '',performer:values.performer || '',location:values.location || '',search:String(values.search || '').trim().slice(0,120) };
       await load();
     }
 
@@ -264,7 +289,7 @@
       }
       const events = filteredEvents();
       const participants = events.flatMap(item => Array.isArray(item.participants) ? item.participants : []);
-      list.innerHTML = filtersMarkup() + `<p role="status">Событий: ${events.length} · Действующих участников: ${participants.filter(p => p.status !== 'cancelled').length} · Посетили: ${participants.filter(p => p.status === 'attended').length} · Не пришли: ${participants.filter(p => p.status === 'no_show').length}</p>`
+      list.innerHTML = filtersMarkup() + `<p role="status">${view.range ? 'В этой части · ' : ''}Событий: ${events.length} · Действующих участников: ${participants.filter(p => p.status !== 'cancelled').length} · Посетили: ${participants.filter(p => p.status === 'attended').length} · Не пришли: ${participants.filter(p => p.status === 'no_show').length}</p>`
         + (events.length ? events.map(eventMarkup).join('') : '<div class="provider-empty"><strong>В выбранном периоде событий не найдено</strong><small>Измените период или фильтры либо создайте новое событие.</small></div>');
       applyWriteAvailability?.();
     }

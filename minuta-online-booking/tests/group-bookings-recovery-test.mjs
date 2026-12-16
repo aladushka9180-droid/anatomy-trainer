@@ -563,9 +563,28 @@ test('provider: archive selection reaches the existing range RPC and narrows sta
   assert.ok(!html.includes('data-edit-group-event="draft"'));
   assert.ok(!html.includes('data-edit-group-event="foreign"'));
 });
-for(const end of ['2019-01-01','2025-01-01','bad'])test('provider: invalid archive range does not query '+end,async()=>{
+for(const end of ['2019-01-01','2025-02-29','bad'])test('provider: invalid archive range does not query '+end,async()=>{
   const f=fixture();await readyProvider(f);const count=f.calls.length;
   await filterProvider(f,{...archive,end});assert.equal(f.calls.length,count);assert.equal(f.notices.length,1);
+});
+test('multi-year archive pages honor the v80 limit, preserve the full selection and stop at both ends', async()=>{
+  const f=fixture();await readyProvider(f);
+  const move=async direction=>{
+    await f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-period]'?{dataset:{groupPeriod:direction}}:null}});
+    await flush();
+  };
+  await filterProvider(f,{...archive,end:'2025-01-01',status:'cancelled',search:'Йога'});
+  const from = f.calls.length-1;
+  for (const dir of [-1,1,1,1,-1,-1,-1]) await move(String(dir));
+  const pages = f.calls.slice(from).map(({args})=>[args.p_start,args.p_end]);
+  assert.deepEqual(pages,[
+    ['2020-01-01','2021-12-31'], ['2022-01-01','2024-01-01'], ['2024-01-02','2025-01-01'],
+    ['2022-01-01','2024-01-01'], ['2020-01-01','2021-12-31']
+  ]);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="2025-01-01"/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="cancelled" selected/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="Йога"/);
+  assert.match(f.elements.groupEventsList.innerHTML,/Часть 1 из 3/);
 });
 test('provider: a changed organization clears archive filters and a specialist has no audit affordance',async()=>{
   const f=fixture();await readyProvider(f);await filterProvider(f,archive);

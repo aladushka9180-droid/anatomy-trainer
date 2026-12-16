@@ -55,6 +55,7 @@ try {
    if(u.pathname.startsWith('/rest/v1/rpc/')){
     const name=u.pathname.split('/').pop(),p=q.postDataJSON();
     if(name==='get_minuta_group_booking_admin'){
+     assert.ok(Date.parse(p.p_end)>=Date.parse(p.p_start) && Date.parse(p.p_end)-Date.parse(p.p_start)<=730*86400000);
      const data=await(await r.fetch()).json();
      data.events=events.filter(e=>e.event_date>=p.p_start&&e.event_date<=p.p_end);
      return r.fulfill({json:data});
@@ -97,9 +98,17 @@ try {
   await one('[data-edit-group-event="'+id(104)+'"]').waitFor();
   assert.deepEqual(await titles(),['Граница следующей страницы']);
   await one('.group-event-filters summary').click();
-  await filters.locator('[name=start]').fill('2020-01-01');await filters.locator('[name=end]').fill('2020-12-31');
+  await filters.locator('[name=start]').fill('2020-01-01');await filters.locator('[name=end]').fill('2025-01-01');
   await filters.getByRole('button',{name:'Показать',exact:true}).click();
   await one('[data-edit-group-event="'+id(102)+'"]').waitFor();
+  const earlier=one('[data-group-period="-1"]'), later=one('[data-group-period="1"]');
+  assert.ok(await earlier.isDisabled());
+  for (const [direction,part] of [[later,2],[later,3],[earlier,2],[earlier,1]]) {
+   await direction.click();
+   await panel.getByText('Часть '+part+' из 3',{exact:false}).first().waitFor();
+   assert.deepEqual(await titles(),part===1?['Архив йоги']:[]);
+   if(part===3)assert.ok(await later.isDisabled());
+  }
   await one('[data-group-audit] summary').click();await one('[data-group-audit-rows]').getByText('Событие создано').waitFor();
   assert.equal(auditReads,1);
   await one('[data-group-audit] summary').evaluate(node=>node.scrollIntoView({block:'center'}));
@@ -129,7 +138,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.group-event-card')?.classList.contains('status-cancelled'));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
   await page.screenshot({path:out+'/'+width+'-management.png',animations:'disabled'});
-  report.widths.push({width,archive:true,adjacentPeriods:true,cancelled45DaysAgo:true,audit:true,auditReads,historyRows:actions.length,attendance:true,edit:true,cancel:true});
+  report.widths.push({width,archive:true,multiYearPages:3,adjacentPeriods:true,cancelled45DaysAgo:true,audit:true,auditReads,historyRows:actions.length,attendance:true,edit:true,cancel:true});
   await context.close();
  }
  assert.deepEqual(report.issues,[]);assert.deepEqual(report.blocked,[]);
