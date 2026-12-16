@@ -265,6 +265,8 @@ test('booking form launcher stays actionable while submit remains protected',()=
   const selector='#newBookingButton, #mobileNewBookingButton, [data-create-empty-booking]';
   const launcher={disabled:true,dataset:{reliabilityDisabled:'true'},matches:value=>value===selector};
   const submit={disabled:false,dataset:{},matches:value=>value==='#newBookingForm button[type="submit"]'};
+  launcher.compareDocumentPosition=other=>other===submit?4:0;
+  submit.compareDocumentPosition=other=>other===launcher?2:0;
   const box=context(['canQueueOfflineOutcome','applyWriteAvailability'],{
     currentUser:{id:'owner'},navigator:{onLine:true},writesAllowed:false,bookingCreationReady:false,
     writeSelectors:['#newBookingButton','#newBookingForm button[type="submit"]'],bookingFormLauncherSelector:selector,

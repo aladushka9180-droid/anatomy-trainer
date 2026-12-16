@@ -137,6 +137,8 @@ jobs:
       - run: node minuta-online-booking/report-xlsx-test.mjs
       - run: node minuta-online-booking/tests/report-export-owner-guard-test.mjs
       - run: node minuta-online-booking/tests/report-export-late-role-test.mjs
+      - run: node minuta-online-booking/tests/report-export-concurrency-test.mjs
+      - run: node minuta-online-booking/tests/delivery-report-context-test.mjs
       - run: node minuta-online-booking/tests/report-export-composer-test.mjs
       - run: node --test minuta-online-booking/tests/report-reconciliation-unit-test.mjs minuta-online-booking/tests/analytics-reconciliation-test.mjs minuta-online-booking/tests/analytics-reconciliation-adversarial-test.mjs
       - run: node minuta-online-booking/tests/client-waitlist-v111-schema-static-test.mjs

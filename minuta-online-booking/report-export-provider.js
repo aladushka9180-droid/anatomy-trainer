@@ -26,6 +26,42 @@ function reportExportScopeCurrent(scope) {
 function reportExportFullConsent() {
   return Boolean(document.querySelector('.report-export-review .report-audit-consent input:checked'));
 }
+const reportExportPending = new Map();
+const reportExportButtons = new WeakMap();
+function reportExportBusyButton(button) {
+  if (!button) return () => {};
+  let state = reportExportButtons.get(button);
+  if (!state) {
+    const label = button.querySelector('strong');
+    state = { count:0, disabled:button.disabled, label, text:label?.textContent };
+    reportExportButtons.set(button, state);
+  }
+  state.count += 1;
+  button.disabled = true;
+  if (state.label) state.label.textContent = 'Готовим…';
+  return () => {
+    state.count -= 1;
+    if (state.count) return;
+    reportExportButtons.delete(button);
+    button.disabled = state.disabled;
+    if (state.label) state.label.textContent = state.text;
+  };
+}
+function reportExportOnce(format, privacy, work) {
+  const scope = reportExportScope();
+  // The review dialog clears its checkbox on close after confirmation.
+  // Consent belongs to this request; role and scope are still rechecked before delivery.
+  const consent = privacy === 'full' && reportExportFullConsent();
+  const key = JSON.stringify([format, privacy, consent, scope]);
+  if (reportExportPending.has(key)) return reportExportPending.get(key);
+  // Publish the pending request before asynchronous authorization or data reads.
+  // Keep the original scope so a deferred start cannot adopt a new session.
+  const pending = Promise.resolve().then(() => work(scope, consent)).finally(() => {
+    if (reportExportPending.get(key) === pending) reportExportPending.delete(key);
+  });
+  reportExportPending.set(key, pending);
+  return pending;
+}
 async function reportExportAuthorized(scope, privacy, fullConsent) {
   if (!['none', 'masked', 'full'].includes(privacy) || !reportExportScopeCurrent(scope)) return false;
   if (privacy === 'full' && (!fullConsent || scope.source !== 'own')) return false;
@@ -102,7 +138,9 @@ async function reportExportPreparedData(scope, privacy, fullConsent) {
   return data;
 }
 async function exportBookingsXlsx(privacy='masked') {
-  const scope = reportExportScope(), consent = reportExportFullConsent();
+  return reportExportOnce('xlsx', privacy, (scope, consent) => reportExportXlsx(privacy, scope, consent));
+}
+async function reportExportXlsx(privacy, scope, consent) {
   if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
@@ -112,7 +150,9 @@ async function exportBookingsXlsx(privacy='masked') {
   reportExportDownload(blob,reportExportFilename(data.range,'xlsx'));notify('Готовый отчёт Excel скачан');
 }
 async function exportBookingsCsv(privacy='masked') {
-  const scope = reportExportScope(), consent = reportExportFullConsent();
+  return reportExportOnce('csv', privacy, (scope, consent) => reportExportCsv(privacy, scope, consent));
+}
+async function reportExportCsv(privacy, scope, consent) {
   if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
@@ -126,7 +166,9 @@ function reportPdfPage(title,subtitle){const canvas=document.createElement('canv
 function reportPdfImageBytes(canvas){const base64=canvas.toDataURL('image/jpeg',.92).split(',')[1],binary=atob(base64),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i+=1)bytes[i]=binary.charCodeAt(i);return bytes;}
 function reportPdfBlob(images){const encoder=new TextEncoder(),objects=[],pageIds=images.map((_,i)=>3+i*3);objects[0]=encoder.encode('<< /Type /Catalog /Pages 2 0 R >>');objects[1]=encoder.encode(`<< /Type /Pages /Kids [${pageIds.map(id=>`${id} 0 R`).join(' ')}] /Count ${images.length} >>`);images.forEach((image,index)=>{const pageId=pageIds[index],contentId=pageId+1,imageId=pageId+2,content=`q 842 0 0 595 0 0 cm /Im${index+1} Do Q`;objects[pageId-1]=encoder.encode(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /XObject << /Im${index+1} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`);objects[contentId-1]=encoder.encode(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);const head=encoder.encode(`<< /Type /XObject /Subtype /Image /Width 1600 /Height 1131 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.length} >>\nstream\n`),tail=encoder.encode('\nendstream');objects[imageId-1]=new Blob([head,image,tail]);});const chunks=[encoder.encode('%PDF-1.4\n%PDF\n')],offsets=[0];let offset=chunks[0].length;objects.forEach((object,index)=>{offsets[index+1]=offset;const head=encoder.encode(`${index+1} 0 obj\n`),tail=encoder.encode('\nendobj\n');chunks.push(head,object,tail);offset+=head.length+(object.size??object.length)+tail.length;});const xref=offset;let table=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;for(let i=1;i<=objects.length;i+=1)table+=`${String(offsets[i]).padStart(10,'0')} 00000 n \n`;chunks.push(encoder.encode(`${table}trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`));return new Blob(chunks,{type:'application/pdf'});}
 async function exportBookingsPdf(){
-  const scope=reportExportScope();
+  return reportExportOnce('pdf', 'none', scope => reportExportPdf(scope));
+}
+async function reportExportPdf(scope){
   if (!await reportExportAuthorized(scope, 'none', false)) { reportExportDenied(); return; }
   let data;
   try { data = await reportExportPreparedData(scope, 'none', false); }
@@ -141,40 +183,40 @@ async function exportBookingsPdf(){
 
 async function exportBookingsXlsxInBackground(privacy='masked') {
   if (!window.Worker || !window.Blob || !window.URL) { await exportBookingsXlsx(privacy); return; }
-  const scope = reportExportScope(), consent = reportExportFullConsent();
+  return reportExportOnce('xlsx', privacy, (scope, consent) => reportExportXlsxInBackground(privacy, scope, consent));
+}
+async function reportExportXlsxInBackground(privacy, scope, consent) {
   if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
   const button = $('[data-report-export="xlsx"]');
-  const originalText = button?.querySelector('strong')?.textContent || '';
-  if (button) button.disabled = true;
-  if (button?.querySelector('strong')) button.querySelector('strong').textContent = 'Готовим…';
-  let worker;
+  const releaseButton = reportExportBusyButton(button);
+  let worker, workerTimeout;
   try {
+    let result;
+    try {
       worker = new Worker('./report-worker.js?v=811');
-    const result = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('report_worker_timeout')), 20000);
-      worker.onmessage = event => {
-        clearTimeout(timeout);
-        if (event.data?.error || !event.data?.blob) reject(new Error(event.data?.error || 'report_worker_failed'));
-        else resolve(event.data.blob);
-      };
-      worker.onerror = event => { clearTimeout(timeout); reject(event.error || new Error('report_worker_failed')); };
-      worker.postMessage({ sheets:reportExportSheets(data) });
-    });
+      result = await new Promise((resolve, reject) => {
+        workerTimeout = setTimeout(() => reject(new Error('report_worker_timeout')), 20000);
+        worker.onmessage = event => {
+          clearTimeout(workerTimeout);
+          if (event.data?.error || !event.data?.blob) reject(new Error(event.data?.error || 'report_worker_failed'));
+          else resolve(event.data.blob);
+        };
+        worker.onerror = event => { clearTimeout(workerTimeout); reject(event.error || new Error('report_worker_failed')); };
+        worker.postMessage({ sheets:reportExportSheets(data) });
+      });
+    } catch {
+      if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
+      result = reportProfessionalWorkbook(reportExportSheets(data));
+    }
     if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
     reportExportDownload(result, reportExportFilename(data.range, 'xlsx'));
     notify('Готовый отчёт Excel скачан');
-  } catch {
-    if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-    const fallback = reportProfessionalWorkbook(reportExportSheets(data));
-    if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-    reportExportDownload(fallback, reportExportFilename(data.range, 'xlsx'));
-    notify('Готовый отчёт Excel скачан');
   } finally {
+    clearTimeout(workerTimeout);
     worker?.terminate();
-    if (button) button.disabled = false;
-    if (button?.querySelector('strong')) button.querySelector('strong').textContent = originalText;
+    releaseButton();
   }
 }

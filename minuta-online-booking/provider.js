@@ -1645,7 +1645,10 @@ const writeSelectors = [
   ,'[data-release-automatic-break]'
 ];
 function applyWriteAvailability() {
-  $$(writeSelectors.join(',')).forEach(control => {
+  // Simple selectors take the fast path. Keep each matching control exactly once.
+  const controls = [...new Set(writeSelectors.flatMap($$))];
+  controls.sort((a,b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+  controls.forEach(control => {
     if (control.dataset.ownerOnly === 'true' && control.dataset.ownerAuthorized !== 'true') {
       control.disabled = true;
       delete control.dataset.reliabilityDisabled;
@@ -2807,13 +2810,20 @@ function renderDisplayPreferencesForm() {
   if(roleSelect&&roleSelect.dataset.roleScope!==roleScope){roleSelect.value=currentRole;roleSelect.dataset.roleScope=roleScope;}
   const role=editedProviderRole();
   const selected = navigationForRole(role);
-  $$('[data-mobile-nav-slot]').forEach((select, index) => {
-    select.innerHTML = PROVIDER_MOBILE_NAV_ITEMS.map(item => `<option value="${item.key}">${item.label}</option>`).join('');
-    select.value = selected[index];
+  const slots = $$('[data-mobile-nav-slot]');
+  slots.forEach((select, index) => {
+    if (select.options.length !== PROVIDER_MOBILE_NAV_ITEMS.length || PROVIDER_MOBILE_NAV_ITEMS.some((item, i) =>
+      select.options[i].value !== item.key || select.options[i].text !== item.label)) {
+      select.innerHTML = PROVIDER_MOBILE_NAV_ITEMS.map(item => `<option value="${item.key}">${item.label}</option>`).join('');
+    }
+    if (select.value !== selected[index]) select.value = selected[index];
   });
-  $$('[data-mobile-nav-slot]').forEach(select => {
+  slots.forEach(select => {
     const current = select.value;
-    select.querySelectorAll('option').forEach(option => { option.disabled = option.value !== current && selected.includes(option.value); });
+    select.querySelectorAll('option').forEach(option => {
+      const disabled = option.value !== current && selected.includes(option.value);
+      if (option.disabled !== disabled) option.disabled = disabled;
+    });
   });
   renderMobileNavigationPreview(selected);
   const orderHolder=$('#providerRoleViewOrder');
@@ -7411,13 +7421,13 @@ function restoreDefaultScheduleView() {
 
 function updateJournalModeButtons() {
   const hideModeToggle = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day';
-  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => { toggle.hidden = hideModeToggle; });
+  const setHidden = (el, hidden) => { if (el && el.hidden !== hidden) el.hidden = hidden; };
+  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => setHidden(toggle, hideModeToggle));
   const viewLabel = $('#scheduleViewLabel');
-  if (viewLabel) viewLabel.textContent = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
-  const mobileSummary = $('#scheduleMobileSummary');
-  if (mobileSummary) mobileSummary.hidden = hideModeToggle || currentFilter !== 'day';
-  const filters = $('.booking-filters');
-  if (filters) filters.hidden = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  const label = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
+  if (viewLabel && viewLabel.textContent !== label) viewLabel.textContent = label;
+  setHidden($('#scheduleMobileSummary'), hideModeToggle || currentFilter !== 'day');
+  setHidden($('.booking-filters'), hideModeToggle || journalMode === 'timeline');
   $$('[data-journal-mode]').forEach(button => {
     const active = button.dataset.journalMode === journalMode;
     button.classList.toggle('active', active);
@@ -7673,6 +7683,7 @@ function centerDateStripSelection(dateStrip, options = {}) {
     const inlineScrollBehavior = dateStrip.style.scrollBehavior;
     dateStrip.style.scrollBehavior = 'auto';
     dateStrip.scrollLeft = nextLeft;
+    dateStrip.dataset.centeredLeft = String(dateStrip.scrollLeft);
     dateStrip.style.scrollBehavior = inlineScrollBehavior;
   }
   updateDateStripTodayVisibility(dateStrip);
@@ -7787,7 +7798,9 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     const immediateCenter = instantCenter || fixedMobileCenter;
     const smoothSelection = !immediateCenter && selectionChanged && !rebuildStrip && Boolean(previousSelectedDate);
     const center = () => centerDateStripSelection(dateStrip, { smooth:smoothSelection, instant:immediateCenter });
-    if (immediateCenter) {
+    if (fixedMobileCenter && selectionChanged && !rebuildStrip && !forceCenter) {
+      requestAnimationFrame(center);
+    } else if (immediateCenter) {
       center();
       if (fixedMobileCenter) requestAnimationFrame(center);
     } else requestAnimationFrame(center);
@@ -7957,6 +7970,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
       // Some browsers omit the synthetic click after a native swipe.
       suppressClick = false;
       dateStrip.dataset.programmaticCenterUntil = '0';
+      delete dateStrip.dataset.centeredLeft;
       dateStrip.dataset.mobileTouchGestureActive = 'true';
       touchStartX = event.touches[0].clientX;
       touchStartY = event.touches[0].clientY;
@@ -8010,6 +8024,8 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     dateStrip.addEventListener('scroll', () => {
       updateDateStripTodayVisibility(dateStrip);
       if (!wheelFrame && dragPointerId === null) wheelTarget = dateStrip.scrollLeft;
+      if (dateStrip.scrollLeft === Number(dateStrip.dataset.centeredLeft)) return;
+      delete dateStrip.dataset.centeredLeft;
       if (!window.matchMedia('(max-width: 760px)').matches || Date.now() < Number(dateStrip.dataset.programmaticCenterUntil || 0)) return;
       if (!mobileScrollFrame) mobileScrollFrame = requestAnimationFrame(() => {
         mobileScrollFrame = 0;
@@ -8018,6 +8034,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
       queueMobileDateSettle();
     }, { passive:true });
     dateStrip.addEventListener('scrollend', () => {
+      if (dateStrip.scrollLeft === Number(dateStrip.dataset.centeredLeft)) return;
       if (!window.matchMedia('(max-width: 760px)').matches || Date.now() < Number(dateStrip.dataset.programmaticCenterUntil || 0)) return;
       if (touchStartX !== null || dragPointerId !== null) return;
       commitMobileDateGesture();

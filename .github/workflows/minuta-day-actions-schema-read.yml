@@ -23,7 +23,7 @@ jobs:
       EXPECTED_SHA: ${{ inputs.commit_sha }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=30000 -c lock_timeout=2000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ inputs.commit_sha }}
           persist-credentials: false
@@ -46,7 +46,7 @@ jobs:
           mkdir -p day-actions-schema
           node .github/scripts/day-actions-schema-run.mjs day-actions-schema-raw.json day-actions-schema/schema.json
           sha256sum day-actions-schema/schema.json day-actions-schema/source-fingerprints.json > day-actions-schema/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: day-actions-schema-${{ inputs.commit_sha }}
           path: day-actions-schema/

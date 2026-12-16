@@ -66,7 +66,7 @@ jobs:
       MINUTA_RESTORE_TEST_PROJECT_REF: ${{ vars.MINUTA_RESTORE_TEST_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -249,7 +249,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Сохранить журнал восстановления в GitHub Actions
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-restore-drill-${{ github.run_id }}
           path: ${{ steps.journal.outputs.path }}
@@ -281,12 +281,12 @@ jobs:
     timeout-minutes: 30
     environment: minuta-production
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
@@ -311,7 +311,7 @@ jobs:
             node minuta-online-booking/scripts/booking-delete-v184-release-sql.mjs verify
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184' || inputs.candidate_version == 'v192' || inputs.candidate_version == 'v193' || inputs.candidate_version == 'remaining-eight'
         with:
           ref: ${{ inputs.candidate_sha }}
@@ -443,7 +443,7 @@ jobs:
             *) echo 'Candidate does not descend from exact backup source SHA' >&2; exit 1;;
           esac
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ steps.source.outputs.artifact_name }}
           path: ${{ runner.temp }}/encrypted-source
@@ -542,7 +542,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Сохранить только обезличенный журнал проверки
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-ephemeral-restore-${{ github.run_id }}
           path: ${{ runner.temp }}/minuta-ephemeral-restore.json

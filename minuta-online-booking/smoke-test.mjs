@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const pages = ['index.html', 'provider.html', 'booking.html', 'my-bookings.html', 'waitlist.html', 'privacy.html'];
@@ -702,7 +703,24 @@ for (const group of ['Работа', 'Управление', 'Развитие',
 assert.match(providerHtml, /data-calendar-mode="team"[^>]*>Расписание команды</, 'Командный календарь не отличается по названию от управления сотрудниками');
 assert.match(providerHtml, /data-provider-view="organization"[\s\S]*Организация/, 'Широкий раздел управления бизнесом должен называться «Организация»');
 assert.match(providerHtml, /data-filter="day"[^>]*>Выбранный день<[\s\S]*data-filter="all"[^>]*>Все записи</, 'Фильтр записей по-прежнему дублирует название масштаба календаря');
-assert.match(provider, /filters\.hidden = Boolean\(teamCalendarController\?\.isTeamMode\) \|\| calendarView !== 'day'/, 'Фильтр выбранного дня остаётся видимым в недельном или месячном календаре');
+// Check visibility behavior independently of whether DOM writes use a helper.
+const journalButtonsStart = provider.indexOf('function updateJournalModeButtons(');
+const journalButtonsEnd = provider.indexOf('\nfunction syncCompactScheduleOrder(', journalButtonsStart);
+assert.ok(journalButtonsStart >= 0 && journalButtonsEnd > journalButtonsStart);
+for (const team of [false, true]) for (const view of ['day', 'week', 'month'])
+for (const mode of ['list', 'timeline']) for (const filter of ['day', 'all']) {
+  const nodes = { '#scheduleViewLabel':{textContent:''}, '#scheduleMobileSummary':{hidden:false}, '.booking-filters':{hidden:false} };
+  const toggles = [{hidden:false}, {hidden:false}];
+  const buttons = ['list','timeline'].map(value => ({dataset:{journalMode:value},classList:{toggle(){}},setAttribute(){}}));
+  const box = {teamCalendarController:{isTeamMode:team},calendarView:view,journalMode:mode,currentFilter:filter,
+    $:selector=>nodes[selector], $$:selector=>selector==='[data-journal-mode]'?buttons:toggles};
+  vm.runInNewContext(provider.slice(journalButtonsStart,journalButtonsEnd), box);
+  box.updateJournalModeButtons();
+  const hidden = team || view !== 'day';
+  assert.equal(nodes['.booking-filters'].hidden, hidden || mode==='timeline', 'Day filters must match team/calendar/journal mode');
+  assert.equal(nodes['#scheduleMobileSummary'].hidden, hidden || filter!=='day', 'Selected-day summary must match the current view');
+  assert.ok(toggles.every(toggle=>toggle.hidden===hidden), 'Journal mode controls must be hidden outside the individual day');
+}
 assert.match(provider, /function providerViewFromLocation[\s\S]*searchParams\.set\('section', view\)[\s\S]*addEventListener\('popstate'/, 'Открытый раздел не восстанавливается через URL и кнопку «Назад»');
 assert.match(providerHtml, /class="provider-section-nav" aria-label="Разделы организации"/, 'В разделе организации нет внутренней навигации');
 assert.match(providerHtml, /class="provider-section-nav" aria-label="Навигация по настройкам"/, 'В длинном разделе настроек нет внутренней навигации');
