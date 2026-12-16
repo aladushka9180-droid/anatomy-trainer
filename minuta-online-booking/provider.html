@@ -1750,6 +1750,16 @@
                 </div>
                 <p class="data-export-last" id="dataLastExport">Последних выгрузок нет.</p>
               </details>
+              <details class="data-governance-details" data-visit-report-history hidden>
+                <summary>История отчётов о визитах</summary>
+                <p class="data-export-hint">Здесь видно, кто подготовил отчёт и какие фильтры выбрал. Браузер не сообщает, сохранился ли файл на устройстве.</p>
+                <div data-visit-report-rows></div>
+                <p class="data-export-last" data-visit-report-status role="status"></p>
+                <div class="data-governance-actions">
+                  <button type="button" class="secondary-button" data-visit-report-refresh>Обновить</button>
+                  <button type="button" class="secondary-button" data-visit-report-more hidden>Показать ещё</button>
+                </div>
+              </details>
               <details class="data-governance-details">
                 <summary>Дополнительно: сроки хранения</summary>
                 <div class="data-governance-grid"><label>Отменённые записи, месяцев<input id="bookingRetentionMonths" type="number" min="1" max="120" value="36"></label><label>События посещений, дней<input id="visitorRetentionDays" type="number" min="1" max="90" value="7"></label><label>Журнал доступа, месяцев<input id="auditRetentionMonths" type="number" min="1" max="60" value="12"></label><label>Срок отмены удаления, дней<input id="deletionGraceDays" type="number" min="1" max="30" value="7"></label></div>

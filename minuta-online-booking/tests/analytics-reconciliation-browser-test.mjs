@@ -56,7 +56,7 @@ const names=['reportBookings','reportCompletedItems','reportRevenue','reportClie
   'reportTrendMarkup','selectReportTrendBucket'];
 const script=`
   // Reconciliation/format fixture; owner scope and RPC composer have separate focused proofs.
-  function reportExportScope(){return {};}
+  function reportExportScope(){return {source:'demo'};}
   function reportExportFullConsent(){return true;}
   async function reportExportAuthorized(){return true;}
   async function reportExportPreparedData(_scope,privacy){return reportExportData(privacy);}
