@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event.before != 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event.before != 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event.before != 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event_name == 'push' && github.event.before == 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event_name == 'push' && github.event.before == 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         run: |
           set -euo pipefail
           umask 077
@@ -826,11 +826,16 @@ jobs:
            current_setting('v123.actor')||'@example.invalid',now(),'{}','{}',now(),now());
           set local session_replication_role=origin;
           insert into public.performer_profiles(id,display_name) values(current_setting('v123.actor')::uuid,'V123 isolated fixture');
-          insert into public.organizations(id,name,created_by) values(current_setting('v123.org')::uuid,'V123 isolated fixture',current_setting('v123.actor')::uuid);
-          insert into public.locations(id,organization_id,name,timezone,is_primary)
-          values(current_setting('v123.loc')::uuid,current_setting('v123.org')::uuid,'V123 branch','Europe/Samara',true);
-          insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active)
-          values(current_setting('v123.org')::uuid,current_setting('v123.actor')::uuid,'owner',true,true);
+          do $scope_fixture$
+          declare org uuid; loc uuid;
+          begin
+           select o.id,l.id into strict org,loc from public.organizations o
+           join public.locations l on l.organization_id=o.id and l.active and l.is_primary
+           join public.organization_memberships m on m.organization_id=o.id and m.user_id=current_setting('v123.actor')::uuid and m.active and m.role='owner'
+           where o.legacy_performer_id=current_setting('v123.actor')::uuid and o.status='active';
+           perform set_config('v123.org',org::text,true);
+           perform set_config('v123.loc',loc::text,true);
+          end $scope_fixture$;
           insert into public.services(id,performer_id,name,duration_minutes,price_rub,active)
           values(current_setting('v123.service')::uuid,current_setting('v123.actor')::uuid,'V123 sixty minute technical reference',60,1000,true);
           insert into public.provider_schedule(performer_id,weekday,enabled,start_time,end_time,slot_interval_minutes)
@@ -2074,6 +2079,19 @@ jobs:
              and has_table_privilege(r.who::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
            then raise exception 'unexpected_table_access';end if;
           end $$;
+          do $legacy_post$
+          begin
+           if (select count(*) from (values
+           ('public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)','18027323160b626540fc5c1bd182cac229dfca9647a214bca3e576ad716704f5'),
+           ('public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','ca60db24f2d01ca9a458f946530dd39c13d3fb03c2ca1e26c94d5b7417327cd0'),
+           ('public.save_minuta_client_identity_v134(uuid,text,text,text)','17db7429a25b10e2c4308543a7ab2d2d4365becab565ee0b6355fc042a839931'),
+           ('public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','899838a7b875147319c1edd9d6b2473047ccea58b714a054c55354e93cdcc3d7'),
+           ('public.reconcile_minuta_loyalty_booking_v166(uuid)','0de7457f1e247a7bc0717446979b34653560974451bcf5326a00c3dfd5f3a201')
+           ) e(signature,hash) join pg_proc p on p.oid=e.signature::regprocedure
+           where p.proowner='postgres'::regrole and p.prosecdef
+           and encode(sha256(convert_to(replace(p.prosrc,chr(13),''),'UTF8')),'hex')=e.hash)<>5
+           then raise exception 'legacy_contract_mismatch';end if;
+          end $legacy_post$;
           commit;
           END165
           cat >SHA256SUMS <<'END165'
@@ -2083,15 +2101,15 @@ jobs:
           58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          f60f8ee9a86fe0167f2ac1cec987e27504f27b0287f2f29c5c31fe41de65b75a  scenarios.sql
+          3a5d9998028e03b9b0b48834c1bbd6d07db28d4a7759335cfa23c5a2d52d91f3  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
           d33a5f9ff010936aae3d9c4de98b6b30c86da1169ff603cff4a120615e0c715a  contract.sql
-          c2399c5b7f11f51a9be6e8c23a59b91e1d75527f3a2b422ab879dad513f5be6f  atomic.sql
+          5e35056676af22b9ebd912d0f875443b25d59d1cdccacedefdb2e11e595285ac  atomic.sql
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
+        if: github.event_name == 'push' && github.event.before == 'a410ed6d269693bc0297dbce86bf397f7ab544f2'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
