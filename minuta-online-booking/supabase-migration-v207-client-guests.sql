@@ -4,11 +4,14 @@ set local statement_timeout='30s';
 create table public.client_guests_v207(
  id uuid primary key,
  organization_id uuid not null references public.organizations(id) on delete restrict,
- booker_account_id uuid not null references public.client_accounts(id) on delete restrict,
+ -- The existing CRM contact is organization + normalized phone. This is not
+ -- a client identity claim; v155 deliberately leaves new bookings unbound.
+ booker_phone text not null check(booker_phone ~ '^7[0-9]{10}$'),
  name text not null check(char_length(btrim(name)) between 1 and 120),
  created_at timestamptz not null default now(),
  unique(id,organization_id)
 );
+create index client_guests_contact_v207_idx on public.client_guests_v207(organization_id,booker_phone);
 create table public.guest_bookings_v207(
  booking_id uuid primary key references public.bookings(id) on delete cascade,
  organization_id uuid not null,
@@ -30,7 +33,7 @@ revoke all on public.client_guests_v207,public.guest_bookings_v207,public.guest_
 create function public.book_minuta_guest_v207(
  p_request_id uuid,p_organization uuid,p_guest uuid,p_guest_name text,p_flow text,p_params jsonb
 ) returns jsonb language plpgsql security definer set search_path='' as $$
-declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;
+declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;v_phone text;
  v_request public.guest_booking_requests_v207%rowtype;
  v_guest public.client_guests_v207%rowtype;v_booking public.bookings%rowtype;
 begin
@@ -78,18 +81,22 @@ begin
      (p_params->>'p_total_price_rub')::integer,coalesce(p_params->>'p_comment',''));
  end if;
  select * into v_booking from public.bookings where request_id=p_request_id for update;
- if not found or row(v_booking.performer_id,v_booking.organization_id) is distinct from row(v_actor,p_organization) or v_booking.client_account_id is null then
+ if not found or row(v_booking.performer_id,v_booking.organization_id) is distinct from row(v_actor,p_organization) then
    raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
- -- A shared telephone remains the booking contact. The guest has its own ID.
+ v_phone:=public.normalize_client_phone(v_booking.client_phone);
+ if v_phone is null or v_phone !~ '^7[0-9]{10}$' then
+   raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+ -- Derive the CRM key from the actual booking, never from a global phone
+ -- identity lookup. Leave client_account_id, status and identity grants intact.
  perform pg_advisory_xact_lock(hashtextextended(p_guest::text,20702));
  select * into v_guest from public.client_guests_v207 where id=p_guest for update;
  if found then
-   if row(v_guest.organization_id,v_guest.booker_account_id,v_guest.name) is distinct from
-      row(p_organization,v_booking.client_account_id,btrim(p_guest_name)) then
+   if row(v_guest.organization_id,v_guest.booker_phone,v_guest.name) is distinct from
+      row(p_organization,v_phone,btrim(p_guest_name)) then
      raise exception using errcode='42501',message='guest_contact_conflict';end if;
  else
-   insert into public.client_guests_v207(id,organization_id,booker_account_id,name)
-     values(p_guest,p_organization,v_booking.client_account_id,btrim(p_guest_name));
+   insert into public.client_guests_v207(id,organization_id,booker_phone,name)
+     values(p_guest,p_organization,v_phone,btrim(p_guest_name));
  end if;
  insert into public.guest_bookings_v207(booking_id,organization_id,guest_id) values(v_booking.id,p_organization,p_guest);
  v_receipt:=v_receipt||jsonb_build_object('guest_id',p_guest,'guest_name',btrim(p_guest_name));
@@ -109,8 +116,8 @@ begin
      from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
      where link.guest_id=g.id and b.organization_id=p_organization and (v_role in ('owner','admin') or b.performer_id=auth.uid())
    ),'[]'::jsonb)) order by g.name,g.id)
-   from public.client_guests_v207 g join public.client_accounts a on a.id=g.booker_account_id
-   where g.organization_id=p_organization and a.normalized_phone=v_phone
+   from public.client_guests_v207 g
+   where g.organization_id=p_organization and g.booker_phone=v_phone
      and (v_role in ('owner','admin') or exists(select 1 from public.guest_bookings_v207 link
        join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid() and b.organization_id=p_organization))
  ),'[]'::jsonb));
