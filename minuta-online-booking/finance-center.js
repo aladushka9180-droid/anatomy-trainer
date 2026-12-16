@@ -1075,9 +1075,9 @@
             : kind === 'rent' ? 'По дате оплаты. Аренда уже включена в общие расходы.' : 'По дате оплаты расхода.'
           : 'Отчёт содержит отметки оплаты по датам визитов и финансовые операции. Отдельная дата некоторых оплат не подтверждена.'));
         const marks = isReceived && markedVisitAmount(data);
-        if (marks && (!known || marks !== amount)) {
+        if (isReceived && marks !== null && (!known || marks !== amount)) {
           const visits = createElement('button','finance-center__more','В визитах отмечено ' + formatRubles(marks) + ' · Открыть визиты');
-          visits.type='button'; visits.addEventListener('click',()=>openDetail('visits',state.detailTrigger));
+          visits.type='button'; visits.addEventListener('click',()=>openDetail('visit-paid',state.detailTrigger));
           body.append(createElement('p','finance-center__detail-note','Отметки относятся к дате визита. Оплата могла пройти в другой день. Отметки повторно не прибавляются.'),visits);
         }
         if (!isReceived && kind === 'expense') for (const item of data.expenseCategories) {

@@ -512,7 +512,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #fi
 .finance-center__primary-totals { display:contents; }
 body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #reportFinanceOverview {
   & .finance-center__primary-totals:has(.finance-center__visit-paid:not([hidden])) {
-    display:flex; flex-direction:column; min-width:0; justify-content:center;
+    display:flex; flex-direction:column; min-width:0;
     border-radius:16px; background:color-mix(in srgb,var(--finance-accent) 8%,var(--finance-surface));
     @media(max-width:709px) { grid-column:1/-1; }
     & button {
@@ -524,7 +524,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #re
     }
     & button[hidden] {display:none;}
     & button:hover {background:color-mix(in srgb,var(--finance-accent) 6%,transparent);}
-    & .finance-center__visit-paid {min-height:56px; padding-block:9px; font-size:calc(1rem + var(--provider-text-step,0px));}
+    & .finance-center__visit-paid {flex-grow:1; min-height:56px; padding-block:9px; font-size:calc(1rem + var(--provider-text-step,0px));}
     & [data-visit-paid] {font-size:calc(1.55rem + var(--provider-text-step,0px));font-weight:680;overflow-wrap:anywhere;}
     & .is-profit {border-top:1px solid var(--finance-line);border-radius:0 0 16px 16px;}
     & .is-profit .finance-center__metric-heading {padding:0;width:auto;font-size:inherit;}

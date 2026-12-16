@@ -174,7 +174,11 @@ try {
     await page.evaluate(async () => {
       fixtureVisits.splice(0, fixtureVisits.length, ...[3000,3000,2500,2500,2500,2000].map((paid,i) =>
         fixtureVisit('paid-'+i,'2026-10-02',4000,'cash',paid)));
-      fixtureMode='paymentsOnly';
+      const modes=document.querySelector('#fixtureMode');
+      modes.add(new Option('Оплаты по визитам без поступлений', 'paymentsOnly'));
+      modes.value=fixtureMode='paymentsOnly';
+      reportPerformerFilter=fixtureMaster;
+      reportPeriod='last30';
       sessionGeneration++;
       renderAnalytics();
       await financeController.load(reportRange(),{force:true,masterId:reportPerformerFilter});
@@ -183,10 +187,15 @@ try {
     await page.waitForFunction(()=>document.querySelector('[data-visit-paid]')?.textContent.replace(/\s/g,'')==='15500₽',{},{timeout:5000});
     await page.waitForFunction(()=>document.querySelector('#reportFinanceOverview [data-finance-data-state]')?.textContent==='Суммы различаются');
     assert.equal(money(await overview.locator('[data-finance-received]').textContent()),'0₽');
-    if(output)await page.screenshot({path:resolve(output,`visits-${width}.png`),fullPage:true});
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+    if(output)await page.screenshot({path:resolve(output,`visits-${width}.png`)});
     await paid.click();
+    assert.match(await dialog.locator('[data-finance-detail-scope]').innerText(),/Сотрудник/);
     assert.match(await dialog.innerText(),/6 визитов · 15\s500\s₽/);
     assert.equal(await dialog.locator('.finance-center__operation').count(),6);
+    await dialog.locator('[data-finance-detail-close]').click();
+    await overview.locator('[data-finance-detail="completeness"]').click();
+    assert.match(await dialog.innerText(),/По датам визитов отмечено 15\s500\s₽.*получено 0\s₽/);
     await dialog.locator('[data-finance-detail-close]').click();
     await page.locator('#fixtureMode').selectOption('unavailable');
     await page.waitForFunction(()=>document.querySelector('#reportFinanceOverview [data-finance-received]')?.textContent==='—');
