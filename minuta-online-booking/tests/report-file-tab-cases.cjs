@@ -10,9 +10,10 @@ module.exports=async({org,owner,as,first,count,eq})=>{
     const store=new Map(previous),state={downloads:0,prepared:0,messages:[],calls:[],store};
     const scope={userId:owner,organizationId:org,generation:1,source:'own',performer:'all',locationId:'all',
       segment:'all',start:'2026-03-01',end:'2026-03-31'};
+    state.period='last31';
     const context={Blob,TextEncoder,crypto:webcrypto,window:{},document:{querySelector:()=>null},
       notify:text=>state.messages.push(text),sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
-      getScope:()=>({...scope}),reportExportFilename:()=> 'synthetic.csv',
+      getScope:()=>({...scope,period:state.period}),sameScope:s=>s.period===state.period,reportExportFilename:()=> 'synthetic.csv',
       reportExportDownload:()=>{state.downloads++;if(state.clickError)throw Error('uncertain');},
       prepare:async()=>{
         state.prepared++;
@@ -28,6 +29,9 @@ module.exports=async({org,owner,as,first,count,eq})=>{
           const values=['organization','request','start','end','performer','location','segment','phone_mode','format','result','attempt'].map(k=>p['p_'+k]);
           state.calls.push(p);
           const data=(await as(owner,()=>first('select public.record_minuta_report_file($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) r',values))).r;
+          if(p.p_result==='prepared'&&state.waitPrepared) {
+            const wait=state.waitPrepared;state.waitPrepared=null;state.blocked=true;await wait;
+          }
           if(p.p_result==='prepared'&&state.lose>0){state.lose--;throw Error('response lost after commit');}
           if(p.p_result==='prepared'&&state.lastAuth){state.deny=true;state.lastAuth=false;}
           return {data};
@@ -35,7 +39,7 @@ module.exports=async({org,owner,as,first,count,eq})=>{
       }
     };
     vm.createContext(context);
-    vm.runInContext(source+'\nreportExportScope=getScope;reportExportScopeCurrent=()=>true;reportExportPreparedData=prepare;',context);
+    vm.runInContext(source+'\nreportExportScope=getScope;reportExportScopeCurrent=sameScope;reportExportPreparedData=prepare;',context);
     state.submit=()=>vm.runInContext("exportBookingsCsv('masked')",context);
     return state;
   }
@@ -53,6 +57,18 @@ module.exports=async({org,owner,as,first,count,eq})=>{
   } finally {release();}
   await firstCall;
   eq(a.downloads,1);eq(await count(),baseline+1);
+  const same=tab();let resume;
+  same.waitPrepared=new Promise(resolve=>{resume=resolve;});
+  const prior=same.submit();
+  for(let n=0;n<200&&!same.blocked;n++)await new Promise(r=>setTimeout(r,5));
+  eq(same.blocked,true);
+  try {
+    same.period='custom';
+    await same.submit();
+    eq(same.calls.length,2);eq(same.downloads,0);eq(same.prepared,1);
+  } finally {same.period='last31';resume();await prior;}
+  eq(same.downloads,1);eq(await count(),baseline+2);
+  await same.submit();eq(same.downloads,2);eq(await count(),baseline+3);
   for(const [key,value] of [['lose',2],['lastAuth',true]]){
     const t=tab(),initial=await count();t[key]=value;
     await t.submit();eq(t.downloads,0);eq(await count(),initial+1);

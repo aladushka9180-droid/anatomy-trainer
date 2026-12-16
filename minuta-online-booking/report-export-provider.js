@@ -48,6 +48,7 @@ function reportExportBusyButton(button) {
   };
 }
 const reportFileJobs = new WeakMap();
+const reportFileActive = new Map();
 const reportFileRetries = new Map();
 
 async function reportFileReceipt(job, result) {
@@ -57,7 +58,7 @@ async function reportFileReceipt(job, result) {
     p_phone_mode:filters.phone_mode, p_format:filters.format, p_result:result,
     p_attempt:attempt };
   for (let n=0; n<2; n++) {
-    if (!reportExportScopeCurrent(scope)) throw Error('export_scope_changed');
+    if (reportFileActive.get(job.key) !== job || !reportExportScopeCurrent(scope)) throw Error('export_scope_changed');
     let reply;
     try { reply = await db.rpc('record_minuta_report_file', args); }
     catch (error) { if (!n) continue; throw error; }
@@ -98,6 +99,11 @@ async function reportFileStart(scope, privacy, consent) {
     const fingerprint = JSON.stringify([scope.organizationId,scope.userId,job.filters]);
     const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint));
     job.key = 'minuta-visit-report:' + Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    // Presets and manually selected dates can describe exactly the same file.
+    // Claim the canonical key before reading either retry store.
+    if (!reportExportScopeCurrent(scope)) return false;
+    if (reportFileActive.has(job.key)) { notify('Этот отчёт уже формируется.'); return false; }
+    reportFileActive.set(job.key, job);
     const now = Date.now();
     for (const [key,previous] of reportFileRetries) {
       if (previous.expires <= now || previous.generation !== scope.generation) reportFileRetries.delete(key);
@@ -157,6 +163,7 @@ async function reportFileDeliver(scope, blob, name) {
     return false;
   }
   if (job.used || reportFileJobs.get(scope) !== job) return false;
+  if (scope.source !== 'demo' && (reportFileActive.get(job.key) !== job || !reportExportScopeCurrent(scope))) return false;
   job.used = true;
   reportFileForget(job);
   try { reportExportDownload(blob,name); }
@@ -173,9 +180,15 @@ async function reportFileRun(scope, format, privacy, consent, work) {
   try { return await work(scope,consent); }
   finally {
     reportFileJobs.delete(scope);
-    if (job.pending && !job.finishing && !job.alreadyPrepared && await reportExportAuthorized(scope,privacy,consent)) {
-      try { await reportFileReceipt(job,'failed'); reportFileForget(job); }
-      catch { /* Missing confirmation is displayed as unknown, never as success. */ }
+    try {
+      if (job.pending && !job.finishing && !job.alreadyPrepared && reportFileActive.get(job.key) === job
+          && await reportExportAuthorized(scope,privacy,consent)) {
+        await reportFileReceipt(job,'failed');
+        reportFileForget(job);
+      }
+    } catch { /* Missing confirmation is displayed as unknown, never as success. */ }
+    finally {
+      if (reportFileActive.get(job.key) === job) reportFileActive.delete(job.key);
     }
   }
 }
