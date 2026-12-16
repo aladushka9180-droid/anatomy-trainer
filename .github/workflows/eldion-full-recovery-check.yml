@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event.before != 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         run: |
           set -euo pipefail
           umask 077
@@ -2091,7 +2091,7 @@ jobs:
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
+        if: github.event_name == 'push' && github.event.before == 'b05d039f3a5ffc3e9702eadd09296a400dc72940'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -2194,7 +2194,7 @@ jobs:
           apply165 installed
           stage=four-legacy-contract
           pg165 supabase_admin contract.sql contract.log
-          grep -Ex 'CONTRACT165|adjust:[a-f0-9]{64}|confirm:[a-f0-9]{64}|preview:[a-f0-9]{64}|reconcile:[a-f0-9]{64}' contract.log
+          grep -Ex 'CONTRACT165\|adjust:[a-f0-9]{64}\|confirm:[a-f0-9]{64}\|crm:[a-f0-9]{64}\|preview:[a-f0-9]{64}\|reconcile:[a-f0-9]{64}' contract.log
           echo 'PASS isolated v207 v208 v209 and effective privileges'
           for n in 209 208 207; do
             stage="four-rollback-$n"
