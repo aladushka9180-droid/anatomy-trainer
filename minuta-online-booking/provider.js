@@ -952,6 +952,7 @@ async function providerFour(method, ...args) {
   if (bookingRequest) {
     if (!providerFourBookingIsCurrent(bookingRequest)) return;
     bookingRequest.started = true;
+    bindNewBookingRecents(bookingRequest);
   }
   try {
     await loadProviderFeatureScript('four-provider-tools.js');
@@ -11401,6 +11402,7 @@ function updateNewBookingHistoricalPayment({ resetAmount = false } = {}) {
 }
 
 function refreshNewBookingCard() {
+  $('#newBookingRecentClients')?.refreshAvailability?.();
   if (!window.PrimeTimeNewBookingCard || !$('#newBookingForm')) return;
   const service = selectedNewBookingService();
   const duration = newBookingDurationMinutes();
@@ -11690,18 +11692,106 @@ function newBookingClientCandidates(query) {
   }));
 }
 
+// allBookings is already scoped to the signed-in performer. Use creation time,
+// not the scheduled date, and never carry a visit or a guest into the new form.
+function recentBookingContacts(userId, organizationId) {
+  const recent = [];
+  for (const row of allBookings) {
+    if (!row.id || row.organization_id !== organizationId || (row.performer_id && row.performer_id !== userId)
+      || row.is_imported_history || !['new','confirmed','completed'].includes(row.status) || isScheduleBlock(row)) continue;
+    const time = Date.parse(row.created_at);
+    if (!Number.isFinite(time) || (recent.length === 5 && time < recent[4].time)) continue;
+    const phone = normalizePhone(row.client_phone);
+    const name = String(row.client_name || '').trim();
+    if (!phone || !name || name.length > 80) continue;
+    const index = recent.findIndex(item => item.phone === phone);
+    if (index >= 0) {
+      if (recent[index].time >= time) continue;
+      recent.splice(index, 1);
+    }
+    recent.push({ id:row.id, time, name, phone, displayPhone:newBookingClientPhoneLabel(phone) });
+    recent.sort((a,b) => b.time - a.time);
+    if (recent.length > 5) recent.pop();
+  }
+  return recent;
+}
+
+function bindNewBookingRecents(request) {
+  const { form, userId, organizationId } = request;
+  const button = form.querySelector('#newBookingRecentClients');
+  const panel = form.querySelector('#newBookingClientSuggestions');
+  const role = organizationController.getActiveOrganization()?.current_role;
+  const revision = bookingMetadataRevision;
+  const available = () => providerFourBookingIsCurrent(request)
+    && organizationId === activeClientOrganizationId && revision === bookingMetadataRevision
+    && ['owner','admin','specialist'].includes(role) && role === organizationController.getActiveOrganization()?.current_role
+    && (writesAllowed || bookingCreationReady) && bookingsSnapshotSavedAt && !bookingsSnapshotFromCache
+    && !bookingDeferredMode() && !bookingUsesDemoData() && newBookingMode === 'client'
+    && !newBookingHistoricalMode && !newBookingRepeatVisit && !editingOfflineBookingId
+    && !$('#newBookingName').value.trim() && !$('#newBookingPhone').value.trim() && !$('#newBookingNote').value.trim()
+    && form.dataset.guestExpected !== 'true' && form.dataset.guestContextInvalid !== 'true' && !providerFourController?.snapshot();
+  button.refreshAvailability = () => {
+    button.hidden = !available();
+    if (button.hidden && panel.dataset.recent) hideNewBookingClientSuggestions();
+  };
+  button.refreshAvailability();
+  button.addEventListener('click', () => {
+    clearTimeout(newBookingClientSuggestionTimer);
+    if (panel.dataset.recent || !available()) return hideNewBookingClientSuggestions();
+    const contacts = recentBookingContacts(userId, organizationId);
+    if (!contacts.length) return notify('Пока нет недавних клиентов');
+    const select = chosen => {
+      hideNewBookingClientSuggestions();
+      if (!available()) return;
+      const current = recentBookingContacts(userId, organizationId).find(item =>
+        item.id === chosen.id && item.phone === chosen.phone && item.name === chosen.name);
+      if (!current) return notify('Список изменился. Откройте недавних клиентов ещё раз.');
+      applyNewBookingClient(current);
+      // Sync the guest controller without triggering the phone lookup (it fills CRM notes).
+      $('#newBookingPhone').dispatchEvent(new Event('change', { bubbles:true }));
+      $('#newBookingSelectedClient button')?.focus({preventScroll:true});
+    };
+    renderNewBookingClientSuggestions('', contacts.map(item => ({ ...item, select })));
+    panel.dataset.recent = 'true';
+    button.setAttribute('aria-expanded','true');
+    panel.querySelector('button').focus();
+  });
+  panel.addEventListener('keydown', event => {
+    if (panel.dataset.recent && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      hideNewBookingClientSuggestions();
+      button.focus();
+    }
+  });
+  form.addEventListener('focusout', event => {
+    if (panel.dataset.recent && event.relatedTarget !== button && !panel.contains(event.relatedTarget)) hideNewBookingClientSuggestions();
+  });
+}
+
 function hideNewBookingClientSuggestions() {
   const panel = $('#newBookingClientSuggestions');
+  if (panel?.dataset.recent) {
+    delete panel.dataset.recent;
+    $('#newBookingRecentClients').setAttribute('aria-expanded','false');
+    newBookingClientSuggestionMap.clear();
+    panel.replaceChildren();
+  }
   if (panel) panel.hidden = true;
 }
 
-function renderNewBookingClientSuggestions(query) {
+function renderNewBookingClientSuggestions(query, clients = newBookingClientCandidates(query)) {
   const panel = $('#newBookingClientSuggestions');
   if (!panel) return;
-  const clients = newBookingClientCandidates(query);
+  if (panel.dataset.recent) hideNewBookingClientSuggestions();
   newBookingClientSuggestionMap = new Map(clients.map((client, index) => [String(index), client]));
   if (!clients.length) { panel.hidden = true; panel.innerHTML = ''; return; }
-  panel.innerHTML = clients.map((client, index) => `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name)}<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span><span aria-hidden="true">Выбрать</span></button>`).join('');
+  panel.innerHTML = clients.map((client, index) => {
+    const label = client.select
+      ? `<span style="display:grid;gap:3px"><strong style="font-size:14px">${escapeHtml(client.name)}</strong><small style="font-size:12px">••• ${escapeHtml(client.phone.slice(-4))}</small></span>`
+      : `<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span>`;
+    return `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name)}${label}<span aria-hidden="true">Выбрать</span></button>`;
+  }).join('');
   panel.hidden = false;
 }
 
@@ -11742,7 +11832,9 @@ return true;
 }
 
 function selectNewBookingClient(key) {
-  applyNewBookingClient(newBookingClientSuggestionMap.get(String(key)));
+  const client = newBookingClientSuggestionMap.get(String(key));
+  if (client?.select) return client.select(client);
+  applyNewBookingClient(client);
 }
 
 function handleNewBookingPhoneInput() {
@@ -12002,7 +12094,8 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
       <p class="new-booking-readiness" id="newBookingReadiness" role="status" aria-live="polite" hidden></p>
       <div class="new-booking-mode-toggle" id="newBookingModeToggle" role="group" aria-label="Тип записи"><button class="active" type="button" data-new-booking-mode="client" aria-pressed="true">Клиент</button><button type="button" data-new-booking-mode="block" aria-pressed="false">Занять время</button></div>
       <div class="new-booking-layout">
-        <section class="new-booking-section"><div class="new-booking-section-title"><div><strong id="newBookingSectionTitle">Клиент</strong><small id="newBookingSectionSubtitle">Имя, номер целиком или последние 4 цифры</small></div></div>
+        <section class="new-booking-section"><div class="new-booking-section-title"><div style="display:flex;align-items:center;justify-content:space-between"><strong id="newBookingSectionTitle">Клиент</strong><small id="newBookingSectionSubtitle">Имя, номер целиком или последние 4 цифры</small>
+          <button type="button" id="newBookingRecentClients" aria-controls="newBookingClientSuggestions" aria-expanded="false" aria-haspopup="listbox" style="min-height:44px;margin:-10px 0;padding:0 4px;border:0;background:transparent;box-shadow:none;color:var(--card-accent,var(--theme-accent));font-size:14px;font-weight:600;cursor:pointer" hidden>Недавние</button></div></div>
           <div class="new-booking-client-lookup" id="newBookingClientFields"><div class="booking-client-fields" id="newBookingClientEntry"><label class="new-booking-name-field"><span class="sr-only">Имя клиента</span>${uiIcon('search')}<input id="newBookingName" maxlength="80" autocomplete="off" aria-autocomplete="list" aria-controls="newBookingClientSuggestions" placeholder="Например, Анна" required></label><label>Телефон<span class="new-booking-phone-control"><input id="newBookingPhone" type="tel" inputmode="tel" autocomplete="off" aria-autocomplete="list" aria-controls="newBookingClientSuggestions" placeholder="+7 (___) ___-__-__" required><span class="new-booking-phone-actions"><button id="newBookingContactPicker" type="button" aria-label="Выбрать из телефонной книги" title="Выбрать из телефонной книги">${uiIcon('users')}</button><button id="newBookingRecentCalls" type="button" aria-label="Выбрать из недавних входящих звонков" title="Недавние входящие" hidden>${uiIcon('clock')}<span>Звонки</span></button></span></span></label></div><div class="new-booking-client-suggestions" id="newBookingClientSuggestions" role="listbox" aria-label="Найденные клиенты" hidden></div></div>
           <details class="new-booking-block-fields new-booking-block-title" id="newBookingBlockFields" hidden><summary><span id="newBookingBlockTitleSummary">Добавить название</span></summary><label><span class="sr-only">Название перерыва</span><input id="newBookingBlockTitle" maxlength="80" placeholder="${matchMedia('(max-width:760px)').matches ? 'Например, Обед / Личное / Перерыв' : 'Например, обед или личное дело'}"></label></details>
           <label class="new-booking-service-field"><span class="sr-only" id="newBookingServiceCaption">Услуга</span><select id="newBookingService" required>${serviceOptions(selectedService?.id || '', true)}</select></label>
@@ -12143,7 +12236,8 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
       if (event.key === 'ArrowDown') { const first = $('#newBookingClientSuggestions button'); if (first) { event.preventDefault(); first.focus(); } }
     });
     input.addEventListener('blur', () => setTimeout(() => {
-      if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput) hideNewBookingClientSuggestions();
+      if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput
+        && !$('#newBookingClientSuggestions')?.contains(document.activeElement)) hideNewBookingClientSuggestions();
     }, 120));
   });
   $('#newBookingClientSuggestions').addEventListener('pointerdown', event => event.preventDefault());
@@ -12868,6 +12962,7 @@ async function createNewBooking(event) {
 
 function closeBookingSheet() {
   providerFourBookingRequest = null;
+  $('#newBookingRecentClients')?.refreshAvailability?.();
   providerFourController?.close();
   $('#bookingSheet').classList.remove('booking-sheet-reference');
   const returnFocus = $('#bookingSheet').dataset.assistantContext === 'automatic-break' ? automaticBreakSheetInvoker : null;
@@ -18469,6 +18564,7 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) bookingSeriesCancellationRevision += 1;
     if (clientOrganizationChanged) bookingEditorRevision += 1;
     if (clientOrganizationChanged) bookingMetadataRevision += 1;
+    $('#newBookingRecentClients')?.refreshAvailability?.();
     if (clientOrganizationChanged) {
       if (typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
       importedClients = [];
