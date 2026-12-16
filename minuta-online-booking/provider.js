@@ -9696,6 +9696,7 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  clientFieldsController?.attachVisit?.(item,$('#bookingSheetContent'));
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);

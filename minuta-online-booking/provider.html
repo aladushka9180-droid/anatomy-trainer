@@ -316,13 +316,15 @@
             </form>
           </details>
           <details class="panel client-fields-settings" id="clientFieldsSettings" hidden>
-            <summary><span><small>Карточка организации</small><strong>Дополнительные поля клиента</strong></span><span class="client-fields-summary-action">Настроить <span aria-hidden="true">+</span></span></summary>
+            <summary><span><small>Карточка организации</small><strong>Поля клиента и визита</strong></span><span class="client-fields-summary-action">Настроить <span aria-hidden="true">+</span></span></summary>
             <div class="client-fields-settings-body">
               <label class="settings-check client-fields-toggle"><span><strong>Использовать дополнительные поля</strong><small>Добавляет нужные сведения в карточку клиента.</small></span><input id="clientFieldsEnabled" type="checkbox" role="switch"></label>
               <div class="client-fields-toolbar"><span><strong>Поля</strong><small id="clientFieldDefinitionsCount">Пока нет</small></span><button class="secondary-button" id="showClientFieldForm" type="button">Добавить поле</button></div>
               <div class="organization-list" id="clientFieldDefinitionsList"></div>
+              <div class="organization-list" id="visitFieldDefinitions" hidden></div>
               <form id="clientFieldDefinitionForm" class="client-field-definition-form" hidden>
                 <div class="client-field-form-heading"><div><small>Новое поле</small><strong>Что нужно хранить?</strong></div><button id="cancelClientFieldForm" type="button" aria-label="Закрыть форму">×</button></div>
+                <label>Где хранить значение<select id="clientFieldSubject"><option value="client">У клиента</option><option value="visit">В отдельном визите</option></select></label>
                 <div class="form-row"><label>Название<input id="clientFieldLabel" maxlength="80" required placeholder="Например, Аллергии"></label><label>Ключ<input id="clientFieldKey" maxlength="40" pattern="[a-z][a-z0-9_]{1,39}" required placeholder="allergies"></label></div>
                 <div class="form-row"><label>Тип<select id="clientFieldType"><option value="text">Короткий текст</option><option value="textarea">Комментарий</option><option value="number">Число</option><option value="date">Дата</option><option value="boolean">Переключатель</option><option value="select">Список</option></select></label><label>Порядок<input id="clientFieldSort" type="number" min="-1000" max="1000" value="0"></label></div>
                 <label id="clientFieldOptionsField" hidden>Варианты через запятую<input id="clientFieldOptions" maxlength="1000" placeholder="Например: Да, Нет, Неизвестно"></label>
