@@ -455,7 +455,7 @@
       }[kind] || 'Провести операцию';
       if ($('#inventoryMovementScan')) {
         $('#inventoryMovementScan').textContent = 'Сканировать товар';
-        $('#inventoryMovementScan').dataset.codeScanMode = transfer ? 'inventory' : 'sale';
+        $('#inventoryMovementScan').dataset.codeScanMode = 'inventory';
         $('#inventoryMovementScan').dataset.codeScanTitle = transfer ? 'Позиция для перемещения' : 'Товар для операции';
       }
       if (transfer) updateTransferBalance();
