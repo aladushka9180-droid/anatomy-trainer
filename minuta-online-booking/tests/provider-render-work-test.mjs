@@ -365,4 +365,43 @@ const fn = name => {
     assert.equal(changed.scheduleReturnTop('clients','bookings',true),0);
   }
 }
+{
+  let writes = 0;
+  const holder = {
+    children: [], get childElementCount(){return this.children.length;},
+    get childNodes(){return this.children;},
+    replaceChildren(...nodes){writes++; this.children = nodes;},
+    set textContent(value){this.replaceChildren(); this.range = value;},
+    get textContent(){return this.range;}
+  };
+  const context = {
+    $:()=>holder, selectedDate:'2026-12-16', parseLocalIsoDate:d=>new Date(d+'T12:00:00'),
+    calendarRangeTitle:view=>view === 'day' ? context.selectedDate : view,
+    document:{createElement:()=>({
+      childNodes:[], get firstChild(){return this.childNodes[0];},
+      get textContent(){return this.firstChild?.data;},
+      set textContent(data){writes++; this.childNodes=[{nodeType:3,data}];}
+    })}
+  };
+  vm.runInNewContext(fn('renderSelectedDateTitle'),context);
+  const render = context.renderSelectedDateTitle;
+  render('day');
+  const [normal,mobile] = holder.children;
+  const dateNode = normal.firstChild;
+  assert.equal(mobile.textContent,'Среда');
+  render('day');
+  assert.equal(writes,3);
+  context.selectedDate='2026-12-17';
+  render('day');
+  assert.equal(holder.children[0].firstChild,dateNode);
+  assert.equal(dateNode.data,context.selectedDate);
+  assert.equal(mobile.textContent,'Четверг');
+  for (const view of ['week','month']) {
+    render(view);
+    assert.equal(holder.children.length,0);
+    assert.equal(holder.textContent,view);
+  }
+  render('day');
+  assert.equal(holder.children[1].textContent,'Четверг');
+}
 console.log('PASS directory, visit history, rapid dates, stale replies, breaks, gestures, clock, section navigation, schedule scroll, calendar modes, team metrics and PWA keys');

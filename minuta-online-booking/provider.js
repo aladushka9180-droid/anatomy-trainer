@@ -13028,19 +13028,25 @@ function renderSelectedDateTitle(view = calendarView) {
   if (!holder) return;
   const defaultTitle = calendarRangeTitle(view);
   if (view !== 'day') {
-    holder.textContent = defaultTitle;
+    if (holder.childElementCount || holder.textContent !== defaultTitle) holder.textContent = defaultTitle;
     return;
   }
   const weekday = parseLocalIsoDate(selectedDate).toLocaleDateString('ru-RU', { weekday:'long' });
   const mobileTitle = weekday ? `${weekday[0].toLocaleUpperCase('ru-RU')}${weekday.slice(1)}` : defaultTitle;
-  holder.replaceChildren();
-  const defaultLabel = document.createElement('span');
-  defaultLabel.className = 'selected-date-title-default';
-  defaultLabel.textContent = defaultTitle;
-  const mobileLabel = document.createElement('span');
-  mobileLabel.className = 'selected-date-title-mobile';
-  mobileLabel.textContent = mobileTitle;
-  holder.append(defaultLabel, mobileLabel);
+  let [normal, mobile] = holder.children;
+  if (holder.childNodes.length !== 2 || normal?.className !== 'selected-date-title-default' ||
+      mobile?.className !== 'selected-date-title-mobile') {
+    normal = document.createElement('span');
+    normal.className = 'selected-date-title-default';
+    mobile = document.createElement('span');
+    mobile.className = 'selected-date-title-mobile';
+    holder.replaceChildren(normal, mobile);
+  }
+  for (const [label, text] of [[normal, defaultTitle], [mobile, mobileTitle]]) {
+    if (label.textContent === text) continue;
+    if (label.childNodes.length === 1 && label.firstChild.nodeType === 3) label.firstChild.data = text;
+    else label.textContent = text;
+  }
 }
 
 function calendarOverviewBookingMarkup(item, compact, visits) {

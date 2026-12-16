@@ -12,6 +12,7 @@ on:
       - 'minuta-online-booking/tests/benefit-issue-recovery-test.mjs'
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
+      - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
@@ -47,6 +48,7 @@ on:
       - 'minuta-online-booking/tests/benefit-issue-recovery-test.mjs'
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
+      - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
@@ -108,7 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      MINUTA_BASELINE_REF: 72daaa9e1c55ac573adfbca7632240a42c2778a0
+      MINUTA_BASELINE_REF: c15fe9659b6a90117babfa8a878d3e835587ba00
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -121,6 +123,9 @@ jobs:
           node "$RUNNER_TEMP/group-browser/node_modules/playwright/cli.js" install --with-deps chromium
           echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/group-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
       - run: node minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs
+      - name: Verify the organization callback before release
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        run: node minuta-online-booking/tests/free-slots-publication-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-feature-assets-browser-test.mjs
       - run: node minuta-online-booking/tests/statistics-zoom-controls-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs
