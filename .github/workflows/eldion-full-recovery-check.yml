@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event_name == 'push' && github.event.before == 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event_name == 'push' && github.event.before == 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         run: |
           set -euo pipefail
           umask 077
@@ -1171,8 +1171,6 @@ jobs:
            if exists(select from public.referral_credits_v208 where active) then raise exception 'refund';end if;
            update public.booking_outcomes set amount_rub=1200,payment_method='cash' where booking_id=v;
            if (select count(*) from public.referral_credits_v208 where booking_id=v and active)<>1 then raise exception 'repay';end if;
-           update public.bookings set status='cancelled' where id=v and organization_id=org;
-           if exists(select from public.referral_credits_v208 where active) then raise exception 'cancel';end if;
 
           exception when others then
            declare diagnostic_context text; diagnostic_routines text;
@@ -1185,6 +1183,24 @@ jobs:
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $credit$;
+          set local role authenticated;
+          select public.provider_set_booking_status_v2(current_setting('qa165.visit')::uuid,'cancelled');
+          set local role postgres;
+          do $cancel_credit$
+          begin
+           if exists(select from public.referral_credits_v208 where active) then raise exception 'cancel';end if;
+
+          exception when others then
+           declare diagnostic_context text; diagnostic_routines text;
+           begin
+            get stacked diagnostics diagnostic_context=pg_exception_context;
+            select string_agg(distinct m[1]||'_line_'||m[2],',') into diagnostic_routines
+             from regexp_matches(diagnostic_context,'PL/pgSQL function (?:public\.)?([a-z0-9_]+)(?:\([^)]*\))? line ([0-9]+)','g') m;
+            raise exception using errcode=sqlstate,message='QA165 phase=cancel-credit code='||sqlstate||' reason='||
+             case when sqlerrm=any(array['account_fixture','app_replay','apps_active','bind_replay','cancel','count','crm_rename_guest_history_changed','double','expected_retention_hold','expected_unbound_new_booking','fixture_collision','fixture_lost','guest_count','guest_split','isolation_required','missing_fixture','old_contact_still_visible','partial','refund','rename_claimed_identity','rename_precondition','renamed_booking_guest_missing','repay','replay','rule_switch','scope_app','scope_guest','scope_referrals','synthetic_confirmation_failed','synthetic_status_unavailable']) then sqlerrm else 'unclassified' end||
+             ' routines='||coalesce(diagnostic_routines,'none');
+           end;
+          end $cancel_credit$;
           set local role authenticated;
           select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,6,'text',null,'Synthetic reward 2','Synthetic terms',null,gen_random_uuid());
           set local role postgres;
@@ -2302,7 +2318,7 @@ jobs:
           58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          825b4be4345bf70a5a74a36675b49c3848ddc1287fbf3a3dea0fbfa9b2ca92a3  scenarios.sql
+          dfa2c9292d18dec935ec09fb7984555b7a75b55d24f503963b268a63f15b6f1c  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
           d33a5f9ff010936aae3d9c4de98b6b30c86da1169ff603cff4a120615e0c715a  contract.sql
@@ -2310,7 +2326,7 @@ jobs:
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '91b0880818f9c53131a88338a95641e830ba8504'
+        if: github.event_name == 'push' && github.event.before == 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
