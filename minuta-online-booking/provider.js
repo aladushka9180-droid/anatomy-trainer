@@ -9812,9 +9812,9 @@ function openBookingSheet(id) {
       root.insertBefore(materials,timeline);
       attachHistoryView(materials,'materials',String(item.id));
     }
+    batchBookingsController?.attachLinks?.(item,root);
+    clientFieldsController?.attachVisit?.(item,root);
   }
-  batchBookingsController?.attachLinks?.(item,$('#bookingSheetContent'));
-  clientFieldsController?.attachVisit?.(item,$('#bookingSheetContent'));
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);
@@ -18730,7 +18730,7 @@ const organizationController = window.MinutaOrganization.createController({
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
     if (organization?.can_manage === false) closeOrganizationHistory();
-    if (portfolioReviewsController) {
+    if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) {
       portfolioReviewsController.clear();
       if (organization && $('#dashboard')?.dataset.activeView === 'portfolio')
         queueMicrotask(() => { void portfolioReviewsController.load(); });
