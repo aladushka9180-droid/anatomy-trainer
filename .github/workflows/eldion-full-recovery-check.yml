@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event.before != '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         run: |
           set -euo pipefail
           umask 077
@@ -796,7 +796,7 @@ jobs:
           SQL
           mkdir "$RUNNER_TEMP/four165"
           cd "$RUNNER_TEMP/four165"
-          base='https://raw.githubusercontent.com/aladushka9180-droid/anatomy-trainer/1fb15b0f141da58da3cb085df3a05d69ddde4087'
+          base='https://raw.githubusercontent.com/aladushka9180-droid/anatomy-trainer/ae5dbe69a5a1ed0735b8190bed44b57957acd302'
           curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-client-guests-v207.sql" -o down207.sql
           curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-referrals-v208.sql" -o down208.sql
           curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/recovery/rollback-journal-apps-v209.sql" -o down209.sql
@@ -842,9 +842,9 @@ jobs:
                  set_config('qa165.two',gen_random_uuid()::text,true),
                  set_config('qa165.three',gen_random_uuid()::text,true);
           do $$declare phone text; i int;begin
-           for i in 1..2 loop
+           for i in 1..3 loop
             phone:='+79'||lpad((floor(random()*1000000000))::bigint::text,9,'0');
-            if phone is not distinct from current_setting('qa165.phone1',true)
+            if phone is not distinct from current_setting('qa165.phone1',true) or phone is not distinct from current_setting('qa165.phone2',true)
                or exists(select from public.bookings where public.normalize_client_phone(client_phone)=public.normalize_client_phone(phone))
                or exists(select from public.client_accounts where normalized_phone=public.normalize_client_phone(phone))
             then raise exception 'fixture_collision'; end if;
@@ -883,6 +883,36 @@ jobs:
            raise exception using errcode=code,message='QA165 phase='||phase||' code='||code||' reason='||err||' routines='||coalesce(routines,'none');
           end $guests$;
           reset role;
+          -- Insert only after the fixed guest scenario has created 3 synthetic bookings.
+          -- No global identity is enrolled at this stage; all work stays in outer ROLLBACK.
+          set local role authenticated;
+          do $crm_rename$
+          declare org uuid:=current_setting('v123.org')::uuid; old_phone text:=current_setting('qa165.phone1');
+           new_phone text:=current_setting('qa165.phone3'); before_history jsonb; after_history jsonb;
+           denied boolean:=false;
+          begin
+           before_history:=public.get_minuta_client_guests_v207(org,old_phone)->'guests';
+           if jsonb_array_length(before_history) is distinct from 2 then raise exception 'rename_precondition';end if;
+           perform public.save_minuta_client_identity_v134(org,old_phone,'QA renamed',new_phone);
+           after_history:=public.get_minuta_client_guests_v207(org,new_phone)->'guests';
+           if before_history is distinct from after_history then raise exception 'crm_rename_guest_history_changed';end if;
+           begin
+            perform public.get_minuta_client_guests_v207(org,old_phone);
+           exception when insufficient_privilege then denied:=true;end;
+           if not denied then raise exception 'old_contact_still_visible';end if;
+           perform set_config('qa165.phone1',new_phone,true);
+          end $crm_rename$;
+          reset role;
+          do $crm_rename_scope$
+          declare rec record; org uuid:=current_setting('v123.org')::uuid; guest jsonb;
+          begin
+           for rec in select b.id,b.client_account_id from public.bookings b
+            where b.organization_id=org and b.request_id=any(array[current_setting('qa165.one')::uuid,current_setting('qa165.two')::uuid,current_setting('qa165.three')::uuid]) loop
+            if rec.client_account_id is not null then raise exception 'rename_claimed_identity';end if;
+            guest:=public.get_minuta_booking_guest_v207(org,rec.id)->'guest';
+            if guest is null or guest='null'::jsonb then raise exception 'renamed_booking_guest_missing';end if;
+           end loop;
+          end $crm_rename_scope$;
           do $$declare id3 uuid;begin
            select id into strict id3 from public.bookings where request_id=current_setting('qa165.three')::uuid and organization_id=current_setting('v123.org')::uuid;
            perform set_config('qa165.id3',id3::text,true);
@@ -923,6 +953,28 @@ jobs:
           select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,5,'text',null,'Synthetic reward','Synthetic terms',null,gen_random_uuid());
           select public.set_minuta_referrals_v208(current_setting('v123.org')::uuid,true,0);
           reset role;
+          -- Establish identities only through the existing v155 owner enrollment,
+          -- after the new/unbound guest scenario. All rows belong to the random fixture;
+          -- returned claim tokens are discarded and the outer transaction rolls back.
+          do $prepare_identity$
+          declare req uuid; b record; org uuid:=current_setting('v123.org')::uuid;
+          begin
+           foreach req in array array[current_setting('qa165.one')::uuid,current_setting('qa165.four')::uuid] loop
+            select id,client_account_id into strict b from public.bookings
+             where request_id=req and organization_id=org and performer_id=current_setting('v123.actor')::uuid;
+            if b.client_account_id is not null then raise exception 'expected_unbound_new_booking';end if;
+            update public.bookings set status='confirmed' where id=b.id and organization_id=org and status='new';
+            if not found then raise exception 'synthetic_confirmation_precondition';end if;
+            perform set_config(case when req=current_setting('qa165.one')::uuid then 'qa165.enroll_inviter' else 'qa165.enroll_invited' end,b.id::text,true);
+           end loop;
+          end $prepare_identity$;
+          set local role authenticated;
+          do $identity$
+          begin
+           perform public.issue_client_identity_claim_grant_v155(current_setting('v123.org')::uuid,current_setting('qa165.enroll_inviter')::uuid,gen_random_uuid(),1);
+           perform public.issue_client_identity_claim_grant_v155(current_setting('v123.org')::uuid,current_setting('qa165.enroll_invited')::uuid,gen_random_uuid(),1);
+          end $identity$;
+          reset role;
           do $$declare a uuid; b uuid; visit uuid; org uuid:=current_setting('v123.org')::uuid;begin
            select client_account_id into strict a from public.bookings where request_id=current_setting('qa165.one')::uuid and organization_id=org;
            select client_account_id,id into strict b,visit from public.bookings where request_id=current_setting('qa165.four')::uuid and organization_id=org;
@@ -958,7 +1010,7 @@ jobs:
                 actual_duration_minutes,calculated_amount_rub,completed_performer_id)
            values (v,actor,'completed','cash',1000,60,1200,actor);
            if exists(select from public.referral_credits_v208 where active) then raise exception 'partial';end if;
-           for i in 1..2 loop
+           for i in 1..3 loop
             update public.booking_outcomes set amount_rub=1200 where booking_id=v;
             if (select count(*) from public.referral_credits_v208 where booking_id=v and active)<>1 then raise exception 'count';end if;
             if i=1 then select id into strict initial_credit from public.referral_credits_v208 where active;
@@ -1077,20 +1129,969 @@ jobs:
           end $$;
           rollback;
           END165
+          cat >contract.sql <<'END165'
+          begin read only;
+          select 'CONTRACT165|'||string_agg(e.name||':'||encode(pg_catalog.sha256(convert_to(replace(p.prosrc,chr(13),''),'UTF8')),'hex'),'|' order by e.name)
+          from (values
+           ('adjust','public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'),
+           ('confirm','public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)'),
+           ('crm','public.save_minuta_client_identity_v134(uuid,text,text,text)'),
+           ('preview','public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)'),
+           ('reconcile','public.reconcile_minuta_loyalty_booking_v166(uuid)')
+          ) e(name,signature) join pg_proc p on p.oid=e.signature::regprocedure
+          having count(*)=5;
+          rollback;
+          END165
+          cat >atomic.sql <<'END165'
+          begin;
+          set local lock_timeout='3s';
+          set local statement_timeout='45s';
+          do $pre$
+          declare signature text;
+          begin
+           if current_user<>'postgres' or current_database()<>'eldion_rehearsal' then raise exception 'unexpected_database';end if;
+           if not has_schema_privilege('postgres','public','CREATE')
+           or not has_schema_privilege('postgres','auth','USAGE')
+           or not has_column_privilege('postgres','auth.users','id','REFERENCES')
+           or not has_schema_privilege('authenticated','public','USAGE')
+           or not has_function_privilege('authenticated','auth.uid()','EXECUTE')
+           or exists(select from pg_class where relnamespace='public'::regnamespace and relname~'_v20[789]$')
+           or exists(select from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$')
+           then raise exception 'unexpected_prerequisite_or_existing_schema';end if;
+           foreach signature in array array['public.provider_book_appointment(uuid,uuid,date,time without time zone,text,text)','public.provider_repeat_appointment_v164(uuid,uuid,text,date,time without time zone,text,text,integer,text)','public.create_provider_visit_v198(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.book_minuta_provider_day_v192(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.book_minuta_day_exception_v192(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.require_minuta_client_field_access(uuid,text,boolean)','public.require_minuta_integration_owner_v142(uuid)','public.provider_delete_booking(uuid)','public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)','public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','public.reconcile_minuta_loyalty_booking_v166(uuid)','public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid)','public.save_minuta_client_identity_v134(uuid,text,text,text)','public.normalize_client_phone(text)','public.get_minuta_loyalty_program_role_v166(uuid)'] loop
+            if to_regprocedure(signature) is null then raise exception 'missing_prerequisite: %',signature;end if;
+           end loop;
+          end $pre$;
+          set local lock_timeout='5s';
+          set local statement_timeout='30s';
+          create table public.client_guests_v207(
+           id uuid primary key,
+           organization_id uuid not null references public.organizations(id) on delete restrict,
+           -- The existing CRM contact is organization + normalized phone. This is not
+           -- a client identity claim; v155 deliberately leaves new bookings unbound.
+           booker_phone text not null check(booker_phone ~ '^7[0-9]{10}$'),
+           name text not null check(char_length(btrim(name)) between 1 and 120),
+           created_at timestamptz not null default now(),
+           unique(id,organization_id)
+          );
+          create index client_guests_contact_v207_idx on public.client_guests_v207(organization_id,booker_phone);
+          create table public.guest_bookings_v207(
+           booking_id uuid primary key references public.bookings(id) on delete cascade,
+           organization_id uuid not null,
+           guest_id uuid not null,
+           foreign key(guest_id,organization_id) references public.client_guests_v207(id,organization_id) on delete restrict
+          );
+          create table public.guest_booking_requests_v207(
+           request_id uuid primary key,
+           actor_id uuid not null references auth.users(id) on delete restrict,
+           organization_id uuid not null references public.organizations(id) on delete restrict,
+           fingerprint text not null,
+           receipt jsonb
+          );
+          alter table public.client_guests_v207 enable row level security;
+          alter table public.guest_bookings_v207 enable row level security;
+          alter table public.guest_booking_requests_v207 enable row level security;
+          revoke all on public.client_guests_v207,public.guest_bookings_v207,public.guest_booking_requests_v207 from public,anon,authenticated,service_role;
+
+          -- CRM_V134_COMPAT_BEGIN
+          -- Generated from the pinned existing v134 rename; preserve its API and ACL.
+          create table public.guest_crm_source_v207(id boolean primary key default true check(id),definition text not null);
+          alter table public.guest_crm_source_v207 enable row level security;
+          revoke all on public.guest_crm_source_v207 from public,anon,authenticated,service_role;
+          do $crm$ declare v_oid oid;v_body text;v_definition text;begin
+           v_oid:=to_regprocedure('public.save_minuta_client_identity_v134(uuid,text,text,text)');
+           select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
+           if v_oid is null or encode(pg_catalog.sha256(convert_to(v_body,'UTF8')),'hex') is distinct from '7bbbd117c6a9f880dca8678f97bee237f3ace0e31683155b5366ff3a8b178701' then
+            raise exception using errcode='55000',message='guest_crm_source_drift';end if;
+           v_definition:=pg_get_functiondef(v_oid);
+           insert into public.guest_crm_source_v207(definition) values(v_definition);
+           v_definition:=replace(v_definition,chr(13),'');
+           v_definition:=replace(v_definition,$old$    or exists(select 1 from public.client_result_series result where result.organization_id=p_organization and result.client_phone=v_new_phone)$old$,$new$    or exists(select 1 from public.client_result_series result where result.organization_id=p_organization and result.client_phone=v_new_phone)
+              or exists(select 1 from public.client_guests_v207 guest where guest.organization_id=p_organization and guest.booker_phone=v_new_phone)$new$);
+           v_definition:=replace(v_definition,$old$  return jsonb_build_object($old$,$new$  -- Include every profile of this CRM contact, including profiles whose last
+            -- future booking was deleted. Never merge with another contact's metadata.
+            if v_new_phone<>v_old_phone then
+              update public.client_guests_v207 set booker_phone=v_new_phone
+              where organization_id=p_organization and booker_phone=v_old_phone;
+            end if;
+            return jsonb_build_object($new$);
+           execute v_definition;
+          end $crm$;
+          -- CRM_V134_COMPAT_END
+
+          create function public.book_minuta_guest_v207(
+           p_request_id uuid,p_organization uuid,p_guest uuid,p_guest_name text,p_flow text,p_params jsonb
+          ) returns jsonb language plpgsql security definer set search_path='' as $$
+          declare v_actor uuid:=auth.uid();v_role text;v_fingerprint text;v_receipt jsonb;v_phone text;v_locked_phone text;
+           v_request public.guest_booking_requests_v207%rowtype;
+           v_guest public.client_guests_v207%rowtype;v_booking public.bookings%rowtype;
+          begin
+           select m.role into v_role from public.organization_memberships m
+           join public.organizations o on o.id=m.organization_id and o.status='active'
+           where m.organization_id=p_organization and m.user_id=v_actor and m.active;
+           if v_role not in ('owner','admin','specialist') or v_role is null then raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+           if p_request_id is null or p_guest is null or p_flow is null or p_flow not in ('standard','visit','day','day_exception','repeat')
+             or jsonb_typeof(p_params) is distinct from 'object' or char_length(btrim(coalesce(p_guest_name,''))) not between 1 and 120 then
+             raise exception using errcode='22023',message='invalid_guest_booking';end if;
+           v_fingerprint:=encode(pg_catalog.sha256(convert_to(jsonb_build_array(p_organization,p_guest,btrim(p_guest_name),p_flow,p_params)::text,'UTF8')),'hex');
+           perform pg_advisory_xact_lock(hashtextextended(p_request_id::text,20701));
+           select * into v_request from public.guest_booking_requests_v207 where request_id=p_request_id;
+           if found then
+             if v_request.actor_id<>v_actor or v_request.fingerprint<>v_fingerprint or v_request.receipt is null then
+               raise exception using errcode='P0001',message='guest_booking_request_conflict';end if;
+             return v_request.receipt;
+           end if;
+           if exists(select 1 from public.bookings where request_id=p_request_id) then
+             raise exception using errcode='P0001',message='guest_booking_request_conflict';end if;
+           v_locked_phone:=public.normalize_client_phone(p_params->>'p_client_phone');
+           if v_locked_phone is null or v_locked_phone !~ '^7[0-9]{10}$' then
+             raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+           -- Same contact lock as the existing v134 rename, before any booking/profile
+           -- row is locked. Never acquire a second phone after delegating the write.
+           perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||v_locked_phone,134));
+           -- No generic RPC execution. Each existing writer keeps its authorization,
+           -- slot locks, duration, payment snapshots and request identity.
+           insert into public.guest_booking_requests_v207(request_id,actor_id,organization_id,fingerprint)
+           values(p_request_id,v_actor,p_organization,v_fingerprint);
+           if p_flow='standard' then
+             v_receipt:=public.provider_book_appointment(p_request_id,(p_params->>'p_service')::uuid,(p_params->>'p_date')::date,
+               (p_params->>'p_time')::time,p_params->>'p_client_name',p_params->>'p_client_phone');
+           elsif p_flow='visit' then
+             v_receipt:=public.create_provider_visit_v198(p_request_id,p_organization,(p_params->>'p_location')::uuid,
+               (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+               p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_minute_rate')::integer,(p_params->>'p_duration_minutes')::integer);
+           elsif p_flow in ('day','day_exception') then
+             if p_flow='day' then
+               v_receipt:=public.book_minuta_provider_day_v192(p_organization,(p_params->>'p_location')::uuid,p_request_id,
+                 (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+                 p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_expected_price_rub')::integer,(p_params->>'p_expected_duration_minutes')::integer);
+             else
+               v_receipt:=public.book_minuta_day_exception_v192(p_organization,(p_params->>'p_location')::uuid,p_request_id,
+                 (p_params->>'p_service')::uuid,(p_params->>'p_date')::date,(p_params->>'p_time')::time,
+                 p_params->>'p_client_name',p_params->>'p_client_phone',(p_params->>'p_expected_price_rub')::integer,(p_params->>'p_expected_duration_minutes')::integer);
+             end if;
+           else
+             v_receipt:=public.provider_repeat_appointment_v164(p_request_id,(p_params->>'p_source_booking')::uuid,p_params->>'p_source_signature',
+               (p_params->>'p_date')::date,(p_params->>'p_time')::time,p_params->>'p_client_name',p_params->>'p_client_phone',
+               (p_params->>'p_total_price_rub')::integer,coalesce(p_params->>'p_comment',''));
+           end if;
+           select * into v_booking from public.bookings where request_id=p_request_id for update;
+           if not found or row(v_booking.performer_id,v_booking.organization_id) is distinct from row(v_actor,p_organization) then
+             raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+           v_phone:=public.normalize_client_phone(v_booking.client_phone);
+           if v_phone is null or v_phone !~ '^7[0-9]{10}$' or v_phone is distinct from v_locked_phone then
+             raise exception using errcode='42501',message='guest_booking_scope_unconfirmed';end if;
+           -- Derive the CRM key from the actual booking, never from a global phone
+           -- identity lookup. Leave client_account_id, status and identity grants intact.
+           perform pg_advisory_xact_lock(hashtextextended(p_guest::text,20702));
+           select * into v_guest from public.client_guests_v207 where id=p_guest for update;
+           if found then
+             if row(v_guest.organization_id,v_guest.booker_phone,v_guest.name) is distinct from
+                row(p_organization,v_phone,btrim(p_guest_name)) then
+               raise exception using errcode='42501',message='guest_contact_conflict';end if;
+           else
+             insert into public.client_guests_v207(id,organization_id,booker_phone,name)
+               values(p_guest,p_organization,v_phone,btrim(p_guest_name));
+           end if;
+           insert into public.guest_bookings_v207(booking_id,organization_id,guest_id) values(v_booking.id,p_organization,p_guest);
+           v_receipt:=v_receipt||jsonb_build_object('guest_id',p_guest,'guest_name',btrim(p_guest_name));
+           update public.guest_booking_requests_v207 set receipt=v_receipt where request_id=p_request_id;
+           return v_receipt;
+          end $$;
+
+          create function public.get_minuta_client_guests_v207(p_organization uuid,p_phone text)
+          returns jsonb language plpgsql stable security definer set search_path='' as $$
+          declare v_role text;v_phone text:=public.normalize_client_phone(p_phone);
+          begin
+           v_role:=public.require_minuta_client_field_access(p_organization,v_phone,false);
+           return jsonb_build_object('organization_id',p_organization,'guests',coalesce((
+             select jsonb_agg(jsonb_build_object('id',g.id,'name',g.name,'bookings',coalesce((
+               select jsonb_agg(jsonb_build_object('id',b.id,'booking_date',b.booking_date,'booking_time',b.booking_time,
+                 'status',b.status,'service_id',b.service_id) order by b.booking_date desc,b.booking_time desc,b.id)
+               from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
+               where link.guest_id=g.id and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+                 and public.normalize_client_phone(b.client_phone)=g.booker_phone and (v_role in ('owner','admin') or b.performer_id=auth.uid())
+             ),'[]'::jsonb)) order by g.name,g.id)
+             from public.client_guests_v207 g
+             where g.organization_id=p_organization and g.booker_phone=v_phone
+               and (not exists(select 1 from public.guest_bookings_v207 link where link.guest_id=g.id)
+                 or exists(select 1 from public.guest_bookings_v207 link join public.bookings b on b.id=link.booking_id
+                   where link.guest_id=g.id and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+                     and public.normalize_client_phone(b.client_phone)=g.booker_phone))
+               and (v_role in ('owner','admin') or exists(select 1 from public.guest_bookings_v207 link
+                 join public.bookings b on b.id=link.booking_id where link.guest_id=g.id and b.performer_id=auth.uid()
+                   and link.organization_id=g.organization_id and b.organization_id=g.organization_id
+                   and public.normalize_client_phone(b.client_phone)=g.booker_phone))
+           ),'[]'::jsonb));
+          end $$;
+          create function public.get_minuta_booking_guest_v207(p_organization uuid,p_booking uuid)
+          returns jsonb language plpgsql stable security definer set search_path='' as $$
+          declare b public.bookings%rowtype;v_role text;begin
+           select * into b from public.bookings where id=p_booking and organization_id=p_organization;
+           if not found then raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+           v_role:=public.require_minuta_client_field_access(p_organization,b.client_phone,false);
+           if v_role is null or (v_role not in ('owner','admin') and b.performer_id is distinct from auth.uid()) then
+            raise exception using errcode='42501',message='guest_booking_access_denied';end if;
+           return jsonb_build_object('organization_id',p_organization,'booking_id',p_booking,'guest',(
+            select jsonb_build_object('id',g.id,'name',g.name) from public.guest_bookings_v207 link
+            join public.client_guests_v207 g on g.id=link.guest_id where link.booking_id=p_booking
+              and link.organization_id=p_organization and g.organization_id=p_organization
+              and g.booker_phone=public.normalize_client_phone(b.client_phone)));
+          end $$;
+          revoke all on function public.get_minuta_booking_guest_v207(uuid,uuid) from public,anon,authenticated,service_role;
+          grant execute on function public.get_minuta_booking_guest_v207(uuid,uuid) to authenticated;
+          revoke all on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),
+           public.get_minuta_client_guests_v207(uuid,text) from public,anon,authenticated,service_role;
+          grant execute on function public.book_minuta_guest_v207(uuid,uuid,uuid,text,text,jsonb),
+           public.get_minuta_client_guests_v207(uuid,text) to authenticated;
+
+          -- Generated from the existing v166 engine by scripts/build-referral-migration-v208.cjs.
+          -- Rewards, balances and cycles remain in the existing loyalty tables.
+          set local lock_timeout='5s';
+          set local statement_timeout='30s';
+          do $$begin
+           if coalesce((select encode(pg_catalog.sha256(convert_to(replace(prosrc,chr(13),''),'UTF8')),'hex')
+               from pg_proc where oid='public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure)
+              in ('fa371d0e76e67a31960d715e4a48ab3fdd17905e865c1305de3d979f3bb58a65','8aa71f2ab60a24cd5431c1e3e4ab274b6c857ff3d7df9bb415c7103626fe0d75'),false) is not true then
+            raise exception using errcode='55000',message='referral_loyalty_source_drift';end if;
+          end $$;
+          create table public.referral_source_v208(id boolean primary key default true check(id),definition text not null);
+          insert into public.referral_source_v208(definition) select pg_get_functiondef('public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)'::regprocedure);
+          create table public.referral_compat_source_v208(signature text primary key,definition text not null);
+          revoke all on public.referral_compat_source_v208 from public,anon,authenticated,service_role;
+          -- Existing confirmation/preview also acquire the v166 account lock. Qualify
+          -- them before installing an organization-first writer, preserving their bodies.
+          do $compat$ declare r record;v_oid oid;v_body text;v_definition text;begin
+           for r in select * from (values ('public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','cfc75daaf71d2cfb0792bcdbe3fd5d2a7e8898347addf6dac84d22e870f2ac30',$old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,$new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+            perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$),('public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','e4dbb0254b765b2afc1c9d08b32ce4f773c7f6079b16366c4306ffa5cbf5cd8b',$old$perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$old$,$new$perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+            perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));$new$),('public.reconcile_minuta_loyalty_booking_v166(uuid)','842a173e47e6409a940b493e046353aab5bf096c72debf679a4c96d9d31988b9',$old$
+          declare
+            v_booking public.bookings%rowtype; v_outcome public.booking_outcomes%rowtype;
+            v_visit public.loyalty_program_visits_v166%rowtype;
+            v_rule public.loyalty_program_rules_v166%rowtype;
+            v_account public.loyalty_program_accounts_v166%rowtype;
+            v_reward public.loyalty_program_rewards_v166%rowtype;
+            v_replacement public.loyalty_program_visits_v166%rowtype;
+            v_qualifies boolean; v_progress integer; v_count integer;
+          begin
+            if p_booking is null then return; end if;
+            perform pg_advisory_xact_lock(hashtextextended(p_booking::text,16601));
+            select * into v_booking from public.bookings booking where booking.id=p_booking;
+            if v_booking.id is null or v_booking.organization_id is null or v_booking.client_account_id is null then return; end if;
+            select * into v_outcome from public.booking_outcomes outcome where outcome.booking_id=p_booking;
+            v_qualifies:=v_booking.status<>'cancelled' and v_outcome.visit_status='completed'
+              and v_booking.booking_date+v_booking.booking_time<=timezone('Europe/Samara',now());
+            select * into v_visit from public.loyalty_program_visits_v166 visit where visit.booking_id=p_booking for update;
+
+            if not v_qualifies then
+              if v_visit.booking_id is null or v_visit.reversed_at is not null then return; end if;
+              update public.loyalty_program_visits_v166 set reversed_at=now(),reversal_reason=
+                case when v_booking.status='cancelled' then 'Запись отменена' else 'Визит больше не завершён' end
+              where booking_id=p_booking returning * into v_visit;
+              select * into v_account from public.loyalty_program_accounts_v166 where id=v_visit.account_id for update;
+              select * into v_reward from public.loyalty_program_rewards_v166
+                where organization_id=v_visit.organization_id and account_id=v_visit.account_id and cycle_number=v_visit.cycle_number for update;
+              if v_reward.status='pending' then
+                select * into v_replacement from public.loyalty_program_visits_v166 visit
+                where visit.account_id=v_visit.account_id and visit.cycle_number>v_visit.cycle_number and visit.reversed_at is null
+                order by visit.cycle_number,visit.credited_at,visit.booking_id limit 1 for update;
+                if v_replacement.booking_id is not null then
+                  -- Keep a still-valid pending entitlement by moving the earliest later
+                  -- completed visit into the gap left by this reversal.
+                  update public.loyalty_program_visits_v166 set cycle_number=v_visit.cycle_number,rule_id=v_visit.rule_id
+                  where booking_id=v_replacement.booking_id;
+                else
+                  update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=v_reward.id;
+                  insert into public.loyalty_program_history_v166(
+                    organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,reason,details
+                  ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+                    v_reward.id,'reward_voided','Завершённый визит отменён или изменён',jsonb_build_object('cycle_number',v_visit.cycle_number));
+                  if v_account.cycle_number=v_visit.cycle_number+1 and v_account.manual_progress=0 then
+                    update public.loyalty_program_accounts_v166 set cycle_number=v_visit.cycle_number,
+                      current_rule_id=v_visit.rule_id,updated_at=now() where id=v_account.id;
+                    v_account.cycle_number:=v_visit.cycle_number;
+                  end if;
+                end if;
+              elsif v_reward.status in ('redeemed','expired') and v_account.cycle_number>v_visit.cycle_number then
+                -- A final reward stays in history; compensate its invalidated source by
+                -- requiring one additional completed visit in the current cycle.
+                update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now()
+                where id=v_account.id returning * into v_account;
+              end if;
+              select count(*)+case when v_account.cycle_number=v_visit.cycle_number then v_account.manual_progress else 0 end into v_progress
+              from public.loyalty_program_visits_v166 visit
+              where visit.account_id=v_visit.account_id and visit.cycle_number=v_visit.cycle_number and visit.reversed_at is null;
+              insert into public.loyalty_program_history_v166(
+                organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details
+              ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+                'visit_reversed',-1,greatest(0,v_progress),v_visit.reversal_reason,jsonb_build_object(
+                  'cycle_number',v_visit.cycle_number,'replacement_booking_id',v_replacement.booking_id));
+              return;
+            end if;
+
+            if v_visit.booking_id is not null and v_visit.reversed_at is null then return; end if;
+            if not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=v_booking.organization_id),false) then return; end if;
+            select * into v_rule from public.loyalty_program_rules_v166
+            where organization_id=v_booking.organization_id and active;
+            -- The completion event is authoritative. A booking may have been scheduled
+            -- before the program was enabled and still be the first visit completed
+            -- afterwards. Existing outcomes are never backfilled by this migration.
+            if v_rule.id is null then return; end if;
+
+            insert into public.loyalty_program_accounts_v166(organization_id,client_account_id,current_rule_id)
+            values(v_booking.organization_id,v_booking.client_account_id,v_rule.id)
+            on conflict(organization_id,client_account_id) do nothing;
+            select * into v_account from public.loyalty_program_accounts_v166
+            where organization_id=v_booking.organization_id and client_account_id=v_booking.client_account_id for update;
+            select * into v_rule from public.loyalty_program_rules_v166 where id=v_account.current_rule_id;
+
+            if v_visit.booking_id is null then
+              insert into public.loyalty_program_visits_v166(
+                booking_id,organization_id,account_id,client_account_id,rule_id,cycle_number
+              ) values(p_booking,v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number);
+            else
+              update public.loyalty_program_visits_v166 set reversed_at=null,reversal_reason=null,credited_at=now(),
+                account_id=v_account.id,rule_id=v_rule.id,cycle_number=v_account.cycle_number
+              where booking_id=p_booking;
+            end if;
+            select count(*)+v_account.manual_progress into v_progress
+            from public.loyalty_program_visits_v166 visit
+            where visit.account_id=v_account.id and visit.cycle_number=v_account.cycle_number and visit.reversed_at is null;
+            insert into public.loyalty_program_history_v166(
+              organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,details
+            ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,
+              'visit_counted',1,least(v_progress,v_rule.goal_visits),jsonb_build_object('cycle_number',v_account.cycle_number));
+
+            if v_progress>=v_rule.goal_visits then
+              insert into public.loyalty_program_rewards_v166(
+                organization_id,account_id,client_account_id,rule_id,cycle_number,reward_kind,reward_value,
+                reward_title,reward_terms,expires_at
+              ) values(
+                v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number,
+                v_rule.reward_kind,v_rule.reward_value,v_rule.reward_title,v_rule.reward_terms,
+                case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end
+              ) on conflict(organization_id,account_id,cycle_number) do update set
+                status='pending',issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+                redemption_request_id=null,redemption_reason=null,updated_at=now()
+                where public.loyalty_program_rewards_v166.status='voided'
+              returning * into v_reward;
+              if v_reward.id is not null then
+                insert into public.loyalty_program_history_v166(
+                  organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,progress_after,details
+                ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,v_reward.id,
+                  'reward_issued',0,jsonb_build_object('cycle_number',v_account.cycle_number,'reward_title',v_rule.reward_title));
+                select * into v_rule from public.loyalty_program_rules_v166
+                  where organization_id=v_booking.organization_id and active;
+                update public.loyalty_program_accounts_v166 set cycle_number=cycle_number+1,current_rule_id=v_rule.id,
+                  manual_progress=0,updated_at=now() where id=v_account.id;
+              end if;
+            end if;
+          end $old$,$new$
+          declare
+            v_booking public.bookings%rowtype; v_outcome public.booking_outcomes%rowtype;
+            v_visit public.loyalty_program_visits_v166%rowtype;
+            v_rule public.loyalty_program_rules_v166%rowtype;
+            v_account public.loyalty_program_accounts_v166%rowtype;
+            v_reward public.loyalty_program_rewards_v166%rowtype;
+            v_replacement public.loyalty_program_visits_v166%rowtype;
+            v_qualifies boolean; v_progress integer; v_count integer;
+          begin
+            if p_booking is null then return; end if;
+            perform pg_advisory_xact_lock(hashtextextended(p_booking::text,16601));
+            select * into v_booking from public.bookings booking where booking.id=p_booking;
+            if v_booking.id is null or v_booking.organization_id is null or v_booking.client_account_id is null then return; end if;
+            select * into v_outcome from public.booking_outcomes outcome where outcome.booking_id=p_booking;
+            v_qualifies:=v_booking.status<>'cancelled' and v_outcome.visit_status='completed'
+              and v_booking.booking_date+v_booking.booking_time<=timezone('Europe/Samara',now());
+            select * into v_visit from public.loyalty_program_visits_v166 visit where visit.booking_id=p_booking for update;
+
+            if not v_qualifies then
+              if v_visit.booking_id is null or v_visit.reversed_at is not null then return; end if;
+              update public.loyalty_program_visits_v166 set reversed_at=now(),reversal_reason=
+                case when v_booking.status='cancelled' then 'Запись отменена' else 'Визит больше не завершён' end
+              where booking_id=p_booking returning * into v_visit;
+              -- Referral accounts use the same cancellation path for both contribution
+              -- kinds. Non-referral accounts retain their existing cycle handling.
+              if exists(select 1 from public.referral_credits_v208 where account_id=v_visit.account_id) then
+                perform public.reverse_minuta_loyalty_unit_v208(v_visit.account_id,v_visit.cycle_number,p_booking,null,false);
+                return;
+              end if;
+              select * into v_account from public.loyalty_program_accounts_v166 where id=v_visit.account_id for update;
+              select * into v_reward from public.loyalty_program_rewards_v166
+                where organization_id=v_visit.organization_id and account_id=v_visit.account_id and cycle_number=v_visit.cycle_number for update;
+              if v_reward.status='pending' then
+                select * into v_replacement from public.loyalty_program_visits_v166 visit
+                where visit.account_id=v_visit.account_id and visit.cycle_number>v_visit.cycle_number and visit.reversed_at is null
+                order by visit.cycle_number,visit.credited_at,visit.booking_id limit 1 for update;
+                if v_replacement.booking_id is not null then
+                  -- Keep a still-valid pending entitlement by moving the earliest later
+                  -- completed visit into the gap left by this reversal.
+                  update public.loyalty_program_visits_v166 set cycle_number=v_visit.cycle_number,rule_id=v_visit.rule_id
+                  where booking_id=v_replacement.booking_id;
+                else
+                  update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=v_reward.id;
+                  insert into public.loyalty_program_history_v166(
+                    organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,reason,details
+                  ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+                    v_reward.id,'reward_voided','Завершённый визит отменён или изменён',jsonb_build_object('cycle_number',v_visit.cycle_number));
+                  if v_account.cycle_number=v_visit.cycle_number+1 and v_account.manual_progress=0 then
+                    update public.loyalty_program_accounts_v166 set cycle_number=v_visit.cycle_number,
+                      current_rule_id=v_visit.rule_id,updated_at=now() where id=v_account.id;
+                    v_account.cycle_number:=v_visit.cycle_number;
+                  end if;
+                end if;
+              elsif v_reward.status in ('redeemed','expired') and v_account.cycle_number>v_visit.cycle_number then
+                -- A final reward stays in history; compensate its invalidated source by
+                -- requiring one additional completed visit in the current cycle.
+                update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now()
+                where id=v_account.id returning * into v_account;
+              end if;
+              select count(*)+case when v_account.cycle_number=v_visit.cycle_number then v_account.manual_progress else 0 end into v_progress
+              from public.loyalty_program_visits_v166 visit
+              where visit.account_id=v_visit.account_id and visit.cycle_number=v_visit.cycle_number and visit.reversed_at is null;
+              insert into public.loyalty_program_history_v166(
+                organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details
+              ) values(v_visit.organization_id,v_visit.client_account_id,v_visit.account_id,v_visit.rule_id,p_booking,
+                'visit_reversed',-1,greatest(0,least(100,v_progress)),v_visit.reversal_reason,jsonb_build_object(
+                  'cycle_number',v_visit.cycle_number,'replacement_booking_id',v_replacement.booking_id));
+              return;
+            end if;
+
+            if v_visit.booking_id is not null and v_visit.reversed_at is null then return; end if;
+            if not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=v_booking.organization_id),false) then return; end if;
+            select * into v_rule from public.loyalty_program_rules_v166
+            where organization_id=v_booking.organization_id and active;
+            -- The completion event is authoritative. A booking may have been scheduled
+            -- before the program was enabled and still be the first visit completed
+            -- afterwards. Existing outcomes are never backfilled by this migration.
+            if v_rule.id is null then return; end if;
+
+            insert into public.loyalty_program_accounts_v166(organization_id,client_account_id,current_rule_id)
+            values(v_booking.organization_id,v_booking.client_account_id,v_rule.id)
+            on conflict(organization_id,client_account_id) do nothing;
+            select * into v_account from public.loyalty_program_accounts_v166
+            where organization_id=v_booking.organization_id and client_account_id=v_booking.client_account_id for update;
+            select * into v_rule from public.loyalty_program_rules_v166 where id=v_account.current_rule_id;
+
+            if v_visit.booking_id is null then
+              insert into public.loyalty_program_visits_v166(
+                booking_id,organization_id,account_id,client_account_id,rule_id,cycle_number
+              ) values(p_booking,v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number);
+            else
+              update public.loyalty_program_visits_v166 set reversed_at=null,reversal_reason=null,credited_at=now(),
+                account_id=v_account.id,rule_id=v_rule.id,cycle_number=v_account.cycle_number
+              where booking_id=p_booking;
+            end if;
+            select count(*)+v_account.manual_progress into v_progress
+            from public.loyalty_program_visits_v166 visit
+            where visit.account_id=v_account.id and visit.cycle_number=v_account.cycle_number and visit.reversed_at is null;
+            insert into public.loyalty_program_history_v166(
+              organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,details
+            ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,
+              'visit_counted',1,greatest(0,least(v_progress,v_rule.goal_visits)),jsonb_build_object('cycle_number',v_account.cycle_number));
+
+            if v_progress>=v_rule.goal_visits then
+              insert into public.loyalty_program_rewards_v166(
+                organization_id,account_id,client_account_id,rule_id,cycle_number,reward_kind,reward_value,
+                reward_title,reward_terms,expires_at
+              ) values(
+                v_booking.organization_id,v_account.id,v_booking.client_account_id,v_rule.id,v_account.cycle_number,
+                v_rule.reward_kind,v_rule.reward_value,v_rule.reward_title,v_rule.reward_terms,
+                case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end
+              ) on conflict(organization_id,account_id,cycle_number) do update set
+                status='pending',rule_id=excluded.rule_id,reward_kind=excluded.reward_kind,reward_value=excluded.reward_value,
+                reward_title=excluded.reward_title,reward_terms=excluded.reward_terms,issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+                redemption_request_id=null,redemption_reason=null,updated_at=now()
+                where public.loyalty_program_rewards_v166.status='voided'
+              returning * into v_reward;
+              if v_reward.id is not null then
+                insert into public.loyalty_program_history_v166(
+                  organization_id,client_account_id,account_id,rule_id,booking_id,reward_id,event_type,progress_after,details
+                ) values(v_booking.organization_id,v_booking.client_account_id,v_account.id,v_rule.id,p_booking,v_reward.id,
+                  'reward_issued',0,jsonb_build_object('cycle_number',v_account.cycle_number,'reward_title',v_rule.reward_title));
+                select * into v_rule from public.loyalty_program_rules_v166
+                  where organization_id=v_booking.organization_id and active;
+                update public.loyalty_program_accounts_v166 set cycle_number=cycle_number+1,current_rule_id=v_rule.id,
+                  manual_progress=0,updated_at=now() where id=v_account.id;
+              end if;
+            end if;
+          end $new$)) as c(signature,expected_hash,old_source,new_source) loop
+            v_oid:=to_regprocedure(r.signature);
+            if v_oid is null then continue;end if;
+            select replace(prosrc,chr(13),'') into v_body from pg_proc where oid=v_oid;
+            if encode(pg_catalog.sha256(convert_to(v_body,'UTF8')),'hex')<>r.expected_hash then
+             raise exception using errcode='55000',message='referral_preview_source_drift';end if;
+            v_definition:=pg_get_functiondef(v_oid);
+            insert into public.referral_compat_source_v208 values(r.signature,v_definition);
+            execute replace(replace(v_definition,chr(13),''),r.old_source,r.new_source);
+           end loop;
+          end $compat$;
+          create table public.referral_settings_v208(
+           organization_id uuid primary key references public.organizations(id) on delete restrict,
+           enabled boolean not null default false,revision integer not null default 1,updated_by uuid references auth.users(id),updated_at timestamptz not null default now());
+          create table public.referral_codes_v208(
+           id uuid primary key default gen_random_uuid(),organization_id uuid not null references public.organizations(id) on delete restrict,
+           inviter_account_id uuid not null references public.client_accounts(id) on delete restrict,
+           code text not null check(code ~ '^[A-F0-9]{12}$'),unique(organization_id,inviter_account_id),unique(organization_id,code),unique(id,organization_id));
+          create table public.referrals_v208(
+           id uuid primary key default gen_random_uuid(),organization_id uuid not null references public.organizations(id) on delete restrict,
+           inviter_account_id uuid not null references public.client_accounts(id) on delete restrict,
+           invited_account_id uuid not null references public.client_accounts(id) on delete restrict,
+           created_at timestamptz not null default now(),check(inviter_account_id<>invited_account_id),unique(organization_id,invited_account_id));
+          create index on public.referrals_v208(organization_id,inviter_account_id);
+          create table public.referral_credits_v208(
+           id uuid primary key,referral_id uuid not null references public.referrals_v208(id) on delete restrict,
+           booking_id uuid not null references public.bookings(id) on delete restrict,
+           account_id uuid not null references public.loyalty_program_accounts_v166(id) on delete restrict,
+           cycle_number integer not null,active boolean not null default true,created_at timestamptz not null default now(),reversed_at timestamptz);
+          create unique index on public.referral_credits_v208(referral_id) where active;
+          do $$declare t text;begin
+           foreach t in array array['referral_source_v208','referral_settings_v208','referral_codes_v208','referrals_v208','referral_credits_v208'] loop
+            execute format('alter table public.%I enable row level security',t);
+            execute format('revoke all on public.%I from public,anon,authenticated,service_role',t);
+           end loop;
+          end $$;
+          create or replace function public.apply_minuta_loyalty_progress_v208(
+            p_organization uuid,p_client_account uuid,p_delta integer,p_reason text,p_request_id uuid,p_automated boolean
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_account public.loyalty_program_accounts_v166%rowtype;
+            v_rule public.loyalty_program_rules_v166%rowtype; v_existing public.loyalty_program_history_v166%rowtype;
+            v_visits integer; v_progress integer; v_reward public.loyalty_program_rewards_v166%rowtype;
+          begin
+            -- Authorization belongs to the public wrapper or the private referral reconciler.
+            if p_request_id is null or p_delta=0 or p_delta not between -100 and 100
+               or char_length(btrim(coalesce(p_reason,''))) not between 3 and 500 then
+              raise exception using errcode='22023',message='invalid_loyalty_progress_adjustment';
+            end if;
+            -- A verified persistent referral link is the automated organization scope.
+            -- Deleting the inviter's last future booking cannot reject someone else's
+            -- paid visit. Public manual adjustment retains its original booking gate.
+            if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account)
+               and not (p_automated is true and exists(select 1 from public.referrals_v208 r
+                 join public.referral_codes_v208 c on c.organization_id=r.organization_id and c.inviter_account_id=r.inviter_account_id
+                 where r.organization_id=p_organization and r.inviter_account_id=p_client_account)) then
+              raise exception using errcode='42501',message='loyalty_client_not_in_organization';
+            end if;
+            perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||p_client_account::text,16602));
+            select * into v_existing from public.loyalty_program_history_v166
+              where organization_id=p_organization and request_id=p_request_id;
+            if found then
+              if v_existing.client_account_id<>p_client_account or v_existing.progress_delta<>p_delta
+                 or v_existing.reason<>btrim(p_reason) then
+                raise exception using errcode='23505',message='loyalty_program_request_conflict';
+              end if;
+              return jsonb_build_object('progress',v_existing.progress_after,'recovered',true);
+            end if;
+            if not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=p_organization),false) then
+              raise exception using errcode='55000',message='loyalty_program_disabled';
+            end if;
+            select * into v_rule from public.loyalty_program_rules_v166 where organization_id=p_organization and active;
+            insert into public.loyalty_program_accounts_v166(organization_id,client_account_id,current_rule_id)
+              values(p_organization,p_client_account,v_rule.id) on conflict(organization_id,client_account_id) do nothing;
+            select * into v_account from public.loyalty_program_accounts_v166
+              where organization_id=p_organization and client_account_id=p_client_account for update;
+            select * into v_rule from public.loyalty_program_rules_v166 where id=v_account.current_rule_id;
+            select count(*) into v_visits from public.loyalty_program_visits_v166
+              where account_id=v_account.id and cycle_number=v_account.cycle_number and reversed_at is null;
+            v_progress:=v_visits+v_account.manual_progress+p_delta;
+            if (v_progress<0 and not p_automated) or v_progress>v_rule.goal_visits then
+              raise exception using errcode='22023',message='invalid_loyalty_progress_result';
+            end if;
+            update public.loyalty_program_accounts_v166 set manual_progress=manual_progress+p_delta,updated_at=now()
+              where id=v_account.id;
+            insert into public.loyalty_program_history_v166(
+              organization_id,client_account_id,account_id,rule_id,event_type,progress_delta,progress_after,reason,request_id,actor_id
+            ) values(p_organization,p_client_account,v_account.id,v_rule.id,'manual_adjustment',p_delta,greatest(0,v_progress),btrim(p_reason),p_request_id,auth.uid());
+            if v_progress=v_rule.goal_visits then
+              insert into public.loyalty_program_rewards_v166(
+                organization_id,account_id,client_account_id,rule_id,cycle_number,reward_kind,reward_value,reward_title,reward_terms,expires_at
+              ) values(p_organization,v_account.id,p_client_account,v_rule.id,v_account.cycle_number,v_rule.reward_kind,v_rule.reward_value,
+                v_rule.reward_title,v_rule.reward_terms,case when v_rule.validity_days is null then null else now()+make_interval(days=>v_rule.validity_days) end)
+              on conflict(organization_id,account_id,cycle_number) do update set
+                status='pending',rule_id=excluded.rule_id,reward_kind=excluded.reward_kind,reward_value=excluded.reward_value,
+                reward_title=excluded.reward_title,reward_terms=excluded.reward_terms,issued_at=now(),expires_at=excluded.expires_at,redeemed_at=null,redeemed_booking_id=null,
+                redemption_request_id=null,redemption_reason=null,updated_at=now()
+                where public.loyalty_program_rewards_v166.status='voided'
+              returning * into v_reward;
+              if v_reward.id is not null then
+                insert into public.loyalty_program_history_v166(
+                  organization_id,client_account_id,account_id,rule_id,reward_id,event_type,progress_after,details
+                ) values(p_organization,p_client_account,v_account.id,v_rule.id,v_reward.id,'reward_issued',0,
+                  jsonb_build_object('cycle_number',v_account.cycle_number,'source','manual_adjustment'));
+                select * into v_rule from public.loyalty_program_rules_v166 where organization_id=p_organization and active;
+                update public.loyalty_program_accounts_v166 set cycle_number=cycle_number+1,current_rule_id=v_rule.id,
+                  manual_progress=0,updated_at=now() where id=v_account.id;
+              end if;
+            end if;
+            return jsonb_build_object('progress',case when v_reward.id is null then greatest(0,v_progress) else 0 end,'reward_id',v_reward.id,'recovered',false);
+          end $$;
+
+          revoke all on function public.apply_minuta_loyalty_progress_v208(uuid,uuid,integer,text,uuid,boolean) from public,anon,authenticated,service_role;
+          create or replace function public.adjust_minuta_loyalty_progress_v166(
+           p_organization uuid,p_client_account uuid,p_delta integer,p_reason text,p_request_id uuid
+          ) returns jsonb language plpgsql security definer set search_path='' as $$begin
+           if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then
+            raise exception using errcode='42501',message='loyalty_program_management_denied';end if;
+           perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+           return public.apply_minuta_loyalty_progress_v208(p_organization,p_client_account,p_delta,p_reason,p_request_id,false);
+          end $$;
+
+          -- One missing contribution follows the existing v166 cycles. No second reward
+          -- ledger: pending/final rewards, visits and account debt stay in v166 tables.
+          create function public.reverse_minuta_loyalty_unit_v208(
+           p_account uuid,p_cycle integer,p_booking uuid,p_credit uuid,p_manual boolean
+          ) returns void language plpgsql security definer set search_path='' as $$
+          declare a public.loyalty_program_accounts_v166%rowtype;w public.loyalty_program_rewards_v166%rowtype;
+           v_hole integer:=p_cycle;v_donor integer;v_open_progress integer;v_count integer;v_goal integer;
+           v_visit uuid;v_referral uuid;
+          begin
+           select * into a from public.loyalty_program_accounts_v166 where id=p_account for update;
+           if a.id is null then raise exception 'referral_account_missing';end if;
+           loop
+            select * into w from public.loyalty_program_rewards_v166 where account_id=a.id and cycle_number=v_hole for update;
+            if w.status is distinct from 'pending' then
+             -- An ordinary open-cycle visit has already been removed from the count.
+             -- A referral is manual progress; a final reward always needs compensation.
+             if v_hole<>a.cycle_number or p_manual then
+              update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
+             end if;
+             exit;
+            end if;
+            select min(cycle_number) into v_donor from public.loyalty_program_rewards_v166
+             where account_id=a.id and cycle_number>v_hole and cycle_number<a.cycle_number and status<>'voided';
+            select count(*)+a.manual_progress into v_open_progress from public.loyalty_program_visits_v166
+             where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+            if v_donor is null and v_open_progress<=0 then
+             -- Reopen the last pending cycle with its original rule. Open-cycle debt
+             -- and visits survive; closed-cycle manual/referral progress is goal-1.
+             select goal_visits into v_goal from public.loyalty_program_rules_v166 where id=w.rule_id;
+             update public.loyalty_program_rewards_v166 set status='voided',updated_at=now() where id=w.id;
+             update public.loyalty_program_visits_v166 set cycle_number=v_hole,rule_id=w.rule_id
+              where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+             update public.referral_credits_v208 set cycle_number=v_hole
+              where account_id=a.id and cycle_number=a.cycle_number and active;
+             select count(*) into v_count from public.loyalty_program_visits_v166
+              where account_id=a.id and cycle_number=v_hole and reversed_at is null;
+             update public.loyalty_program_accounts_v166 set cycle_number=v_hole,current_rule_id=w.rule_id,
+              manual_progress=v_goal-1+v_open_progress-v_count,updated_at=now() where id=a.id;
+             insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,reward_id,event_type,reason,details)
+              values(a.organization_id,a.client_account_id,a.id,w.rule_id,w.id,'reward_voided','Вклад в программу отменён',jsonb_build_object('referral_credit',p_credit,'booking_id',p_booking));
+             exit;
+            end if;
+            v_donor:=coalesce(v_donor,a.cycle_number);v_visit:=null;v_referral:=null;
+            select booking_id into v_visit from public.loyalty_program_visits_v166
+             where account_id=a.id and cycle_number=v_donor and reversed_at is null order by credited_at,booking_id limit 1 for update;
+            if v_visit is not null then
+             update public.loyalty_program_visits_v166 set cycle_number=v_hole,rule_id=w.rule_id where booking_id=v_visit;
+            else
+             select id into v_referral from public.referral_credits_v208
+              where account_id=a.id and cycle_number=v_donor and active order by created_at,id limit 1 for update;
+             if v_referral is not null then update public.referral_credits_v208 set cycle_number=v_hole where id=v_referral;end if;
+             -- Closed cycles encode the rest as manual progress. Record the transfer
+             -- below and continue through the donor reward, including manual-only ones.
+             if v_donor=a.cycle_number then
+              update public.loyalty_program_accounts_v166 set manual_progress=manual_progress-1,updated_at=now() where id=a.id;
+             end if;
+            end if;
+            insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,event_type,progress_delta,progress_after,reason,details)
+             values(a.organization_id,a.client_account_id,a.id,w.rule_id,'manual_adjustment',0,0,'Перенос прогресса после отмены вклада',
+              jsonb_build_object('referral_credit',p_credit,'from_cycle',v_donor,'to_cycle',v_hole,'booking_id',v_visit,'moved_referral_credit',v_referral));
+            if v_donor=a.cycle_number then exit;end if;
+            v_hole:=v_donor;
+           end loop;
+           select * into a from public.loyalty_program_accounts_v166 where id=p_account;
+           select count(*)+a.manual_progress into v_count from public.loyalty_program_visits_v166
+            where account_id=a.id and cycle_number=a.cycle_number and reversed_at is null;
+           insert into public.loyalty_program_history_v166(organization_id,client_account_id,account_id,rule_id,booking_id,event_type,progress_delta,progress_after,reason,details)
+            values(a.organization_id,a.client_account_id,a.id,a.current_rule_id,p_booking,
+             case when p_manual then 'manual_adjustment' else 'visit_reversed' end,-1,greatest(0,least(100,v_count)),
+             'Отмена вклада в программу',jsonb_build_object('referral_credit',p_credit,'cycle_number',p_cycle));
+          end $$;
+          revoke all on function public.reverse_minuta_loyalty_unit_v208(uuid,integer,uuid,uuid,boolean) from public,anon,authenticated,service_role;
+
+
+          create function public.reconcile_minuta_referral_v208(p_referral uuid)
+          returns void language plpgsql security definer set search_path='' as $$
+          declare r public.referrals_v208%rowtype;c public.referral_credits_v208%rowtype;
+           a public.loyalty_program_accounts_v166%rowtype;w public.loyalty_program_rewards_v166%rowtype;
+           v_booking uuid;v_credit uuid;v_cycle integer;v_count integer;v_goal integer;v_result jsonb;v_replacement uuid;
+
+          begin
+           select * into r from public.referrals_v208 where id=p_referral;
+           if not found then return;end if;
+           perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text,20800));
+           select * into c from public.referral_credits_v208 where referral_id=r.id and active for update;
+           -- Use the same completion/time rules as v166, with actual positive full payment.
+           select b.id into v_booking from public.bookings b join public.booking_outcomes o on o.booking_id=b.id
+           where b.organization_id=r.organization_id and b.client_account_id=r.invited_account_id and b.status<>'cancelled'
+             and o.visit_status='completed' and o.payment_method<>'unpaid' and o.amount_rub>0
+             and o.amount_rub>=coalesce(nullif(o.calculated_amount_rub,0),b.total_price_rub)
+             and b.booking_date+b.booking_time<=timezone('Europe/Samara',now())
+           order by b.booking_date,b.booking_time,b.id limit 1;
+           if c.id is not null and c.booking_id is not distinct from v_booking then return;end if;
+           if c.id is not null then
+            perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
+            select * into a from public.loyalty_program_accounts_v166 where id=c.account_id for update;
+            update public.referral_credits_v208 set active=false,reversed_at=now() where id=c.id;
+            perform public.reverse_minuta_loyalty_unit_v208(c.account_id,c.cycle_number,c.booking_id,c.id,true);
+           end if;
+           if v_booking is null or not coalesce((select enabled from public.referral_settings_v208 where organization_id=r.organization_id),false)
+             or not coalesce((select enabled from public.loyalty_program_settings_v166 where organization_id=r.organization_id),false)
+             or not exists(select 1 from public.loyalty_program_rules_v166 where organization_id=r.organization_id and active) then return;end if;
+           perform pg_advisory_xact_lock(hashtextextended(r.organization_id::text||':'||r.inviter_account_id::text,16602));
+           select * into a from public.loyalty_program_accounts_v166 where organization_id=r.organization_id and client_account_id=r.inviter_account_id for update;
+           v_cycle:=coalesce(a.cycle_number,1);v_credit:=gen_random_uuid();
+           v_result:=public.apply_minuta_loyalty_progress_v208(r.organization_id,r.inviter_account_id,1,'Приглашение нового клиента',v_credit,true);
+           select * into a from public.loyalty_program_accounts_v166 where organization_id=r.organization_id and client_account_id=r.inviter_account_id;
+           insert into public.referral_credits_v208(id,referral_id,booking_id,account_id,cycle_number) values(v_credit,r.id,v_booking,a.id,v_cycle);
+          end $$;
+          revoke all on function public.reconcile_minuta_referral_v208(uuid) from public,anon,authenticated,service_role;
+
+          create function public.lock_minuta_referral_scope_v208() returns trigger language plpgsql security definer set search_path='' as $$
+          declare v_org uuid;v_account uuid;v_booking uuid;v_old_org uuid;
+          begin
+           if tg_table_name='bookings' then
+            v_org:=new.organization_id;v_account:=new.client_account_id;
+            if tg_op='UPDATE' then v_old_org:=old.organization_id;end if;
+           else
+            if tg_op='DELETE' then v_booking:=old.booking_id;else v_booking:=new.booking_id;end if;
+            select organization_id,client_account_id into v_org,v_account from public.bookings where id=v_booking;
+           end if;
+           -- Stable organization lock order precedes v166 account locks, also on rebind.
+           for v_org in select distinct x from unnest(array[v_org,v_old_org]) x where x is not null order by x loop
+            if coalesce((select enabled from public.referral_settings_v208 where organization_id=v_org),false)
+              or exists(select 1 from public.referrals_v208 where organization_id=v_org) then
+              perform pg_advisory_xact_lock(hashtextextended(v_org::text,20800));
+            end if;
+           end loop;
+           if tg_op='DELETE' then return old;end if;return new;
+          end $$;
+          create function public.sync_minuta_referral_v208() returns trigger language plpgsql security definer set search_path='' as $$
+          declare v_booking uuid;v_org uuid;v_account uuid;r record;
+          begin
+           if tg_table_name='bookings' then v_booking:=new.id;elsif tg_op='DELETE' then v_booking:=old.booking_id;else v_booking:=new.booking_id;end if;
+           select organization_id,client_account_id into v_org,v_account from public.bookings where id=v_booking;
+           for r in select ref.id from public.referrals_v208 ref where (ref.organization_id=v_org and ref.invited_account_id=v_account)
+            or exists(select 1 from public.referral_credits_v208 c where c.referral_id=ref.id and c.booking_id=v_booking and c.active) loop
+            perform public.reconcile_minuta_referral_v208(r.id);
+           end loop;
+           if tg_op='DELETE' then return old;end if;return new;
+          end $$;
+          revoke all on function public.lock_minuta_referral_scope_v208(),public.sync_minuta_referral_v208() from public,anon,authenticated,service_role;
+          create trigger a_referral_scope_v208 before insert or update or delete on public.booking_outcomes for each row execute function public.lock_minuta_referral_scope_v208();
+          create trigger referral_sync_v208 after insert or update or delete on public.booking_outcomes for each row execute function public.sync_minuta_referral_v208();
+          create trigger a_referral_scope_v208 before update on public.bookings for each row execute function public.lock_minuta_referral_scope_v208();
+          create trigger referral_sync_v208 after update of status,client_account_id,organization_id,booking_date,booking_time,total_price_rub on public.bookings for each row execute function public.sync_minuta_referral_v208();
+
+          create function public.set_minuta_referrals_v208(p_organization uuid,p_enabled boolean,p_revision integer)
+          returns jsonb language plpgsql security definer set search_path='' as $$
+          declare v_row public.referral_settings_v208%rowtype;begin
+           if public.get_minuta_loyalty_program_role_v166(p_organization) is distinct from 'owner' then raise exception using errcode='42501',message='owner_required';end if;
+           if p_enabled is null or p_revision is null or p_revision<0 then raise exception using errcode='22023',message='invalid_referral_setting';end if;
+           perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+           select * into v_row from public.referral_settings_v208 where organization_id=p_organization for update;
+           if found then
+            if v_row.enabled=p_enabled and v_row.revision in(p_revision,p_revision+1) then return to_jsonb(v_row);end if;
+            if v_row.revision<>p_revision then raise exception using errcode='40001',message='referral_setting_changed';end if;
+            update public.referral_settings_v208 set enabled=p_enabled,revision=revision+1,updated_by=auth.uid(),updated_at=now() where organization_id=p_organization returning * into v_row;
+           else
+            if p_revision<>0 then raise exception using errcode='40001',message='referral_setting_changed';end if;
+            insert into public.referral_settings_v208(organization_id,enabled,updated_by) values(p_organization,p_enabled,auth.uid()) returning * into v_row;
+           end if;
+           return to_jsonb(v_row);
+          end $$;
+          create function public.get_minuta_referral_code_v208(p_organization uuid,p_client_account uuid)
+          returns jsonb language plpgsql security definer set search_path='' as $$declare v_code text;begin
+           if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
+           if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then
+            raise exception using errcode='42501',message='referral_client_scope_denied';end if;
+           perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+           select code into v_code from public.referral_codes_v208 where organization_id=p_organization and inviter_account_id=p_client_account;
+           if v_code is null then
+            v_code:=upper(left(replace(gen_random_uuid()::text,'-',''),12));
+            insert into public.referral_codes_v208(organization_id,inviter_account_id,code) values(p_organization,p_client_account,v_code);
+           end if;
+           return jsonb_build_object('organization_id',p_organization,'client_account_id',p_client_account,'code',v_code);
+          end $$;
+          create function public.bind_minuta_referral_v208(p_organization uuid,p_client_account uuid,p_code text)
+          returns jsonb language plpgsql security definer set search_path='' as $$
+          declare v_inviter uuid;r public.referrals_v208%rowtype;begin
+           if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
+           perform pg_advisory_xact_lock(hashtextextended(p_organization::text,20800));
+           if not coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false) then raise exception using errcode='55000',message='referrals_disabled';end if;
+           select inviter_account_id into v_inviter from public.referral_codes_v208 where organization_id=p_organization and code=upper(btrim(p_code));
+           if v_inviter is null or v_inviter=p_client_account then raise exception using errcode='22023',message='invalid_referral_code';end if;
+           select * into r from public.referrals_v208 where organization_id=p_organization and invited_account_id=p_client_account;
+           if found then
+            if r.inviter_account_id<>v_inviter then raise exception using errcode='23505',message='referral_already_bound';end if;
+            return jsonb_build_object('id',r.id,'recovered',true);
+           end if;
+           -- An existing relationship survives loss of a future booking (replay above).
+           -- A new relationship still requires both clients in this organization.
+           if not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=v_inviter)
+            or not exists(select 1 from public.bookings where organization_id=p_organization and client_account_id=p_client_account) then raise exception using errcode='42501',message='referral_client_scope_denied';end if;
+           if exists(select 1 from public.bookings b join public.booking_outcomes o on o.booking_id=b.id where b.organization_id=p_organization
+             and b.client_account_id=p_client_account and b.status<>'cancelled' and o.visit_status='completed') then
+            raise exception using errcode='22023',message='referral_requires_new_client';end if;
+           insert into public.referrals_v208(organization_id,inviter_account_id,invited_account_id) values(p_organization,v_inviter,p_client_account) returning * into r;
+           return jsonb_build_object('id',r.id,'recovered',false);
+          end $$;
+          create function public.get_minuta_referrals_v208(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path='' as $$begin
+           if coalesce(public.get_minuta_loyalty_program_role_v166(p_organization) not in ('owner','admin'),true) then raise exception using errcode='42501',message='referral_access_denied';end if;
+           return jsonb_build_object('organization_id',p_organization,
+           'enabled',coalesce((select enabled from public.referral_settings_v208 where organization_id=p_organization),false),
+           'revision',coalesce((select revision from public.referral_settings_v208 where organization_id=p_organization),0),
+           'referrals',coalesce((select jsonb_agg(jsonb_build_object('id',r.id,'inviter_account_id',r.inviter_account_id,'invited_account_id',r.invited_account_id,
+           'credited',exists(select 1 from public.referral_credits_v208 c where c.referral_id=r.id and c.active)) order by r.created_at desc,r.id)
+           from public.referrals_v208 r where r.organization_id=p_organization),'[]'::jsonb));
+          end $$;
+          revoke all on function public.set_minuta_referrals_v208(uuid,boolean,integer),public.get_minuta_referral_code_v208(uuid,uuid),
+           public.bind_minuta_referral_v208(uuid,uuid,text),public.get_minuta_referrals_v208(uuid) from public,anon,authenticated,service_role;
+          grant execute on function public.set_minuta_referrals_v208(uuid,boolean,integer),public.get_minuta_referral_code_v208(uuid,uuid),
+           public.bind_minuta_referral_v208(uuid,uuid,text),public.get_minuta_referrals_v208(uuid) to authenticated;
+
+
+          set local lock_timeout='5s';
+          set local statement_timeout='30s';
+
+          -- Registration only. Migration never enables a remote application.
+          create table public.journal_apps_v209 (
+            id uuid primary key,
+            organization_id uuid not null references public.organizations(id) on delete restrict,
+            title text not null check(char_length(btrim(title)) between 1 and 120),
+            app_url text not null check(char_length(app_url) between 10 and 1000),
+            origin text not null,
+            slots text[] not null check(cardinality(slots) between 1 and 2 and slots <@ array['journal','booking']::text[]),
+            enabled boolean not null default false,
+            revision integer not null default 1 check(revision>0),
+            updated_by uuid not null references auth.users(id) on delete restrict,
+            updated_at timestamptz not null default now(),
+            unique(id,organization_id)
+          );
+          alter table public.journal_apps_v209 enable row level security;
+          revoke all on public.journal_apps_v209 from public,anon,authenticated,service_role;
+
+          create function public.save_minuta_journal_app_v209(
+            p_organization uuid,p_app uuid,p_title text,p_url text,p_slots text[],p_enabled boolean,p_revision integer
+          ) returns jsonb language plpgsql security definer set search_path='' as $$
+          declare v_actor uuid;v_origin text;v_existing public.journal_apps_v209%rowtype;v_row public.journal_apps_v209%rowtype;
+          begin
+            -- Reuse the integration owner's authorization, including active organization.
+            v_actor:=public.require_minuta_integration_owner_v142(p_organization);
+            if p_app is null or p_enabled is null or p_revision is null or p_revision<0
+               or char_length(btrim(coalesce(p_title,''))) not between 1 and 120
+               or p_slots is null or cardinality(p_slots) not between 1 and 2
+               or not(p_slots <@ array['journal','booking']::text[]) or array_position(p_slots,null) is not null
+               or char_length(coalesce(p_url,''))>1000
+               or p_url !~ '^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[A-Za-z0-9_./~!$&()*+,;=:@%-]*)?$'
+               or p_url ~ '(%0[0-9a-fA-F]|%1[0-9a-fA-F]|%7[fF])' then
+              raise exception using errcode='22023',message='invalid_journal_app';
+            end if;
+            v_origin:=(regexp_match(p_url,'^(https://[^/]+)'))[1];
+            perform pg_advisory_xact_lock(hashtextextended(p_app::text,20901));
+            select * into v_existing from public.journal_apps_v209 where id=p_app for update;
+            if found then
+              if v_existing.organization_id<>p_organization then
+                raise exception using errcode='42501',message='journal_app_scope_denied';
+              end if;
+              -- An exact replay after a lost response has no second write or revision.
+              if row(v_existing.title,v_existing.app_url,v_existing.slots,v_existing.enabled)
+                 is not distinct from row(btrim(p_title),p_url,p_slots,p_enabled)
+                 and v_existing.revision in (p_revision,p_revision+1) then
+                return jsonb_build_object('id',p_app,'organization_id',p_organization,'revision',v_existing.revision,'recovered',true);
+              end if;
+              if v_existing.revision<>p_revision then
+                raise exception using errcode='40001',message='journal_app_revision_conflict';
+              end if;
+              update public.journal_apps_v209 set title=btrim(p_title),app_url=p_url,origin=v_origin,slots=p_slots,
+                enabled=p_enabled,revision=revision+1,updated_by=v_actor,updated_at=now() where id=p_app returning * into v_row;
+            else
+              if p_revision<>0 then raise exception using errcode='40001',message='journal_app_revision_conflict';end if;
+              insert into public.journal_apps_v209(id,organization_id,title,app_url,origin,slots,enabled,updated_by)
+                values(p_app,p_organization,btrim(p_title),p_url,v_origin,p_slots,p_enabled,v_actor) returning * into v_row;
+            end if;
+            return jsonb_build_object('id',p_app,'organization_id',p_organization,'revision',v_row.revision,'recovered',false);
+          end $$;
+
+          create function public.get_minuta_journal_apps_v209(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path='' as $$
+          declare v_role text;
+          begin
+            select m.role into v_role from public.organization_memberships m
+              join public.organizations o on o.id=m.organization_id and o.status='active'
+              where m.organization_id=p_organization and m.user_id=auth.uid() and m.active;
+            if v_role is null then raise exception using errcode='42501',message='journal_app_membership_required';end if;
+            return jsonb_build_object('organization_id',p_organization,'can_manage',v_role in ('owner','admin'),
+              'apps',coalesce((select jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'url',a.app_url,'origin',a.origin,
+                'slots',a.slots,'enabled',a.enabled,'revision',a.revision) order by a.title,a.id)
+                from public.journal_apps_v209 a where a.organization_id=p_organization and (a.enabled or v_role in ('owner','admin'))),'[]'::jsonb));
+          end $$;
+          revoke all on function public.save_minuta_journal_app_v209(uuid,uuid,text,text,text[],boolean,integer),
+            public.get_minuta_journal_apps_v209(uuid) from public,anon,authenticated,service_role;
+          grant execute on function public.save_minuta_journal_app_v209(uuid,uuid,text,text,text[],boolean,integer),
+            public.get_minuta_journal_apps_v209(uuid) to authenticated;
+          do $post$
+          begin
+           if (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname~'_v20[789]$')<>11
+           or (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$')<>14
+           or (select count(*) from pg_trigger t join (values
+           ('public.bookings','a_referral_scope_v208','public.lock_minuta_referral_scope_v208()',19),
+           ('public.bookings','referral_sync_v208','public.sync_minuta_referral_v208()',17),
+           ('public.booking_outcomes','a_referral_scope_v208','public.lock_minuta_referral_scope_v208()',31),
+           ('public.booking_outcomes','referral_sync_v208','public.sync_minuta_referral_v208()',29)
+           ) e(rel,name,fun,kind) on t.tgrelid=e.rel::regclass and t.tgname=e.name and t.tgfoid=e.fun::regprocedure
+           where not t.tgisinternal and t.tgenabled='O' and t.tgtype=e.kind)<>4
+           or (select count(*) from public.referral_source_v208)<>1
+           or (select count(*) from public.guest_crm_source_v207)<>1
+           or exists(select from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname~'_v20[789]$'
+            and (relowner<>'postgres'::regrole or (relname<>'referral_compat_source_v208' and not relrowsecurity)))
+           or (select count(*) from pg_proc p join (values ('book_minuta_guest_v207','044db4eaa4e11062c36df6a1e07e1bed'),('get_minuta_client_guests_v207','2ee02558daa50a7e1675bacd0efbfd36'),('get_minuta_booking_guest_v207','0acecdf4ffb1aaa730be07be05905806'),('apply_minuta_loyalty_progress_v208','bfe69a1e107902bd7bc3e0101e82f8bc'),('reverse_minuta_loyalty_unit_v208','63730dcd6cbdf7dd4a230737d4c7851e'),('reconcile_minuta_referral_v208','40b7f31dade4d352b415d15cdc8af949'),('lock_minuta_referral_scope_v208','7d75074612f2be85e844804bc7098ab7'),('sync_minuta_referral_v208','66c7ae2f545cfa17fdcdad52c1abcb4a'),('set_minuta_referrals_v208','9d9e612f0a30b2b9380e5ae3876b7dbc'),('get_minuta_referral_code_v208','31a60a6c6573fcde9fb56736f65679fb'),('bind_minuta_referral_v208','7b555c97743facf9064cd6608653c483'),('get_minuta_referrals_v208','811a3207e66d3781fbfc9cc0b0b3c0de'),('save_minuta_journal_app_v209','30e542f6d85fe22cce27e80718f37df5'),('get_minuta_journal_apps_v209','953b138c13ee475a828a85d86527a9c4')) e(name,hash) on p.proname=e.name
+             where p.pronamespace='public'::regnamespace and p.prokind='f' and p.proowner='postgres'::regrole
+             and p.prosecdef and md5(replace(p.prosrc,chr(13),''))=e.hash and 'search_path=""'=any(p.proconfig))<>14
+           then raise exception 'deployed_contract_mismatch';end if;
+          end $post$;
+          do $$
+          declare p record; a boolean;
+          begin
+           if (select count(*) from public.referral_compat_source_v208)<>3 then raise exception 'compat_missing';end if;
+           if exists(select from public.journal_apps_v209) or exists(select from public.referral_settings_v208)
+              or exists(select from public.client_guests_v207) or exists(select from public.guest_bookings_v207)
+              or exists(select from public.guest_booking_requests_v207) or exists(select from public.referrals_v208)
+              or exists(select from public.referral_credits_v208) or exists(select from public.referral_codes_v208)
+           then raise exception 'unexpected_seed';end if;
+           for p in select * from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$' loop
+            a:=p.proname in ('book_minuta_guest_v207','get_minuta_client_guests_v207','get_minuta_booking_guest_v207',
+            'set_minuta_referrals_v208','get_minuta_referral_code_v208','bind_minuta_referral_v208','get_minuta_referrals_v208',
+            'save_minuta_journal_app_v209','get_minuta_journal_apps_v209');
+            if has_function_privilege('authenticated',p.oid,'EXECUTE') is distinct from a
+               or has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE')
+              then raise exception 'unexpected_routine_access';end if;
+           end loop;
+           if exists(select from pg_class c cross join (values('anon'),('authenticated'),('service_role')) as r(who)
+             where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname~'_v20[789]$'
+             and has_table_privilege(r.who::name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+           then raise exception 'unexpected_table_access';end if;
+          end $$;
+          commit;
+          END165
           cat >SHA256SUMS <<'END165'
-          128e0161dfe7273d7d95ca9b031be7c26c6674ea7c27f45ec13f5415f6bc25b3  down207.sql
+          0c7ce9f9a2ead79786d3d1f5237bd582eb0e2bc145935b2feb5cec8a97b40a22  down207.sql
           e4b85a8b2d57c83f5f0a09cc70d1e2d067fdc2710eedab80653f495b93a1f507  down208.sql
           2a08c99c0d59a251f452e5300cf0020571b70421aff79a7c665eb60f4ff8354b  down209.sql
-          76576d43cf7bca6981e995e59748d0c7e546d17d1b954b42ed9504ac29f6ccd8  up207.sql
+          58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          b7e0eea053fa0d5083a3bb5fbf166417717617996a9a245dbc2c886ff4f943ce  scenarios.sql
+          f60f8ee9a86fe0167f2ac1cec987e27504f27b0287f2f29c5c31fe41de65b75a  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
+          d33a5f9ff010936aae3d9c4de98b6b30c86da1169ff603cff4a120615e0c715a  contract.sql
+          c2399c5b7f11f51a9be6e8c23a59b91e1d75527f3a2b422ab879dad513f5be6f  atomic.sql
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
+        if: github.event_name == 'push' && github.event.before == '75ddbb49d83795a21cb8a0cb32a978907b54df3e'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -1174,18 +2175,26 @@ jobs:
             test "$(head -n3 "$1" | paste -sd,)" = "$2"
           }
           apply165() {
-            for n in 207 208 209; do
-              stage="four-$1-$n"
-              pg165 postgres "up$n.sql" applied.log
-            done
+            if [[ "$1" == reapplied ]]; then
+              stage=four-atomic-release-rehearsal
+              pg165 postgres atomic.sql applied.log
+            else
+              for n in 207 208 209; do
+                stage="four-$1-$n"
+                pg165 postgres "up$n.sql" applied.log
+              done
+            fi
             stage="four-$1-privileges"
             pg165 supabase_admin acl.sql acl.log
-            snapshot165 "$1" '10,14,4'
+            snapshot165 "$1" '11,14,4'
           }
           stage=four-165-baseline
           snapshot165 before '0,0,0'
           echo 'PASS offline source compatibility prerequisites v89-v204'
           apply165 installed
+          stage=four-legacy-contract
+          pg165 supabase_admin contract.sql contract.log
+          grep -Ex 'CONTRACT165|adjust:[a-f0-9]{64}|confirm:[a-f0-9]{64}|preview:[a-f0-9]{64}|reconcile:[a-f0-9]{64}' contract.log
           echo 'PASS isolated v207 v208 v209 and effective privileges'
           for n in 209 208 207; do
             stage="four-rollback-$n"
@@ -1207,9 +2216,9 @@ jobs:
           grep -Fxq 'PASS-FOUR-OFFLINE' test.log
           stage=four-discard-synthetic
           pg165 supabase_admin acl.sql acl.log
-          snapshot165 final '10,14,4'
+          snapshot165 final '11,14,4'
           cmp -s installed final
-          echo 'PASS isolated guests, v184 deletion, referrals, journal, retention holds, discard all synthetic changes'
+          echo 'PASS isolated guests, v184 deletion, referrals, journal, retention holds, rollback synthetic rows and restore checked catalog'
           CHECK165
           bash -n "$RUNNER_TEMP/access165.sh"
           bash "$RUNNER_TEMP/access165.sh"
