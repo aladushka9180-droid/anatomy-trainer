@@ -1,6 +1,11 @@
 -- Unnumbered. v164 initial consumption and the v82 unique key remain authoritative.
 begin;
 set local lock_timeout='3s';
+-- Freeze v130 writers across catalog validation and marker backfill.
+select pg_advisory_xact_lock(13000);
+lock table public.organization_inventory_transfer_settings,public.inventory_movements,
+  public.inventory_cost_allocations,public.inventory_movement_cost_snapshots,public.inventory_cost_layers
+  in share row exclusive mode;
 do $preflight$
 begin
   if to_regclass('public.inventory_service_use_once_idx') is null or
@@ -38,6 +43,54 @@ for each row execute function public.protect_minuta_inventory_ledger();
 create trigger visit_material_returns_immutable before update or delete on public.visit_material_returns
 for each row execute function public.protect_minuta_inventory_ledger();
 
+-- Never infer ordering from now(): a waiting transaction may predate the writer.
+-- Only installations still outside FIFO can certify historical unpriced rows.
+-- Already initialized organizations require independent evidence for missing snapshots.
+do $history$
+begin
+  if exists(
+    select from public.inventory_movements m
+    left join public.organization_inventory_transfer_settings f on f.organization_id=m.organization_id
+    left join public.inventory_movement_cost_snapshots s on s.movement_id=m.id and s.organization_id=m.organization_id
+    left join lateral (
+      select sum(a.quantity) qty, bool_and(a.unit_cost_kopecks is not null) complete,
+        round(sum(a.cost_amount_kopecks)) amount,
+        bool_or(l.id is null or a.organization_id<>m.organization_id or l.unit_cost_kopecks is distinct from a.unit_cost_kopecks
+        or a.cost_amount_kopecks is distinct from round(a.quantity*a.unit_cost_kopecks,6)) invalid
+      from public.inventory_cost_allocations a left join public.inventory_cost_layers l
+        on l.id=a.cost_layer_id and l.organization_id=m.organization_id and l.inventory_item_id=m.inventory_item_id
+          and l.warehouse_id=m.warehouse_id
+      where a.movement_id=m.id
+    ) c on true
+    where m.movement_type='service_use' and (m.booking_id is null or m.quantity_delta>=0
+      or (f.initialized_at is not null and (not isfinite(f.initialized_at) or s.movement_id is null
+        or s.quantity_costed<>-m.quantity_delta or c.qty is distinct from -m.quantity_delta or c.invalid
+        or s.cost_complete is distinct from c.complete
+        or s.total_cost_kopecks is distinct from (case when c.complete then c.amount end)))
+      or (f.initialized_at is null and (s.movement_id is not null or c.qty is not null
+        or exists(select from public.inventory_cost_layers l where l.organization_id=m.organization_id)
+        or exists(select from public.inventory_movement_cost_snapshots z where z.organization_id=m.organization_id))))
+  ) or exists(
+    select from public.inventory_cost_layers l
+    join (select cost_layer_id,sum(quantity) used from public.inventory_cost_allocations group by cost_layer_id) c
+      on c.cost_layer_id=l.id
+    where l.original_quantity-l.remaining_quantity<>c.used
+      and exists(select from public.inventory_cost_allocations a join public.inventory_movements m on m.id=a.movement_id
+        where a.cost_layer_id=l.id and m.movement_type='service_use')
+  ) then raise exception 'visit_material_history_unverified'; end if;
+end $history$;
+create table public.visit_material_before_fifo(
+  movement_id bigint primary key references public.inventory_movements(id)
+);
+alter table public.visit_material_before_fifo enable row level security;
+revoke all on public.visit_material_before_fifo from public,anon,authenticated,service_role;
+create trigger visit_material_before_fifo_immutable before update or delete on public.visit_material_before_fifo
+for each row execute function public.protect_minuta_inventory_ledger();
+insert into public.visit_material_before_fifo
+  select m.id from public.inventory_movements m where m.movement_type='service_use'
+    and not exists(select from public.organization_inventory_transfer_settings f
+      where f.organization_id=m.organization_id and f.initialized_at is not null);
+
 -- Called by v130 only when costing is initialized. Restore the original layers,
 -- newest allocation first, so that partial corrections retain the FIFO prefix.
 create function public.restore_visit_layers(p public.inventory_movements)
@@ -51,7 +104,8 @@ begin
   -- Account for every prior movement before touching a layer. A legacy issue
   -- cannot make up for a missing allocation on a later, costed correction.
   for mvt in
-    select m.id,m.created_at,m.quantity_delta,s.movement_id,s.quantity_costed,
+    select m.id,m.quantity_delta,s.movement_id,s.quantity_costed,
+      exists(select from public.visit_material_before_fifo f where f.movement_id=m.id) pre_fifo,
       (select coalesce(sum(c.quantity),0) from public.inventory_cost_allocations c
         where c.movement_id=m.id and c.organization_id=m.organization_id) allocated,
       (select coalesce(sum(t.quantity),0) from public.visit_material_returns t where t.movement_id=m.id) restored,
@@ -66,10 +120,10 @@ begin
     order by m.id
   loop
     if mvt.movement_id is null then
-      if mvt.created_at is null or not isfinite(mvt.created_at) or mvt.created_at>=cutoff
+      if not mvt.pre_fifo
         or mvt.allocated<>0 or mvt.restored<>0 or mvt.unpriced<>0 then raise exception 'visit_allocation_missing'; end if;
       legacy:=legacy-mvt.quantity_delta;
-    elsif mvt.quantity_costed<>abs(mvt.quantity_delta) then raise exception 'visit_allocation_missing';
+    elsif mvt.pre_fifo or mvt.quantity_costed<>abs(mvt.quantity_delta) then raise exception 'visit_allocation_missing';
     elsif mvt.quantity_delta<0 then
       if mvt.allocated<>-mvt.quantity_delta then raise exception 'visit_allocation_missing'; end if;
     else
@@ -99,10 +153,13 @@ begin
     else
       -- Round the cumulative amount per source movement, not each partial return.
       -- This preserves the last kopeck when several corrections undo one issue.
-      total:=total+(select round(sum(c.unit_cost_kopecks*t.quantity))-
-        round(sum(c.unit_cost_kopecks*t.quantity)-qty*a.unit_cost_kopecks)
-        from public.visit_material_returns t join public.inventory_cost_allocations c on c.id=t.allocation_id
-        where c.movement_id=a.movement_id);
+      -- v130 assigns to numeric(24,6) after each layer. Aggregate returns
+      -- per allocation before rounding, even if a layer was returned in parts.
+      total:=total+(select round(sum(round(x.unit_cost_kopecks*x.units,6)))-
+        round(sum(round(x.unit_cost_kopecks*(x.units-case when x.id=a.id then qty else 0 end),6)))
+        from (select c.id,c.unit_cost_kopecks,sum(t.quantity) units
+          from public.visit_material_returns t join public.inventory_cost_allocations c on c.id=t.allocation_id
+          where c.movement_id=a.movement_id group by c.id,c.unit_cost_kopecks) x);
     end if;
     rest:=rest-qty;
   end loop;
@@ -270,12 +327,18 @@ begin
   f:='public.record_minuta_inventory_cost_v130()'::regprocedure;
   select replace(pg_get_functiondef(oid),chr(13),''),replace(prosrc,chr(13),'') into strict ddl,body from pg_proc where oid=f and prosecdef;
   if md5(body)<>'30e68872ed0addf4630c1a6ed20082af' then raise exception 'unexpected definition %',f; end if;
+  ddl:=replace(ddl,$a$  ),false) then return new; end if;$a$,$b$  ),false) then
+    if new.movement_type='service_use' or new.visit_origin is not null then
+      insert into public.visit_material_before_fifo(movement_id) values(new.id);
+    end if;
+    return new;
+  end if;$b$);
   execute replace(ddl,$a$  if new.quantity_delta>0 then$a$,$b$  if new.visit_origin is not null and new.quantity_delta>0 then
     perform public.restore_visit_layers(new);
     return new;
   end if;
   if new.quantity_delta>0 then$b$);
-  if (select md5(prosrc) from pg_proc where oid=f)<>'c9b78abdaa56c823aeb37682398e0054' then raise exception 'unexpected result %',f; end if;
+  if (select md5(prosrc) from pg_proc where oid=f)<>'789cbf6ff41a4e3c02ba1d6a0b48eac2' then raise exception 'unexpected result %',f; end if;
   f:='public.minuta_provider_repeat_visit_payload_v164(uuid,uuid)'::regprocedure;
   select replace(pg_get_functiondef(oid),chr(13),''),replace(prosrc,chr(13),'') into strict ddl,body from pg_proc where oid=f and prosecdef;
   if md5(body)<>'d8b64816e5437d1bdee1ff718bd421a8' then raise exception 'unexpected definition %',f; end if;
