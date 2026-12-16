@@ -9,10 +9,22 @@ create function public.normalize_client_phone(text) returns text language sql im
 create table public.message_conversations_v162(primary_booking_id uuid,deleted_booking_id uuid,
  state text,conversation_kind text,closed_at timestamptz);
 create table public.message_participants_v162(booking_id uuid,deleted_booking_id uuid,active boolean,left_at timestamptz);
+-- Empty CRM dependencies for the exact v134 rename RPC. Full constraints and
+-- source permissions are separately exercised on the restored database.
+create table public.organization_imported_clients(organization_id uuid,normalized_phone text,client_name text,display_phone text,updated_at timestamptz);
+create table public.organization_imported_booking_history(organization_id uuid,normalized_phone text,client_name text,display_phone text);
+create table public.organization_client_profiles(organization_id uuid,normalized_phone text,updated_at timestamptz,updated_by uuid);
+create table public.client_field_values(organization_id uuid,client_phone text,updated_at timestamptz,updated_by uuid);
+create table public.client_record_entries(organization_id uuid,client_phone text);
+create table public.client_result_series(organization_id uuid,client_phone text);
+create table public.client_notes(performer_id uuid,client_phone text);
+create table public.client_avatars(performer_id uuid,client_phone text,updated_at timestamptz);
 create function public.provider_book_appointment(uuid,uuid,date,time,text,text) returns jsonb language plpgsql security definer set search_path='' as $$
 declare b public.bookings%rowtype;begin
  insert into public.bookings values($1,$1,auth.uid(),'10000000-0000-0000-0000-000000000001',
- '30000000-0000-0000-0000-000000000001',$5,$6,$3,$4,'new',$2) returning * into b;
+ '30000000-0000-0000-0000-000000000001',$5,
+ case when $2='40000000-0000-0000-0000-000000000009'::uuid then '70000000002' else $6 end,
+ $3,$4,'new',$2) returning * into b;
  return jsonb_build_object('booking_id',b.id,'booking_code','SYNTHETIC','request_id',$1);
 end $$;
 create table public.synthetic_guest_writer_calls(flow text,arguments jsonb);
