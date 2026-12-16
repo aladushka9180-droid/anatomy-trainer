@@ -43,6 +43,7 @@ try{
     ${piece(130,71,75)}
     ${piece(130,119,182)}
     ${piece(130,236,332)}
+    ${piece(130,382,432)}
     ${piece(164,18,98)}
     ${piece(164,234,284)}
     ${piece(82,377,386)}
@@ -65,6 +66,66 @@ try{
   await assert.rejects(run(apply),/visit_material_schema_mismatch/);
   await run('rollback;alter table inventory_movements enable trigger inventory_movement_cost_v130');
   await run(apply);await run(undo);assert.deepEqual(await defs(),baseline);await run(apply);
+  if(process.argv.includes('--legacy')){
+    await run('delete from organization_inventory_transfer_settings');
+    await receipt(a,8,800);await receipt(b,5,500);
+    await complete();
+    assert.deepEqual(await balances(),[4,3]);
+    assert.deepEqual(await layers(),null);
+    // Pre-initialization correction decreases the outstanding legacy portion.
+    await edit(3,2,'0',id(51));
+    await run("select pg_sleep(0.01)");
+    await run('select public.enable_minuta_inventory_transfers_v130('+org+')');
+    const layerTotals=()=>val("jsonb_agg(q order by inventory_item_id) from (select inventory_item_id,sum(remaining_quantity) q from inventory_cost_layers group by inventory_item_id) t");
+    assert.deepEqual(await layerTotals(),[5,3]);
+    const cancel=()=>run("update booking_outcomes set visit_status='scheduled'");
+    const unknown=()=>val("count(*)::int from inventory_cost_layers where source_movement_id is not null and unit_cost_kopecks is null");
+    await run('begin');
+    await run("update organization_inventory_transfer_settings set initialized_at=(select min(created_at) from inventory_movements where movement_type='service_use')");
+    await assert.rejects(cancel(),/visit_allocation_missing/);
+    await run('rollback');
+    await run('begin');
+    await cancel();await cancel();
+    assert.deepEqual(await balances(),[8,5]);
+    assert.deepEqual(await layerTotals(),[8,5]);
+    assert.equal(await unknown(),2);
+    assert.equal(await val('count(*)::int from visit_material_returns'),0);
+    assert.equal(await val('count(*)::int from inventory_movement_cost_snapshots where not cost_complete and total_cost_kopecks is null'),2);
+    await complete();await complete();
+    assert.deepEqual(await balances(),[5,3]);
+    await cancel();
+    assert.deepEqual(await layerTotals(),[8,5]);
+    assert.equal(await unknown(),2);
+    await run('rollback');
+
+    // Exhaust the opening layer and issue two additional units at a known cost.
+    await receipt(a,4,800);
+    await edit(10,2,(await state()).version,id(52));
+    assert.deepEqual(await balances(),[2,3]);
+    await run('begin');
+    await run("delete from inventory_cost_allocations where id=(select max(id) from inventory_cost_allocations)");
+    await assert.rejects(cancel(),/visit_allocation_missing/);
+    await run('rollback');
+    assert.deepEqual(await balances(),[2,3]);
+    await edit(9,2,(await state()).version,id(53));
+    assert.equal(await val('total_cost_kopecks::int from inventory_movement_cost_snapshots order by movement_id desc limit 1'),200);
+    assert.equal(await unknown(),0);
+    await edit(2,2,(await state()).version,id(54));
+    assert.equal(await val('original_quantity::int from inventory_cost_layers where source_movement_id is not null and unit_cost_kopecks is null'),1);
+    assert.equal(await val('sum(quantity)::int from visit_material_returns'),7);
+    assert.equal(await val('not cost_complete and total_cost_kopecks is null from inventory_movement_cost_snapshots order by movement_id desc limit 1'),true);
+    await cancel();await cancel();
+    assert.deepEqual(await balances(),[12,5]);
+    assert.deepEqual(await layerTotals(),[12,5]);
+    assert.equal(await unknown(),3);
+    await complete();
+    assert.deepEqual(await balances(),[10,3]);
+    await cancel();
+    assert.deepEqual(await layerTotals(),[12,5]);
+    assert.equal(await unknown(),3);
+    assert.equal(await val("count(*)::int from inventory_movements where movement_type='receipt'"),3);
+    console.log('PASS real v130 initialization, legacy returns, replay, re-completion, mixed layers, corruption rejected');
+  }else{
   await receipt(a,3,300);await receipt(a,5,1000);await receipt(b,1,50);
   await assert.rejects(complete(),/insufficient_inventory_stock/);
   assert.deepEqual(await balances(),[8,1]);assert.deepEqual(await layers(),[3,5,1]);
@@ -131,5 +192,6 @@ try{
   await run('rollback');
   await assert.rejects(run(undo),/visit_material_history_exists/);await run('rollback');
   console.log('PASS v82/130/164, two items, shortage, replay, manager gate, FIFO cost/quantities, restore, repeat, rollback');
+  }
 }catch(e){console.error(e.message,e.position,e.where?.slice(0,320),e.stack?.split('\n').find(x=>x.includes('test.mjs')));process.exitCode=1}
 finally{await pg.close()}

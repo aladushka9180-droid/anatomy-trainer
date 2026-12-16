@@ -43,7 +43,41 @@ for each row execute function public.protect_minuta_inventory_ledger();
 create function public.restore_visit_layers(p public.inventory_movements)
 returns void language plpgsql security definer set search_path='' as $$
 declare a record; rest numeric:=p.quantity_delta; qty numeric; total numeric:=0; known boolean:=true;
+  cutoff timestamptz; legacy numeric:=0; mvt record;
 begin
+  select initialized_at into strict cutoff from public.organization_inventory_transfer_settings
+    where organization_id=p.organization_id;
+  if cutoff is null or not isfinite(cutoff) or cutoff>clock_timestamp() then raise exception 'visit_allocation_missing'; end if;
+  -- Account for every prior movement before touching a layer. A legacy issue
+  -- cannot make up for a missing allocation on a later, costed correction.
+  for mvt in
+    select m.id,m.created_at,m.quantity_delta,s.movement_id,s.quantity_costed,
+      (select coalesce(sum(c.quantity),0) from public.inventory_cost_allocations c
+        where c.movement_id=m.id and c.organization_id=m.organization_id) allocated,
+      (select coalesce(sum(t.quantity),0) from public.visit_material_returns t where t.movement_id=m.id) restored,
+      (select coalesce(sum(l.original_quantity),0) from public.inventory_cost_layers l
+        where l.source_movement_id=m.id and l.organization_id=m.organization_id and l.inventory_item_id=m.inventory_item_id
+          and l.warehouse_id=m.warehouse_id and l.unit_cost_kopecks is null and l.transferred_from_layer_id is null) unpriced
+    from public.inventory_movements m left join public.inventory_movement_cost_snapshots s
+      on s.movement_id=m.id and s.organization_id=m.organization_id
+    where (m.id=p.visit_origin or m.visit_origin=p.visit_origin) and m.id<>p.id
+      and m.organization_id=p.organization_id and m.booking_id=p.booking_id
+      and m.inventory_item_id=p.inventory_item_id and m.warehouse_id=p.warehouse_id
+    order by m.id
+  loop
+    if mvt.movement_id is null then
+      if mvt.created_at is null or not isfinite(mvt.created_at) or mvt.created_at>=cutoff
+        or mvt.allocated<>0 or mvt.restored<>0 or mvt.unpriced<>0 then raise exception 'visit_allocation_missing'; end if;
+      legacy:=legacy-mvt.quantity_delta;
+    elsif mvt.quantity_costed<>abs(mvt.quantity_delta) then raise exception 'visit_allocation_missing';
+    elsif mvt.quantity_delta<0 then
+      if mvt.allocated<>-mvt.quantity_delta then raise exception 'visit_allocation_missing'; end if;
+    else
+      if mvt.restored+mvt.unpriced<>mvt.quantity_delta then raise exception 'visit_allocation_missing'; end if;
+      legacy:=legacy-mvt.unpriced;
+    end if;
+    if legacy<0 then raise exception 'visit_allocation_missing'; end if;
+  end loop;
   for a in
     select c.id,c.movement_id,c.cost_layer_id,c.unit_cost_kopecks,c.quantity,
       coalesce((select sum(t.quantity) from public.visit_material_returns t where t.allocation_id=c.id),0) returned
@@ -61,8 +95,7 @@ begin
       and warehouse_id=p.warehouse_id and unit_cost_kopecks is not distinct from a.unit_cost_kopecks;
     if not found then raise exception 'visit_layer_mismatch'; end if;
     insert into public.visit_material_returns values(p.id,a.id,qty);
-    if a.unit_cost_kopecks is null or not exists(select from public.inventory_movement_cost_snapshots
-      where movement_id=a.movement_id and cost_complete) then known:=false;
+    if a.unit_cost_kopecks is null then known:=false;
     else
       -- Round the cumulative amount per source movement, not each partial return.
       -- This preserves the last kopeck when several corrections undo one issue.
@@ -73,7 +106,16 @@ begin
     end if;
     rest:=rest-qty;
   end loop;
-  if rest<>0 then raise exception 'visit_allocation_missing'; end if;
+  if rest>legacy then raise exception 'visit_allocation_missing'; end if;
+  if rest>0 then
+    -- Only the verified pre-FIFO remainder receives a new, unpriced layer.
+    -- Tie it to this inventory movement, never to a fabricated receipt.
+    insert into public.inventory_cost_layers(organization_id,warehouse_id,inventory_item_id,source_key,
+      source_movement_id,original_quantity,remaining_quantity,unit_cost_kopecks,created_at)
+      values(p.organization_id,p.warehouse_id,p.inventory_item_id,'movement-v130:'||p.id::text,
+        p.id,rest,rest,null,p.created_at);
+    known:=false;
+  end if;
   insert into public.inventory_movement_cost_snapshots(movement_id,organization_id,quantity_costed,total_cost_kopecks,cost_complete)
     values(p.id,p.organization_id,p.quantity_delta,case when known then round(total)::bigint end,known);
 end $$;
