@@ -98,7 +98,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Reusing the existing price formatter adds exactly 13 bytes to its core export.
 // Four approved functions add 3,449 measured shell bytes; their controllers stay lazy.
 // v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
-assert.ok(precacheBytes <= 3_819_558, `Core precache is too large: ${precacheBytes} bytes`);
+// v1131 archive navigation adds 4621 measured bytes without adding a core file.
+assert.ok(precacheBytes <= 3_824_179, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
