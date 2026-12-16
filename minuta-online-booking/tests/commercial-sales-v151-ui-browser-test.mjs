@@ -177,7 +177,8 @@ try {
     await page.evaluate(() => { window.salesController=window.waitForCommerce(); });
 
     await page.locator('#commerceSaleCreator').waitFor({ state:'visible' });
-    assert.equal(await page.evaluate(() => featureLoads), 1, 'commerce loads once through the real lazy feature loader');
+    const expectedScripts=await page.evaluate(()=>1+[organizationFeatureDefinitions.get('commercePanel').before].flat().filter(Boolean).length);
+    assert.equal(await page.evaluate(() => featureLoads), expectedScripts, 'commerce and each declared dependency load once through the real lazy feature loader');
     assert.equal(await page.evaluate(() => visitEntryClosed), true, 'visit sale entry closes the booking sheet');
     assert.equal(await page.locator('#organizationSectionSelect').inputValue(), 'commercePanel', 'mobile section selector follows the sale target');
     assert.equal(await page.locator('[data-section-target="commercePanel"]').getAttribute('aria-current'), 'location', 'desktop sales navigation is selected');
