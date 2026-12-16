@@ -346,10 +346,13 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
         && $('#commerceBooking').value === teamVisit.id
         && $('#commerceClient').value === teamVisit.client
         && $('#commerceSeller').value === teamVisit.seller
+        && $('#commerceWarehouse').value === teamVisit.warehouse
         && $('#commerceItemKind').value === 'inventory_item');
     }
 
-    function startTeamSale(item, orgId, role) {
+    function startTeamSale(item, orgId, role, store) {
+      if (!store?.id || !store.active || store.organization_id !== orgId || !item?.location_id
+        || store.location_id !== item.location_id || ![...$('#commerceWarehouse').options].some(x => x.value === store.id)) return false;
       if (!item?.id || !item.performer_id || state?.organization_id !== orgId || organization?.id !== orgId
           || organization.current_role !== role || !['owner','admin'].includes(role)
           || ['cancelled','no_show'].includes(item.status) || loading || activeWrites.has(orgId+':sale')
@@ -382,12 +385,13 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
       }
       bookingSelect.value = item.id;
       selectSaleSeller(item.performer_id);
-      teamVisit = {id:item.id,orgId,client,seller:item.performer_id};
+      $('#commerceWarehouse').value = store.id;
+      teamVisit = {id:item.id,orgId,client,seller:item.performer_id,warehouse:store.id};
       if (!sameTeamVisit()) { clearTeamVisit(); return false; }
       const note = document.createElement('p');
       note.id = 'commerceTeamVisit';
       note.className = 'form-hint';
-      note.textContent = 'Из календаря команды · '+item.client_name+' · '+dateText(item.booking_date)+' '+item.booking_time+' · '+item.performer_name+' ';
+      note.textContent = 'Из календаря команды · '+item.client_name+' · '+dateText(item.booking_date)+' '+item.booking_time+' · '+item.performer_name+' · '+item.location_name+' ';
       const detach = document.createElement('button');
       detach.type = 'button';
       detach.className = 'secondary-button';

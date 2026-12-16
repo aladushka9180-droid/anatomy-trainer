@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const source = readFileSync(new URL('../commerce-management.js',import.meta.url),'utf8');
 const parts = source.slice(source.indexOf('let teamVisit = null;'),source.indexOf('function renderPaymentAccounts('));
-const visit={id:'a',client_name:'А',performer_id:'p',booking_date:'2026-12-16',booking_time:'09:00',status:'confirmed',service_name:'Сеанс'};
+const visit={id:'a',location_id:'L1',client_name:'А',performer_id:'p',booking_date:'2026-12-16',booking_time:'09:00',status:'confirmed',service_name:'Сеанс'};
 function test(linked){
   const ui={};
   const field=id=>ui[id]||=( {id,value:'',hidden:false,open:false,options:[],prepend(){},append(){},addEventListener(){},remove(){},querySelector(){return {};},
@@ -21,7 +21,11 @@ function test(linked){
     clearSaleClaimResult(){},renderItemControls(){},syncSaleFocusMode(){},updateSaleValidity(){},
     dateText:String,selectOptions:items=>items.map(i=>'<option value="'+i.id+'"></option>').join('')};
   vm.createContext(ctx);vm.runInContext(parts,ctx);
-  const start=(org='org',role='owner',entry=visit)=>ctx.startTeamSale(entry,org,role);
+  const store={id:'w1',active:true,location_id:'L1',organization_id:'org'};
+  $('#commerceWarehouse').options=[{value:'foreign'},{value:'w1'}];
+  const start=(org='org',role='owner',entry=visit)=>ctx.startTeamSale(entry,org,role,store);
+  assert.equal(ctx.startTeamSale(visit,'org','owner',{...store,location_id:'L2'}),false);
+  assert.equal(ctx.startTeamSale(visit,'org','owner',{...store,active:false}),false);
   assert.equal(start('other'),false);
   assert.equal(start('org','specialist'),false);
   assert.equal(start('org','owner',{...visit,status:'cancelled'}),false);
@@ -32,8 +36,8 @@ function test(linked){
   if(linked)assert.equal(start('org','owner',{...visit,booking_time:'10:00'}),false);
   assert.equal(start(),true);assert.equal(ctx.sameTeamVisit(),true);
   assert.equal($('#commerceClient').value,linked?'account':'');
-  assert.equal($('#commerceSeller').value,'p');assert.equal($('#commerceBooking').value,'a');
-  for(const id of ['commerceSeller','commerceBooking','commerceClient','commerceItemKind']){
+  assert.equal($('#commerceWarehouse').value,'w1');assert.equal($('#commerceSeller').value,'p');assert.equal($('#commerceBooking').value,'a');
+  for(const id of ['commerceSeller','commerceBooking','commerceClient','commerceItemKind','commerceWarehouse']){
     const control=field(id),before=control.value;
     control.value='other';assert.equal(ctx.sameTeamVisit(),false);control.value=before;
   }
