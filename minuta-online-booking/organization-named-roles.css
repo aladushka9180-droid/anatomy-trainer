@@ -1,0 +1,10 @@
+.org-named-roles { min-width:0; color:inherit; overflow-wrap:anywhere; }
+.org-named-roles :is(article,form) { display:grid; gap:10px; padding:16px 0; border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent); }
+.org-named-roles :is(label,small) { display:block; font-size:14px; line-height:1.45; }
+.org-named-roles label:has(input[type=checkbox]) { display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer; }
+.org-named-roles input[type=checkbox] { width:20px; height:20px; flex:none; }
+.org-named-roles :is(input[type=text],select,button) { box-sizing:border-box; width:100%; min-width:0; min-height:44px; border:1px solid color-mix(in srgb,currentColor 32%,transparent); border-radius:12px; padding:8px; background:transparent; color:inherit; font:inherit; }
+.org-named-roles button { cursor:pointer; font-weight:600; background:color-mix(in srgb,currentColor 6%,transparent); }
+.org-named-roles button:disabled { opacity:.55; cursor:default; }
+.org-named-roles [role=status]:empty { display:none; }
+.org-named-roles :is(h3,h4) { margin:16px 0 4px; }
