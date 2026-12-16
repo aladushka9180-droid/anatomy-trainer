@@ -91,6 +91,9 @@ rollback to scenario;
 -- Codes/links outlive the inviter's last future booking. The authenticated
 -- manual API still refuses a client without a booking, while the verified
 -- private referral contribution cannot roll back the invitee's paid outcome.
+update public.bookings set booking_date=current_date+2 where client_account_id='00000000-0000-4000-8000-000000000020';
+-- Raw deletion isolates the trigger boundary; the existing v184 deletion RPC
+-- and the complete production schema remain part of the restored-copy gate.
 delete from public.bookings where client_account_id='00000000-0000-4000-8000-000000000020';
 insert into public.client_accounts values('00000000-0000-4000-8000-000000000024');
 insert into public.bookings(id,organization_id,client_account_id,status,booking_date,booking_time)
@@ -98,7 +101,7 @@ insert into public.bookings(id,organization_id,client_account_id,status,booking_
 do $$declare code text;receipt jsonb;begin
  select c.code into code from public.referral_codes_v208 c where inviter_account_id='00000000-0000-4000-8000-000000000020';
  receipt:=public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000021',code);
- if receipt->>'recovered'<>'true' then raise exception 'existing affiliation replay lost';end if;
+ if receipt->>'recovered' is distinct from 'true' then raise exception 'existing affiliation replay lost';end if;
  begin
   perform public.bind_minuta_referral_v208('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000024',code);
   raise exception 'new affiliation accepted after inviter left';
@@ -124,7 +127,7 @@ rollback to scenario;
 -- Two backwards cycle reopens followed by a different active rule must revive
 -- the reward with the COMPLETE snapshot of the rule actually used this time.
 select pg_temp.visit(20,true),pg_temp.pay(21);
-select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,3,'percent',17,'B reward','B terms',7,'90000000-0000-4000-8000-000000000005');
+select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,3,'percent',1700,'B reward','B terms',7,'90000000-0000-4000-8000-000000000005');
 select pg_temp.visit(100,true),pg_temp.visit(101,true);
 select pg_temp.visit(100,false),pg_temp.visit(101,false),pg_temp.pay(21,false);
 select pg_temp.expect_state(0,0,1);
@@ -142,6 +145,12 @@ do $$begin
  if (select r.goal_visits from public.loyalty_program_accounts_v166 a join public.loyalty_program_rules_v166 r on r.id=a.current_rule_id where a.client_account_id='00000000-0000-4000-8000-000000000020')<>3 then raise exception 'repeat reversal used old reward rule';end if;
 end $$;
 select pg_temp.pay(21);select pg_temp.expect_state(2,0,0);
+do $$declare w public.loyalty_program_rewards_v166%rowtype;r public.loyalty_program_rules_v166%rowtype;begin
+ select * into w from public.loyalty_program_rewards_v166 where client_account_id='00000000-0000-4000-8000-000000000020' and cycle_number=2;
+ select * into r from public.loyalty_program_rules_v166 where organization_id='00000000-0000-4000-8000-000000000010' and active;
+ if row(w.rule_id,w.reward_kind,w.reward_value,w.reward_title,w.reward_terms) is distinct from row(r.id,r.reward_kind,r.reward_value,r.reward_title,r.reward_terms)
+  or w.expires_at is null or w.expires_at<now()+interval '6 days' or w.expires_at>now()+interval '8 days' then raise exception 'automated replay mixed the reward snapshot';end if;
+end $$;
 rollback to scenario;
 -- Goal 100 with two units of debt needs 102 physical visits. Cancelling one
 -- must retain the real 99, while every displayed history value stays 0..100.
