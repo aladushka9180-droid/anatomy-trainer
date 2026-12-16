@@ -13611,13 +13611,13 @@ async function loadClientCommerceHistory(client) {
 }
 
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
-  void providerFour('client',phone);
   resetClientCertificates();
   const client = buildClients().find(item => item.phone === phone);
   if (!client) return;
   if (!preserveReturn) resetClientProfileReturnContext();
   const clientChanged = selectedClientPhone !== phone;
   selectedClientPhone = phone;
+  void providerFour('client',phone);
   renderClients();
   $('#clientProfileEmpty').hidden = true;
   $('#clientProfileContent').hidden = false;

@@ -40,6 +40,7 @@ jobs:
           node minuta-online-booking/tests/referral-program-ui-test.mjs
           node minuta-online-booking/tests/journal-apps-ui-test.mjs
           node minuta-online-booking/tests/provider-booking-v131-browser-test.mjs
+          node minuta-online-booking/tests/guest-profile-owner-test.mjs
       - name: Native PostgreSQL application registry checks without network
         shell: bash
         run: |
