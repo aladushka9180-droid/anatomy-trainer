@@ -9604,7 +9604,74 @@ function focusCreatedBooking(id) {
   }, 4200);
 }
 
+const openHistoryViews = new Map();
+function closeHistoryView(key) {
+  const active = openHistoryViews.get(key);
+  if (!active) return;
+  openHistoryViews.delete(key);
+  active.view?.destroy();
+  active.host.replaceChildren();
+}
+function resetHistoryViews() {
+  for (const key of openHistoryViews.keys()) closeHistoryView(key);
+  for (const selector of ['#organizationAuditPanel']) {
+    const panel = $(selector);
+    if (panel) panel.open = false;
+  }
+}
+function attachHistoryView(panel,key,bookingId='') {
+  if (!panel) return;
+  const host = panel.querySelector('[data-history-host]');
+  if (!host) return;
+  panel.addEventListener('toggle',async () => {
+    closeHistoryView(key);
+    if (!panel.open || panel.hidden || !panel.isConnected) return;
+    const organization = organizationController?.getActiveOrganization?.();
+    const user = currentUser?.id, generation = sessionGeneration;
+    const orgId = organization?.id, role = organization?.current_role;
+    const scope = organizationFeatureContextRevision;
+    const branch = () => window.MinutaStatisticsBranchRuntime?.enabled
+      ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
+    if (!orgId || !user || !bookingId && !['owner','admin'].includes(role)) return;
+    if (!bookingId && branch() !== 'all') {
+      host.textContent='Для поиска по всей организации выберите все филиалы в статистике.';return;
+    }
+    const active = {host};
+    const isCurrent = () => {
+      const org = organizationController?.getActiveOrganization?.();
+      return openHistoryViews.get(key) === active && panel.open && panel.isConnected && !panel.hidden
+        && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
+        && org?.id === orgId && org.current_role === role
+        && (bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : branch() === 'all');
+    };
+    openHistoryViews.set(key,active);
+    const file = 'action-history';
+    const href = file+'.css?v=1135';
+    if (!document.querySelector('link[href="'+href+'"]')) {
+      const css = document.createElement('link');
+      css.rel='stylesheet';css.href=href;
+      css.addEventListener('error',()=>css.remove(),{once:true});
+      document.head.append(css);
+    }
+    host.textContent='Загружаем…';
+    try {
+      const module = await import('./action-history-ui.mjs?v=1135');
+      if (!isCurrent()) return;
+      const end = businessTodayIso(), start = parseLocalIsoDate(end);
+      start.setDate(start.getDate()-29);
+      if (key === 'all') organization.audit = organizationController.getAuditSnapshot?.(orgId);
+      const opts = {db,organization,isCurrent};
+      active.view = module.mountHistory(host,{
+        ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
+      });
+      await active.view.ready;
+      if (!isCurrent()) active.view.destroy();
+    } catch { if (isCurrent()) host.textContent='Раздел не загрузился. Повторите после обновления.'; }
+  });
+}
+
 function openBookingSheet(id) {
+  closeHistoryView('visit');
   const item = bookingSourceItems().find(booking => booking.id === id);
   if (!item) return;
   $('#bookingSheet').classList.remove('booking-sheet-reference');
@@ -9696,6 +9763,14 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  if (item.organization_id && item.organization_id === organizationController?.getActiveOrganization?.()?.id) {
+    const timeline = document.createElement('details');
+    timeline.className = 'client-fields-settings visit-history-panel';
+    timeline.innerHTML = '<summary>История визита</summary><div data-history-host></div>';
+    const root = $('#bookingSheetContent');
+    root.insertBefore(timeline,root.querySelector(':scope > .booking-delete-zone'));
+    attachHistoryView(timeline,'visit',String(item.id));
+  }
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);
@@ -12961,6 +13036,7 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  closeHistoryView('visit');
   providerFourBookingRequest = null;
   $('#newBookingRecentClients')?.refreshAvailability?.();
   providerFourController?.close();
@@ -15046,6 +15122,7 @@ finally { await handleSession(null); }
 }
 
 async function handleSession(session) {
+  resetHistoryViews();
   const { cachedOnly=false, accessVerified=false } = arguments[1] || {};
   const sameUser = session?.user?.id && session.user.id === currentUser?.id;
   const recoveringCachedSession = window.MinutaProviderConnectionGuidance?.shouldRecoverCachedSession?.({
@@ -18330,6 +18407,7 @@ function prepareOrganizationFeatures(organization) {
   if (organizationFeatureContext !== context) {
     organizationFeatureContext = context;
     organizationFeatureContextRevision += 1;
+    resetHistoryViews();
     organizationFeatureRequests.clear();
   }
   const allowedAdmin = ['owner', 'admin'].includes(organization?.current_role);
@@ -18581,6 +18659,7 @@ const organizationFlowController = window.MinutaOrganizationFlow?.createControll
 });
 organizationFlowController?.bind();
 
+attachHistoryView($('#organizationAuditPanel'),'all');
 const organizationController = window.MinutaOrganization.createController({
   db,
   $,
