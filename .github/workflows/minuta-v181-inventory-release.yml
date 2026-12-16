@@ -47,7 +47,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', fetch-depth: 0, persist-credentials: false }
       - name: Pin main, SQL and successful test
         shell: bash
@@ -119,9 +119,9 @@ jobs:
       PGSSLMODE: require
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Read-only production preflight and post health
@@ -178,9 +178,9 @@ jobs:
           jq -e '.version=="minuta:v181:auto-complete-inventory-shortfall"' <<<"$after" >/dev/null
           jq -e --argjson after "$after" '.bookings==$after.bookings and .outcomes==$after.outcomes and .movements==$after.movements and .balances==$after.balances' "$RUNNER_TEMP/v181-before.json" >/dev/null
           jq -n --arg sha "$SHA" --argjson after "$after" '{status:"success",phase:"apply-production",commitSha:$sha,productionWritten:true,businessRowsChanged:false,state:$after}' > "$RUNNER_TEMP/v181-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.phase == 'validate-production'
         with: { name: 'minuta-v181-validation-${{ github.run_id }}', path: '${{ runner.temp }}/v181-validation.json', if-no-files-found: error, retention-days: 35 }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.phase == 'apply-production'
         with: { name: 'minuta-v181-apply-${{ github.run_id }}', path: '${{ runner.temp }}/v181-apply.json', if-no-files-found: error, retention-days: 90 }

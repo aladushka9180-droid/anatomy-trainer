@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact main commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRMATION: "${{ inputs.confirmation }}", GH_TOKEN: "${{ github.token }}" }
@@ -46,7 +46,7 @@ jobs:
             apply-production-v166) test "$CONFIRMATION" = BACKUP_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: node --check minuta-online-booking/provider.js && node --check minuta-online-booking/loyalty-program-v166.js && node minuta-online-booking/loyalty-program-v166-static-test.mjs
 
@@ -56,9 +56,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - name: Install isolated test runtimes
         run: npm install --ignore-scripts --no-save @electric-sql/pglite@0.3.10 playwright@1.58.2 && npx playwright install --with-deps chromium
@@ -74,7 +74,7 @@ jobs:
           node minuta-online-booking/client-url-redirect-test.mjs
           node minuta-online-booking/loyalty-program-v166-static-test.mjs
           jq -n --arg sha "${{ inputs.commit_sha }}" '{status:"success",phase:"test-v166",commitSha:$sha,cycle:["apply","retry","integration","operational-rollback","data-preservation"],themeWidthChecks:200,productionWritten:false,businessRowsChanged:false}' > "$RUNNER_TEMP/v166-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v166-test-${{ github.run_id }}", path: "${{ runner.temp }}/v166-test.json", if-no-files-found: error, retention-days: 90 }
 
   validate-production-v166:
@@ -88,7 +88,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Read-only production validation
@@ -99,7 +99,7 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f minuta-online-booking/scripts/loyalty-program-v166-state.sql | grep '^{' | tail -n 1)"
           jq -e '(.classification=="absent" or (.classification=="exact" and .authenticatedSetExecute and .authenticatedAdjustExecute and .authenticatedRedeemExecute and .authenticatedWorkspaceExecute and .anonClientExecute and .authenticatedClientExecute and (.authenticatedDirectSettings|not) and (.anonDirectRewards|not))) and .structuralExact' <<<"$state" >/dev/null
           jq -n --arg sha "${{ inputs.commit_sha }}" --argjson state "$state" '{status:"success",phase:"validate-production-v166",commitSha:$sha,state:$state,readOnly:true,productionWritten:false}' > "$RUNNER_TEMP/v166-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v166-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v166-validation.json", if-no-files-found: error, retention-days: 90 }
 
   apply-production-v166:
@@ -113,7 +113,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify pinned test, validation, backup, restore and current main
         env:
@@ -161,7 +161,7 @@ jobs:
           after="$(PGOPTIONS='-c default_transaction_read_only=on' psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f minuta-online-booking/scripts/loyalty-program-v166-state.sql | grep '^{' | tail -n 1)"
           jq -e '.classification=="exact" and .structuralExact and .authenticatedSetExecute and .authenticatedAdjustExecute and .authenticatedRedeemExecute and .authenticatedWorkspaceExecute and .anonClientExecute and .authenticatedClientExecute and (.authenticatedDirectSettings|not) and (.anonDirectRewards|not)' <<<"$after" >/dev/null
           jq -n --arg sha "${{ inputs.commit_sha }}" --argjson before "$before" --argjson after "$after" --argjson written "$applied" '{status:"success",phase:"apply-production-v166",commitSha:$sha,before:$before,after:$after,productionWritten:$written,businessRowsChanged:false}' > "$RUNNER_TEMP/v166-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v166-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v166-apply.json", if-no-files-found: error, retention-days: 90 }
 
   observe-production-v166:
@@ -175,7 +175,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify exact apply run
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", APPLY: "${{ inputs.apply_run_id }}" }
@@ -197,5 +197,5 @@ jobs:
           jq -e '.classification=="exact" and .structuralExact and .outcomeTrigger and .bookingTrigger and .authenticatedSetExecute and .authenticatedAdjustExecute and .authenticatedRedeemExecute and .authenticatedWorkspaceExecute and .anonClientExecute and .authenticatedClientExecute and (.authenticatedDirectSettings|not) and (.anonDirectRewards|not)' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v166-observation.json"
           node minuta-online-booking/production-health-check.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v166-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v166-observation.json", if-no-files-found: error, retention-days: 90 }

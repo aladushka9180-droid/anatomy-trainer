@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit
         env: { SHA: "${{ inputs.commit_sha }}", GH_TOKEN: "${{ github.token }}" }
@@ -33,7 +33,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SHA"
           test "$GITHUB_SHA" = "$SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - name: Check Node test sources
         run: |
@@ -56,7 +56,7 @@ jobs:
       MINUTA_TEST_MIGRATION_CONFIRM: ${{ vars.MINUTA_TEST_MIGRATION_CONFIRM }}
       MINUTA_TEST_PG_TLS_NO_VERIFY: MIGRATION_TEST_ONLY
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit
         env: { SHA: "${{ inputs.commit_sha }}", GH_TOKEN: "${{ github.token }}" }
@@ -67,7 +67,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SHA"
           test "$GITHUB_SHA" = "$SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Guard isolated test database
@@ -103,7 +103,7 @@ jobs:
           jq -n --arg sha "$SHA" --arg run "$GITHUB_RUN_ID" \
             '{status:"success",roadmapItem:"D06",phase:"v133-isolated-integration",commitSha:$sha,runId:$run,currentMainVerified:true,isolatedDatabase:true,checks:["debt","commission","reconciliation","explainable_ledger","tenant_acl","rollback_guard"],productionWritten:false}' \
             > "$RUNNER_TEMP/v133-financial-attestation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: v133-financial-attestation-${{ inputs.commit_sha }}
           path: ${{ runner.temp }}/v133-financial-attestation.json
