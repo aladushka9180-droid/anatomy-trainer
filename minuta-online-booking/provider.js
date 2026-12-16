@@ -9621,12 +9621,19 @@ function closeHistoryView(key) {
   active.view?.destroy();
   active.host.replaceChildren();
 }
+function closeOrganizationHistory() {
+  closeHistoryView('all');
+  const panel = $('#organizationAuditPanel');
+  if (panel) {
+    panel.open = false;
+    panel.querySelector('[data-history-host]')?.replaceChildren();
+  }
+}
 function resetHistoryViews() {
   for (const key of openHistoryViews.keys()) closeHistoryView(key);
-  for (const selector of ['#organizationAuditPanel','#organizationNamedRoles']) {
-    const panel = $(selector);
-    if (panel) panel.open = false;
-  }
+  closeOrganizationHistory();
+  const roles = $('#organizationNamedRoles');
+  if (roles) roles.open = false;
 }
 function attachHistoryView(panel,key,bookingId='') {
   if (!panel) return;
@@ -9647,7 +9654,11 @@ function attachHistoryView(panel,key,bookingId='') {
       ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
     if (!orgId || !user || (named ? role !== 'owner' : !bookingId && !['owner','admin'].includes(role))) return;
     if (named && !writesAllowed) { host.textContent='Дождитесь синхронизации и откройте роли ещё раз.';return; }
-    if (!named && !bookingId && branch() !== 'all') {
+    const branchToken = () => {
+      try { return window.MinutaStatisticsBranchRuntime?.token || ''; } catch { return null; }
+    };
+    const openedAt = named || bookingId ? '' : branchToken();
+    if (!named && !bookingId && (organization.can_manage === false || openedAt === null || branch() !== 'all')) {
       host.textContent='Для поиска по всей организации выберите все филиалы в статистике.';return;
     }
     const active = {host};
@@ -9657,11 +9668,11 @@ function attachHistoryView(panel,key,bookingId='') {
         && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
         && org?.id === orgId && org.current_role === role
         && (!materials || (navigator.onLine && writesAllowed && ['owner','admin'].includes(role)))
-        && (named ? writesAllowed : bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : branch() === 'all');
+        && (named ? writesAllowed : bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : org.can_manage !== false && branch() === 'all' && branchToken() === openedAt);
     };
     openHistoryViews.set(key,active);
     const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
-    const href = file+'.css?v=1135';
+    const href = file+'.css?v=1136';
     if (!document.querySelector('link[href="'+href+'"]')) {
       const css = document.createElement('link');
       css.rel='stylesheet';css.href=href;
@@ -9670,13 +9681,18 @@ function attachHistoryView(panel,key,bookingId='') {
     }
     host.textContent='Загружаем…';
     try {
-      const module = materials ? await import('./visit-materials.mjs?v=1135')
-        : named ? await import('./organization-named-roles.mjs?v=1135') : await import('./action-history-ui.mjs?v=1135');
+      const module = materials ? await import('./visit-materials.mjs?v=1136')
+        : named ? await import('./organization-named-roles.mjs?v=1136') : await import('./action-history-ui.mjs?v=1136');
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
-      if (key === 'all') organization.audit = organizationController.getAuditSnapshot?.(orgId);
-      const opts = {db,organization,isCurrent};
+      const getOrganization = () => {
+        if (!isCurrent()) return null;
+        const latest = organizationController.getActiveOrganization();
+        if (key === 'all') latest.audit = organizationController.getAuditSnapshot?.(orgId);
+        return latest;
+      };
+      const opts = {db,organization,isCurrent,getOrganization};
       active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
         : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
         ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
@@ -18713,6 +18729,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (organization?.can_manage === false) closeOrganizationHistory();
     if (portfolioReviewsController) {
       portfolioReviewsController.clear();
       if (organization && $('#dashboard')?.dataset.activeView === 'portfolio')
