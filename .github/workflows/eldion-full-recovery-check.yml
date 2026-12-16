@@ -165,7 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
-        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event.before != '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -241,7 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
-        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event.before != '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -255,7 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
-        if: github.event.before != '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event.before != '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -753,7 +753,7 @@ jobs:
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
       - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
-        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event_name == 'push' && github.event.before == '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -778,7 +778,7 @@ jobs:
           unzip -qq recovery165.zip -d sealed
           (cd sealed && sha256sum --strict -c SHA256SUMS)
       - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event_name == 'push' && github.event.before == '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         run: |
           set -euo pipefail
           umask 077
@@ -836,6 +836,7 @@ jobs:
           values(current_setting('v123.actor')::uuid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
            current_setting('v123.actor')||'@example.invalid',now(),'{}','{}',now(),now());
           set local session_replication_role=origin;
+          set local role postgres;
           insert into public.performer_profiles(id,display_name) values(current_setting('v123.actor')::uuid,'V123 isolated fixture');
           do $scope_fixture$
           declare org uuid; loc uuid;
@@ -920,7 +921,7 @@ jobs:
            if err !~ '^[a-z_]+$' and err !~ '^permission denied for (schema|table|function|sequence) [a-z0-9_]+$' then err:='unclassified';end if;
            raise exception using errcode=code,message='QA165 phase='||phase||' code='||code||' reason='||err||' routines='||coalesce(routines,'none');
           end $guests$;
-          reset role;
+          set local role postgres;
           -- Insert only after the fixed guest scenario has created 3 synthetic bookings.
           -- No global identity is enrolled at this stage; all work stays in outer ROLLBACK.
           set local role authenticated;
@@ -951,7 +952,7 @@ jobs:
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $crm_rename$;
-          reset role;
+          set local role postgres;
           do $crm_rename_scope$
           declare rec record; org uuid:=current_setting('v123.org')::uuid; guest jsonb;
           begin
@@ -991,7 +992,7 @@ jobs:
           end $$;
           set local role authenticated;
           select public.provider_delete_booking(current_setting('qa165.id3')::uuid);
-          reset role;
+          set local role postgres;
           do $$begin
            if exists(select from public.bookings where id=current_setting('qa165.id3')::uuid)
             or exists(select from public.guest_bookings_v207 where booking_id=current_setting('qa165.id3')::uuid)
@@ -1032,7 +1033,7 @@ jobs:
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $apps$;
-          reset role;
+          set local role postgres;
           do $$begin
            if (select count(*) from public.journal_apps_v209 where not enabled)<>1 or exists(select from public.journal_apps_v209 where enabled)
            then raise exception 'apps_active';end if;
@@ -1056,7 +1057,7 @@ jobs:
            current_date+3,'14:00'::time,'QA new',current_setting('qa165.phone2'));
           select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,5,'text',null,'Synthetic reward','Synthetic terms',null,gen_random_uuid());
           select public.set_minuta_referrals_v208(current_setting('v123.org')::uuid,true,0);
-          reset role;
+          set local role postgres;
           -- Establish identities only through the existing v155 owner enrollment,
           -- after the new/unbound guest scenario. All rows belong to the random fixture;
           -- returned claim tokens are discarded and the outer transaction rolls back.
@@ -1101,7 +1102,7 @@ jobs:
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $identity$;
-          reset role;
+          set local role postgres;
           do $$declare a uuid; b uuid; visit uuid; org uuid:=current_setting('v123.org')::uuid;begin
            select client_account_id into strict a from public.bookings where request_id=current_setting('qa165.one')::uuid and organization_id=org;
            select client_account_id,id into strict b,visit from public.bookings where request_id=current_setting('qa165.four')::uuid and organization_id=org;
@@ -1147,7 +1148,7 @@ jobs:
              ' routines='||coalesce(diagnostic_routines,'none');
            end;
           end $ref$;
-          reset role;
+          set local role postgres;
           do $credit$
           declare v uuid:=current_setting('qa165.visit')::uuid; actor uuid:=current_setting('v123.actor')::uuid;
            org uuid:=current_setting('v123.org')::uuid; i int; initial_credit uuid;
@@ -1185,7 +1186,7 @@ jobs:
           end $credit$;
           set local role authenticated;
           select public.set_minuta_loyalty_program_v166(current_setting('v123.org')::uuid,true,6,'text',null,'Synthetic reward 2','Synthetic terms',null,gen_random_uuid());
-          reset role;
+          set local role postgres;
           do $$begin
            if exists(select from public.referral_credits_v208 where active) then raise exception 'rule_switch';end if;
 
@@ -2300,7 +2301,7 @@ jobs:
           58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          a0efdf883af279e04f097a7f4cb9b386bc7588ed7fb0435a7735ce78b840d065  scenarios.sql
+          691b3d8bfc4706794f93bee952ad3746ae63d789f4b365417867e21e706175c7  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
           d33a5f9ff010936aae3d9c4de98b6b30c86da1169ff603cff4a120615e0c715a  contract.sql
@@ -2308,7 +2309,7 @@ jobs:
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '366296207f620fcce8f6c95779dd502bfe771eb0'
+        if: github.event_name == 'push' && github.event.before == '29dacf0ceff1b214112b7d19476e9c9742c508eb'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -2429,8 +2430,8 @@ jobs:
           cmp -s installed reapplied
           echo 'PASS reapply and access comparison'
           stage=four-synthetic-scenarios
-          # Fixture-only writes use the isolated database owner; product RPCs explicitly SET ROLE authenticated.
-          pg165 postgres scenarios.sql test.log
+          # Existing Supabase admin performs Auth fixture setup; local postgres owns synthetic product rows.
+          pg165 supabase_admin scenarios.sql test.log
           grep -Fxq 'PASS-FOUR-OFFLINE' test.log
           stage=four-discard-synthetic
           pg165 supabase_admin acl.sql acl.log
