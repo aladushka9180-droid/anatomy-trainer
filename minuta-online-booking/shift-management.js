@@ -36,6 +36,7 @@
     let revision = 0;
     let pending = false;
     let loadedContext = '';
+    let exporting = false;
     let pendingOrganization;
     let editingShiftId = null;
     const presentation = () => window.MinutaTeamSchedule;
@@ -392,7 +393,56 @@
       }
     }
 
+    async function downloadSchedule(button) {
+      if (exporting || pending || !payload || !organization?.id || button.disabled) return;
+      const user = getCurrentUser()?.id, generation = getSessionGeneration(), rev = revision;
+      const org = organization.id, role = payload.current_role;
+      const start = $('#shiftStartDate').value, days = Number($('#shiftPeriod').value);
+      const person = $('#teamSchedulePerson').value, location = $('#teamScheduleLocation').value;
+      const current = () => user && sessionIsCurrent(user, generation) && rev === revision && !pending
+        && loadedContext === `${user}:${generation}:${org}` && organization?.id === org
+        && organizationController?.getActiveOrganization?.()?.id === org
+        && button.isConnected && !button.closest('[hidden],[inert]') && payload?.current_role === role
+        && $('#shiftStartDate').value === start && Number($('#shiftPeriod').value) === days
+        && $('#teamSchedulePerson').value === person && $('#teamScheduleLocation').value === location;
+      if (!current() || !['owner', 'admin', 'specialist'].includes(role)) return;
+      if (!start || ![7, 14, 31, 62].includes(days)) { notify('Укажите дату начала и период графика.'); return; }
+      const end = addDays(start, days - 1);
+      exporting = true;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await window.MinutaProviderFeatureAssets.ensure('statistics');
+        if (!current()) return;
+        const identity = await db.auth.getUser();
+        if (!current()) return;
+        if (identity.error || identity.data?.user?.id !== user) throw new Error('schedule_identity');
+        // Re-read through v71 so changed permissions or cancelled shifts cannot leak a stale snapshot.
+        const { data, error } = await db.rpc('get_minuta_shift_workspace', {
+          p_organization: org, p_start: start, p_end: end
+        });
+        if (!current()) return;
+        if (error || data?.organization_id !== org || data.current_role !== role
+          || !['locations','performers','shifts','absences'].every(key => Array.isArray(data[key]))
+          || (role === 'specialist' && data.performers.some(row => row.id !== user))
+          || (location && !data.locations.some(row => row.id === location && row.active))
+          || (person && !data.performers.some(row => row.id === person))) throw new Error('schedule_scope');
+        const blob = presentation().schedulePdf(data, { start, end, person, location });
+        if (!current()) return;
+        if (!blob) { notify('За выбранный период нет смен и отсутствий.'); return; }
+        reportExportDownload(blob, `eldion-schedule-${start}-${end}.pdf`);
+      } catch {
+        if (current()) notify('Не удалось скачать график. Обновите расписание и проверьте доступ.');
+      } finally {
+        exporting = false;
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
+    }
+
     async function handleClick(event) {
+      const pdf = event.target.closest('[data-shift-pdf]');
+      if (pdf) return downloadSchedule(pdf);
       const create = event.target.closest('[data-shift-new]');
       if (create) {
         if (!payload || pending || !organization?.id || !requireWrites() || $('#shiftCreator').hidden) return;

@@ -78,6 +78,19 @@ jobs:
       - run: node minuta-online-booking/tests/shift-enable-review-browser-test.mjs
       - run: node minuta-online-booking/tests/team-schedule-integration-browser-test.mjs
       - run: node minuta-online-booking/tests/team-schedule-refresh-browser-test.mjs
+      - run: node minuta-online-booking/tests/team-schedule-pdf-test.mjs
+      - name: Verify filtered schedule PDF and permission changes
+        env:
+          SHIFT_PDF_OUT: ${{ env.MINUTA_THEME_OUTPUT }}/schedule-pdf-evidence
+        run: |
+          mkdir -p "$SHIFT_PDF_OUT"
+          node minuta-online-booking/tests/team-schedule-pdf-browser-test.cjs
+      - name: Retain isolated schedule PDF evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: schedule-pdf-evidence
+          path: ${{ env.MINUTA_THEME_OUTPUT }}/schedule-pdf-evidence/
+          if-no-files-found: error
       - run: node minuta-online-booking/tests/provider-master-profile-link-static-test.mjs
       - run: node minuta-online-booking/tests/provider-magnetic-schedule-browser-test.mjs
       - run: node minuta-online-booking/provider-services-organization-browser-test.cjs
