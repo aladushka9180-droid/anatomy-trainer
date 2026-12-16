@@ -35,7 +35,7 @@ jobs:
             any(.artifacts[]; .id == 15975664338 and .name == "minuta-2026-12-06T07-30-35Z"
               and .expired == false and .size_in_bytes > 0)' >/dev/null
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: minuta-2026-12-06T07-30-35Z
           path: ${{ runner.temp }}/eldion-encrypted-backup
@@ -409,7 +409,7 @@ jobs:
 
       - name: Upload the encrypted test copy
         if: ${{ inputs.collect_files }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: eldion-encrypted-test-copy-2026-12-06
           path: ${{ runner.temp }}/eldion-test-copy/
@@ -432,7 +432,7 @@ jobs:
               .id == 15988829131 and .name == "eldion-encrypted-test-copy-2026-12-06" and
               .digest == "sha256:fa2355cbd0fcd3e8e5e02db373ee9f91afa3f9df2d1b5151ee2d2d36eb932ea8" and .expired == false)' >/dev/null
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: eldion-encrypted-test-copy-2026-12-06
           path: ${{ runner.temp }}/eldion-test-copy-input
@@ -440,7 +440,7 @@ jobs:
           repository: ${{ github.repository }}
           run-id: 47652874048
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: aec46d6b1f0e6a724bff81c668990853479e8ed7
           path: eldion-rehearsal-source

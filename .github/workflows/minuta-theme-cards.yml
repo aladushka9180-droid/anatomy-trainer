@@ -28,13 +28,13 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Prepare the container checkout and evidence directory
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "MINUTA_THEME_OUTPUT=$RUNNER_TEMP/theme-regression" >> "$GITHUB_ENV"
           echo "MINUTA_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/organization-groups" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
@@ -159,7 +159,7 @@ jobs:
           done
       - name: Retain approved isolated route screenshots after success
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: minuta-approved-safe-routes
           path: |
@@ -181,7 +181,7 @@ jobs:
           if-no-files-found: error
       - name: Upload visual regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: minuta-theme-regression
           path: ${{ runner.temp }}/theme-regression
@@ -192,7 +192,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Prepare the container checkout and evidence directory
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -201,7 +201,7 @@ jobs:
           echo "MINUTA_HOURS_SCREENSHOTS=$RUNNER_TEMP/theme-regression/work-hours" >> "$GITHUB_ENV"
           echo "MINUTA_HOURS_OVERFLOW_OUTPUT=$RUNNER_TEMP/theme-regression/work-hours-regressions" >> "$GITHUB_ENV"
           echo "RETENTION_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/retention-delta" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
@@ -218,7 +218,7 @@ jobs:
       - run: node minuta-online-booking/tests/portfolio-soft-ui-browser-test.mjs
       - name: Upload layout regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: minuta-layout-regression
           path: ${{ runner.temp }}/theme-regression
@@ -231,8 +231,8 @@ jobs:
       matrix:
         section: [geometry, tools, appearance]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10

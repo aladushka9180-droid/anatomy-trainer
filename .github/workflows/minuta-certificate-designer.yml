@@ -33,7 +33,7 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {persist-credentials: false}
       - uses: actions/setup-node@v5
         with: {node-version: 22}
@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {persist-credentials: false}
       - uses: actions/setup-node@v5
         with: {node-version: 22}
@@ -68,7 +68,7 @@ jobs:
           node minuta-online-booking/tests/organization-lazy-restore-browser-test.mjs
           node minuta-online-booking/tests/organization-group-navigation-browser-test.mjs
           node minuta-online-booking/provider-startup-performance-v565-test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: certificate-designer-browser
