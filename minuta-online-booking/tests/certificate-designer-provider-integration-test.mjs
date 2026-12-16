@@ -5,6 +5,10 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 const app=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const source=readFileSync(resolve(app,'provider.js'),'utf8');
 const html=readFileSync(resolve(app,'provider.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+const historyStart=source.indexOf('const openHistoryViews =');
+const historyEnd=source.indexOf('function openBookingSheet(id)',historyStart);
+if(historyStart>=0)assert.ok(historyEnd>historyStart,'History lifecycle boundary');
+const historyDependencies=historyStart<0?'':source.slice(historyStart,historyEnd);
 const navigation=source.slice(source.indexOf('function providerSectionViewKey('),source.indexOf('function canUseIosTransitions('));
 const features=source.slice(source.indexOf('const organizationFeatureDefinitions ='),source.indexOf('\nbatchBookingsController =',source.indexOf('const organizationFeatureDefinitions =')));
 const clients=source.slice(source.indexOf('function resetClientCertificates()'),source.indexOf('\norganizationController =',source.indexOf('function resetClientCertificates()')));
@@ -76,6 +80,7 @@ async function fixture(width=390,{role='specialist',selected='organizationOvervi
       resetClientCertificates();$$('.provider-view').forEach(p=>p.hidden=p.dataset.providerPanel!==view);$('#dashboard').dataset.activeView=view;if(view==='clients'){$('#clientProfileContent').hidden=false;$('#clientsLayout').classList.add('is-detail');}refreshSectionNavigation();
     }
     ${navigation}
+    ${historyDependencies}
     ${features}
     ${clientGlue.slice(0,end)}
     document.addEventListener('click',e=>{const b=e.target.closest('[data-section-target]');if(b){e.preventDefault();scrollToProviderSection(b);}});

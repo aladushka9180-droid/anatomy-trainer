@@ -420,7 +420,14 @@
       document.addEventListener('change', handleChange);
     }
 
-    return { bind, load, render, reset, getActiveOrganization, getOrganizations, get availability() { return availability; } };
+    function getAuditSnapshot(orgId) {
+      const org = activeOrganization();
+      if (!org || org.id !== orgId || !['owner','admin'].includes(org.current_role)
+          || org.can_manage === false || !Array.isArray(org.audit)) return null;
+      return org.audit.slice(0,20).map(({id,action,actor_id,subject_id,created_at}) =>
+        ({id,action,actor_id,subject_id,created_at}));
+    }
+    return { bind, load, render, reset, getActiveOrganization, getOrganizations, getAuditSnapshot, get availability() { return availability; } };
   }
 
   window.MinutaOrganization = { createController };

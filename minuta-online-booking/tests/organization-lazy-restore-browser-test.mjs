@@ -50,6 +50,7 @@ async function fixture(width = 390, selected = 'loyaltyPanel', { visible = true,
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
     async function loadProviderFeatureScript(path){window.loads++;window.loadedScripts.push(path);if(window.deferred)await new Promise(resolve=>window.release=resolve);if(window.failed)throw Error('fixture network');}
     ${navigation}
+    ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
     for (const [id, definition] of organizationFeatureDefinitions) {
       const apiName=({'certificateDesignerPanel':'MinutaCertificateDesigner','resourcesPanel':'MinutaResources','shiftsPanel':'MinutaShifts','payrollPanel':'MinutaPayroll','commercePanel':'MinutaCommerce','benefitsPanel':'MinutaBenefits','loyaltyPanel':'MinutaLoyalty','inventoryPanel':'MinutaInventory','retentionPanel':'MinutaRetention'})[id];

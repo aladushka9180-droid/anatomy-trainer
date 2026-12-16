@@ -76,6 +76,7 @@ async function fixture(width = 390, role = 'owner', visible = true) {
       });
     }
     ${navigation}
+    ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
     window.flow=MinutaOrganizationFlow.createController({db,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,now:()=>new Date('2026-10-01T20:30:00Z')});flow.bind();
     const organizationController=MinutaOrganization.createController({db,$,$$,escapeHtml,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,applyWriteAvailability,onActiveOrganizationChange:organization=>{

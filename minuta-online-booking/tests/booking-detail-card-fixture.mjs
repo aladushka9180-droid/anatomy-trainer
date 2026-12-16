@@ -48,6 +48,7 @@ var favoriteServiceNameKey=v=>String(v||''),clientFavoriteServiceFacts=()=>[];
 var BOOKING_COLOR_KEYS=['auto','sage','rose'],BOOKING_COLOR_LABELS={auto:'Авто',sage:'Шалфей',rose:'Розовый'},validBookingColor=v=>BOOKING_COLOR_KEYS.includes(v)?v:'auto',bookingColor=()=> 'auto';
 var applyClientHighlightClasses=()=>{},bookingUsesDemoData=()=>fixtureMode==='demo';
 var clientResultsController={mount:()=>{}},saveBookingVisitResult=e=>{e.preventDefault();fixtureEffects.push('result')},saveBookingOutcome=e=>{e.preventDefault();fixtureEffects.push('outcome')},savePrepaymentStatus=e=>e.preventDefault(),saveBookingSheetNote=e=>{e.preventDefault();fixtureEffects.push('note')},saveBookingBlockNote=e=>e.preventDefault(),toggleOutcomePaymentFields=()=>{},updateOutcomeMinuteCalculation=()=>{};
+${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
 ${functions.map(declaration).join('\n')}
 window.renderFixture=(changes={})=>{
   fixtureMode=changes.demo?'demo':'normal';

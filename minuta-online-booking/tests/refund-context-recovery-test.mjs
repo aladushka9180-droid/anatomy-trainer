@@ -30,7 +30,8 @@ function declaration(name) {
   return providerSource.slice(start, end);
 }
 const construction = between('const paymentController = ', 'paymentController.bind();', true);
-const sessionFunction = between('async function handleSession(session) {', 'async function providerAccessAllowed(');
+const history = providerSource.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+const sessionFunction = history + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
 const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController'].map(name => {
