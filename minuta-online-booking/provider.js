@@ -9696,6 +9696,7 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  batchBookingsController?.attachLinks?.(item,$('#bookingSheetContent'));
   clientFieldsController?.attachVisit?.(item,$('#bookingSheetContent'));
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
@@ -18263,6 +18264,7 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
     && allBookings.some(row => row.id === item.id && row.organization_id === orgId
       && row.performer_id === item.performer_id && normalizePhone(row.client_phone) === normalizePhone(item.client_phone)),
   onTeamProfile:item => openClientProfileFromBooking(item.id,item.client_phone),
+  attachVisitLinks:(item,orgId,root) => batchBookingsController?.attachLinks?.({...item,organization_id:orgId},root),
   onTeamSale:async (item,orgId,role,current) => {
     const controller = await ensureOrganizationFeature('commercePanel');
     const active = organizationController?.getActiveOrganization?.();
