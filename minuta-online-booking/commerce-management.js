@@ -94,6 +94,7 @@ return context.revision === revision && organization?.id === context.organizatio
 	}
 
 function invalidateContext() {
+teamRead = null;
 teamVisit = null;
 $('#commerceTeamVisit')?.remove?.();
 priceLabels?.reset();
@@ -331,6 +332,29 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	}
 
     let teamVisit = null;
+    let teamRead = null;
+
+    async function verifyTeamVisit(link) {
+      const match = await db.rpc('get_minuta_team_calendar_v3',{
+        p_organization:link.orgId,p_start:link.day,p_end:link.day,p_location:link.location,
+        p_performer:link.seller,p_resource:null
+      });
+      const data = match.data;
+      if (match.error || !data || (data.organization_id ?? data.organization?.id) !== link.orgId
+        || (data.current_role ?? data.organization?.current_role) !== link.role || !data.dispatcher_actions) return false;
+      const visit = data.bookings?.find(v => v.id === link.id);
+      if (!visit || visit.performer_id !== link.seller || visit.location_id !== link.location
+        || visit.booking_date !== link.day || String(visit.booking_time).slice(0,5) !== link.time
+        || visit.service_id !== link.service || visit.client_phone !== link.phone || visit.client_name !== link.name
+        || ['cancelled','no_show'].includes(visit.status)) return false;
+      const {data:stores,error} = await db.from('inventory_warehouses')
+        .select('id,organization_id,location_id,active').eq('organization_id',link.orgId)
+        .eq('location_id',link.location).eq('active',true).limit(2);
+      const store = stores?.[0];
+      return !error && stores?.length === 1 && store?.active === true && store.id === link.warehouse
+        && store.organization_id === link.orgId && store.location_id === link.location;
+    }
+
 
     function clearTeamVisit() {
       if (!teamVisit) return;
@@ -386,7 +410,9 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
       bookingSelect.value = item.id;
       selectSaleSeller(item.performer_id);
       $('#commerceWarehouse').value = store.id;
-      teamVisit = {id:item.id,orgId,client,seller:item.performer_id,warehouse:store.id};
+      teamVisit = {id:item.id,orgId,client,seller:item.performer_id,warehouse:store.id,role,
+        location:item.location_id,day:item.booking_date,time:item.booking_time,service:item.service_id,
+        name:item.client_name,phone:item.client_phone};
       if (!sameTeamVisit()) { clearTeamVisit(); return false; }
       const note = document.createElement('p');
       note.id = 'commerceTeamVisit';
@@ -584,7 +610,7 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 		&& (benefit ? $('#commerceClient')?.value : $('#commerceWarehouse')?.value)
 	  );
 	  total.textContent = finiteNumbers && result > 0 ? rubles(result) : '—';
-	  submit.disabled = !valid || activeWrites.has(`${organization?.id}:sale`);
+	  submit.disabled = !valid || Boolean(teamRead) || activeWrites.has(`${organization?.id}:sale`);
 	  updateSaleOptionsSummary();
 	  return valid;
 	}
@@ -817,6 +843,30 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	  const kind = $('#commerceItemKind').value;
 	  const quantity = kind === 'benefit_product' ? 1 : number($('#commerceQuantity').value);
 	  const payload = { kind, item:$('#commerceItem').value, client:$('#commerceClient').value || null, booking:$('#commerceBooking').value || null, seller:$('#commerceSeller').value, warehouse:kind === 'inventory_item' ? $('#commerceWarehouse').value : null, quantity, price:minor($('#commerceUnitPrice').value), discount:minor($('#commerceDiscount').value), method:$('#commercePaymentMethod').value, account:$('#commercePaymentAccount').value };
+      if (teamVisit) {
+        const link = teamVisit;
+        if (teamRead || activeWrites.has(context.organizationId+':sale') || !requireWrites()) return;
+        teamRead = link;
+        const button = $('#commerceSaleSubmit');
+        button.disabled = true;
+        const controls = Array.from(form.elements,el => [el,el.value,el.checked]);
+        let verified = false;
+        try { verified = await verifyTeamVisit(link); }
+        catch { /* No request may leave the form without a fresh match. */ }
+        finally {
+          if (teamRead === link) teamRead = null;
+          if (isCurrent(context)) updateSaleValidity();
+        }
+        if (!isCurrent(context) || teamVisit !== link || !form.isConnected) return;
+        if (!verified || !$('#commerceSaleCreator').open || !sameTeamVisit()
+          || organization.current_role !== link.role || !requireWrites()
+          || controls.some(([el,value,checked]) => !el.isConnected || el.value !== value || el.checked !== checked)) {
+          const message = $('#commerceSaleError');
+          message.textContent = 'Запись, склад или форма изменились. Проверьте данные и заново откройте продажу из календаря.';
+          message.hidden = false;
+          return;
+        }
+      }
 	  const outcome = await write(form, $('#commerceSaleError'), 'sale', payload, 'sell_minuta_commercial_product_v151', {
 		p_organization:organization.id, p_booking:payload.booking, p_client_account:payload.client, p_seller:payload.seller,
 		p_item_kind:kind, p_benefit_product:kind === 'benefit_product' ? payload.item : null,
