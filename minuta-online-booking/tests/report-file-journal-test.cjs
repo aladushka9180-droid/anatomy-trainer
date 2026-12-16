@@ -41,6 +41,8 @@ async function run(){
   await sql("create table auth.users(id uuid primary key);insert into auth.users select distinct user_id from organization_memberships;"+
     "create table public.performer_profiles(id uuid primary key,display_name text);insert into performer_profiles select id,'Owner test' from auth.users;"+
     tables+governance+"revoke all on public.minuta_personal_data_access_log from public,anon,authenticated;"+
+    "revoke all on function public.require_minuta_governance_role_v110(uuid,boolean),public.get_minuta_data_governance_workspace_v110(uuid) from public,anon,authenticated;"+
+    "grant execute on function public.get_minuta_data_governance_workspace_v110(uuid) to authenticated;"+
     "insert into public.minuta_personal_data_access_log(organization_id,action,subject_type) values('"+org+"','export','provider_transfer');");
   const prior=await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'");
   const original=()=>first("select pg_get_functiondef(oid) body,proacl from pg_proc where oid='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure");
@@ -129,9 +131,14 @@ async function run(){
   eq((await record(owner,{request:uid(402),performer:specialist})).filters.performer,specialist);
   await sql("update public.organization_memberships set active=true where user_id='"+specialist+"'");
   eq((await record(specialist,{request:uid(403)})).filters.performer,specialist);
+  const completedOnly=uid(89);
+  await db.query("update public.booking_outcomes set completed_performer_id=$1 where booking_id=$2",[completedOnly,uid(42)]);
+  const completed=await as(owner,()=>first("select public.get_minuta_report_export_bookings($1,$2,$3,$4,null,'masked',1000,0) data",[org,args.start,args.end,completedOnly]));
+  eq(completed.data.bookings.length,1);
+  eq((await record(owner,{request:uid(404),performer:completedOnly})).filters.performer,completedOnly);
   eq((await list()).some(item=>'attempt' in item),false);
   await deny(sql(rollback),'P0001');await sql('rollback');
-  eq(await count(),27);
+  eq(await count(),28);
   eq(await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'"),prior);
   console.log('PASS '+checks+' assertions in PGlite, v110 table and v191 readers, synthetic only');
 }

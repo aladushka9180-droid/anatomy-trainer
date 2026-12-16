@@ -79,6 +79,11 @@ begin
     or (p_performer is not null and not exists (
       select 1 from public.organization_memberships where user_id=p_performer and organization_id=p_organization)
       and not exists (select 1 from public.bookings where organization_id=p_organization and performer_id=p_performer)
+      and not exists (
+        select 1 from public.booking_outcomes outcome
+          join public.bookings booking on booking.id=outcome.booking_id
+        where booking.organization_id=p_organization and outcome.visit_status='completed'
+          and outcome.completed_performer_id=p_performer)
       and not exists (select 1 from public.organization_imported_booking_history where organization_id=p_organization and performer_id=p_performer))
   then raise exception using errcode='42501',message='access_denied'; end if;
   filters:=jsonb_build_object('start',p_start,'end',p_end,'performer',p_performer,'location',p_location,
