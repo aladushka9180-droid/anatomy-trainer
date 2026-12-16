@@ -15,12 +15,12 @@ const org='33333333-3333-4333-8333-333333333333',uid='11111111-1111-4111-8111-11
 const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const report={sha:execFileSync('git',['rev-parse','HEAD']).toString().trim(),proof:'Original local UI; synthetic API only, no production writes or delivery',widths:[],issues:[],blocked:[],mutations:[]};
 const staticFiles=new Set();
-let browser;
+let browser,currentPage;
 try {
  browser=await chromium.launch({headless:true});
  for(const width of [390,760,1440]){
   const context=await browser.newContext({viewport:{width,height:950},locale:'ru-RU',timezoneId:'Europe/Samara',serviceWorkers:'block'});
-  await context.routeWebSocket('**/*',ws=>ws.close());
+  await context.routeWebSocket('**/*',ws=>new URL(ws.url()).host===new URL(f.origin).host?ws.connectToServer():ws.close());
   const events=[{id:id(101),location_id:loc,performer_id:uid,location_name:'Учебный филиал',performer_name:'Анна · пример',event_date:'2099-12-17',start_time:'14:30:00',duration_minutes:90,capacity:8,title:'Учебное занятие',description:'Демонстрационная группа',status:'published',participants:['confirmed','cancelled','attended','no_show'].map((status,i)=>({id:id(20+i),status,name:'Участник '+i,phone:'7000000000'+i,created_at:'2026-12-14T10:00:00Z'}))}];
   events.push({...events[0],id:id(102),title:'Архив йоги',event_date:'2020-06-01',status:'closed',participants:[]});
   let auditReads=0;
@@ -61,7 +61,7 @@ try {
    }
    return r.continue();
   });
-  const page=await context.newPage();page.setDefaultTimeout(20000);
+  const page=await context.newPage();currentPage=page;page.setDefaultTimeout(20000);
   page.on('pageerror',e=>report.issues.push(e.message));
   const one=s=>page.locator(s).first();
   await page.goto(f.origin+'/minuta-online-booking/provider.html?section=bookings');
@@ -81,6 +81,9 @@ try {
   await one('[data-group-filters] [name=start]').fill('2099-01-01');await one('[data-group-filters] [name=end]').fill('2099-12-31');
   await one('[data-group-filters]').getByRole('button',{name:'Показать',exact:true}).click();
   await one('.group-participants summary').click();assert.equal(await page.locator('.group-participant:visible').count(),4);
+  // Never force a click or assign product write gates in a fixture.
+  try {await page.waitForFunction(()=>writesAllowed===true,{timeout:20000});}
+  catch(error){report.readiness=await page.evaluate(()=>({writesAllowed,bookingCreationReady,providerSessionTrust,sync:document.querySelector('#syncState')?.innerText}));throw error;}
   await one('[data-participant-id="'+id(20)+'"][data-group-participant-status=attended]').click();
   await page.waitForFunction(()=>document.querySelector('#groupEventsList').innerText.includes('Посетили: 2'));
   await one('[data-edit-group-event="'+id(101)+'"]').click();
@@ -96,7 +99,11 @@ try {
  }
  assert.deepEqual(report.issues,[]);assert.deepEqual(report.blocked,[]);
  console.log('PASS group workspace archive/history/actions at 390/760/1440');
+} catch(error){
+ report.failure=String(error.message).slice(0,600);
+ await currentPage?.screenshot({path:out+'/failure.png',animations:'disabled'}).catch(()=>{});
+ throw error;
 } finally {
  await browser?.close();f.server.closeAllConnections();await new Promise(resolve=>f.server.close(resolve));
- report.staticFiles=[...staticFiles];fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
+ report.staticFiles=[...staticFiles];report.unsupported=[...new Set(f.unsupported)];report.fixtureRequests=f.requests.filter(r=>r.status>=400);fs.writeFileSync(out+'/report.json',JSON.stringify(report,null,2));
 }
