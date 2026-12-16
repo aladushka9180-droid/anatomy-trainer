@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      MINUTA_BASELINE_REF: c15fe9659b6a90117babfa8a878d3e835587ba00
+      MINUTA_BASELINE_REF: 1879485d7568698498a0fb1a91e0d32cfd73d88f
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
