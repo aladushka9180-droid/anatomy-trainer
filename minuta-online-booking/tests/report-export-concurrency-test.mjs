@@ -18,7 +18,7 @@ function harness() {
     Worker:class {constructor(){state.workers.push(this);} postMessage(){} terminate(){this.terminated=true;}}
   };
   vm.createContext(context); vm.runInContext(source, context);
-  context.testScope=()=>({generation:state.generation, organizationId:state.org, userId:state.user, start:'2026-12-01', end:'2026-12-16'});
+  context.testScope=()=>({source:'demo', generation:state.generation, organizationId:state.org, userId:state.user, start:'2026-12-01', end:'2026-12-16'});
   context.testConsent=()=>true;
   context.testAuthorize=async scope=>{ state.authCalls++; const gate=state.gates.shift(); if(gate) await gate.promise; return state.allowed && scope.generation===state.generation && scope.userId===state.user && scope.organizationId===state.org; };
   context.testPrepare=async()=>{state.prepared++; if(state.failPrepare){state.failPrepare=false;throw Error('synthetic unavailable');} return {range:{},headers:['Count'],rows:[[1]]};};

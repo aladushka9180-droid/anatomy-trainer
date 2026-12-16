@@ -47,6 +47,152 @@ function reportExportBusyButton(button) {
     if (state.label) state.label.textContent = state.text;
   };
 }
+const reportFileJobs = new WeakMap();
+const reportFileActive = new Map();
+const reportFileRetries = new Map();
+
+async function reportFileReceipt(job, result) {
+  const { scope, filters, request, attempt } = job;
+  const args = { p_organization:scope.organizationId, p_request:request, p_start:filters.start, p_end:filters.end,
+    p_performer:filters.performer, p_location:filters.location, p_segment:filters.segment,
+    p_phone_mode:filters.phone_mode, p_format:filters.format, p_result:result,
+    p_attempt:attempt };
+  for (let n=0; n<2; n++) {
+    if (reportFileActive.get(job.key) !== job || !reportExportScopeCurrent(scope)) throw Error('export_scope_changed');
+    let reply;
+    try { reply = await db.rpc('record_minuta_report_file', args); }
+    catch (error) { if (!n) continue; throw error; }
+    if (reply.error) {
+      if (!n && (!reply.status || reply.status >= 500) && !reply.error.code) continue;
+      throw reply.error;
+    }
+    const row = reply.data;
+    if (!reportExportScopeCurrent(scope) || row?.organization_id !== scope.organizationId
+      || row.actor_id !== scope.userId || row.request_id !== request || !/^[1-9]\d*$/.test(row.id)
+      || (job.id && row.id !== job.id) || !row.filters
+      || Object.keys(filters).some(key => row.filters[key] !== filters[key])
+      || !['requested','prepared','failed'].includes(row.result)
+      || (result !== 'requested' && row.result !== result)) throw Error('invalid_export_receipt');
+    job.id = row.id;
+    return row;
+  }
+}
+
+function reportFileForget(job) {
+  if (reportFileRetries.get(job.key)?.attempt === job.attempt) reportFileRetries.delete(job.key);
+  try {
+    if (sessionStorage.getItem(job.key) === job.request) sessionStorage.removeItem(job.key);
+  } catch { /* The in-flight operation still owns its request and attempt. */ }
+}
+
+async function reportFileStart(scope, privacy, consent) {
+  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return false; }
+  const job = reportFileJobs.get(scope);
+  if (!job) return false;
+  if (scope.source === 'demo') return true;
+  if (scope.source !== 'own') return false;
+  try {
+    job.filters = { start:scope.start, end:scope.end, performer:scope.performer === 'all' ? null : scope.performer,
+      location:scope.locationId === 'all' ? null : scope.locationId, segment:scope.segment,
+      phone_mode:privacy, format:job.format };
+    // Persist only the retry identity, never the delivery nonce, file, names, or filter values.
+    const fingerprint = JSON.stringify([scope.organizationId,scope.userId,job.filters]);
+    const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint));
+    job.key = 'minuta-visit-report:' + Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    // Presets and manually selected dates can describe exactly the same file.
+    // Claim the canonical key before reading either retry store.
+    if (!reportExportScopeCurrent(scope)) return false;
+    if (reportFileActive.has(job.key)) { notify('Этот отчёт уже формируется.'); return false; }
+    reportFileActive.set(job.key, job);
+    const now = Date.now();
+    for (const [key,previous] of reportFileRetries) {
+      if (previous.expires <= now || previous.generation !== scope.generation) reportFileRetries.delete(key);
+    }
+    const retry = reportFileRetries.get(job.key);
+    job.attempt = retry?.attempt || crypto.randomUUID();
+    job.request = retry?.request || crypto.randomUUID();
+    try {
+      const prior = sessionStorage.getItem(job.key);
+      if (!retry && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(prior)) job.request = prior;
+      else sessionStorage.setItem(job.key, job.request);
+    } catch { /* Retries without storage are limited to this operation. */ }
+    reportFileRetries.set(job.key,{request:job.request,attempt:job.attempt,
+      expires:retry?.expires || now+15*60*1000,generation:scope.generation});
+    const receipt = await reportFileReceipt(job,'requested');
+    if (receipt.owns_request !== true) {
+      reportFileForget(job);
+      notify(receipt.result === 'requested' ? 'Отчёт формируется в другой вкладке.'
+        : 'Предыдущий запрос завершён. Для нового файла повторите выгрузку.');
+      return false;
+    }
+    if (receipt.result === 'requested' || (receipt.result === 'prepared' && retry)) {
+      job.pending = true;
+      job.alreadyPrepared = receipt.result === 'prepared';
+      return true;
+    }
+    reportFileForget(job);
+    notify('Предыдущий запрос завершён. Если нужен новый файл, повторите выгрузку.');
+  } catch (error) {
+    if (['55000','55006','22023','42501'].includes(error?.code)) reportFileForget(job);
+    notify(error?.code === '55006' ? 'Такой отчёт уже формируется в другой вкладке.'
+      : 'Не удалось подтвердить запрос отчёта. Проверьте доступ и повторите выгрузку.');
+  }
+  return false;
+}
+
+async function reportFileDeliver(scope, blob, name) {
+  const job = reportFileJobs.get(scope);
+  if (!job || job.used || job.finishing) return false;
+  job.finishing = true;
+  if (scope.source !== 'demo') {
+    if (!job.pending) return false;
+    try {
+      const receipt = await reportFileReceipt(job,'prepared');
+      if (receipt.owns_request !== true || receipt.can_deliver !== true) {
+        reportFileForget(job);
+        notify('Эта вкладка не может выдать отчёт.');
+        return false;
+      }
+    } catch {
+      notify('Скачивание не подтверждено. Повторите выгрузку в этой вкладке.');
+      return false;
+    }
+  }
+  if (!await reportExportAuthorized(scope,job.privacy,job.consent)) {
+    notify('Скачивание не началось. Проверьте доступ и повторите выгрузку в этой вкладке.');
+    return false;
+  }
+  if (job.used || reportFileJobs.get(scope) !== job) return false;
+  if (scope.source !== 'demo' && (reportFileActive.get(job.key) !== job || !reportExportScopeCurrent(scope))) return false;
+  job.used = true;
+  reportFileForget(job);
+  try { reportExportDownload(blob,name); }
+  catch {
+    notify('Скачивание не подтверждено. Проверьте загрузки браузера перед новым запросом.');
+    return false;
+  }
+  return true;
+}
+
+async function reportFileRun(scope, format, privacy, consent, work) {
+  const job = {scope,format,privacy,consent};
+  reportFileJobs.set(scope,job);
+  try { return await work(scope,consent); }
+  finally {
+    reportFileJobs.delete(scope);
+    try {
+      if (job.pending && !job.finishing && !job.alreadyPrepared && reportFileActive.get(job.key) === job
+          && await reportExportAuthorized(scope,privacy,consent)) {
+        await reportFileReceipt(job,'failed');
+        reportFileForget(job);
+      }
+    } catch { /* Missing confirmation is displayed as unknown, never as success. */ }
+    finally {
+      if (reportFileActive.get(job.key) === job) reportFileActive.delete(job.key);
+    }
+  }
+}
+
 function reportExportOnce(format, privacy, work) {
   const scope = reportExportScope();
   // The review dialog clears its checkbox on close after confirmation.
@@ -56,7 +202,7 @@ function reportExportOnce(format, privacy, work) {
   if (reportExportPending.has(key)) return reportExportPending.get(key);
   // Publish the pending request before asynchronous authorization or data reads.
   // Keep the original scope so a deferred start cannot adopt a new session.
-  const pending = Promise.resolve().then(() => work(scope, consent)).finally(() => {
+  const pending = Promise.resolve().then(() => reportFileRun(scope, format, privacy, consent, work)).finally(() => {
     if (reportExportPending.get(key) === pending) reportExportPending.delete(key);
   });
   reportExportPending.set(key, pending);
@@ -141,25 +287,23 @@ async function exportBookingsXlsx(privacy='masked') {
   return reportExportOnce('xlsx', privacy, (scope, consent) => reportExportXlsx(privacy, scope, consent));
 }
 async function reportExportXlsx(privacy, scope, consent) {
-  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
+  if (!await reportFileStart(scope, privacy, consent)) return;
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
   const blob = reportProfessionalWorkbook(reportExportSheets(data));
-  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-  reportExportDownload(blob,reportExportFilename(data.range,'xlsx'));notify('Готовый отчёт Excel скачан');
+  if (await reportFileDeliver(scope, blob,reportExportFilename(data.range,'xlsx'))) notify('Готовый отчёт Excel скачан');
 }
 async function exportBookingsCsv(privacy='masked') {
   return reportExportOnce('csv', privacy, (scope, consent) => reportExportCsv(privacy, scope, consent));
 }
 async function reportExportCsv(privacy, scope, consent) {
-  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
+  if (!await reportFileStart(scope, privacy, consent)) return;
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
   const quote=value=>`"${String(value??'').replaceAll('"','""')}"`,csv=[data.headers,...data.rows].map(row=>row.map(quote).join(';')).join('\r\n');
-  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-  reportExportDownload(new Blob([`\ufeff${csv}`],{type:'text/csv;charset=utf-8'}),reportExportFilename(data.range,'csv'));notify('Таблица CSV скачана');
+  if (await reportFileDeliver(scope, new Blob([`\ufeff${csv}`],{type:'text/csv;charset=utf-8'}),reportExportFilename(data.range,'csv'))) notify('Таблица CSV скачана');
 }
 function reportPdfText(ctx,text,x,y,maxWidth){let value=String(text??'');if(ctx.measureText(value).width<=maxWidth){ctx.fillText(value,x,y);return;}while(value.length&&ctx.measureText(`${value}…`).width>maxWidth)value=value.slice(0,-1);ctx.fillText(`${value}…`,x,y);}
 function reportPdfPage(title,subtitle){const canvas=document.createElement('canvas');canvas.width=1600;canvas.height=1131;const ctx=canvas.getContext('2d');ctx.fillStyle='#f6f1ea';ctx.fillRect(0,0,1600,1131);ctx.fillStyle='#a9664c';ctx.fillRect(55,45,1490,105);ctx.fillStyle='#fff';ctx.font='700 34px Arial';ctx.fillText(title,85,92);ctx.font='20px Arial';ctx.fillText(subtitle,85,128);return {canvas,ctx};}
@@ -169,7 +313,7 @@ async function exportBookingsPdf(){
   return reportExportOnce('pdf', 'none', scope => reportExportPdf(scope));
 }
 async function reportExportPdf(scope){
-  if (!await reportExportAuthorized(scope, 'none', false)) { reportExportDenied(); return; }
+  if (!await reportFileStart(scope, 'none', false)) return;
   let data;
   try { data = await reportExportPreparedData(scope, 'none', false); }
   catch (error) { reportExportFailed(error); return; }
@@ -177,8 +321,7 @@ async function reportExportPdf(scope){
   let page=reportPdfPage('Отчёт Eldion Pro',`Период: ${period}`),ctx=page.ctx;const cards=[['Оплаты по визитам',money(data.revenue)],['Оказано на',money(data.completedValue)],['Визиты',data.completed.length],['Клиенты',data.clients.uniqueClients]];cards.forEach((card,index)=>{const x=55+index*378;ctx.fillStyle='#fffdfa';ctx.fillRect(x,180,352,125);ctx.fillStyle='#78695f';ctx.font='20px Arial';ctx.fillText(card[0],x+22,218);ctx.fillStyle='#332923';ctx.font='700 32px Arial';ctx.fillText(String(card[1]),x+22,270);});ctx.fillStyle='#78695f';ctx.font='16px Arial';ctx.fillText(data.unknownPaymentCount ? `Оплата не указана: ${money(data.importedValue)} · визитов: ${data.unknownPaymentCount} из ${data.completed.length}; это не подтверждённый долг.` : 'Отчёт по датам визитов. Получено — отмеченные оплаты, не банковская выписка.',55,334);ctx.fillStyle='#332923';ctx.font='700 26px Arial';ctx.fillText('Результаты мастеров',55,365);const teamHeaders=['Мастер','Визиты','Клиенты','Минуты','Выручка','Средний чек'];ctx.font='700 17px Arial';teamHeaders.forEach((value,index)=>ctx.fillText(value,65+[0,460,610,760,940,1170][index],410));ctx.font='17px Arial';data.team.slice(0,12).forEach((row,rowIndex)=>{const y=450+rowIndex*45;ctx.fillStyle=rowIndex%2?'#fffdfa':'#f2e6dd';ctx.fillRect(55,y-28,1490,40);ctx.fillStyle='#332923';row.slice(0,6).forEach((value,index)=>reportPdfText(ctx,index>=4&&typeof value==='number'?money(value):value,65+[0,460,610,760,940,1170][index],y,index===0?390:190));});images.push(reportPdfImageBytes(page.canvas));
   const perPage=22;for(let start=0;start<data.rows.length;start+=perPage){page=reportPdfPage('Реестр записей',`${period} · строки ${start+1}–${Math.min(start+perPage,data.rows.length)}`);ctx=page.ctx;const columns=[['Дата',0,120],['Время',125,90],['Клиент',220,260],['Услуга',485,420],['Мастер',910,210],['Мин.',1125,80],['Получено',1210,155],['Результат',1370,170]];ctx.fillStyle='#332923';ctx.font='700 16px Arial';columns.forEach(column=>ctx.fillText(column[0],60+column[1],190));ctx.font='15px Arial';data.rows.slice(start,start+perPage).forEach((row,rowIndex)=>{const y=230+rowIndex*38;ctx.fillStyle=rowIndex%2?'#fffdfa':'#f2e6dd';ctx.fillRect(55,y-25,1490,34);ctx.fillStyle='#332923';const values=[row[0],row[1],row[3],row[5],row[6],row[7],row[10] === null ? 'Нет данных' : money(row[10]),row[13]];values.forEach((value,index)=>reportPdfText(ctx,value,60+columns[index][1],y,columns[index][2]-10));});images.push(reportPdfImageBytes(page.canvas));}
   const blob=reportPdfBlob(images);
-  if (!await reportExportAuthorized(scope, 'none', false)) { reportExportDenied(); return; }
-  reportExportDownload(blob,reportExportFilename(data.range,'pdf'));notify('Готовый отчёт PDF скачан');
+  if (await reportFileDeliver(scope, blob,reportExportFilename(data.range,'pdf'))) notify('Готовый отчёт PDF скачан');
 }
 
 async function exportBookingsXlsxInBackground(privacy='masked') {
@@ -186,7 +329,7 @@ async function exportBookingsXlsxInBackground(privacy='masked') {
   return reportExportOnce('xlsx', privacy, (scope, consent) => reportExportXlsxInBackground(privacy, scope, consent));
 }
 async function reportExportXlsxInBackground(privacy, scope, consent) {
-  if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
+  if (!await reportFileStart(scope, privacy, consent)) return;
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
@@ -211,9 +354,7 @@ async function reportExportXlsxInBackground(privacy, scope, consent) {
       if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
       result = reportProfessionalWorkbook(reportExportSheets(data));
     }
-    if (!await reportExportAuthorized(scope, privacy, consent)) { reportExportDenied(); return; }
-    reportExportDownload(result, reportExportFilename(data.range, 'xlsx'));
-    notify('Готовый отчёт Excel скачан');
+    if (await reportFileDeliver(scope, result, reportExportFilename(data.range, 'xlsx'))) notify('Готовый отчёт Excel скачан');
   } finally {
     clearTimeout(workerTimeout);
     worker?.terminate();
