@@ -42,10 +42,11 @@ create unique index minuta_report_file_request_key
 create function public.record_minuta_report_file(
   p_organization uuid, p_request uuid, p_start date, p_end date,
   p_performer uuid, p_location uuid, p_segment text,
-  p_phone_mode text, p_format text, p_result text, p_attempt uuid default null
+  p_phone_mode text, p_format text, p_result text, p_attempt uuid
 ) returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare
   actor uuid := auth.uid();
+  attempt_hash text := encode(sha256(convert_to(p_attempt::text,'UTF8')),'hex');
   actor_role text;
   filters jsonb;
   entry public.minuta_personal_data_access_log%rowtype;
@@ -60,7 +61,7 @@ begin
     or p_format is null or p_format not in ('csv','xlsx','pdf')
     or (p_format='pdf' and p_phone_mode<>'none')
     or p_segment is null or p_segment not in ('all','new','returning')
-    or (p_result='prepared') is distinct from (p_attempt is not null) or p_attempt=p_request
+    or p_attempt is null or p_attempt=p_request
     or p_result is null or p_result not in ('requested','prepared','failed')
   then raise exception using errcode='22023',message='invalid_report_file'; end if;
 
@@ -96,6 +97,9 @@ begin
     if entry.actor_user_id is distinct from actor or entry.action<>'export'
       or entry.details->'filters' is distinct from filters
     then raise exception using errcode='22023',message='request_conflict'; end if;
+    if p_result<>'requested' and (entry.details->>'attempt_hash') is distinct from attempt_hash then
+      raise exception using errcode='55006',message='request_owned_by_another_attempt';
+    end if;
     if entry.details->>'result'='requested' and entry.created_at <= t-interval '15 minutes' then
       raise exception using errcode='55000',message='request_expired';
     end if;
@@ -104,7 +108,7 @@ begin
         raise exception using errcode='22023',message='final_result_conflict';
       end if;
       update public.minuta_personal_data_access_log
-        set details=details||jsonb_build_object('result',p_result,'finished_at',t,'attempt',p_attempt)
+        set details=details||jsonb_build_object('result',p_result,'finished_at',t)
         where id=entry.id returning * into entry;
     end if;
   else
@@ -120,11 +124,12 @@ begin
     insert into public.minuta_personal_data_access_log
       (organization_id,actor_user_id,action,subject_type,subject_id,details,created_at)
       values(p_organization,actor,'export','booking_report_file',p_request::text,
-        jsonb_build_object('filters',filters,'result','requested'),t)
+        jsonb_build_object('filters',filters,'result','requested','attempt_hash',attempt_hash),t)
       returning * into entry;
   end if;
   return jsonb_build_object('organization_id',p_organization,'actor_id',actor,'request_id',p_request,
-    'can_deliver',coalesce(p_result='prepared' and entry.details->>'attempt'=p_attempt::text,false),
+    'owns_request',coalesce(entry.details->>'attempt_hash'=attempt_hash,false),
+    'can_deliver',coalesce(p_result='prepared' and entry.details->>'attempt_hash'=attempt_hash,false),
     'id',entry.id::text,'result',entry.details->>'result','filters',entry.details->'filters');
 end
 $fn$;

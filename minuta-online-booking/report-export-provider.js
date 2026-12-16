@@ -48,13 +48,14 @@ function reportExportBusyButton(button) {
   };
 }
 const reportFileJobs = new WeakMap();
+const reportFileRetries = new Map();
 
 async function reportFileReceipt(job, result) {
   const { scope, filters, request, attempt } = job;
   const args = { p_organization:scope.organizationId, p_request:request, p_start:filters.start, p_end:filters.end,
     p_performer:filters.performer, p_location:filters.location, p_segment:filters.segment,
     p_phone_mode:filters.phone_mode, p_format:filters.format, p_result:result,
-    p_attempt:result === 'prepared' ? attempt : null };
+    p_attempt:attempt };
   for (let n=0; n<2; n++) {
     if (!reportExportScopeCurrent(scope)) throw Error('export_scope_changed');
     let reply;
@@ -77,6 +78,7 @@ async function reportFileReceipt(job, result) {
 }
 
 function reportFileForget(job) {
+  if (reportFileRetries.get(job.key)?.attempt === job.attempt) reportFileRetries.delete(job.key);
   try {
     if (sessionStorage.getItem(job.key) === job.request) sessionStorage.removeItem(job.key);
   } catch { /* The in-flight operation still owns its request and attempt. */ }
@@ -96,15 +98,32 @@ async function reportFileStart(scope, privacy, consent) {
     const fingerprint = JSON.stringify([scope.organizationId,scope.userId,job.filters]);
     const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint));
     job.key = 'minuta-visit-report:' + Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
-    job.attempt = crypto.randomUUID();
-    job.request = crypto.randomUUID();
+    const now = Date.now();
+    for (const [key,previous] of reportFileRetries) {
+      if (previous.expires <= now || previous.generation !== scope.generation) reportFileRetries.delete(key);
+    }
+    const retry = reportFileRetries.get(job.key);
+    job.attempt = retry?.attempt || crypto.randomUUID();
+    job.request = retry?.request || crypto.randomUUID();
     try {
       const prior = sessionStorage.getItem(job.key);
-      if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(prior)) job.request = prior;
+      if (!retry && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(prior)) job.request = prior;
       else sessionStorage.setItem(job.key, job.request);
     } catch { /* Retries without storage are limited to this operation. */ }
+    reportFileRetries.set(job.key,{request:job.request,attempt:job.attempt,
+      expires:retry?.expires || now+15*60*1000,generation:scope.generation});
     const receipt = await reportFileReceipt(job,'requested');
-    if (receipt.result === 'requested') { job.pending = true; return true; }
+    if (receipt.owns_request !== true) {
+      reportFileForget(job);
+      notify(receipt.result === 'requested' ? 'Отчёт формируется в другой вкладке.'
+        : 'Предыдущий запрос завершён. Для нового файла повторите выгрузку.');
+      return false;
+    }
+    if (receipt.result === 'requested' || (receipt.result === 'prepared' && retry)) {
+      job.pending = true;
+      job.alreadyPrepared = receipt.result === 'prepared';
+      return true;
+    }
     reportFileForget(job);
     notify('Предыдущий запрос завершён. Если нужен новый файл, повторите выгрузку.');
   } catch (error) {
@@ -123,17 +142,28 @@ async function reportFileDeliver(scope, blob, name) {
     if (!job.pending) return false;
     try {
       const receipt = await reportFileReceipt(job,'prepared');
-      reportFileForget(job);
-      if (receipt.can_deliver !== true) { notify('Отчёт подготовлен в другой вкладке.'); return false; }
+      if (receipt.owns_request !== true || receipt.can_deliver !== true) {
+        reportFileForget(job);
+        notify('Эта вкладка не может выдать отчёт.');
+        return false;
+      }
     } catch {
-      notify('Не удалось подтвердить выдачу файла. Проверьте журнал и повторите запрос.');
+      notify('Скачивание не подтверждено. Повторите выгрузку в этой вкладке.');
       return false;
     }
   }
-  if (!await reportExportAuthorized(scope,job.privacy,job.consent)) { reportExportDenied(); return false; }
+  if (!await reportExportAuthorized(scope,job.privacy,job.consent)) {
+    notify('Скачивание не началось. Проверьте доступ и повторите выгрузку в этой вкладке.');
+    return false;
+  }
   if (job.used || reportFileJobs.get(scope) !== job) return false;
   job.used = true;
-  reportExportDownload(blob,name);
+  reportFileForget(job);
+  try { reportExportDownload(blob,name); }
+  catch {
+    notify('Скачивание не подтверждено. Проверьте загрузки браузера перед новым запросом.');
+    return false;
+  }
   return true;
 }
 
@@ -143,7 +173,7 @@ async function reportFileRun(scope, format, privacy, consent, work) {
   try { return await work(scope,consent); }
   finally {
     reportFileJobs.delete(scope);
-    if (job.pending && !job.finishing && await reportExportAuthorized(scope,privacy,consent)) {
+    if (job.pending && !job.finishing && !job.alreadyPrepared && await reportExportAuthorized(scope,privacy,consent)) {
       try { await reportFileReceipt(job,'failed'); reportFileForget(job); }
       catch { /* Missing confirmation is displayed as unknown, never as success. */ }
     }

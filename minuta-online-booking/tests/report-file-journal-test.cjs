@@ -29,7 +29,7 @@ async function as(actor,fn,role='authenticated'){
 const args={organization:org,request:uid(101),start:'2026-09-01',end:'2026-09-30',
   performer:null,location:null,segment:'all',phone:'masked',format:'csv',result:'requested'};
 async function record(actor=owner, data={},role) {
-  const values=Object.values({...args,attempt:data.result==='prepared'?uid(901):null,...data});
+  const values=Object.values({...args,attempt:uid(901),...data});
   return as(actor,async()=>(await first('select public.record_minuta_report_file($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) r',values)).r,role);
 }
 async function list(actor=owner,organization=org,before=null){
@@ -76,6 +76,10 @@ async function run(){
   eq(await count(),0);
   const a=await record();
   eq(a.result,'requested');
+  eq(a.owns_request,true);
+  eq((await record(owner,{attempt:uid(902)})).owns_request,false);
+  await deny(record(owner,{attempt:uid(902),result:'failed'}),'55006');
+  await deny(record(owner,{attempt:uid(902),result:'prepared'}),'55006');
   eq(a.can_deliver,false);
   await deny(record(owner,{result:'prepared',attempt:null}),'22023');
   await deny(record(owner,{result:'prepared',attempt:args.request}),'22023');
@@ -95,7 +99,7 @@ async function run(){
   eq(finish.can_deliver,true);
   eq(await record(),{...finish,can_deliver:false});
   eq(await record(owner,{result:'prepared'}),finish);
-  eq(await record(owner,{result:'prepared',attempt:uid(902)}),{...finish,can_deliver:false});
+  await deny(record(owner,{result:'prepared',attempt:uid(902)}),'55006');
   await deny(record(owner,{result:'failed'}),'22023');
   eq(await count(),1);
   const b={request:uid(102),phone:'none',format:'pdf',location:uid(21),performer:specialist,segment:'new'};
@@ -139,6 +143,7 @@ async function run(){
   eq((await list()).some(item=>'attempt' in item),false);
   await deny(sql(rollback),'P0001');await sql('rollback');
   eq(await count(),28);
+  await require('./report-file-tab-cases.cjs')({org,owner,as,first,count,eq});
   eq(await first("select * from public.minuta_personal_data_access_log where subject_type='provider_transfer'"),prior);
   console.log('PASS '+checks+' assertions in PGlite, v110 table and v191 readers, synthetic only');
 }
