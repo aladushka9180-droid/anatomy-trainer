@@ -23,7 +23,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
       - name: Prepare pinned verification and isolated restore tools
@@ -33,8 +33,8 @@ jobs:
           set -euo pipefail
           umask 077
           source_path=.github/workflows/eldion-storage-backup-version-check.yml
-          test "$(git rev-parse "HEAD:$source_path")" = 34ff42dff442b9fa8b102404d5c7d71c25885454
-          test "$(git hash-object --no-filters "$source_path")" = 34ff42dff442b9fa8b102404d5c7d71c25885454
+          test "$(git rev-parse "HEAD:$source_path")" = cec1321238ff0a2a7d468fcf3b56c962e6f848df
+          test "$(git hash-object --no-filters "$source_path")" = cec1321238ff0a2a7d468fcf3b56c962e6f848df
           python3 - <<'GENERATE'
           from pathlib import Path
           import os,textwrap
@@ -256,7 +256,7 @@ jobs:
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
         if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -2458,3 +2458,410 @@ jobs:
           CHECK165
           bash -n "$RUNNER_TEMP/access165.sh"
           bash "$RUNNER_TEMP/access165.sh"
+      - name: Test report receipts on the same fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '1879485d7568698498a0fb1a91e0d32cfd73d88f'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          assert script.count('unset password\n')==1
+          script=script.replace('unset password\n','decrypt configuration.tgz | tar -xzOf - source-config/v204-rights > "$RUNNER_TEMP/source-config/v204-rights"\nunset password\n')
+          (Path(os.environ['RUNNER_TEMP'])/'access21.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/access21.sh" <<'CHECK21'
+
+          stage=reports-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+            and current_setting('max_worker_processes')='0'
+            and to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is not null
+            and to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is not null
+            and to_regclass('public.certificate_design_issues') is not null" </dev/null)" = t
+          stage=reports-access
+          rights="$RUNNER_TEMP/source-config/v204-rights"
+          if ! grep -Fxq 't|t|t|t|t|t|t' "$rights"; then
+            echo 'Required source capability missing. No grant inferred.'
+            exit 1
+          fi
+          # Each local grant is allowed only after the above read-only source proof.
+          check_rights(){ sql -f - < "$RUNNER_TEMP/v204-rights.sql" > observed-rights 2>rights.err; }
+          check_rights
+          IFS='|' read -r pu pc au ref cu ca uid < observed-rights
+          mirror(){
+            if [[ "$1" == f ]]; then
+              echo "Restoring missing local capability: $2"
+              sql -c "$3" </dev/null >grant.log 2>grant.err || { classify grant.err; exit 1; }
+            fi
+          }
+          mirror "$pu" postgres-public-usage 'GRANT USAGE ON SCHEMA public TO postgres'
+          mirror "$pc" postgres-public-create 'GRANT CREATE ON SCHEMA public TO postgres'
+          mirror "$au" postgres-auth-usage 'GRANT USAGE ON SCHEMA auth TO postgres'
+          mirror "$ref" postgres-auth-user-id-references 'GRANT REFERENCES (id) ON auth.users TO postgres'
+          mirror "$cu" authenticated-public-usage 'GRANT USAGE ON SCHEMA public TO authenticated'
+          mirror "$ca" authenticated-auth-usage 'GRANT USAGE ON SCHEMA auth TO authenticated'
+          mirror "$uid" authenticated-uid 'GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated'
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS seven required source capabilities matched on isolated database'
+          stage=check-offline-165
+          check165() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0'" </dev/null)" = t
+          }
+          check165
+          stage=reports-offline
+          check165
+          mkdir -m 700 report-check
+          cd report-check
+          cat > apply.sql <<'REPORT_SQL'
+          -- Unnumbered. Only for a synthetic database or an approved offline restore.
+          -- All rows use v110 retention and its existing owner-controlled access log.
+          begin;
+          set local lock_timeout = '2s';
+          set local statement_timeout = '30s';
+
+          do $guard$
+          begin
+            if not exists (
+              select 1 from pg_catalog.pg_class c
+              where c.oid='public.minuta_personal_data_access_log'::regclass and c.relrowsecurity
+            ) or exists (
+              select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
+              where n.nspname='public' and p.proname in ('record_minuta_report_file','list_minuta_report_files')
+            ) or exists (
+              select 1 from public.minuta_personal_data_access_log where subject_type='booking_report_file'
+            ) or to_regprocedure('public.get_minuta_report_export_bookings(uuid,date,date,uuid,uuid,text,integer,integer)') is null
+              or to_regprocedure('public.get_minuta_report_export_imported_history(uuid,date,date,uuid,uuid,text,integer,integer)') is null
+            then raise exception 'report_access_schema_mismatch'; end if;
+          end
+          $guard$;
+
+          -- Keep file requests out of the v110 administrative summary, including its 20-row window.
+          do $compat$
+          declare
+            target regprocedure:='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+            definition text;
+          begin
+            if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+               is distinct from '0f88d6ca3c2249c3fc6036775be0e70bace8ccca0d8d24e88fad26a6eefb7182' then raise exception 'unexpected_v110_workspace'; end if;
+            definition:=pg_get_functiondef(target);
+            execute replace(definition,$old$from public.minuta_personal_data_access_log where organization_id=p_organization order by$old$,$new$from public.minuta_personal_data_access_log where organization_id=p_organization and subject_type<>'booking_report_file' order by$new$);
+            if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+               is distinct from 'c2732674ac8ad61829613567b2dc271c1173b9397bb45064daa7a30bd696f447' then raise exception 'v110_summary_guard_failed'; end if;
+          end
+          $compat$;
+
+          create unique index minuta_report_file_request_key
+            on public.minuta_personal_data_access_log(organization_id,subject_id)
+            where subject_type='booking_report_file';
+
+          create function public.record_minuta_report_file(
+            p_organization uuid, p_request uuid, p_start date, p_end date,
+            p_performer uuid, p_location uuid, p_segment text,
+            p_phone_mode text, p_format text, p_result text, p_attempt uuid
+          ) returns jsonb language plpgsql security definer set search_path='' as $fn$
+          declare
+            actor uuid := auth.uid();
+            attempt_hash text := encode(sha256(convert_to(p_attempt::text,'UTF8')),'hex');
+            actor_role text;
+            filters jsonb;
+            entry public.minuta_personal_data_access_log%rowtype;
+            t timestamptz;
+          begin
+            if actor is null or p_organization is null then
+              raise exception using errcode='42501',message='access_denied';
+            end if;
+            if p_request is null or p_start is null or p_end is null or not isfinite(p_start)
+              or not isfinite(p_end) or p_end<p_start or p_end-p_start>3660
+              or p_phone_mode is null or p_phone_mode not in ('none','masked','full')
+              or p_format is null or p_format not in ('csv','xlsx','pdf')
+              or (p_format='pdf' and p_phone_mode<>'none')
+              or p_segment is null or p_segment not in ('all','new','returning')
+              or p_attempt is null or p_attempt=p_request
+              or p_result is null or p_result not in ('requested','prepared','failed')
+            then raise exception using errcode='22023',message='invalid_report_file'; end if;
+
+            -- Serialize calls for the same actor, including tabs with distinct request IDs.
+            -- Recheck the membership after waiting. A receipt is never an export permission.
+            perform pg_advisory_xact_lock(hashtextextended('booking-report:'||p_organization::text||':'||actor::text,0));
+            select m.role into actor_role
+              from public.organization_memberships m join public.organizations o on o.id=m.organization_id
+              where m.organization_id=p_organization and m.user_id=actor and m.active and o.status='active';
+            if actor_role='specialist' and p_performer is null then p_performer:=actor; end if;
+            if actor_role is null or actor_role not in ('owner','admin','specialist')
+              or (p_phone_mode='full' and actor_role<>'owner')
+              or (actor_role='specialist' and p_performer is distinct from actor)
+              or (p_location is not null and not exists (
+                select 1 from public.locations where id=p_location and organization_id=p_organization and active))
+              or (p_performer is not null and not exists (
+                select 1 from public.organization_memberships where user_id=p_performer and organization_id=p_organization)
+                and not exists (select 1 from public.bookings where organization_id=p_organization and performer_id=p_performer)
+                and not exists (
+                  select 1 from public.booking_outcomes outcome
+                    join public.bookings booking on booking.id=outcome.booking_id
+                  where booking.organization_id=p_organization and outcome.visit_status='completed'
+                    and outcome.completed_performer_id=p_performer)
+                and not exists (select 1 from public.organization_imported_booking_history where organization_id=p_organization and performer_id=p_performer))
+            then raise exception using errcode='42501',message='access_denied'; end if;
+            filters:=jsonb_build_object('start',p_start,'end',p_end,'performer',p_performer,'location',p_location,
+              'segment',p_segment,'phone_mode',p_phone_mode,'format',p_format);
+            t:=clock_timestamp();
+            select * into entry from public.minuta_personal_data_access_log
+              where organization_id=p_organization and subject_type='booking_report_file' and subject_id=p_request::text
+              for update;
+            if found then
+              if entry.actor_user_id is distinct from actor or entry.action<>'export'
+                or entry.details->'filters' is distinct from filters
+              then raise exception using errcode='22023',message='request_conflict'; end if;
+              if p_result<>'requested' and (entry.details->>'attempt_hash') is distinct from attempt_hash then
+                raise exception using errcode='55006',message='request_owned_by_another_attempt';
+              end if;
+              if entry.details->>'result'='requested' and entry.created_at <= t-interval '15 minutes' then
+                raise exception using errcode='55000',message='request_expired';
+              end if;
+              if p_result<>'requested' and (entry.details->>'result') is distinct from p_result then
+                if (entry.details->>'result') is distinct from 'requested' then
+                  raise exception using errcode='22023',message='final_result_conflict';
+                end if;
+                update public.minuta_personal_data_access_log
+                  set details=details||jsonb_build_object('result',p_result,'finished_at',t)
+                  where id=entry.id returning * into entry;
+              end if;
+            else
+              if p_result<>'requested' then
+                raise exception using errcode='22023',message='unknown_request';
+              end if;
+              if exists (
+                select 1 from public.minuta_personal_data_access_log
+                where organization_id=p_organization and actor_user_id=actor
+                  and subject_type='booking_report_file' and created_at>t-interval '15 minutes'
+                  and details->>'result'='requested' and details->'filters'=filters
+              ) then raise exception using errcode='55006',message='report_already_pending'; end if;
+              insert into public.minuta_personal_data_access_log
+                (organization_id,actor_user_id,action,subject_type,subject_id,details,created_at)
+                values(p_organization,actor,'export','booking_report_file',p_request::text,
+                  jsonb_build_object('filters',filters,'result','requested','attempt_hash',attempt_hash),t)
+                returning * into entry;
+            end if;
+            return jsonb_build_object('organization_id',p_organization,'actor_id',actor,'request_id',p_request,
+              'owns_request',coalesce(entry.details->>'attempt_hash'=attempt_hash,false),
+              'can_deliver',coalesce(p_result='prepared' and entry.details->>'attempt_hash'=attempt_hash,false),
+              'id',entry.id::text,'result',entry.details->>'result','filters',entry.details->'filters');
+          end
+          $fn$;
+
+          create function public.list_minuta_report_files(p_organization uuid, p_before bigint default null)
+          returns jsonb language plpgsql stable security definer set search_path='' as $fn$
+          declare
+            actor uuid:=auth.uid();
+            result jsonb;
+          begin
+            if actor is null or not exists (
+              select 1 from public.organization_memberships m join public.organizations o on o.id=m.organization_id
+              where o.id=p_organization and m.user_id=actor and m.role='owner' and m.active and o.status='active'
+            ) then raise exception using errcode='42501',message='access_denied'; end if;
+            select coalesce(jsonb_agg(item order by ordinal desc),'[]'::jsonb) into result from (
+              select a.id ordinal,jsonb_build_object(
+                'id',a.id::text,'created_at',a.created_at,'actor',a.actor_user_id,
+                'author',case when m.user_id is not null then p.display_name end,
+                'report','visits','filters',a.details->'filters','finished_at',a.details->'finished_at',
+                'result',case when a.details->>'result'='requested' and a.created_at<=now()-interval '15 minutes'
+                   then 'unconfirmed' else a.details->>'result' end) item
+              from public.minuta_personal_data_access_log a
+              left join public.organization_memberships m on m.organization_id=a.organization_id and m.user_id=a.actor_user_id and m.active
+              left join public.performer_profiles p on p.id=m.user_id
+              where a.organization_id=p_organization and a.subject_type='booking_report_file' and a.action='export'
+                and (p_before is null or a.id<p_before)
+              order by a.id desc limit 21
+            ) page;
+            return jsonb_build_object('organization_id',p_organization,'items',result);
+          end
+          $fn$;
+
+          revoke all on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid),
+            public.list_minuta_report_files(uuid,bigint) from public,anon,authenticated,service_role;
+          grant execute on function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid),
+            public.list_minuta_report_files(uuid,bigint) to authenticated;
+          commit;
+          REPORT_SQL
+          cat > rollback.sql <<'REPORT_SQL'
+          -- Synthetic or restored database only. Preserve every issued receipt and v110 access log.
+          begin;
+          set local lock_timeout='2s';
+          lock table public.minuta_personal_data_access_log in share row exclusive mode;
+          do $guard$
+          begin
+            if exists (select 1 from public.minuta_personal_data_access_log where subject_type='booking_report_file')
+            then raise exception 'report_file_history_present'; end if;
+          end
+          $guard$;
+          -- Keep file requests out of the v110 administrative summary, including its 20-row window.
+          do $compat$
+          declare
+            target regprocedure:='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+            definition text;
+          begin
+            if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+               is distinct from 'c2732674ac8ad61829613567b2dc271c1173b9397bb45064daa7a30bd696f447' then raise exception 'unexpected_v110_workspace'; end if;
+            definition:=pg_get_functiondef(target);
+            execute replace(definition,$old$from public.minuta_personal_data_access_log where organization_id=p_organization and subject_type<>'booking_report_file' order by$old$,$new$from public.minuta_personal_data_access_log where organization_id=p_organization order by$new$);
+            if (select encode(sha256(convert_to(replace(prosrc,E'\r\n',E'\n'),'UTF8')),'hex') from pg_proc where oid=target)
+               is distinct from '0f88d6ca3c2249c3fc6036775be0e70bace8ccca0d8d24e88fad26a6eefb7182' then raise exception 'v110_summary_guard_failed'; end if;
+          end
+          $compat$;
+
+          drop function public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid);
+          drop function public.list_minuta_report_files(uuid,bigint);
+          drop index public.minuta_report_file_request_key;
+          commit;
+          REPORT_SQL
+          cat > catalog.sql <<'REPORT_SQL'
+          select encode(sha256(convert_to(pg_get_functiondef(p.oid)||'|'||p.proowner::text||'|'||coalesce(p.proacl::text,''),'UTF8')),'hex')
+          from pg_proc p where p.oid='public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+          select relrowsecurity,relforcerowsecurity,relowner,relacl from pg_class where oid='public.minuta_personal_data_access_log'::regclass;
+          select count(*) from public.minuta_personal_data_access_log;
+          select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in ('record_minuta_report_file','list_minuta_report_files');
+          select count(*) from pg_class where oid=to_regclass('public.minuta_report_file_request_key');
+          select count(*) from public.minuta_personal_data_access_log where subject_type='booking_report_file';
+          REPORT_SQL
+          cat > cases.sql <<'REPORT_SQL'
+          begin;
+          do $guard$
+          begin
+            if current_database() <> 'eldion_rehearsal' or current_setting('cron.launch_active_jobs') <> 'off'
+              or current_setting('max_worker_processes') <> '0' then raise exception 'isolated_database_required'; end if;
+            if (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace
+                and p.proname in ('record_minuta_report_file','list_minuta_report_files')
+                and p.prosecdef and p.proowner='postgres'::regrole
+                and has_function_privilege('authenticated',p.oid,'execute')
+                and not has_function_privilege('anon',p.oid,'execute')
+                and not has_function_privilege('service_role',p.oid,'execute')) <> 2
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','select')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','insert')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','update')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','delete')
+              then raise exception 'acl_mismatch'; end if;
+          end
+          $guard$;
+          -- ISOLATED TEST DATABASE ONLY. Caller owns transaction and cleanup.
+          select set_config('v123.actor',gen_random_uuid()::text,false);
+          select set_config('v123.org',gen_random_uuid()::text,false);
+          select set_config('v123.loc',gen_random_uuid()::text,false);
+          select set_config('v123.service',gen_random_uuid()::text,false);
+          select set_config('v123.date',(current_date+30)::text,false);
+          -- Avoid Auth signup hooks in synthetic test setup only. Product triggers below
+          -- run normally; migration/RPC never changes session_replication_role.
+          set local session_replication_role=replica;
+          insert into auth.users(id,instance_id,aud,role,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+          values(current_setting('v123.actor')::uuid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
+           current_setting('v123.actor')||'@example.invalid',now(),'{}','{}',now(),now());
+          set local session_replication_role=origin;
+          set local role postgres;
+          insert into public.performer_profiles(id,display_name) values(current_setting('v123.actor')::uuid,'V123 isolated fixture');
+          do $scope_fixture$
+          declare org uuid; loc uuid;
+          begin
+           select o.id,l.id into strict org,loc from public.organizations o
+           join public.locations l on l.organization_id=o.id and l.active and l.is_primary
+           join public.organization_memberships m on m.organization_id=o.id and m.user_id=current_setting('v123.actor')::uuid and m.active and m.role='owner'
+           where o.legacy_performer_id=current_setting('v123.actor')::uuid and o.status='active';
+           perform set_config('v123.org',org::text,true);
+           perform set_config('v123.loc',loc::text,true);
+          end
+          $scope_fixture$;
+          select set_config('request.jwt.claim.sub',current_setting('v123.actor'),true);
+          set local role authenticated;
+          do $test$
+          declare
+            org uuid := current_setting('v123.org')::uuid;
+            request_id uuid:=gen_random_uuid();
+            a uuid:=gen_random_uuid();
+            b uuid:=gen_random_uuid();
+            receipt jsonb;
+            history jsonb;
+          begin
+            receipt:=public.record_minuta_report_file(org,request_id,current_date,current_date,null,null,'all','masked','csv','requested',a);
+            if receipt->>'owns_request' is distinct from 'true' then raise exception 'ownership'; end if;
+            begin
+              perform public.record_minuta_report_file(org,request_id,current_date,current_date,null,null,'all','masked','csv','failed',b);
+              raise exception 'competing_attempt_accepted';
+            exception when sqlstate '55006' then null;
+            end;
+            receipt:=public.record_minuta_report_file(org,request_id,current_date,current_date,null,null,'all','masked','csv','prepared',a);
+            if receipt->>'can_deliver' is distinct from 'true' or receipt is distinct from
+              public.record_minuta_report_file(org,request_id,current_date,current_date,null,null,'all','masked','csv','prepared',a)
+              then raise exception 'receipt_replay'; end if;
+            history:=public.list_minuta_report_files(org,null);
+            if jsonb_array_length(history->'items') is distinct from 1 or history#>>'{items,0,result}' is distinct from 'prepared'
+              then raise exception 'journal_count'; end if;
+            if jsonb_array_length(public.get_minuta_data_governance_workspace_v110(org)->'recent_access') is distinct from 0
+              then raise exception 'legacy_summary'; end if;
+          end
+          $test$;
+          rollback;
+          select 'REPORT_CHECK_OK';
+          REPORT_SQL
+          cat > SHA256SUMS <<'REPORT_SQL'
+          636165700599eb6c2c7db4a1c2277a432b48fe4b28959269bbf9b4190fabae26  apply.sql
+          488268159d6f526cd5a6a5d62e6119436d4377cf2fa0049b137c0b2c196f008f  rollback.sql
+          dae48a22294f7486255e93da7b1b8b3a51df50f18ea1177f061e89e3cc742be9  catalog.sql
+          1948d2378876bd7ddb8358ff9ba983e98c6be942bf78ed27b99ca291a5932884  cases.sql
+          REPORT_SQL
+          sha256sum --strict -c SHA256SUMS > manifest.log
+          run_report() {
+            check165
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
+              printf 'Offline phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics | tail -1 || true
+              classify diagnostics
+              exit 1
+            }
+          }
+          stage=reports-before
+          run_report supabase_admin catalog.sql before
+          test "$(tail -n3 before | paste -sd,)" = '0,0,0'
+          stage=reports-install
+          run_report postgres apply.sql install.log
+          run_report supabase_admin catalog.sql installed
+          test "$(tail -n3 installed | paste -sd,)" = '2,1,0'
+          echo 'PASS Report migration and restored catalog checked'
+          stage=reports-empty-rollback
+          run_report postgres rollback.sql rollback.log
+          run_report supabase_admin catalog.sql reverted
+          cmp -s before reverted
+          (cd "$private" && sql <roles.sql >result.json && python3 compare.py >compare21.out 2>&1)
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS Report rollback restored baseline catalog, role grants and row counts'
+          stage=reports-reapply
+          run_report postgres apply.sql repeat.log
+          run_report supabase_admin catalog.sql reapplied
+          cmp -s installed reapplied
+          echo 'PASS Report reapply matches the first installed catalog'
+          stage=reports-synthetic
+          run_report supabase_admin cases.sql cases.log
+          grep -Fxq 'REPORT_CHECK_OK' cases.log
+          run_report supabase_admin catalog.sql final
+          cmp -s installed final
+          echo 'PASS report-file ACL, empty rollback, reapply, synthetic request ownership, replay and owner history on the isolated clone'
+          CHECK21
+          bash -n "$RUNNER_TEMP/access21.sh"
+          bash "$RUNNER_TEMP/access21.sh"
