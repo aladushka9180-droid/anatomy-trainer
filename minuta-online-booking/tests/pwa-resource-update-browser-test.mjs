@@ -170,7 +170,7 @@ function providerStatusThemeRequests(release) {
   const optionalRefs = [...optionalBlock.matchAll(/'([^']+)'/g)].map(match => match[1]);
   const requests = {};
   // These modules inherit the provider script query, including the stylesheet.
-  const source = refs.find(ref => ref.split('?')[0].endsWith('provider.js'));
+  const [source, ...duplicates] = refs.filter(ref => ref.split('?')[0].replace(/^\.\//, '') === 'provider.js'); assert.ok(source && !duplicates.length, 'Expected one provider.js');
   const query = new URL(source, 'https://pwa-source.invalid').search;
   assert.equal(query, '?v=' + release.version);
   for (const name of ['client-guests.js', 'four-provider-tools.js', 'four-provider-tools.css', 'referral-program-v208.js', 'journal-app-frames.js', 'journal-apps-ui.js', 'product-price-labels.js', 'product-price-labels-ui.js']) {
