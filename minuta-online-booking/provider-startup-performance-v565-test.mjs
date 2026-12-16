@@ -97,7 +97,7 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1122 adds 2,209 bytes to v1119 for the account button and session checks. The QR module stays lazy.
 // Reusing the existing price formatter adds exactly 13 bytes to its core export.
 // Four approved functions add 3,449 measured shell bytes; their controllers stay lazy.
-// v1130 group filters add 6,295 bytes and weak-device control batching adds 945; exact integrated total.
+// v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
 assert.ok(precacheBytes <= 3_819_558, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
