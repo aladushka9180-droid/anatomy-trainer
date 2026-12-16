@@ -16586,6 +16586,7 @@ async function loadPortfolio() {
 }
 
 function renderProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.render();
   const list = $('#providerReviewsList');
   if (!list) return;
   $('#providerReviewsCount').textContent = providerReviewsState === 'error' && !providerReviews.length ? 'Не загружены' : `${providerReviews.length} ${portfolioCountLabel(providerReviews.length, 'отзыв', 'отзыва', 'отзывов')}`;
@@ -16608,6 +16609,7 @@ function renderProviderReviews() {
 }
 
 async function loadProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.load();
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok:false, optional:true };
@@ -18691,6 +18693,14 @@ organizationFlowController?.bind();
 
 attachHistoryView($('#organizationAuditPanel'),'all');
 attachHistoryView($('#organizationNamedRoles'),'roles');
+const portfolioReviewsController = window.MinutaPortfolioReviews?.connect({
+  db, escapeHtml, notify, canWrite:requireWrites, confirm:requestProviderConfirmation, download:reportExportDownload,
+  scope:()=>{
+    const org=organizationController?.getActiveOrganization?.();
+    return {actor:currentUser?.id,org:org?.id,role:org?.current_role,generation:sessionGeneration,demo:bookingUsesDemoData()};
+  }
+});
+
 const organizationController = window.MinutaOrganization.createController({
   db,
   $,
@@ -18703,6 +18713,11 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (portfolioReviewsController) {
+      portfolioReviewsController.clear();
+      if (organization && $('#dashboard')?.dataset.activeView === 'portfolio')
+        queueMicrotask(() => { void portfolioReviewsController.load(); });
+    }
     resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';

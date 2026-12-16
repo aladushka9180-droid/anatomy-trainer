@@ -68,6 +68,8 @@ const ASSETS = [
 ];
 
 const OPTIONAL_ASSETS = [
+  './portfolio-reviews.js?v=1136',
+  './portfolio-reviews.css?v=1136',
   './group-management.css?v=1136',
   './group-management.js?v=1136',
   './notification-center.js?v=1136',
