@@ -507,3 +507,35 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #fi
     &>button {font-size:calc(.75rem + var(--provider-text-step,0px));padding-inline:1px;overflow-wrap:anywhere;}
   }
 }
+
+/* Keep the visit amount and journal balance separate, with independent detail actions. */
+.finance-center__primary-totals { display:contents; }
+body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #reportFinanceOverview {
+  & .finance-center__primary-totals:has(.finance-center__visit-paid:not([hidden])) {
+    display:flex; flex-direction:column; min-width:0; justify-content:center;
+    border-radius:16px; background:color-mix(in srgb,var(--finance-accent) 8%,var(--finance-surface));
+    @media(max-width:709px) { grid-column:1/-1; }
+    & button {
+      background:transparent; color:var(--finance-ink); padding:7px var(--stat-inset);
+      border:0; margin:0; width:100%; min-width:0; min-height:44px;
+      text-align:left; font-size:calc(.875rem + var(--provider-text-step,0px)); font-weight:500;
+      line-height:1.25; display:flex; gap:3px 8px; align-items:center;
+      justify-content:space-between; flex-flow:row wrap;
+    }
+    & button[hidden] {display:none;}
+    & button:hover {background:color-mix(in srgb,var(--finance-accent) 6%,transparent);}
+    & .finance-center__visit-paid {min-height:56px; padding-block:9px; font-size:calc(1rem + var(--provider-text-step,0px));}
+    & [data-visit-paid] {font-size:calc(1.55rem + var(--provider-text-step,0px));font-weight:680;overflow-wrap:anywhere;}
+    & .is-profit {border-top:1px solid var(--finance-line);border-radius:0 0 16px 16px;}
+    & .is-profit .finance-center__metric-heading {padding:0;width:auto;font-size:inherit;}
+    & .is-profit .finance-center__metric-icon {display:none;}
+    & .is-profit strong {font-size:calc(1rem + var(--provider-text-step,0px));}
+    & .is-profit .finance-center__comparison:not(:has([data-finance-change]:not(:empty))) {display:none;}
+    & .is-profit .finance-center__comparison [data-finance-change] {font-size:calc(.8125rem + var(--provider-text-step,0px));}
+    @media(max-width:520px) {
+      & .finance-center__visit-paid {font-size:calc(.875rem + var(--provider-text-step,0px));}
+      & [data-visit-paid] {font-size:calc(1.375rem + var(--provider-text-step,0px));}
+      & .is-profit {font-size:calc(.8125rem + var(--provider-text-step,0px));}
+    }
+  }
+}

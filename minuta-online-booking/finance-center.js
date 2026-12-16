@@ -210,7 +210,10 @@
   function summaryShell(overview = false) {
     return `<section class="finance-center__summary${overview ? ' finance-center__overview' : ''}" aria-label="Главные финансовые показатели">
       <div class="finance-center__hero">
+        <div class="finance-center__primary-totals">
+          ${overview ? '<button hidden type="button" class="finance-center__visit-paid" data-finance-detail="visit-paid"><span class="finance-center__metric-name">Оплачено по визитам</span><strong data-visit-paid></strong><small data-visit-coverage></small></button>' : ""}
         <button class="finance-center__metric is-profit" type="button" data-finance-detail="profit">${metricHeading('profit','Осталось после расходов')}<strong data-finance-profit${overview ? '' : ' data-finance-net'}>—</strong><small class="finance-center__profit-note" data-finance-result-note>Получено минус расходы</small><small class="finance-center__comparison"><span data-finance-change="net"></span><span data-finance-comparison-period="net"></span></small></button>
+        </div>
         <button class="finance-center__metric" type="button" data-finance-detail="received">${metricHeading('received','Получено')}<strong data-finance-received>—</strong><small data-finance-received-note>Учтённые оплаты</small><small class="finance-center__comparison"><span data-finance-change="received"></span><span data-finance-comparison-period="received"></span></small></button>
         <button class="finance-center__metric" type="button" data-finance-detail="expense">${metricHeading('expense','Расходы')}<strong data-finance-expense>—</strong>${overview ? '' : '<small>Оплаченные расходы</small>'}<small class="finance-center__comparison"><span data-finance-change="expense"></span><span data-finance-comparison-period="expense"></span></small></button>
       </div>
@@ -291,7 +294,12 @@
   function markedVisitAmount(data) {
     if (!data.visits?.known || !Array.isArray(data.visits.rows)) return null;
     const total = data.visits.rows.reduce((sum,row)=>sum+(row.paymentKnown ? row.paymentMinor : 0),0);
-    return Number.isSafeInteger(total) && total > 0 ? total : null;
+    return Number.isSafeInteger(total) && (data.visits.rows.length === 0 || data.visits.rows.some(row=>row.paymentKnown)) ? total : null;
+  }
+
+  function visitDifference(data, paid) {
+    return paid !== null && data.available && data.receivedKnown && data.dateBasis === 'operations'
+      && !data.cashProjectionUnavailable && paid !== data.summary.receivedMinor;
   }
 
   function rentAmount(data) {
@@ -310,7 +318,11 @@
     if (data.financeEnabled && !data.expenseKnown) reasons.push('Расходы не подтверждены.');
     if (data.cashProjectionUnavailable) reasons.push('Не удалось подтвердить движение денег по журналу за выбранные даты. Доступные суммы из отчёта по визитам сохранены. Попробуйте обновить данные.');
     if (data.dateBasis !== 'operations') reasons.push('Часть оплат учтена по датам визитов: отдельная дата денежной операции не подтверждена. Эти суммы нельзя сравнивать с движением денег по датам операций.');
-    if (data.visits && !data.visits.known) reasons.push('Визиты за этот период ещё не подтверждены. Известные финансовые операции сохранены; обновите данные, чтобы проверить визиты.');
+    const paid = markedVisitAmount(data);
+    if (visitDifference(data, paid)) {
+      reasons.push(`По датам визитов отмечено ${formatRubles(paid)}. По датам операций в журнале после возвратов получено ${formatRubles(data.summary.receivedMinor)}. Суммы могут различаться из-за дат оплаты, продаж товаров, возвратов или непроведённых оплат. Складывать их нельзя.`);
+    }
+    if (!data.visits?.known) reasons.push('Визиты за этот период ещё не подтверждены. Известные финансовые операции сохранены; обновите данные, чтобы проверить визиты.');
     const total = data.visits && !data.visits.known ? 0 : data.summary.totalVisits, known = data.summary.paymentKnownVisits;
     if (total > known) reasons.push(`Оплата не указана у ${total - known} из ${total} визитов. Проверьте результаты визитов; неизвестная оплата не считается долгом.`);
     if (data.summary.unpostedVisits) reasons.push(`Оплата отмечена, но не проведена в журнале у ${data.summary.unpostedVisits} визитов. Отметка оплаты и финансовая проводка не являются двумя поступлениями. Список таких визитов источник не передал.`);
@@ -357,7 +369,15 @@
         : data.locationId ? 'Для всех филиалов' : unavailableLabel;
     }
     const marks = markedVisitAmount(data);
-    const showMarks = marks && (!receivedKnown || data.summary.receivedMinor === 0);
+    const differs = visitDifference(data, marks);
+    const paidButton = target.querySelector('[data-finance-detail="visit-paid"]');
+    if (paidButton) {
+      paidButton.hidden = !data.visits?.known;
+      set('[data-visit-paid]', marks === null ? '—' : formatRubles(marks));
+      const unknown = data.summary.totalVisits - data.summary.paymentKnownVisits;
+      set('[data-visit-coverage]', unknown ? 'Без отметки оплаты · ' + unknown : '');
+    }
+    const showMarks = !isOverview && marks && (!receivedKnown || data.summary.receivedMinor === 0);
     set('[data-finance-received-note]', !available ? unavailableLabel : showMarks ? 'В визитах отмечено ' + formatRubles(marks)
       : !receivedKnown ? 'Поступления не подтверждены' : data.dateBasis === 'operations' ? (isOverview ? '' : 'После возвратов')
       : data.financeEnabled ? 'Операции и отметки в визитах' : 'Отметки оплаты · по визитам');
@@ -365,10 +385,10 @@
       ? (data.locationId ? 'Показаны только операции этого филиала. Общие расходы видны при выборе «Все филиалы».' : 'Деньги — по дате операции. Визиты — по дате визита.')
       : 'Часть оплат — по датам визитов. Движение денег пока не подтверждено.');
     const pendingCount = data.pendingPayments?.known ? data.pendingPayments.totalCount : data.summary.unpostedVisits;
-    const complete = resultKnown && data.pendingPayments?.known && !pendingCount && data.resultReliable
+    const complete = marks !== null && !differs && resultKnown && data.pendingPayments?.known && !pendingCount && data.resultReliable
       && data.goods.known && rent !== null && data.visits?.known !== false && !data.summary.serviceValueUnknownVisits
       && data.summary.totalVisits === data.summary.paymentKnownVisits;
-    set('[data-finance-data-state]', complete ? 'Данные полные' : available && (receivedKnown || expenseKnown || data.goods.known) ? 'Учтена часть данных' : 'Не рассчитано');
+    set('[data-finance-data-state]', complete ? 'Данные полные' : differs ? 'Суммы различаются' : available && (receivedKnown || expenseKnown || data.goods.known) ? 'Учтена часть данных' : 'Не рассчитано');
     target.querySelector('.finance-center__data-state')?.classList.toggle('is-complete', complete);
     const pending = target.querySelector('[data-finance-pending]');
     if (pending) {
@@ -881,7 +901,7 @@
       const dialog = find('[data-finance-detail-dialog]'), body = find('[data-finance-detail-body]');
       const categoryId = kind.startsWith('category:') ? kind.slice(9) : kind === 'rent' ? data?.rentCategoryId : '';
       const category = data?.expenseCategories.find(item => item.id === categoryId);
-      const titles = { profit:'Осталось после расходов', received:'Получено', expense:'Расходы', rent:'Аренда', goods:'Продано товаров', completeness:'Полнота данных', visits:'Оказано услуг', 'payment-unknown':'Визиты без отметки оплаты', 'service-unknown':'Визиты без стоимости', operations:'Финансовые операции', unposted:'Проверка отметок оплаты' };
+      const titles = { profit:'Осталось после расходов', received:'Получено', expense:'Расходы', rent:'Аренда', goods:'Продано товаров', completeness:'Полнота данных', visits:'Оказано услуг', 'visit-paid':'Оплачено по визитам', 'payment-unknown':'Визиты без отметки оплаты', 'service-unknown':'Визиты без стоимости', operations:'Финансовые операции', unposted:'Проверка отметок оплаты' };
       const receiptRange = /^received-range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/.exec(kind);
       const operationId = kind.startsWith('operation:') ? kind.slice(10) : '';
       find('#financeDetailTitle').textContent = categoryId && kind.startsWith('category:') ? category?.name || 'Категория расходов' : titles[kind] || 'Детализация';
@@ -994,22 +1014,23 @@
           const more=createElement('button','finance-center__more','Показать ещё');more.type='button';
           more.addEventListener('click',()=>{state.visibleOperations+=30;openDetail(kind,state.detailTrigger);});body.append(more);
         }
-      } else if (['visits','payment-unknown','service-unknown'].includes(kind)) {
+      } else if (['visit-paid','visits','payment-unknown','service-unknown'].includes(kind)) {
         if (!data.visits?.known) body.append(createElement('p', 'finance-center__detail-note', 'Выборка визитов ещё не подтверждена. Обновите данные.'));
         else {
           const rows = data.visits.rows.filter(row => (kind !== 'payment-unknown' || !row.paymentKnown) && (kind !== 'service-unknown' || row.serviceKnown === false));
-          const amount = rows.reduce((sum, row) => sum + row.serviceMinor, 0);
+          const paidView = kind === 'visit-paid';
+          const amount = paidView ? markedVisitAmount(data) : rows.reduce((sum, row) => sum + row.serviceMinor, 0);
           const count = rows.length, word = count % 10 === 1 && count % 100 !== 11 ? 'визит'
             : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? 'визита' : 'визитов';
-          body.append(createElement('p', 'finance-center__detail-formula', `${count} ${word} · ${formatRubles(amount)}`));
-          body.append(createElement('p', 'finance-center__detail-note', 'Стоимость услуг по дате визита, включая импортированную историю. Это не сумма поступивших денег. Неизвестная оплата не считается долгом.'));
-          if (rows.some(row => row.serviceKnown === false)) body.append(createElement('p','finance-center__detail-note','У части визитов цена не указана. Показана только известная стоимость; отсутствующая цена не заменяется нулём.'));
+          body.append(createElement('p', 'finance-center__detail-formula', `${count} ${word} · ${amount === null ? "—" : formatRubles(amount)}`));
+          body.append(createElement('p', 'finance-center__detail-note', paidView ? 'Сумма отметок оплаты по дате визита. В журнале деньги учитываются по дате операции.' : 'Стоимость услуг по дате визита, включая импортированную историю. Это не сумма поступивших денег. Неизвестная оплата не считается долгом.'));
+          if (!paidView && rows.some(row => row.serviceKnown === false)) body.append(createElement('p','finance-center__detail-note','У части визитов цена не указана. Показана только известная стоимость; отсутствующая цена не заменяется нулём.'));
           for (const row of rows.slice(0,state.visibleOperations)) {
             const item = createElement('article', 'finance-center__operation'), copy = createElement('div');
             const date = new Intl.DateTimeFormat('ru-RU', {day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(row.date + 'T12:00:00Z'));
             copy.append(createElement('strong','',row.label), createElement('small','',`${date}${row.time ? ' · ' + row.time : ''}`),
-              createElement('small','',row.paymentKnown ? `Отмечено полученным: ${formatRubles(row.paymentMinor)}` : 'Оплата не указана'));
-            item.append(copy,createElement('b','',row.serviceKnown === false ? '—' : formatRubles(row.serviceMinor))); body.append(item);
+              createElement('small','',paidView ? '' : row.paymentKnown ? `Отмечено полученным: ${formatRubles(row.paymentMinor)}` : 'Оплата не указана'));
+            item.append(copy,createElement('b','',paidView ? (row.paymentKnown ? formatRubles(row.paymentMinor) : 'Не указано') : row.serviceKnown === false ? '—' : formatRubles(row.serviceMinor))); body.append(item);
           }
           if (!rows.length) body.append(createElement('p','finance-center__inline-empty','Визитов в этой выборке нет.'));
           if (rows.length > state.visibleOperations) {
@@ -1021,7 +1042,7 @@
             journal.addEventListener('click',()=>{if(adapter.openVisitJournal({snapshot:data.visits,unknownOnly:kind==='payment-unknown'}))closeDetail();}); body.append(journal);
           }
         }
-        const back = createElement('button','finance-center__more','Назад к полноте данных'); back.type='button';
+        const back = createElement('button','finance-center__more',kind === 'visit-paid' ? 'Проверить суммы' : 'Назад к полноте данных'); back.type='button';
         back.addEventListener('click',()=>openDetail('completeness',state.detailTrigger)); body.append(back);
       } else if (kind === 'goods') {
         if (!data.goods.known) body.append(createElement('p', 'finance-center__detail-note', 'Количество и сумма продаж товаров пока недоступны.'));
