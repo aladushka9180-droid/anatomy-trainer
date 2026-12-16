@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: eldion-full-recovery
@@ -164,6 +165,7 @@ jobs:
           ROLES
           docker pull postgres:17 >/dev/null
       - name: Read and encrypt source database, settings, grants and six files
+        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
         env:
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -239,6 +241,7 @@ jobs:
           unset pass
           echo "Read-only capture encrypted. Source settings, file versions and core counts stable."
       - name: Restore isolated database, Auth, REST and Storage from encrypted files
+        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -252,6 +255,7 @@ jobs:
           test "$(wc -l < SHA256SUMS)" = 4
           sha256sum --strict -c SHA256SUMS
       - name: Store only encrypted recovery files and checksums
+        if: github.event.before != '0fdf4c0aef90b196f62a15f635bd310024746366'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: eldion-full-${{ github.run_id }}-${{ github.run_attempt }}
@@ -748,11 +752,48 @@ jobs:
           CHECK204
           bash -n "$RUNNER_TEMP/access204.sh"
           bash "$RUNNER_TEMP/access204.sh"
-      - name: Verify the exact offline SQL bundle for PR 165
-        if: github.event_name == 'push' && github.event.before == '1f0de868f55d6aeef3cbd0a54d710620fe7b644e'
+      - name: Reuse the exact verified encrypted snapshot for synthetic diagnostics
+        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49723806525" | jq -e '
+            .head_sha=="0fdf4c0aef90b196f62a15f635bd310024746366" and .head_branch=="main" and .event=="push" and .run_attempt==1 and
+            .path==".github/workflows/eldion-full-recovery-check.yml" and (now-(.created_at|fromdateiso8601)|.>=0 and .<7200)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49723806525/jobs" | jq -e '
+            any(.jobs[].steps[]; .name=="Read and encrypt source database, settings, grants and six files" and .conclusion=="success") and
+            any(.jobs[].steps[]; .name=="Restore isolated database, Auth, REST and Storage from encrypted files" and .conclusion=="success") and
+            any(.jobs[].steps[]; .name=="Store only encrypted recovery files and checksums" and .conclusion=="success")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49723806525/artifacts" | jq -e '
+            any(.artifacts[]; .id==16965552434 and .name=="eldion-full-49723806525-1" and .expired==false and
+            .digest=="sha256:562457e4de3f13515f6630f284a52b328f783cca94eb52b18bc6ee075a37b77f")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16965552434/zip" > recovery165.zip
+          echo "562457e4de3f13515f6630f284a52b328f783cca94eb52b18bc6ee075a37b77f  recovery165.zip" | sha256sum --strict -c -
+          printf '%s\n' SHA256SUMS access.json.gpg configuration.tgz.gpg database.dump.gpg storage-files.json.gpg | sort > expected-files165
+          unzip -Z1 recovery165.zip | sort > archived-files165
+          cmp -s expected-files165 archived-files165
+          unzip -qq recovery165.zip -d sealed
+          (cd sealed && sha256sum --strict -c SHA256SUMS)
+      - name: Verify the exact offline SQL bundle for PR 165
+        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
+        run: |
+          set -euo pipefail
+          umask 077
+
+          cat > "$RUNNER_TEMP/v204-rights.sql" <<'SQL'
+          begin read only;
+          select has_schema_privilege('postgres','public','USAGE'),
+                 has_schema_privilege('postgres','public','CREATE'),
+                 has_schema_privilege('postgres','auth','USAGE'),
+                 has_column_privilege('postgres','auth.users','id','REFERENCES'),
+                 has_schema_privilege('authenticated','public','USAGE'),
+                 has_schema_privilege('authenticated','auth','USAGE'),
+                 has_function_privilege('authenticated','auth.uid()','EXECUTE');
+          rollback;
+          SQL
           mkdir "$RUNNER_TEMP/four165"
           cd "$RUNNER_TEMP/four165"
           base='https://raw.githubusercontent.com/aladushka9180-droid/anatomy-trainer/1fb15b0f141da58da3cb085df3a05d69ddde4087'
@@ -763,6 +804,7 @@ jobs:
           curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/supabase-migration-v208-referrals.sql" -o up208.sql
           curl --proto "=https" -fsS --max-time 45 --retry 2 "$base/minuta-online-booking/supabase-migration-v209-journal-apps.sql" -o up209.sql
           cat >scenarios.sql <<'END165'
+          \set VERBOSITY terse
           -- This file runs only inside the disconnected restoration rehearsal.
           begin;
           set local statement_timeout='55s';
@@ -813,15 +855,19 @@ jobs:
           do $guests$
           declare org uuid:=current_setting('v123.org')::uuid; a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid();
            p jsonb; k uuid; r jsonb; i int; history jsonb; wrong uuid:=gen_random_uuid();
+           phase text:='entry'; err text; ctx text; code text; routines text;
           begin
            for i in 1..3 loop
             k:=current_setting('qa165.'||(array['one','two','three'])[i])::uuid;
             p:=jsonb_build_object('p_service',current_setting('v123.service'),'p_date',current_date+3,
               'p_time',make_time(9+i,0,0),'p_client_name','QA synthetic','p_client_phone',current_setting('qa165.phone1'));
+            phase:='guest-book-'||i;
             r:=public.book_minuta_guest_v207(k,org,case when i=2 then b else a end,case when i=2 then 'Test B' else 'Test A' end,'standard',p);
+            phase:='guest-replay-'||i;
             if r is distinct from public.book_minuta_guest_v207(k,org,case when i=2 then b else a end,case when i=2 then 'Test B' else 'Test A' end,'standard',p)
              then raise exception 'replay'; end if;
            end loop;
+           phase:='guest-history';
            history:=public.get_minuta_client_guests_v207(org,current_setting('qa165.phone1'))->'guests';
            if jsonb_array_length(history) is distinct from 2 or
               (select jsonb_array_length(g->'bookings') from jsonb_array_elements(history) g where g->>'id'=a::text) is distinct from 2 or
@@ -830,6 +876,11 @@ jobs:
             perform public.book_minuta_guest_v207(gen_random_uuid(),wrong,a,'Test A','standard',p);
             raise exception 'scope_guest';
            exception when insufficient_privilege then null;end;
+          exception when others then
+           get stacked diagnostics err=message_text,ctx=pg_exception_context,code=returned_sqlstate;
+           select string_agg(distinct m[1],',') into routines from regexp_matches(ctx,'PL/pgSQL function ([a-z0-9_]+)','g') m;
+           if err !~ '^[a-z_]+$' and err !~ '^permission denied for (schema|table|function|sequence) [a-z0-9_]+$' then err:='unclassified';end if;
+           raise exception using errcode=code,message='QA165 phase='||phase||' code='||code||' reason='||err||' routines='||coalesce(routines,'none');
           end $guests$;
           reset role;
           do $$declare id3 uuid;begin
@@ -1033,13 +1084,13 @@ jobs:
           76576d43cf7bca6981e995e59748d0c7e546d17d1b954b42ed9504ac29f6ccd8  up207.sql
           d7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748  up208.sql
           bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f  up209.sql
-          3e5a95683e1f61f94227a692e176e4b9f31e7744890d8312a55b31ec1720fc4f  scenarios.sql
+          b7e0eea053fa0d5083a3bb5fbf166417717617996a9a245dbc2c886ff4f943ce  scenarios.sql
           3fb993720ebd5f646c5225872b487b5ebcdffc0a96497dbbad28bc1bb293c492  catalog.sql
           42c2a1238e5fc91237d459eb5b13a1fe26f1e43556318e7499ddaa97278faa14  acl.sql
           END165
           sha256sum --strict -c SHA256SUMS
       - name: Rehearse pinned v207 to v209 on the isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '1f0de868f55d6aeef3cbd0a54d710620fe7b644e'
+        if: github.event_name == 'push' && github.event.before == '0fdf4c0aef90b196f62a15f635bd310024746366'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
@@ -1055,6 +1106,8 @@ jobs:
           script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
           assert script.count('$RUNNER_TEMP/encrypted/')==1
           script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          assert script.count('unset password\n')==1
+          script=script.replace('unset password\n','decrypt configuration.tgz | tar -xzOf - source-config/v204-rights > "$RUNNER_TEMP/source-config/v204-rights"\nunset password\n')
           (Path(os.environ['RUNNER_TEMP'])/'access165.sh').write_text(script)
           PY
           cat >> "$RUNNER_TEMP/access165.sh" <<'CHECK165'
@@ -1111,6 +1164,7 @@ jobs:
             check165
             docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostic165 || {
               classify diagnostic165
+              grep -Eo "QA165 phase=[a-z0-9-]+ code=[A-Z0-9]{5} reason=[a-z0-9_ ]+ routines=[a-z0-9_,]+" diagnostic165 | tail -1 || true
               grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostic165 | tail -1 || true
               exit 1
             }
