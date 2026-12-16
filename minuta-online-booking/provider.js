@@ -1668,6 +1668,10 @@ function applyWriteAvailability() {
 }
 function setWritesAllowed(value) {
   writesAllowed = Boolean(value);
+  if (!writesAllowed && $('.visit-materials-panel')?.open) {
+    $('.visit-materials-panel').open = false;
+    closeHistoryView('materials');
+  }
   if (!writesAllowed && $('#organizationNamedRoles')?.open) {
     $('#organizationNamedRoles').open = false;
     closeHistoryView('roles');
@@ -9635,7 +9639,10 @@ function attachHistoryView(panel,key,bookingId='') {
     const user = currentUser?.id, generation = sessionGeneration;
     const orgId = organization?.id, role = organization?.current_role;
     const scope = organizationFeatureContextRevision;
-    const named = key === 'roles';
+    const named = key === 'roles', materials = key === 'materials';
+    if (materials && (!['owner','admin'].includes(role) || !navigator.onLine || !writesAllowed)) {
+      host.textContent='Дождитесь синхронизации и откройте материалы ещё раз.';return;
+    }
     const branch = () => window.MinutaStatisticsBranchRuntime?.enabled
       ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
     if (!orgId || !user || (named ? role !== 'owner' : !bookingId && !['owner','admin'].includes(role))) return;
@@ -9649,11 +9656,12 @@ function attachHistoryView(panel,key,bookingId='') {
       return openHistoryViews.get(key) === active && panel.open && panel.isConnected && !panel.hidden
         && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
         && org?.id === orgId && org.current_role === role
+        && (!materials || (navigator.onLine && writesAllowed && ['owner','admin'].includes(role)))
         && (named ? writesAllowed : bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : branch() === 'all');
     };
     openHistoryViews.set(key,active);
-    const file = named ? 'organization-named-roles' : 'action-history';
-    const href = file+'.css?v=1134';
+    const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
+    const href = file+'.css?v=1135';
     if (!document.querySelector('link[href="'+href+'"]')) {
       const css = document.createElement('link');
       css.rel='stylesheet';css.href=href;
@@ -9662,12 +9670,14 @@ function attachHistoryView(panel,key,bookingId='') {
     }
     host.textContent='Загружаем…';
     try {
-      const module = named ? await import('./organization-named-roles.mjs?v=1134') : await import('./action-history-ui.mjs?v=1134');
+      const module = materials ? await import('./visit-materials.mjs?v=1135')
+        : named ? await import('./organization-named-roles.mjs?v=1135') : await import('./action-history-ui.mjs?v=1135');
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
       const opts = {db,organization,isCurrent};
-      active.view = named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
+      active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
+        : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
         ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
       });
       await active.view.ready;
@@ -9678,6 +9688,7 @@ function attachHistoryView(panel,key,bookingId='') {
 
 function openBookingSheet(id) {
   closeHistoryView('visit');
+  closeHistoryView('materials');
   const item = bookingSourceItems().find(booking => booking.id === id);
   if (!item) return;
   $('#bookingSheet').classList.remove('booking-sheet-reference');
@@ -9776,6 +9787,14 @@ function openBookingSheet(id) {
     const root = $('#bookingSheetContent');
     root.insertBefore(timeline,root.querySelector(':scope > .booking-delete-zone'));
     attachHistoryView(timeline,'visit',String(item.id));
+    if (navigator.onLine && !item.is_offline && !bookingsSnapshotFromCache &&
+        ['owner','admin'].includes(organizationController.getActiveOrganization().current_role)) {
+      const materials = document.createElement('details');
+      materials.className = 'client-fields-settings visit-materials-panel';
+      materials.innerHTML = '<summary>Материалы визита</summary><div data-history-host></div>';
+      root.insertBefore(materials,timeline);
+      attachHistoryView(materials,'materials',String(item.id));
+    }
   }
   batchBookingsController?.attachLinks?.(item,$('#bookingSheetContent'));
   clientFieldsController?.attachVisit?.(item,$('#bookingSheetContent'));
@@ -13045,6 +13064,7 @@ async function createNewBooking(event) {
 
 function closeBookingSheet() {
   closeHistoryView('visit');
+  closeHistoryView('materials');
   providerFourBookingRequest = null;
   $('#newBookingRecentClients')?.refreshAvailability?.();
   providerFourController?.close();

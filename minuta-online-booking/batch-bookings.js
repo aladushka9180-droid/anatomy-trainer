@@ -356,12 +356,13 @@ function attachLinks(item,root) {
     const list = add(box,'div');
     for (const visit of visits) {
       const label = add(list,'label');
-      label.className = 'settings-check';
+      label.className = 'visit-link-item';
       const check = add(label,'input');
       check.type = 'checkbox';
       check.value = visit.id;
       check.checked = selected.has(visit.id);
       check.disabled = Boolean(groupId) || visit.id === item.id;
+      if (groupId) check.hidden = true;
       const title = add(label,'span');
       add(title,'strong',String(visit.booking_time).slice(0,5)+' · '+visit.service_name);
       add(title,'small',[visit.performer_name,visit.price_rub == null ? 'Нет цены' : format(visit.price_rub)].join(' · '));
