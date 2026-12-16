@@ -129,6 +129,12 @@
     function nativeHidden(state) {
       const {select, trigger} = state;
       if (select.hidden) return true;
+      // The trigger is a sibling. Both stay invisible until their common panel opens.
+      if (select.parentElement?.closest('[hidden]')) {
+        state.visibilityDeferred = true;
+        return trigger.hidden;
+      }
+      state.visibilityDeferred = false;
       // Chromium computes deferred styles separately inside each closed disclosure.
       // The trigger shares that ancestor; refresh its CSS visibility when it opens.
       for (let details = select.closest('details:not([open])'); details; details = details.parentElement?.closest('details:not([open])')) {
@@ -165,6 +171,20 @@
       for (const [state, hidden] of visibility) refresh(state, hidden);
     }
 
+    // Keep the label, disabled state and validation synchronous. Read CSS once
+    // after controllers have finished assigning values to a group of fields.
+    const pendingVisibility = new Set();
+    function valueChanged(state) {
+      if (active === state || state.select.hidden) return refresh(state);
+      refresh(state, state.trigger.hidden);
+      if (pendingVisibility.size === 0) queueMicrotask(() => {
+        const batch = [...pendingVisibility];
+        pendingVisibility.clear();
+        refreshAll(batch.filter(item => states.get(item.select) === item));
+      });
+      pendingVisibility.add(state);
+    }
+
     function enhance(select) {
       if (select.multiple || select.size > 1) return;
       if (states.has(select)) return states.get(select);
@@ -185,7 +205,7 @@
         if (Object.hasOwn(select, name)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, name);
         if (!descriptor?.set || !descriptor.get) continue;
-        Object.defineProperty(select, name, { configurable:true, get:descriptor.get, set(next) { descriptor.set.call(this, next); refresh(state); } });
+        Object.defineProperty(select, name, { configurable:true, get:descriptor.get, set(next) { descriptor.set.call(this, next); valueChanged(state); } });
         state.descriptors.set(name, descriptor);
       }
       state.changed = () => refresh(state);
@@ -238,7 +258,9 @@
     document.addEventListener('scroll', position, true);
     new MutationObserver(records => {
       const changed = new Set();
+      let revealed = false;
       for (const record of records) {
+        if (record.attributeName === 'hidden' && !record.target.hidden) revealed = true;
         for (const node of record.addedNodes || []) scan(node, changed);
         const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
         const select = target?.closest('select');
@@ -247,6 +269,7 @@
         else if (target?.closest('label')) target.closest('label').querySelectorAll('select').forEach(node => { if (states.has(node)) changed.add(states.get(node)); });
       }
       for (const [select, state] of states) {
+        if (revealed && state.visibilityDeferred && !select.parentElement?.closest('[hidden]')) changed.add(state);
         if (select.isConnected) continue;
         if (active === state) close();
         state.trigger.remove(); state.error.remove();
