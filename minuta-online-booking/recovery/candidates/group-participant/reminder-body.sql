@@ -27,7 +27,7 @@ revoke all on public.group_notification_receipts_candidate from public,anon,auth
 -- Bind every lease to the exact endpoint and consent observed at claim time.
 create table public.group_notification_leases_candidate(
  outbox_id uuid not null references public.notification_outbox(id) on delete cascade,
- lock_token uuid not null,endpoint_snapshot jsonb not null,
+ lock_token uuid not null,endpoint_digest text not null check(endpoint_digest~'^[a-f0-9]{64}$'),
  primary key(outbox_id,lock_token)
 );
 alter table public.group_notification_leases_candidate enable row level security;
@@ -217,18 +217,45 @@ returns integer language plpgsql security definer set search_path='' as $$
 declare item record;v_count integer:=0;v_added integer;v_subjects integer:=0;
 begin
  if coalesce(auth.role(),'')<>'service_role' then raise exception using errcode='42501',message='service_role_required';end if;
- for item in select participant.id from public.group_booking_participants participant
-  join public.group_booking_events event on event.id=participant.event_id and event.organization_id=participant.organization_id
+ for item in with event_times as materialized(
+  -- Timezone catalogue validation is per event, not per participant/prefix row.
+  select event.*,settings.reminder_minutes_before,
+   public.group_event_start_candidate(event.event_date,event.start_time,location.timezone) event_start
+  from public.group_booking_events event
   join public.locations location on location.id=event.location_id and location.organization_id=event.organization_id
   join public.organization_notification_settings settings on settings.organization_id=event.organization_id and settings.enabled
   join public.group_reminder_settings_candidate ready on ready.organization_id=event.organization_id and ready.enabled and ready.worker_ready
-  where participant.status='confirmed' and event.status in('published','closed')
-   and public.group_event_start_candidate(event.event_date,event.start_time,location.timezone)>now()
-   and public.group_event_start_candidate(event.event_date,event.start_time,location.timezone)-make_interval(mins=>settings.reminder_minutes_before)<=now()+interval '5 minutes'
+  where event.status in('published','closed')
+ ) select participant.id from event_times event
+  join public.group_booking_participants participant on event.id=participant.event_id and event.organization_id=participant.organization_id
+  where participant.status='confirmed' and event.event_start>now()
+   and event.event_start-make_interval(mins=>event.reminder_minutes_before)<=now()+interval '5 minutes'
+   -- Read-only prefilter: an already covered channel must not acquire and keep
+   -- a participant lock while the scheduler searches beyond its prefix.
+   and exists(select 1 from public.organization_notification_channels channel
+    join public.notification_recipient_endpoints endpoint on endpoint.organization_id=channel.organization_id
+     and endpoint.audience='client' and endpoint.channel=channel.channel
+     and endpoint.subject_key=regexp_replace(participant.client_phone,'[^0-9]','','g')
+     and endpoint.active and endpoint.consent_at is not null and length(trim(endpoint.consent_source))>0
+    where channel.organization_id=event.organization_id and channel.audience='client' and channel.enabled
+     and (channel.channel<>'telegram' or exists(select 1 from public.notification_v114_organization_cutovers c where c.organization_id=event.organization_id))
+     and not exists(select 1 from public.notification_outbox other where other.dispatcher='group_candidate'
+      and other.organization_id=event.organization_id and other.group_participant_id=participant.id
+      and other.recipient_key=endpoint.subject_key and other.channel=channel.channel
+      and other.payload->>'schedule_fingerprint'=jsonb_build_array(event.event_date,event.start_time,event.duration_minutes,event.location_id,event.performer_id,
+       extract(epoch from event.event_start))::text
+      and (other.status in('pending','sending','sent') or other.status='failed' and other.last_error_code like '%delivery_unknown%')))
   order by event.event_date,event.start_time,participant.id loop
   -- The budget counts eligible subjects, not an already-sent prefix. A full
   -- prefix must not starve later due participants on every scheduler pass.
-  v_added:=public.enqueue_group_reminder_candidate(item.id);
+  begin
+   -- Busy subjects are retried on a later pass; no blocking on a busy prefix.
+   if not pg_try_advisory_xact_lock(hashtextextended('group-notification:'||item.id::text,80)) then continue;end if;
+   v_added:=public.enqueue_group_reminder_candidate(item.id);
+   -- Release locks from skipped/ineligible subjects via subtransaction rollback.
+   if v_added=0 then raise exception using errcode='PZ001',message='group_enqueue_noop';end if;
+  exception when sqlstate 'PZ001' then continue;
+  end;
   v_count:=v_count+v_added;
   if v_added>0 then v_subjects:=v_subjects+1;end if;
   exit when v_subjects>=greatest(1,least(coalesce(p_limit,500),2000));
@@ -263,7 +290,8 @@ begin
   select 1 from public.group_notification_leases_candidate lease
   join public.notification_recipient_endpoints endpoint on endpoint.organization_id=j.organization_id
    and endpoint.audience=j.audience and endpoint.subject_key=j.recipient_key and endpoint.channel=j.channel
-  where lease.outbox_id=j.id and lease.lock_token=j.lock_token and lease.endpoint_snapshot=to_jsonb(endpoint));
+  where lease.outbox_id=j.id and lease.lock_token=j.lock_token
+   and lease.endpoint_digest=encode(sha256(convert_to(to_jsonb(endpoint)::text,'UTF8')),'hex'));
 end $$;
 
 create function public.ack_group_notification_candidate(p_outbox uuid,p_lock_token uuid,p_provider_message_id text default null,p_delivery_state text default 'sent',p_delivered_at timestamptz default null,p_receipt_source text default null)

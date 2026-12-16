@@ -30,8 +30,8 @@ claim=once(claim,"where queue.dispatcher='group_candidate' and queue.channel='te
 claim=claim.replaceAll("'telegram_delivery_unknown'","'group_delivery_unknown'").replaceAll('Результат отправки Telegram неизвестен','Результат отправки неизвестен');
 claim=once(claim,"and((queue.status='pending' and queue.next_attempt_at<=now())\n        or(queue.status='sending' and queue.channel<>'telegram'\n          and queue.locked_at<now()-interval '15 minutes'))","and queue.status='pending' and queue.next_attempt_at<=now()");
 claim=once(claim,'  select claimed.id,claimed.lock_token,claimed.event_key,claimed.organization_id,',`  ,bound as(
-    insert into public.group_notification_leases_candidate(outbox_id,lock_token,endpoint_snapshot)
-    select claimed.id,claimed.lock_token,to_jsonb(endpoint) from claimed
+    insert into public.group_notification_leases_candidate(outbox_id,lock_token,endpoint_digest)
+    select claimed.id,claimed.lock_token,encode(sha256(convert_to(to_jsonb(endpoint)::text,'UTF8')),'hex') from claimed
     join public.notification_recipient_endpoints endpoint on endpoint.organization_id=claimed.organization_id
       and endpoint.audience=claimed.audience and endpoint.subject_key=claimed.recipient_key and endpoint.channel=claimed.channel
       and endpoint.active and endpoint.consent_at is not null and length(trim(endpoint.consent_source))>0
@@ -42,11 +42,14 @@ claim=once(claim,"where queue.dispatcher='group_candidate'\n      and queue.chan
 claim=once(claim,'claimed.performer_id,claimed.booking_id,claimed.kind,claimed.channel,claimed.audience,','claimed.performer_id,claimed.booking_id,claimed.group_participant_id,\'group_participant\'::text,claimed.kind,claimed.channel,claimed.audience,');
 claim=once(claim,'claimed.attempts,endpoint.destination,claimed.payload','claimed.attempts,endpoint.destination,public.group_reminder_payload_candidate(claimed)');
 claim=once(claim,'  from claimed\n  join logged','  from claimed\n  join bound on bound.outbox_id=claimed.id and bound.lock_token=claimed.lock_token\n  join logged');
-claim=once(claim,'claimed.attempts,endpoint.destination,public.group_reminder_payload_candidate(claimed)',"claimed.attempts,bound.endpoint_snapshot->'destination',public.group_reminder_payload_candidate(claimed)");
+// The return destination and the stored digest are from the same statement
+// snapshot. Persist no destination, contact or consent copy in the lease.
+claim=once(claim,'select recipient.destination from public.notification_recipient_endpoints recipient\n    where recipient.organization_id=claimed.organization_id','select recipient.* from public.notification_recipient_endpoints recipient\n    where recipient.organization_id=claimed.organization_id');
+claim=once(claim,'  order by claimed.created_at;',"  where bound.endpoint_digest=encode(sha256(convert_to(to_jsonb(endpoint)::text,'UTF8')),'hex')\n  order by claimed.created_at;");
 claim=once(claim,'  order by claimed.created_at;','  order by claimed.created_at;\n  perform set_config(\'minuta.group_notification_context_candidate\',v_context,true);');
 let fail=def('supabase-migration-v126.sql','fail_notification_outbox').sql;
 fail=once(fail,'function public.fail_notification_outbox(','function public.fail_group_notification_candidate(');
-fail=once(fail,'v_status text;','v_status text;v_context text;');
+fail=once(fail,'v_status text;','v_status text;v_context text;v_endpoint record;');
 fail=once(fail,'begin\n  select queue.*',`begin
  if coalesce(auth.role(),'')<>'service_role' then raise exception using errcode='42501',message='service_role_required';end if;
  if not exists(select 1 from public.notification_outbox q where q.id=p_outbox and q.dispatcher='group_candidate' and q.status='sending' and q.lock_token=p_lock_token) then raise exception 'notification_lease_lost';end if;
@@ -54,8 +57,22 @@ fail=once(fail,'begin\n  select queue.*',`begin
  v_context:=coalesce(current_setting('minuta.group_notification_context_candidate',true),'');
  perform set_config('minuta.group_notification_context_candidate','fail:'||p_outbox::text||':'||p_lock_token::text,true);
  select queue.*`);
-fail=once(fail,'  v_retry:=coalesce(p_retryable,true)',`  if v_error_code='telegram_403' then
-   perform public.deactivate_minuta_notification_endpoint_v114(p_outbox,'telegram_recipient_blocked_bot');p_retryable:=false;
+fail=once(fail,'  v_retry:=coalesce(p_retryable,true)',`  if v_error_code ~* '(network_error|delivery_unknown|timeout|_(408|5[0-9]{2})$)' then
+   v_error_code:='group_delivery_unknown';p_retryable:=false;
+  end if;
+  if v_error_code='telegram_403' then
+   -- Lock the scoped endpoint, then compare the version read after waiting.
+   -- A late response for A must never deactivate a newly bound endpoint B.
+   select endpoint.* into v_endpoint from public.notification_recipient_endpoints endpoint
+    where endpoint.organization_id=v_job.organization_id and endpoint.audience=v_job.audience
+     and endpoint.subject_key=v_job.recipient_key and endpoint.channel=v_job.channel and endpoint.active for update;
+   if found and exists(select 1 from public.group_notification_leases_candidate lease where lease.outbox_id=v_job.id
+      and lease.lock_token=p_lock_token and lease.endpoint_digest=encode(sha256(convert_to(to_jsonb(v_endpoint)::text,'UTF8')),'hex')) then
+    update public.notification_recipient_endpoints endpoint
+     set active=false,revoked_at=coalesce(endpoint.revoked_at,now()),updated_at=now()
+     where endpoint.id=v_endpoint.id and endpoint.organization_id=v_job.organization_id;
+   end if;
+   p_retryable:=false;
   end if;
   v_retry:=v_error_code not like '%delivery_unknown%' and public.group_reminder_current_candidate(v_job) and coalesce(p_retryable,true)`);
 if((fail.match(/'unified'/g)||[]).length!==2)throw Error('Unknown unified failure scope');

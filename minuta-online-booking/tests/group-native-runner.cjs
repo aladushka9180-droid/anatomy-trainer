@@ -1,6 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto'),{execFileSync}=require('node:child_process');
 const bin=process.env.GROUP_POSTGRES_BIN,pgModule=process.env.GROUP_PG_MODULE,out=process.env.GROUP_NATIVE_OUTPUT;
+assert.ok(process.argv.length===2||process.argv.length===3&&process.argv[2]==='--reminder-only');
+const suites=process.argv[2]==='--reminder-only'?['group-reminder-candidate-pglite-test.mjs']:['group-finance-candidate-pglite-test.mjs','group-reminder-candidate-pglite-test.mjs'];
 assert.ok(bin&&pgModule&&out);fs.mkdirSync(out,{recursive:true});const root=fs.realpathSync(out);
 const tmp=fs.mkdtempSync(path.join(root,'qa-groups-')),folder=path.join(tmp,'cluster'),password=randomBytes(30).toString('hex'),host='127.0.0.1';
 const env={...process.env};for(const key of Object.keys(env))if(/^PG/i.test(key))delete env[key];
@@ -16,7 +18,7 @@ let started=false,admin,stage='init';const evidence=[];
  const a=(await admin.query("select current_database() db,current_setting('data_directory') folder,host(inet_server_addr()) addr")).rows[0];
  assert.equal(a.db,'postgres');assert.equal(a.addr,host);assert.equal(fs.realpathSync(a.folder).toLowerCase(),fs.realpathSync(folder).toLowerCase());
  const config=path.join(tmp,'synthetic-config.json');fs.writeFileSync(config,JSON.stringify({host,port,password,database:'qa_groups_synthetic',folder}),{flag:'wx',mode:0o600});
- for(const file of ['group-finance-candidate-pglite-test.mjs','group-reminder-candidate-pglite-test.mjs']){
+ for(const file of suites){
   stage=file;await admin.query('create database qa_groups_synthetic template template0');
   const result=execFileSync(process.execPath,[path.join(__dirname,file)],{env:{...env,GROUP_NATIVE_CONFIG:config},windowsHide:true,encoding:'utf8',timeout:90000});
   evidence.push({file,result:result.trim()});await admin.query('drop database qa_groups_synthetic');

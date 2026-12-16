@@ -20,6 +20,11 @@ export async function runGroupNotificationCandidate({enabled,testMode,channels,l
    const allowed=await rpc<boolean>('authorize_group_notification_candidate',lease);
    response=allowed===true?await deliver(job):{ok:false,errorCode:'group_notification_stale',retryable:false};
   }catch{response={ok:false,errorCode:'group_delivery_unknown',errorMessage:'Результат попытки неизвестен',retryable:false};}
+  // Gateway adapters may resolve a transport failure as a retryable object.
+  // Without a qualified idempotent provider this is as ambiguous as a throw.
+  if(!response.ok && /(?:network_error|delivery_unknown|timeout|_(?:408|5[0-9]{2})$)/i.test(response.errorCode||'')){
+   response={ok:false,errorCode:'group_delivery_unknown',errorMessage:'Результат попытки неизвестен',retryable:false};
+  }
   if(response.ok){
    try{await rpc('ack_group_notification_candidate',{...lease,p_provider_message_id:response.providerMessageId||null,p_delivery_state:response.deliveryState||'sent',p_delivered_at:response.deliveredAt||null,p_receipt_source:response.receiptSource||null});result.sent++;}
    catch{
