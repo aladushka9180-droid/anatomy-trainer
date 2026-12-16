@@ -107,7 +107,8 @@ async function fixture(){
   },html);
   await page.addStyleTag({content:'[hidden]{display:none!important}svg{width:18px;height:18px}label{display:block}input,button,textarea,select{font:16px sans-serif}'});
   await page.addScriptTag({content:`
-    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A';
+    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A',providerFourController=null;
+    function providerFour(){return Promise.resolve();}
     var $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     var writesAllowed=true,bookingCreationReady=true,selectedDate='2020-01-05',editingOfflineBookingId='';
     var bookingDeferredMode=()=>false;

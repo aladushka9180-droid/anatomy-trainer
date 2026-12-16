@@ -72,7 +72,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   }
   renderFixtureForm('Клиент A', createdDate);
   const state = {
-    currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
+    providerFourController:null,currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
     localStorage:{setItem(){},getItem:()=>null},
     clientNotes:new Map([['79990000001', 'Ранее сохранённая заметка']]),
     activeClientOrganizationId:orgId, newBookingRepeatVisit:null,

@@ -92,6 +92,7 @@
     const select = typeof options.$ === 'function' ? options.$ : selector => document.querySelector(selector);
     const $ = selector => select(selector);
     let organization = null;
+    let referrals = null;
     let payload = null;
     let availability = 'idle';
     let revision = 0;
@@ -372,6 +373,7 @@
     }
 
     function render() {
+      if(window.MinutaReferrals){referrals ||= window.MinutaReferrals.createController({db,container:$('#loyaltyWorkspace'),requireWrites,notify,getScope:()=>({organizationId:organization?.id,userId:getCurrentUser()?.id,generation:getSessionGeneration(),role:organization?.current_role})});referrals.setContext(payload?.clients||[]);}
       const enabled = Boolean(payload?.enabled);
       const rule = payload?.rule || {};
       if ($('#loyaltyEnabled')) $('#loyaltyEnabled').checked = enabled;
@@ -553,7 +555,7 @@
       document.addEventListener('submit',submit); document.addEventListener('click',click);
       document.addEventListener('input',input); document.addEventListener('change',change);
     }
-    function reset() { scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;selectedClient=null;automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
+    function reset() { referrals?.reset();scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;selectedClient=null;automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
     async function setOrganization(next) {
       if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) scopeRevision+=1;
       if (next?.id && organization?.id === next.id && payload) { organization=next; render(); return true; }

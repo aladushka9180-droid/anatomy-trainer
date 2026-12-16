@@ -147,6 +147,7 @@ try {
       let sectionNavigationFrame=0, currentUser={id:${JSON.stringify(ids.owner)}}, sessionGeneration=1;
       let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
       const organizationFeatureRequests=new Map(); let organizationFeatureContext='',organizationFeatureContextRevision=0;
+      const providerFourController=null,providerFour=async()=>{}; // Commerce scenarios keep optional journal tools isolated.
       const activeOrganization={id:${JSON.stringify(ids.organization)},current_role:'owner'};
       const organizationController={getActiveOrganization:()=>activeOrganization};
       const db=window.salesDb;
@@ -176,7 +177,8 @@ try {
     await page.evaluate(() => { window.salesController=window.waitForCommerce(); });
 
     await page.locator('#commerceSaleCreator').waitFor({ state:'visible' });
-    assert.equal(await page.evaluate(() => featureLoads), 1, 'commerce loads once through the real lazy feature loader');
+    const expectedScripts=await page.evaluate(()=>1+[organizationFeatureDefinitions.get('commercePanel').before].flat().filter(Boolean).length);
+    assert.equal(await page.evaluate(() => featureLoads), expectedScripts, 'commerce and each declared dependency load once through the real lazy feature loader');
     assert.equal(await page.evaluate(() => visitEntryClosed), true, 'visit sale entry closes the booking sheet');
     assert.equal(await page.locator('#organizationSectionSelect').inputValue(), 'commercePanel', 'mobile section selector follows the sale target');
     assert.equal(await page.locator('[data-section-target="commercePanel"]').getAttribute('aria-current'), 'location', 'desktop sales navigation is selected');

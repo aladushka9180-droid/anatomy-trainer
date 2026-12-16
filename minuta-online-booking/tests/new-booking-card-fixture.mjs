@@ -37,6 +37,7 @@ export async function startFixture({before=false}={}){
  ${functions.map(actual).join('\n')}
  document.addEventListener('click',e=>{const time=e.target.closest('[data-new-booking-time]');if(time){newBookingTime=time.dataset.newBookingTime;renderNewBookingTimePicker();updateNewBookingSubmitCaption();}if(e.target.closest('#newBookingServiceOpen'))openNewBookingServiceDialog();const service=e.target.closest('[data-pick-new-booking-service]');if(service)selectNewBookingService(service.dataset.pickNewBookingService);});
  $('#closeNewBookingServiceDialog').addEventListener('click',()=>$('#newBookingServiceDialog').close());
+ window.providerFour=async()=>{};window.providerFourController=null;
  window.fixtureOpen=preset=>openNewBookingSheet('',preset||{});window.fixtureSelect=options=>applyNewBookingClient(fixtureClient,options);window.fixtureRefresh=refreshNewBookingCard;window.fixtureCompact=(count,size=76)=>PrimeTimeLoyaltyFrames.compact({total:count,size,content:'А'});
  window.fixtureClients=()=>{const box=document.createElement('section');box.id='fixtureClients';box.style.cssText='max-width:390px;padding:12px;background:var(--theme-surface)';box.innerHTML='<input id="clientSearch" value=""><span id="clientsCount"></span><div id="clientsList"></div>';document.body.append(box);renderClients();};
  fixtureOpen();window.fixtureReady=true;
