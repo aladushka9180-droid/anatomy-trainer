@@ -124,7 +124,7 @@ rollback to scenario;
 -- Two backwards cycle reopens followed by a different active rule must revive
 -- the reward with the COMPLETE snapshot of the rule actually used this time.
 select pg_temp.visit(20,true),pg_temp.pay(21);
-select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,3,'discount_percent',17,'B reward','B terms',7,'90000000-0000-4000-8000-000000000005');
+select public.set_minuta_loyalty_program_v166('00000000-0000-4000-8000-000000000010',true,3,'percent',17,'B reward','B terms',7,'90000000-0000-4000-8000-000000000005');
 select pg_temp.visit(100,true),pg_temp.visit(101,true);
 select pg_temp.visit(100,false),pg_temp.visit(101,false),pg_temp.pay(21,false);
 select pg_temp.expect_state(0,0,1);
