@@ -585,3 +585,48 @@ test('provider: audit is read only, scoped, escaped and ignores a late reply aft
   wait.resolve({data:[{id:1,action:'<img>',created_at:'2020-01-01'}]});await flush();
   assert.equal(target.innerHTML,'');assert.equal(target.dataset.loaded,undefined);
 });
+
+test('adjacent periods include leap day exactly once, preserve filters and can be reversed', async()=>{
+  const f=fixture();await readyProvider(f);
+  const move=async direction=>{
+    await f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-period]'?{dataset:{groupPeriod:direction}}:null}});
+    await flush();
+    const args=f.calls.at(-1).args;
+    return [args.p_start,args.p_end];
+  };
+  await filterProvider(f,{...archive,start:'2024-03-01',end:'2024-03-02',status:'cancelled',search:'Йога'});
+  assert.deepEqual(await move('-1'),['2024-02-28','2024-02-29']);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="cancelled" selected/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="Йога"/);
+  assert.deepEqual(await move('1'),['2024-03-01','2024-03-02']);
+  await filterProvider(f,{...archive,start:'2025-01-01',end:'2025-01-01'});
+  assert.deepEqual(await move('-1'),['2024-12-31','2024-12-31']);
+  assert.deepEqual(await move('1'),['2025-01-01','2025-01-01']);
+});
+
+test('earlier activity survives a failed page and duplicate clicks, then resumes from the exact bigint', async()=>{
+  const f=fixture();await readyProvider(f);
+  const last=9007199254740997n, calls=[], wait=deferred();
+  const row=i=>({id:String(last-BigInt(i)),action:'<change-'+i+'>',created_at:'2020-01-01T10:00:00Z'});
+  const first=Array.from({length:21},(_,i)=>row(i));
+  const button={remove(){this.removed=true;},closest:()=>details};
+  const list={html:'',insertAdjacentHTML(_,html){this.html+=html;}};
+  const target={dataset:{},isConnected:true,insertAdjacentHTML(){this.hasMore=true;},
+    querySelector:key=>key==='ol'?list:(target.hasMore?button:null)};
+  const details={open:true,dataset:{groupAudit:'event-a'},matches:()=>true,querySelector:()=>target};
+  f.db.from=()=>({
+    select(){return this;},eq(){return this;},order(){return this;},
+    lt(key,id){assert.equal(key,'id');this.before=id;return this;},
+    limit(){calls.push(this.before);return [null,{data:first},{error:{code:'timeout'}},wait.promise][calls.length];}
+  });
+  const more=()=>f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-audit-more]'?button:null}});
+  await f.elements.groupEventsPanel.dispatch('toggle',{target:details});await flush();
+  assert.ok(target.hasMore);assert.match(target.innerHTML,/&lt;change-19&gt;/);
+  assert.doesNotMatch(target.innerHTML,/change-20/);
+  await more();await flush();
+  assert.match(button.textContent,/Повторить/);assert.match(target.innerHTML,/change-19/);
+  await more();await more();
+  assert.deepEqual(calls,[undefined,row(19).id,row(19).id]);
+  wait.resolve({data:[row(20)]});await flush();
+  assert.equal(button.removed,true);assert.match(list.html,/&lt;change-20&gt;/);
+});

@@ -34,9 +34,9 @@
     return hours ? `${hours} ч${rest ? ` ${rest} мин` : ''}` : `${rest} мин`;
   }
 
-  function eventDateLabel(item) {
+  function eventDateLabel(item, withYear = false) {
     const date = new Date(`${item.event_date}T12:00:00`);
-    return `${date.toLocaleDateString('ru-RU', { day:'numeric', month:'long', weekday:'long' })}, ${String(item.start_time || '').slice(0,5)}`;
+    return `${date.toLocaleDateString('ru-RU', { day:'numeric', month:'long', weekday:'long', year:withYear ? 'numeric' : undefined })}, ${String(item.start_time || '').slice(0,5)}`;
   }
 
   function createProviderController(options) {
@@ -73,8 +73,24 @@
         <label>Филиал<select name="location"><option value="">Все доступные</option>${choices(payload?.locations || [],view.location)}</select></label>
         <label>Название<input name="search" maxlength="120" value="${escapeHtml(view.search)}"></label>
         <button type="submit" class="secondary-button">Показать</button><button type="button" class="secondary-button" data-group-filter-reset>Сбросить</button>
-        <p role="status">${escapeHtml(view.start)} — ${escapeHtml(view.end)}. Для более ранних событий выберите другой период (до двух лет).</p>
-      </form></details>`;
+        <p>Можно выбрать до двух лет.</p>
+      </form></details>
+      <div class="group-period" role="group" aria-label="Страницы архива">
+        <button type="button" class="secondary-button" data-group-period="-1" aria-label="Предыдущий период">Раньше</button>
+        <span aria-live="polite">${view.start.split('-').reverse().join('.')} — ${view.end.split('-').reverse().join('.')}</span>
+        <button type="button" class="secondary-button" data-group-period="1" aria-label="Следующий период">Позже</button>
+      </div>`;
+    }
+    async function shiftPeriod(direction) {
+      if (available !== 'ready' || ![-1,1].includes(direction)) return;
+      // The server includes both boundary dates. Use whole calendar days, even across DST.
+      const start = Date.parse(view.start), end = Date.parse(view.end);
+      const offset = direction * (end - start + 86400000);
+      const dates = [start + offset, end + offset].map(ms => new Date(ms).toISOString().split('T')[0]);
+      if (dates.some(date => date.length !== 10 || date.startsWith('0000'))) return;
+      view = { ...view, start:dates[0], end:dates[1] };
+      const result = await load();
+      if (result.ok) $('#groupEventsList')?.querySelector(`[data-group-period="${direction}"]`)?.focus({preventScroll:true});
     }
     async function applyFilters(event) {
       event.preventDefault();
@@ -87,24 +103,53 @@
       await load();
     }
 
-    async function loadAudit(details) {
-      if (!details.open || !['owner','admin'].includes(organization?.current_role) || available !== 'ready') return;
+    async function loadAudit(details, more = false) {
+      if (!details?.open || !['owner','admin'].includes(organization?.current_role) || available !== 'ready') return;
       const scope = scopeSnapshot(), eventId = details.dataset.groupAudit;
       if (!(payload?.events || []).some(item => item.id === eventId)) return;
       const target = details.querySelector('[data-group-audit-rows]');
-      if (!target || target.dataset.loading === 'true' || target.dataset.loaded === 'true') return;
-      target.dataset.loading = 'true'; target.textContent = 'Загружаем историю…';
+      if (!target || target.dataset.loading || (more ? !target.dataset.before : target.dataset.loaded)) return;
+      const button = target.querySelector?.('[data-group-audit-more]');
+      target.dataset.loading = 'true';
+      if (button) button.disabled = true;
+      else target.textContent = 'Загружаем историю…';
       try {
-        const {data,error} = await db.from('group_booking_audit_log').select('id,action,created_at')
-          .eq('organization_id',scope.organizationId).eq('event_id',eventId).order('id',{ascending:false}).limit(100);
+        // Keep bigint ids exact. A newer insertion must not shift an older page.
+        const query = db.from('group_booking_audit_log').select('id::text,action,created_at')
+          .eq('organization_id',scope.organizationId).eq('event_id',eventId).order('id',{ascending:false});
+        if (more) query.lt('id',target.dataset.before);
+        const size = 20;
+        const {data,error} = await query.limit(size + 1);
         if (!scopeIsCurrent(scope) || !target.isConnected) return;
         if (error || !Array.isArray(data)) throw error || Error('invalid_audit');
+        let last = target.dataset.before;
+        for (const row of data) {
+          if (!/^\d+$/.test(row.id) || (typeof row.id === 'number' && !Number.isSafeInteger(row.id))
+              || (last && BigInt(row.id) >= BigInt(last))) throw Error('invalid_audit_order');
+          last = row.id;
+        }
         const labels = {group_event_created:'Событие создано',group_event_updated:'Событие изменено',group_event_status_changed:'Статус события изменён',group_participant_public_booked:'Участник записан',group_participant_status_changed:'Статус участника изменён'};
-        target.innerHTML = data.length ? `<p>Последние ${data.length} событий (не более 100)</p><ol>${data.map(row => `<li><time>${escapeHtml(new Date(row.created_at).toLocaleString('ru-RU'))}</time> · ${escapeHtml(labels[row.action] || row.action)}</li>`).join('')}</ol>` : 'История пока пуста.';
+        const rows = data.slice(0,size);
+        const markup = rows.map(row => `<li><time>${escapeHtml(new Date(row.created_at).toLocaleString('ru-RU'))}</time> · ${escapeHtml(labels[row.action] || row.action)}</li>`).join('');
+        if (more) target.querySelector('ol').insertAdjacentHTML('beforeend',markup);
+        else target.innerHTML = rows.length ? `<ol>${markup}</ol>` : 'История пока пуста.';
+        if (data.length > size) {
+          target.dataset.before = String(rows.at(-1).id);
+          if (button) button.textContent = 'Показать ещё';
+          else target.insertAdjacentHTML('beforeend','<button type="button" class="secondary-button" data-group-audit-more>Показать ещё</button>');
+        } else {
+          delete target.dataset.before;
+          button?.remove();
+        }
         target.dataset.loaded = 'true';
       } catch {
-        if (scopeIsCurrent(scope) && target.isConnected) target.textContent = 'История не загрузилась. Закройте и откройте её для повторной попытки.';
-      } finally { delete target.dataset.loading; }
+        if (!scopeIsCurrent(scope) || !target.isConnected) return;
+        if (button) button.textContent = 'Повторить загрузку';
+        else target.textContent = 'История не загрузилась. Закройте и откройте её для повторной попытки.';
+      } finally {
+        delete target.dataset.loading;
+        if (button) button.disabled = false;
+      }
     }
 
     function scopeSnapshot() {
@@ -229,7 +274,7 @@
       const active = participants.filter(entry => entry.status !== 'cancelled');
       const statusLabel = ({ draft:'Черновик', published:'Опубликовано', closed:'Набор закрыт', cancelled:'Отменено' })[item.status] || item.status;
       return `<article class="group-event-card status-${escapeHtml(item.status)}">
-        <div class="group-event-head"><div><small>${escapeHtml(eventDateLabel(item))}</small><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.performer_name)} · ${escapeHtml(item.location_name)} · ${escapeHtml(durationLabel(item.duration_minutes))}</p></div><span>${active.length}/${Number(item.capacity || 0)}</span></div>
+        <div class="group-event-head"><div><small>${escapeHtml(eventDateLabel(item, true))}</small><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.performer_name)} · ${escapeHtml(item.location_name)} · ${escapeHtml(durationLabel(item.duration_minutes))}</p></div><span>${active.length}/${Number(item.capacity || 0)}</span></div>
         ${item.description ? `<p class="group-event-description">${escapeHtml(item.description)}</p>` : ''}
         <div class="group-event-actions"><span class="booking-status">${escapeHtml(statusLabel)}</span><button class="secondary-button" type="button" data-edit-group-event="${escapeHtml(item.id)}" data-group-booking-write>Изменить</button>${item.status === 'published' ? `<button class="secondary-button" type="button" data-group-event-status="closed" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Закрыть набор</button>` : item.status === 'draft' || item.status === 'closed' ? `<button class="secondary-button" type="button" data-group-event-status="published" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Опубликовать</button>` : ''}${item.status !== 'cancelled' ? `<button class="danger" type="button" data-group-event-status="cancelled" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : ''}</div>
         <details class="group-participants"><summary><span>Участники</span><strong>${participants.length}</strong></summary><div>${participants.length ? participants.map(participantMarkup).join('') : '<p class="group-participant-empty">Пока никто не записался.</p>'}</div></details>
@@ -354,6 +399,10 @@
       $('#groupEventsPanel')?.addEventListener('submit', event => { if (event.target.matches('[data-group-filters]')) void applyFilters(event); });
       $('#groupEventsPanel')?.addEventListener('toggle', event => { if (event.target.matches('[data-group-audit]')) void loadAudit(event.target); }, true);
       $('#groupEventsPanel')?.addEventListener('click', event => {
+        const period = event.target.closest('[data-group-period]');
+        if (period) { void shiftPeriod(Number(period.dataset.groupPeriod)); return; }
+        const more = event.target.closest('[data-group-audit-more]');
+        if (more) { void loadAudit(more.closest('[data-group-audit]'),true); return; }
         if (event.target.closest('[data-group-filter-reset]')) { view = defaultView(); void load(); return; }
         const edit = event.target.closest('[data-edit-group-event]');
         const eventStatus = event.target.closest('[data-group-event-status]');

@@ -23,6 +23,12 @@ try {
   await context.routeWebSocket('**/*',ws=>new URL(ws.url()).host===new URL(f.origin).host?ws.connectToServer():ws.close());
   const events=[{id:id(101),location_id:loc,performer_id:uid,location_name:'Учебный филиал',performer_name:'Анна · пример',event_date:'2099-12-17',start_time:'14:30:00',duration_minutes:90,capacity:8,title:'Учебное занятие',description:'Демонстрационная группа',status:'published',participants:['confirmed','cancelled','attended','no_show'].map((status,i)=>({id:id(20+i),status,name:'Участник '+i,phone:'7000000000'+i,created_at:'2026-12-14T10:00:00Z'}))}];
   events.push({...events[0],id:id(102),title:'Архив йоги',event_date:'2020-06-01',status:'closed',participants:[]});
+  const day = new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Samara'});
+  const ago = n => new Date(Date.parse(day+'T12:00Z')-n*86400000).toISOString().slice(0,10);
+  events.push({...events[1],id:id(103),title:'Йога 45 дней назад',event_date:ago(45),status:'cancelled'});
+  events.push({...events[1],id:id(104),title:'Граница следующей страницы',event_date:ago(44)});
+  const history=Array.from({length:105},(_,i)=>({id:String(9007199254741199n-BigInt(i)),
+   action:i===0?'group_event_created':'Изменение №'+i,created_at:'2020-01-01T10:00:00Z'}));
   let auditReads=0;
   await context.route('**/*',async r=>{
    const q=r.request(),u=new URL(q.url());
@@ -39,7 +45,12 @@ try {
    }
    if(u.pathname==='/rest/v1/group_booking_audit_log'){
     auditReads++;assert.equal(u.searchParams.get('organization_id'),'eq.'+org);assert.equal(u.searchParams.get('event_id'),'eq.'+id(102));
-    return r.fulfill({json:[{id:1,action:'group_event_created',created_at:'2020-01-01T10:00:00Z'}]});
+    assert.equal(u.searchParams.get('order'),'id.desc');
+    assert.equal(u.searchParams.get('select'),'id::text,action,created_at');
+    const cursor=u.searchParams.get('id');
+    if(auditReads===2)history.unshift({...history[0],id:'9007199254741200',action:'Новое изменение'});
+    const rows=cursor?history.filter(row=>BigInt(row.id)<BigInt(cursor.slice(3))):history;
+    return r.fulfill({json:rows.slice(0,Number(u.searchParams.get('limit')))});
    }
    if(u.pathname.startsWith('/rest/v1/rpc/')){
     const name=u.pathname.split('/').pop(),p=q.postDataJSON();
@@ -68,15 +79,39 @@ try {
   await one('#loginEmail').fill(f.credentials.email);await one('#loginPassword').fill(f.credentials.password);
   await one('#loginForm button[type=submit]').click();await one('#dashboard').waitFor({state:'visible'});
   const panel=one('#groupEventsPanel');await panel.waitFor({state:'visible'});
-  // Default range excludes both the old archive and a far-future example.
+  // The default range excludes both adjacent dates. Each belongs to exactly one page.
   await one('.group-event-filters summary').click();
   const filters=one('[data-group-filters]');
+  await filters.locator('[name=start]').fill(ago(44));await filters.locator('[name=end]').fill(ago(44));
+  await filters.getByRole('button',{name:'Показать',exact:true}).click();
+  const titles=()=>panel.locator('.group-event-card h3').allTextContents();
+  await one('[data-edit-group-event="'+id(104)+'"]').waitFor();
+  assert.deepEqual(await titles(),['Граница следующей страницы']);
+  await one('[data-group-period="-1"]').click();
+  await one('.group-event-card.status-cancelled').waitFor();
+  assert.deepEqual(await titles(),['Йога 45 дней назад']);
+  await one('.group-period').evaluate(node=>node.scrollIntoView({block:'center'}));
+  assert.ok(await one('.group-period').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  await page.screenshot({path:out+'/'+width+'-period.png',animations:'disabled'});
+  await one('[data-group-period="1"]').click();
+  await one('[data-edit-group-event="'+id(104)+'"]').waitFor();
+  assert.deepEqual(await titles(),['Граница следующей страницы']);
+  await one('.group-event-filters summary').click();
   await filters.locator('[name=start]').fill('2020-01-01');await filters.locator('[name=end]').fill('2020-12-31');
   await filters.getByRole('button',{name:'Показать',exact:true}).click();
   await one('[data-edit-group-event="'+id(102)+'"]').waitFor();
   await one('[data-group-audit] summary').click();await one('[data-group-audit-rows]').getByText('Событие создано').waitFor();
   assert.equal(auditReads,1);
+  await one('[data-group-audit] summary').evaluate(node=>node.scrollIntoView({block:'center'}));
   await page.screenshot({path:out+'/'+width+'-archive.png',animations:'disabled'});
+  for(let n=1;n<=5;n++){
+   await one('[data-group-audit-more]').click();
+   await page.waitForFunction(count=>document.querySelectorAll('[data-group-audit-rows] li').length===count,Math.min(105,20*(n+1)));
+  }
+  const actions=await panel.locator('[data-group-audit-rows] li').allTextContents();
+  assert.deepEqual(actions.map(action=>action.split(' · ').at(-1)),Array.from({length:105},(_,i)=>i?'Изменение №'+i:'Событие создано'));
+  assert.equal(await panel.locator('[data-group-audit-more]').count(),0);
+  assert.equal(auditReads,6);
   await one('.group-event-filters summary').click();
   await one('[data-group-filters] [name=start]').fill('2099-01-01');await one('[data-group-filters] [name=end]').fill('2099-12-31');
   await one('[data-group-filters]').getByRole('button',{name:'Показать',exact:true}).click();
@@ -94,7 +129,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('.group-event-card')?.classList.contains('status-cancelled'));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
   await page.screenshot({path:out+'/'+width+'-management.png',animations:'disabled'});
-  report.widths.push({width,archive:true,audit:true,attendance:true,edit:true,cancel:true});
+  report.widths.push({width,archive:true,adjacentPeriods:true,cancelled45DaysAgo:true,audit:true,auditReads,historyRows:actions.length,attendance:true,edit:true,cancel:true});
   await context.close();
  }
  assert.deepEqual(report.issues,[]);assert.deepEqual(report.blocked,[]);

@@ -2748,3 +2748,17 @@ html body.provider-body[data-provider-theme][data-provider-layout]
 }
 
 @media(max-width:760px){.timeline-now-marker[data-now-top] time{top:4px;bottom:auto}}
+
+#groupEventsList .group-period {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:8px;
+  font-size:14px;
+  text-align:center;
+  font-variant-numeric:tabular-nums;
+}
+#groupEventsList .group-period button {width:auto;min-height:44px;margin:0;padding:0 12px}
+#groupEventsList .group-period span {flex:1 1 112px;max-width:220px}
+#groupEventsList [data-group-audit-rows] li {overflow-wrap:anywhere}
