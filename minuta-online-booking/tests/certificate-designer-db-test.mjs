@@ -63,6 +63,7 @@ await db.query("insert into public.client_benefit_instruments(id,organization_id
 const source = readFileSync(new URL('../supabase-migration-v203-certificate-designer.sql',import.meta.url),'utf8');
 await db.exec(source);
 const layout={procedure:{x:.5,y:.671,width:.83,size:.0315,italic:true},date:{x:.213,y:.755,width:.265,size:.023,italic:false},number:{x:.783,y:.755,width:.265,size:.023,italic:false}};
+Object.assign(layout.procedure,{font:'Georgia',bold:true,align:2,color:'#453111',spacing:2});
 const template={id:templateId,name:'Тестовый макет',image_data:'data:image/png;base64,AAAA',layout,font_files:{}};
 await actor(owner,()=>call('save_minuta_certificate_design',[org,template])); checks++;
 await actor(owner,()=>call('save_minuta_certificate_design',[org,template]));
@@ -88,7 +89,7 @@ await denied(owner,()=>call('record_minuta_certificate_issue',[org,{...record,nu
 await denied(owner,()=>call('save_minuta_certificate_design',[org,{...template,id:ids[11],image_data:'data:text/html;base64,AAAA'}]),/invalid_certificate_template/);
 await denied(owner,()=>call('save_minuta_certificate_design',[org,{...template,id:ids[11],layout:{...layout,date:{...layout.date,width:1}}}]),/invalid_certificate_template/);
 const history=await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'267','expiring',null]));
-assert.equal(history.records.length,1); assert.equal(history.expiring_count,1); checks++;
+assert.deepEqual(history.records[0].layout,layout); checks++; assert.equal(history.records.length,1); assert.equal(history.expiring_count,1); checks++;
 assert.equal((await actor(owner,()=>call('get_minuta_certificate_issue_history',[org,'%','all',null]))).records.length,0); checks++;
 const expired=(await db.query("select ($1::date-1)::text as expired_date",[today])).rows[0].expired_date;
 await db.query("insert into public.certificate_design_issues(organization_id,creator_id,template_id,request_id,certificate_number,record,issued_on,expires_on,remind_days) values($1,$2,$3,gen_random_uuid(),'266',$4,$5::date,$5::date,7)",[org,owner,templateId,{...record,number:'266',issued_on:expired,expires_on:expired},expired]);
