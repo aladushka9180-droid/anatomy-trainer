@@ -1645,7 +1645,10 @@ const writeSelectors = [
   ,'[data-release-automatic-break]'
 ];
 function applyWriteAvailability() {
-  $$(writeSelectors.join(',')).forEach(control => {
+  // Simple selectors take the fast path. Keep each matching control exactly once.
+  const controls = [...new Set(writeSelectors.flatMap($$))];
+  controls.sort((a,b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+  controls.forEach(control => {
     if (control.dataset.ownerOnly === 'true' && control.dataset.ownerAuthorized !== 'true') {
       control.disabled = true;
       delete control.dataset.reliabilityDisabled;
@@ -7418,13 +7421,13 @@ function restoreDefaultScheduleView() {
 
 function updateJournalModeButtons() {
   const hideModeToggle = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day';
-  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => { toggle.hidden = hideModeToggle; });
+  const setHidden = (el, hidden) => { if (el && el.hidden !== hidden) el.hidden = hidden; };
+  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => setHidden(toggle, hideModeToggle));
   const viewLabel = $('#scheduleViewLabel');
-  if (viewLabel) viewLabel.textContent = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
-  const mobileSummary = $('#scheduleMobileSummary');
-  if (mobileSummary) mobileSummary.hidden = hideModeToggle || currentFilter !== 'day';
-  const filters = $('.booking-filters');
-  if (filters) filters.hidden = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  const label = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
+  if (viewLabel && viewLabel.textContent !== label) viewLabel.textContent = label;
+  setHidden($('#scheduleMobileSummary'), hideModeToggle || currentFilter !== 'day');
+  setHidden($('.booking-filters'), hideModeToggle || journalMode === 'timeline');
   $$('[data-journal-mode]').forEach(button => {
     const active = button.dataset.journalMode === journalMode;
     button.classList.toggle('active', active);
