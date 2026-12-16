@@ -1,6 +1,6 @@
 import {labels,readActions,filterActions} from './action-history.mjs?v=1135';
 
-export function mountHistory(host,{db,organization,bookingId,locationId,period,timezone,isCurrent}){
+export function mountHistory(host,{db,organization,bookingId,locationId,period,timezone,isCurrent,getOrganization=()=>organization}){
   if(!host || typeof isCurrent!=='function' || !timezone || !bookingId && (!period?.start || !period?.end)) throw Error('history context');
   const stamp=new Intl.DateTimeFormat('ru-RU',{timeZone:timezone,dateStyle:'medium',timeStyle:'short'});
   const day=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});
@@ -86,7 +86,9 @@ export function mountHistory(host,{db,organization,bookingId,locationId,period,t
         from:new Date(Date.parse(a)-86400000).toISOString(),
         to:new Date(Date.parse(b)+2*86400000).toISOString()
       };
-      const data=await readActions({db,organization,bookingId,locationId,...bounds,signal});
+      const current=getOrganization();
+      if(!current || current.id!==organization.id || current.current_role!==organization.current_role)return destroy();
+      const data=await readActions({db,organization:current,bookingId,locationId,...bounds,signal});
       if(signal.aborted)return;
       if(!bookingId)data.rows=data.rows.filter(r=>{
         const local=day.format(new Date(r.at));

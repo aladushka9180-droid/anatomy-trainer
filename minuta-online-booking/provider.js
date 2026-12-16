@@ -9612,12 +9612,17 @@ function closeHistoryView(key) {
   active.view?.destroy();
   active.host.replaceChildren();
 }
+function closeOrganizationHistory() {
+  closeHistoryView('all');
+  const panel = $('#organizationAuditPanel');
+  if (panel) {
+    panel.open = false;
+    panel.querySelector('[data-history-host]')?.replaceChildren();
+  }
+}
 function resetHistoryViews() {
   for (const key of openHistoryViews.keys()) closeHistoryView(key);
-  for (const selector of ['#organizationAuditPanel']) {
-    const panel = $(selector);
-    if (panel) panel.open = false;
-  }
+  closeOrganizationHistory();
 }
 function attachHistoryView(panel,key,bookingId='') {
   if (!panel) return;
@@ -9632,8 +9637,12 @@ function attachHistoryView(panel,key,bookingId='') {
     const scope = organizationFeatureContextRevision;
     const branch = () => window.MinutaStatisticsBranchRuntime?.enabled
       ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
-    if (!orgId || !user || !bookingId && !['owner','admin'].includes(role)) return;
-    if (!bookingId && branch() !== 'all') {
+    if (!orgId || !user || !bookingId && (!['owner','admin'].includes(role) || organization.can_manage === false)) return;
+    const branchToken = () => {
+      try { return window.MinutaStatisticsBranchRuntime?.token || ''; } catch { return null; }
+    };
+    const openedAt = bookingId ? '' : branchToken();
+    if (!bookingId && (openedAt === null || branch() !== 'all')) {
       host.textContent='Для поиска по всей организации выберите все филиалы в статистике.';return;
     }
     const active = {host};
@@ -9642,7 +9651,8 @@ function attachHistoryView(panel,key,bookingId='') {
       return openHistoryViews.get(key) === active && panel.open && panel.isConnected && !panel.hidden
         && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
         && org?.id === orgId && org.current_role === role
-        && (bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : branch() === 'all');
+        && (bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId
+          : org.can_manage !== false && branch() === 'all' && branchToken() === openedAt);
     };
     openHistoryViews.set(key,active);
     const file = 'action-history';
@@ -9659,8 +9669,13 @@ function attachHistoryView(panel,key,bookingId='') {
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
-      if (key === 'all') organization.audit = organizationController.getAuditSnapshot?.(orgId);
-      const opts = {db,organization,isCurrent};
+      const getOrganization = () => {
+        if (!isCurrent()) return null;
+        const latest = organizationController.getActiveOrganization();
+        if (key === 'all') latest.audit = organizationController.getAuditSnapshot?.(orgId);
+        return latest;
+      };
+      const opts = {db,organization,isCurrent,getOrganization};
       active.view = module.mountHistory(host,{
         ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
       });
@@ -18672,6 +18687,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (organization?.can_manage === false) closeOrganizationHistory();
     resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
