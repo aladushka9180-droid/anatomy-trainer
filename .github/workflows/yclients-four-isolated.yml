@@ -2,7 +2,7 @@ name: Eldion four additions isolated tests
 on:
   workflow_dispatch:
   push:
-    branches: [codex/yclients-four-20261216]
+    branches: [codex/yclients-four-20261216, codex/pro-165-combined]
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,12 @@ jobs:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2
       - run: npx playwright install --with-deps chromium
+      - name: Fetch released v1124 baseline
+        run: git fetch --depth=1 origin 1f0de868f55d6aeef3cbd0a54d710620fe7b644e
+      - name: Verify resource update v1124 to integrated v1125
+        env:
+          MINUTA_BASELINE_REF: 1f0de868f55d6aeef3cbd0a54d710620fe7b644e
+        run: node minuta-online-booking/tests/pwa-resource-update-browser-test.mjs
       - run: node minuta-online-booking/tests/four-after-browser-test.mjs
       - run: node minuta-online-booking/tests/commercial-sales-v151-ui-browser-test.mjs
       - uses: actions/upload-artifact@v4
