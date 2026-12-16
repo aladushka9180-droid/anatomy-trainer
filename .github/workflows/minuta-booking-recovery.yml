@@ -13,6 +13,9 @@ on:
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
       - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
+      - 'minuta-online-booking/recovery/candidates/report-access/*.sql'
+      - 'minuta-online-booking/tests/report-file-journal-test.cjs'
+      - 'minuta-online-booking/report-export-provider.js'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
@@ -49,6 +52,9 @@ on:
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
       - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
+      - 'minuta-online-booking/recovery/candidates/report-access/*.sql'
+      - 'minuta-online-booking/tests/report-file-journal-test.cjs'
+      - 'minuta-online-booking/report-export-provider.js'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
@@ -119,9 +125,11 @@ jobs:
       - name: Install isolated browser dependencies
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/group-browser" --no-save --ignore-scripts playwright@1.62.1
+          npm install --prefix "$RUNNER_TEMP/group-browser" --no-save --ignore-scripts playwright@1.62.1 @electric-sql/pglite@0.3.10
           node "$RUNNER_TEMP/group-browser/node_modules/playwright/cli.js" install --with-deps chromium
           echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/group-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check report requests and rollback in an empty in-memory database
+        run: NODE_PATH="$RUNNER_TEMP/group-browser/node_modules" node minuta-online-booking/tests/report-file-journal-test.cjs
       - run: node minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs
       - name: Verify the organization callback before release
         if: github.event_name == 'push' && github.ref != 'refs/heads/main'
