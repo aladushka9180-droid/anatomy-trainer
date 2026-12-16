@@ -18257,6 +18257,29 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
   getCalendarRange: () => calendarRange(),
   getCalendarView: () => calendarView,
   getHolder: () => $('#providerBookings'),
+  normalizePhone,
+  canOpenClient:(item,orgId) => activeClientOrganizationId === orgId
+    && allBookings.some(row => row.id === item.id && row.organization_id === orgId
+      && row.performer_id === item.performer_id && normalizePhone(row.client_phone) === normalizePhone(item.client_phone)),
+  onTeamProfile:item => openClientProfileFromBooking(item.id,item.client_phone),
+  onTeamSale:async (item,orgId,role,current) => {
+    const controller = await ensureOrganizationFeature('commercePanel');
+    const active = organizationController?.getActiveOrganization?.();
+    if (!current() || !controller || active?.id !== orgId || active.current_role !== role) return;
+    if (!controller.startTeamSale?.(item,orgId,role)) {
+      notify('Не удалось связать продажу с записью. Проверьте раздел продаж и доступ к складу.');
+      return;
+    }
+    closeBookingSheet();
+    const screen = setProviderView('organization');
+    await screen?.updateCallbackDone;
+    if (organizationController?.getActiveOrganization?.()?.id !== orgId) return;
+    const section = $('#commercePanel');
+    if (section) section.hidden = false;
+    const button = $('[data-section-target="commercePanel"]');
+    if (button) scrollToProviderSection(button);
+    $('#commerceItem')?.focus({preventScroll:true});
+  },
   onModeChange: setTeamCalendarMode,
   renderLegacy: renderBookings,
   notify,

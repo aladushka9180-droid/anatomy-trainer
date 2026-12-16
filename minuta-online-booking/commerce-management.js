@@ -94,6 +94,8 @@ return context.revision === revision && organization?.id === context.organizatio
 	}
 
 function invalidateContext() {
+teamVisit = null;
+$('#commerceTeamVisit')?.remove?.();
 priceLabels?.reset();
 if (financeToggleOperation) financeToggleOperation.control.disabled = false;
 financeToggleOperation = null;
@@ -328,6 +330,80 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	  window.MinutaCommerceSoftUI?.syncSale(items);
 	}
 
+    let teamVisit = null;
+
+    function clearTeamVisit() {
+      if (!teamVisit) return;
+      teamVisit = null;
+      const option = $('#commerceClient')?.querySelector('option[value=""]');
+      if (option) option.textContent = 'Без клиента';
+      $('#commerceTeamVisit')?.remove();
+      renderBookings();
+    }
+
+    function sameTeamVisit() {
+      return !teamVisit || (teamVisit.orgId === organization?.id
+        && $('#commerceBooking').value === teamVisit.id
+        && $('#commerceClient').value === teamVisit.client
+        && $('#commerceSeller').value === teamVisit.seller
+        && $('#commerceItemKind').value === 'inventory_item');
+    }
+
+    function startTeamSale(item, orgId, role) {
+      if (!item?.id || !item.performer_id || state?.organization_id !== orgId || organization?.id !== orgId
+          || organization.current_role !== role || !['owner','admin'].includes(role)
+          || ['cancelled','no_show'].includes(item.status) || loading || activeWrites.has(orgId+':sale')
+          || $('#commerceWorkspace').hidden || state.finance_enabled !== true || state.inventory_enabled === false) return false;
+      const visit = (state.bookings || []).find(x => x.id === item.id);
+      if (visit && (visit.performer_id !== item.performer_id || visit.booking_date !== item.booking_date
+        || String(visit.booking_time).slice(0,5) !== item.booking_time || visit.client_name !== item.client_name)) return false;
+      const client = visit?.client_account_id || '';
+      const clientSelect = $('#commerceClient'), bookingSelect = $('#commerceBooking');
+      if ((client && ![...clientSelect.options].some(x => x.value === client))
+        || ![...$('#commerceSeller').options].some(x => x.value === item.performer_id)) return false;
+      if ($('#commerceSaleCreator').open) {
+        notify('Сначала завершите или закройте открытую продажу.');
+        return false;
+      }
+      clearSaleClaimResult();
+      clearTeamVisit();
+      $('#commerceItemKind').value = 'inventory_item';
+      $('#commerceQuantity').value = '1';
+      $('#commerceDiscount').value = '0';
+      renderItemControls();
+      clientSelect.value = client;
+      renderBookings();
+      // v151 lists only account-linked visits. The writer checks (organization, booking, account)
+      // with IS NOT DISTINCT FROM, including NULL. Never infer an account from the phone.
+      if (!visit) {
+        const label = dateText(item.booking_date)+' '+item.booking_time+' · '+item.client_name+' · '+item.service_name;
+        bookingSelect.add(new Option(label,item.id));
+        clientSelect.querySelector('option[value=""]').textContent = 'По записи · '+item.client_name;
+      }
+      bookingSelect.value = item.id;
+      selectSaleSeller(item.performer_id);
+      teamVisit = {id:item.id,orgId,client,seller:item.performer_id};
+      if (!sameTeamVisit()) { clearTeamVisit(); return false; }
+      const note = document.createElement('p');
+      note.id = 'commerceTeamVisit';
+      note.className = 'form-hint';
+      note.textContent = 'Из календаря команды · '+item.client_name+' · '+dateText(item.booking_date)+' '+item.booking_time+' · '+item.performer_name+' ';
+      const detach = document.createElement('button');
+      detach.type = 'button';
+      detach.className = 'secondary-button';
+      detach.textContent = 'Отвязать визит';
+      detach.addEventListener('click',() => {
+        clearTeamVisit();
+        updateSaleValidity();
+      });
+      note.append(detach);
+      $('#commerceSaleForm').prepend(note);
+      $('#commerceSaleCreator').open = true;
+      syncSaleFocusMode();
+      updateSaleValidity();
+      return true;
+    }
+
 	function renderBookings() {
 	  const select = $('#commerceBooking');
 	  if (!select) return;
@@ -499,7 +575,7 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	  const result = subtotal - discount;
 	  const finiteNumbers = [quantity, price, discount, subtotal, result].every(Number.isFinite);
 	  const valid = Boolean(
-		finiteNumbers && $('#commerceItem')?.value && $('#commerceSeller')?.value && $('#commercePaymentAccount')?.value
+		sameTeamVisit() && finiteNumbers && $('#commerceItem')?.value && $('#commerceSeller')?.value && $('#commercePaymentAccount')?.value
 		&& quantity > 0 && price > 0 && discount >= 0 && result > 0
 		&& (benefit ? $('#commerceClient')?.value : $('#commerceWarehouse')?.value)
 	  );
@@ -756,6 +832,7 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 			  clientName:(state?.clients || []).find(item => item.id === payload.client)?.name || ''
 			}
 		  : null;
+		clearTeamVisit();
 		form.reset();
 		$('#commerceQuantity').value = '1';
 		$('#commerceDiscount').value = '0';
@@ -890,7 +967,7 @@ $('#commerceSaleForm')?.addEventListener('input', updateSaleValidity);
 $('#commerceSaleForm')?.addEventListener('change', updateSaleValidity);
 $('#commerceSaleCreator')?.addEventListener('toggle', event => {
 syncSaleFocusMode();
-if (!event.currentTarget.open) clearSaleClaimResult();
+if (!event.currentTarget.open) { clearSaleClaimResult(); clearTeamVisit(); }
 	  });
 $('#commerceClientAccessCopy')?.addEventListener('click', () => void copySaleClaim());
 $('#commerceClientAccessRetry')?.addEventListener('click', () => {
@@ -923,7 +1000,9 @@ if (record) void recordExpense(record.dataset.commerceRecordExpense, record);
 return {
 bind,
 load,
+startTeamSale,
 startSale({ bookingId = '', clientId = '' } = {}) {
+clearTeamVisit();
 clearSaleClaimResult();
 $('#commerceSaleCreator').open = true;
 syncSaleFocusMode();

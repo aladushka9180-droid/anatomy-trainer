@@ -76,6 +76,7 @@ return Boolean(value?.id && allowedRoles.has(value.current_role) && value.can_ma
     }
 
 function resetData() {
+if (options.onTeamSale && $('[data-team-actions]')) { closeSheet(); $('#bookingSheetContent').replaceChildren(); }
 clearUndo();
 rows = [];
 locations = [];
@@ -857,6 +858,110 @@ clearUndo();
 return success;
     }
 
+    function teamActions(item) {
+      if (!canUseTeamCalendar() || !dispatcherActions || !item.id || !item.performer_id) return '';
+      const contact = options.normalizePhone?.(item.client_phone);
+      const sale = item.status !== 'cancelled' && item.status !== 'no_show' && options.onTeamSale;
+      if (!contact && !sale) return '';
+      return `<div class="booking-sheet-actions" data-team-actions>
+        ${contact ? '<button type="button" class="secondary-button" data-team-client aria-expanded="false">Карточка клиента</button>' : ''}
+        ${sale ? '<button type="button" class="secondary-button" data-team-sale>Продать товар</button>' : ''}
+      </div><div data-team-contact hidden></div>`;
+    }
+
+    function teamContactMarkup(item, visits, fields, range) {
+      const pairs = [];
+      if (fields?.enabled) {
+        for (const def of fields.definitions || []) {
+          const value = fields.values?.find(x => x.definition_id === def.id)?.value;
+          if (!def.active || value == null || value === '') continue;
+          const text = typeof value === 'boolean' ? (value ? 'Да' : 'Нет') : Array.isArray(value) ? value.join(', ') : String(value);
+          pairs.push(`<p><b>${escapeHtml(def.label)}</b> · ${escapeHtml(text)}</p>`);
+        }
+      }
+      const history = visits.sort((a,b) => (b.booking_date+b.booking_time).localeCompare(a.booking_date+a.booking_time));
+      const count = status => history.filter(x => x.status === status).length;
+      const date = value => value.split('-').reverse().join('.');
+      const period = range.start === range.end ? date(range.start) : date(range.start)+' — '+date(range.end);
+      return `<section class="booking-sheet-block"><div>
+        <small>Клиент · ${escapeHtml(item.client_name)}</small>
+        <strong>Предпочтения и поля клиента</strong>
+        ${pairs.join('') || (fields ? '<p>Нет заполненных полей</p>' : '<p>Поля клиента недоступны</p>')}
+        <strong>История за ${escapeHtml(period)}</strong>
+        <p>Записей по контакту · ${history.length}. Состоялось · ${count('completed')}. Отменено · ${count('cancelled')}.</p>
+        ${history.map(x => `<p>${escapeHtml(date(x.booking_date))} · ${escapeHtml(x.booking_time)} · ${escapeHtml(x.service_name)}<br>${escapeHtml(x.performer_name)} · ${escapeHtml(statusLabels[x.status] || x.status)}</p>`).join('')}
+        ${options.canOpenClient?.(item, organization.id) ? '<button class="secondary-button" type="button" data-team-profile>Открыть профиль</button>' : ''}
+      </div></section>`;
+    }
+
+    function bindTeamActions(item) {
+      if (!options.onTeamSale && !options.normalizePhone) return;
+      const controls = $('[data-team-actions]');
+      if (!controls) return;
+      const sheet = $('#bookingSheet'), target = $('[data-team-contact]');
+      const orgId = organization.id, role = organization.current_role;
+      const user = getCurrentUser()?.id, generation = getSessionGeneration(), revision = requestRevision;
+      const current = () => controls.isConnected && !sheet.hidden && sessionIsCurrent(user,generation)
+        && revision === requestRevision && canUseTeamCalendar() && mode === 'team'
+        && organization.id === orgId && organization.current_role === role && rows.includes(item);
+      let busy = false;
+      const clientButton = controls.querySelector('[data-team-client]');
+      const hide = () => {
+        target.hidden = true;
+        target.replaceChildren();
+        clientButton?.setAttribute('aria-expanded','false');
+      };
+      async function activate(action) {
+        if (busy || !current()) return;
+        if (action === 'contact' && !target.hidden) { hide(); return; }
+        busy = true;
+        controls.setAttribute('aria-busy','true');
+        try {
+          const range = getCalendarRange();
+          const response = await db.rpc('get_minuta_team_calendar_v3', {p_organization:orgId,
+            p_start:range.start,p_end:range.end,p_location:null,p_performer:null,p_resource:null});
+          if (!current()) return;
+          const raw = response.data;
+          const normalized = normalizePayload(raw,true);
+          const fresh = normalized.rows.find(x => x.id === item.id);
+          if (response.error || (raw?.organization_id ?? raw?.organization?.id) !== orgId
+            || (raw?.current_role ?? raw?.organization?.current_role) !== role
+            || !normalized.available || !normalized.dispatcherActions || !fresh
+            || ['performer_id','client_phone','client_name','booking_date','booking_time','location_id','service_id','status'].some(k => fresh[k] !== item[k])) {
+            throw Error('team_visit_changed');
+          }
+          if (action === 'sale') {
+            if (['cancelled','no_show'].includes(fresh.status) || !requireWrites()) return;
+            await options.onTeamSale(fresh, orgId, role, current);
+            return;
+          }
+          const phone = options.normalizePhone(fresh.client_phone);
+          if (!phone) return;
+          if (action === 'profile') {
+            if (options.canOpenClient?.(fresh,orgId)) options.onTeamProfile(fresh,orgId);
+            return;
+          }
+          const info = await db.rpc('get_minuta_client_field_workspace',{p_organization:orgId,p_client_phone:phone});
+          if (!current()) return;
+          const fields = info.data;
+          if (info.error?.code === '42501' || (fields && (fields.organization_id !== orgId ||
+              fields.current_role !== role || fields.client_phone !== phone))) throw Error('team_contact_scope');
+          const visits = normalized.rows.filter(x => options.normalizePhone(x.client_phone) === phone);
+          target.innerHTML = teamContactMarkup(fresh,visits,info.error ? null : fields,range);
+          target.hidden = false;
+          clientButton.setAttribute('aria-expanded','true');
+          target.querySelector('[data-team-profile]')?.addEventListener('click',() => void activate('profile'));
+        } catch {
+          if (current()) { hide(); notify('Запись или права изменились. Обновите календарь команды.'); }
+        } finally {
+          busy = false;
+          controls.removeAttribute('aria-busy');
+        }
+      }
+      clientButton?.addEventListener('click',() => void activate('contact'));
+      controls.querySelector('[data-team-sale]')?.addEventListener('click',() => void activate('sale'));
+    }
+
     function openBookingDetails(item) {
       const start = minutesFromTime(item.booking_time);
       const end = timeFromMinutes(start + item.duration_minutes);
@@ -865,7 +970,8 @@ return success;
       const canMove = dispatcherActions && !restriction;
       const performerOptions = members.map(member => `<option value="${escapeHtml(member.user_id)}" ${member.user_id === item.performer_id ? 'selected' : ''}>${escapeHtml(member.display_name || 'Специалист')}</option>`).join('');
       const moveForm = canMove ? `<form class="team-booking-move-form" id="teamBookingMoveForm"><div class="form-row"><label>Специалист<select id="teamBookingMovePerformer">${performerOptions}</select></label><label>Дата<input id="teamBookingMoveDate" type="date" value="${escapeHtml(item.booking_date)}" required></label></div><label>Время<input id="teamBookingMoveTime" type="time" step="300" value="${escapeHtml(item.booking_time)}" required></label><p class="team-booking-move-hint">Можно также перетащить карточку прямо в календаре.</p><p class="form-error" id="teamBookingMoveError" role="alert" hidden></p><button class="primary" type="submit">Перенести запись</button></form>` : dispatcherActions && restriction ? `<div class="booking-sheet-block"><span>!</span><div><small>Перенос недоступен</small><strong>${escapeHtml(restriction)}</strong></div></div>` : '';
-      if (!setSheet(`<small class="booking-sheet-kicker">Командное расписание · ${escapeHtml(item.location_name)}</small><h2 id="bookingSheetTitle">${escapeHtml(item.service_name)}</h2><div class="booking-sheet-meta"><strong>${escapeHtml(item.booking_time)}–${escapeHtml(end)}</strong><span>${item.duration_minutes} минут</span><span class="booking-status status-${escapeHtml(String(item.status).replaceAll('_','-'))}">${escapeHtml(statusLabels[item.status] || item.status)}</span></div><div class="booking-sheet-summary"><div class="booking-sheet-client"><small class="booking-sheet-client-label">Клиент</small><div class="booking-sheet-client-name"><strong>${escapeHtml(item.client_name)}</strong></div>${item.client_phone ? `<a href="tel:${escapeHtml(item.client_phone.replace(/[^+\d]/g,''))}">${escapeHtml(item.client_phone)}</a>` : ''}</div><div class="booking-sheet-price"><small>Специалист</small><strong>${escapeHtml(item.performer_name)}</strong></div></div>${resourceNames ? `<div class="booking-sheet-block"><span>⌂</span><div><small>Ресурсы</small><strong>${escapeHtml(resourceNames)}</strong></div></div>` : ''}${moveForm}`)) return;
+      if (!setSheet(`<small class="booking-sheet-kicker">Командное расписание · ${escapeHtml(item.location_name)}</small><h2 id="bookingSheetTitle">${escapeHtml(item.service_name)}</h2><div class="booking-sheet-meta"><strong>${escapeHtml(item.booking_time)}–${escapeHtml(end)}</strong><span>${item.duration_minutes} минут</span><span class="booking-status status-${escapeHtml(String(item.status).replaceAll('_','-'))}">${escapeHtml(statusLabels[item.status] || item.status)}</span></div><div class="booking-sheet-summary"><div class="booking-sheet-client"><small class="booking-sheet-client-label">Клиент</small><div class="booking-sheet-client-name"><strong>${escapeHtml(item.client_name)}</strong></div>${item.client_phone ? `<a href="tel:${escapeHtml(item.client_phone.replace(/[^+\d]/g,''))}">${escapeHtml(item.client_phone)}</a>` : ''}</div><div class="booking-sheet-price"><small>Специалист</small><strong>${escapeHtml(item.performer_name)}</strong></div></div>${resourceNames ? `<div class="booking-sheet-block"><span>⌂</span><div><small>Ресурсы</small><strong>${escapeHtml(resourceNames)}</strong></div></div>` : ''}${teamActions(item)}${moveForm}`)) return;
+      bindTeamActions(item);
       $('#teamBookingMoveForm')?.addEventListener('submit',async event => {
         event.preventDefault();
         const targetPerformer = $('#teamBookingMovePerformer').value;
