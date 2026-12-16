@@ -73,7 +73,7 @@ async function fixture(){
   },{html,ids});
   await page.addStyleTag({content:'[hidden]{display:none!important}svg{width:18px;height:18px}label{display:block}input,textarea,button{font:16px sans-serif}'});
   await page.addScriptTag({content:`
-    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A';
+    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A',providerFourController=null;
     var $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     var organizationFlowController=null;
     var resetClientCertificates=()=>{},certificateController=null;

@@ -82,5 +82,5 @@
     return files;
   }
 
-  window.PrimeTimePriceList = { eligible, textFor, imageFiles, price, duration };
+  window.PrimeTimePriceList = { eligible, textFor, imageFiles, price, duration, formatPrice };
 })();

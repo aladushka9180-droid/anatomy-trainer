@@ -14,7 +14,7 @@ function fixture(overrides = {}) {
   const box = vm.createContext({
     navigator:{ onLine:true }, currentUser:{ id:'actor' }, sessionGeneration:1,
     providerSessionTrust:'cached', providerVerifiedSessionExpiresAt:0,
-    bookingReadConnectionUnavailable:false,
+    bookingReadConnectionUnavailable:false, providerFourController:null,
     offlineBookingAccessReady:true, offlineBookingInputsReady:true,
     bookingsSnapshotSavedAt:new Date().toISOString(), PROVIDER_CACHE_MAX_AGE:7 * 86400000,
     ownServices:[{ id:'service', active:true }], writesAllowed:false, bookingCreationReady:false,

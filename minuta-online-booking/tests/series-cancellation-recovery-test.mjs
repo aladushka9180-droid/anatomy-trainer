@@ -55,7 +55,7 @@ function harness() {
     }
   };
   const context = vm.createContext({
-    $:selector => nodes[selector], currentUser:{ id:'user-A' }, sessionGeneration:1,
+    $:selector => nodes[selector], providerFourController:null,currentUser:{ id:'user-A' }, sessionGeneration:1,
     activeClientOrganizationId:'org-A', editingOfflineBookingId:'', newBookingHistoricalMode:false,
     allBookings:['A', 'B'].map(label => ({ id:ids[label], series_id:seriesIds[label], status:'confirmed' })),
     bookingOutcome:() => ({ visit_status:'scheduled' }), uiIcon:() => '', bookingSeriesScopeMarkup:() => '',

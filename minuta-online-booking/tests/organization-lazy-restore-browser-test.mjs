@@ -43,6 +43,7 @@ async function fixture(width = 390, selected = 'loyaltyPanel', { visible = true,
     let sectionNavigationFrame=0, currentUser={id:'user-a'}, sessionGeneration=1;
     let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map(); let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Optional tools have their own integration fixture.
     const organizationController={getActiveOrganization:()=>window.activeOrg};
     const db={},escapeHtml=x=>x,requireWrites=()=>true,applyWriteAvailability=()=>{},notify=x=>window.notices.push(x);
     const requestProviderConfirmation=async()=>false;
@@ -68,7 +69,7 @@ try {
         await f.page.waitForFunction(() => window.sets === 1);
         assert.equal(await f.page.locator('#' + section).isVisible(), true);
         await f.page.evaluate(() => { for(let i=0;i<8;i++)refreshSectionNavigation(); });
-        const expectedLoads = await f.page.evaluate(id => organizationFeatureDefinitions.get(id).before ? 2 : 1, section);
+        const expectedLoads = await f.page.evaluate(id => 1+[organizationFeatureDefinitions.get(id).before].flat().filter(Boolean).length, section);
         assert.deepEqual(await f.page.evaluate(() => ({ loads, binds, sets, focus:document.activeElement.tagName, overflow:document.documentElement.scrollWidth>innerWidth+2 })), { loads:expectedLoads, binds:1, sets:1, focus:'BODY', overflow:false });
         if (section === 'certificateDesignerPanel') assert.deepEqual(await f.page.evaluate(() => loadedScripts), ['certificate-renderer.js','certificate-designer.js']);
         if (section === 'inventoryPanel') assert.deepEqual(await f.page.evaluate(() => loadedScripts), ['inventory-soft-ui.js','inventory-management.js']);
@@ -177,7 +178,7 @@ try {
       assert.equal(await f.page.evaluate(() => loads), 1);
       await f.page.evaluate(() => { window.failed=false;scrollToProviderSection(document.querySelector('[data-section-target="loyaltyPanel"]')); });
       await f.page.waitForFunction(() => window.sets===1);
-      assert.equal(await f.page.evaluate(() => loads), 2); f.check();
+      assert.equal(await f.page.evaluate(() => loads), await f.page.evaluate(()=>2+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length)); f.check();
     } finally { await f.page.close(); }
   });
   for(const transition of ['role','organization','logout']) await test(`pending loader ignores stale ${transition} and repeated clicks stay single-flight`, async () => {
@@ -189,7 +190,7 @@ try {
         if(transition==='role')window.activeOrg={id:'org-a',current_role:'specialist'};
         else if(transition==='organization')window.activeOrg=null;
         else {currentUser=null;sessionGeneration++;window.activeOrg=null;}
-        prepareOrganizationFeatures(window.activeOrg);refreshSectionNavigation();window.release();
+        prepareOrganizationFeatures(window.activeOrg);refreshSectionNavigation();window.deferred=false;window.release();
       }, transition);
       await f.page.waitForFunction(() => ![...organizationFeatureRequests.values()].some(r=>r.pending));
       assert.equal(await f.page.evaluate(() => binds), 0);

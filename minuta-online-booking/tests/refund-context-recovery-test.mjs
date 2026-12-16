@@ -97,7 +97,7 @@ async function harness({ digestTicks = 0 } = {}) {
   const controllerStub = () => ({ reset() {}, setOrganization() {}, refreshAvailability: async () => {} });
   const ctx = {
     $, $$: () => [], Map, Set, Promise, Date, Intl,
-    currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
+    providerFourController:null,currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
     displayPreferencesSaveRevision: 0, displayPreferencesSaveTimer: null, synchronizationRetryTimer: null,
     notificationTimer: null, bookingsChannel: null, recoveryMode: false, bookingCreationReady: true,
     DEFAULT_DISPLAY_PREFERENCES: {}, DEFAULT_TELEGRAM_CLIENT_SETTINGS: {},

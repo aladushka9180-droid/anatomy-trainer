@@ -1,0 +1,112 @@
+name: Eldion four additions isolated tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/yclients-four-20261216]
+permissions:
+  contents: read
+jobs:
+  four-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: node minuta-online-booking/tests/four-after-browser-test.mjs
+      - run: node minuta-online-booking/tests/commercial-sales-v151-ui-browser-test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: four-ui-after
+          path: four-ui-after
+          retention-days: 7
+  node-and-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Node data and lifecycle checks
+        run: |
+          set -euo pipefail
+          node minuta-online-booking/tests/product-price-labels-test.mjs
+          node minuta-online-booking/tests/product-price-labels-ui-test.mjs
+          node minuta-online-booking/tests/journal-app-frames-test.mjs
+          node minuta-online-booking/tests/provider-price-list-test.mjs
+          node minuta-online-booking/tests/client-guests-request-test.mjs
+          node minuta-online-booking/tests/referral-program-ui-test.mjs
+          node minuta-online-booking/tests/journal-apps-ui-test.mjs
+          node minuta-online-booking/tests/provider-booking-v131-browser-test.mjs
+          node minuta-online-booking/tests/guest-profile-owner-test.mjs
+      - name: Native PostgreSQL application registry checks without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675'
+          docker pull "$image" >/dev/null
+          container=$(docker run -d --network none -e POSTGRES_PASSWORD=synthetic-only "$image")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for n in {1..30}; do docker exec "$container" pg_isready -U postgres >/dev/null && break; sleep 1; done
+          node - <<'NODE' > /tmp/yclients-four.sql
+          const fs=require('fs');
+          console.log(fs.readFileSync('minuta-online-booking/tests/journal-apps-v209-fixture.sql','utf8'));
+          const base=fs.readFileSync('minuta-online-booking/supabase-migration-v142.sql','utf8');
+          const start=base.indexOf('create or replace function public.require_minuta_integration_owner_v142(');
+          const end=base.indexOf('revoke all on function public.require_minuta_integration_owner_v142',start);
+          if(start<0 || end<start)throw Error('integration authorization source not found');
+          console.log(base.slice(start,end));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/journal-apps-v209-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-journal-apps-v209.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v209-journal-apps.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-fixture.sql','utf8'));
+          const fields=fs.readFileSync('minuta-online-booking/supabase-migration-v89.sql','utf8');
+          const accessStart=fields.indexOf('create or replace function public.get_minuta_client_field_role(');
+          const accessEnd=fields.indexOf('create or replace function public.validate_minuta_client_field_definition(',accessStart);
+          if(accessStart<0||accessEnd<accessStart)throw Error('CRM authorization source not found');
+          console.log(fields.slice(accessStart,accessEnd));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/client-guests-v207-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-client-guests-v207.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v207-client-guests.sql','utf8'));
+          console.log('create database referrals_test;');
+          console.log('\\connect referrals_test');
+          console.log(fs.readFileSync('minuta-online-booking/tests/loyalty-preview-native-fixture.sql','utf8').replace(/^create role .*;\r?\n/gm,''));
+          console.log("alter table public.bookings add column total_price_rub integer default 100;");
+          console.log("alter table public.booking_outcomes add column payment_method text default 'unpaid',add column amount_rub integer default 0,add column calculated_amount_rub integer;");
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v166.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-candidate-loyalty-adjustment-preview.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-native.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-cycle-reversals.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/recovery/rollback-referrals-v208.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/supabase-migration-v208-referrals.sql','utf8'));
+          console.log(fs.readFileSync('minuta-online-booking/tests/referrals-v208-concurrency-setup.sql','utf8'));
+          NODE
+          docker exec -i "$container" psql -X -U postgres -v ON_ERROR_STOP=1 < /tmp/yclients-four.sql
+          # Separate sessions, one organization lock held through the first commit.
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local lock_timeout='10s'; set local statement_timeout='15s'; insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub) values('a0000000-0000-4000-8000-000000000021','completed','cash',100); select pg_sleep(2); commit;" >/tmp/referral-first.log &
+          first=$!
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local lock_timeout='10s'; set local statement_timeout='15s'; insert into public.booking_outcomes(booking_id,visit_status,payment_method,amount_rub) values('a0000000-0000-4000-8000-000000000022','completed','cash',100); commit;" >/tmp/referral-second.log &
+          second=$!
+          wait "$first" || { cat /tmp/referral-first.log; exit 1; }
+          wait "$second" || { cat /tmp/referral-second.log; exit 1; }
+          docker exec -i "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 < minuta-online-booking/tests/referrals-v208-concurrency-verify.sql
+          # A real preview holds its account lock while a refund arrives. Both
+          # operations must follow organization -> account order, without deadlock.
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local application_name='four_manual'; set local test.uid='00000000-0000-4000-8000-000000000001'; set local lock_timeout='10s'; set local statement_timeout='15s'; select public.preview_minuta_loyalty_adjustment_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1); select pg_sleep(3); select public.confirm_minuta_loyalty_adjustment_v166('00000000-0000-4000-8000-000000000010','00000000-0000-4000-8000-000000000020',1,'Synthetic concurrent adjustment','90000000-0000-4000-8000-000000000077',0,2,(select current_rule_id from public.loyalty_program_accounts_v166 where client_account_id='00000000-0000-4000-8000-000000000020')); commit;" >/tmp/referral-manual.log &
+          manual=$!
+          ready=false
+          for n in {1..30}; do
+            if [ "$(docker exec "$container" psql -X -U postgres -d referrals_test -Atc "select exists(select 1 from pg_stat_activity where application_name='four_manual' and wait_event='PgSleep')")" = t ]; then ready=true; break; fi
+            sleep 0.1
+          done
+          if [ "$ready" != true ]; then wait "$manual" || true; cat /tmp/referral-manual.log; exit 1; fi
+          docker exec "$container" psql -X -U postgres -d referrals_test -v ON_ERROR_STOP=1 -c "begin; set local lock_timeout='10s'; set local statement_timeout='15s'; update public.booking_outcomes set amount_rub=0,payment_method='unpaid' where booking_id='a0000000-0000-4000-8000-000000000021'; commit;" >/tmp/referral-refund.log &
+          refund=$!
+          wait "$manual" || { cat /tmp/referral-manual.log; exit 1; }
+          wait "$refund" || { cat /tmp/referral-refund.log; exit 1; }
+          echo 'Existing preview/confirmation concurrent with referral refund PASS'
