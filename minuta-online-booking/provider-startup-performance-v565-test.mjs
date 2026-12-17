@@ -103,8 +103,9 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1133 owner report history adds 5872 measured bytes without adding a core file.
 // v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
 // v1135 on-demand history panels add 5303 measured bytes without adding a core file.
+// v1137 uses a four-digit benefit-lifecycle.js URL in provider.html (+1 byte).
 // Lazy service offers add 1,419 measured bytes to the shell. No new core assets.
-assert.ok(precacheBytes <= 3_858_982, `Core precache is too large: ${precacheBytes} bytes`);
+assert.ok(precacheBytes <= 3_858_983, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
