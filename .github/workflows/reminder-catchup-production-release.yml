@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'ca2634600a783bc3d37fe0794beacf597df46b6d' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '793e19550a843a244e9fc1ec3853678ae6490c34' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder catch-up production release stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "ca2634600a783bc3d37fe0794beacf597df46b6d"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "793e19550a843a244e9fc1ec3853678ae6490c34"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -79,14 +79,14 @@ jobs:
           end $guard$;
           select :'tag' as tag,'guard' as k,current_database() as db,current_user as usr,current_setting('server_version') as ver;
           select :'tag' as tag,'tables' as k,
-            to_regclass('public.notification_outbox') is not null,
-            to_regclass('public.notification_delivery_attempts') is not null,
-            to_regclass('public.notification_recipient_endpoints') is not null,
-            to_regclass('public.organization_notification_settings') is not null,
-            to_regclass('public.organization_notification_channels') is not null,
-            to_regclass('public.notification_v114_organization_cutovers') is not null,
-            to_regclass('public.bookings') is not null,
-            to_regclass('cron.job') is not null;
+            (to_regclass('public.notification_outbox') is not null)::text,
+            (to_regclass('public.notification_delivery_attempts') is not null)::text,
+            (to_regclass('public.notification_recipient_endpoints') is not null)::text,
+            (to_regclass('public.organization_notification_settings') is not null)::text,
+            (to_regclass('public.organization_notification_channels') is not null)::text,
+            (to_regclass('public.notification_v114_organization_cutovers') is not null)::text,
+            (to_regclass('public.bookings') is not null)::text,
+            (to_regclass('cron.job') is not null)::text;
           select :'tag' as tag,'fn' as k,p.proname,
             md5(replace(p.prosrc,chr(13),'')),
             p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner)::text,
@@ -100,12 +100,12 @@ jobs:
             'claim_minuta_notification_outbox_before_catchup_once','claim_minuta_notification_test_outbox_v128_before_catchup_once',
             'minuta_allow_catchup_reminder_claim','minuta_cancel_catchup_reminder_claim') order by 2;
           select :'tag' as tag,'objects' as k,
-            to_regclass('public.minuta_catchup_install_state') is not null,
-            to_regprocedure('public.minuta_allow_catchup_reminder_claim(uuid,uuid[],jsonb)') is not null,
-            to_regprocedure('public.minuta_cancel_catchup_reminder_claim(uuid,uuid)') is not null,
-            to_regprocedure('public.claim_minuta_notification_outbox_before_catchup_once(text[],integer)') is not null,
-            to_regprocedure('public.claim_minuta_notification_test_outbox_v128_before_catchup_once(uuid,text,text)') is not null,
-            (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ 'catchup')=4;
+            (to_regclass('public.minuta_catchup_install_state') is not null)::text,
+            (to_regprocedure('public.minuta_allow_catchup_reminder_claim(uuid,uuid[],jsonb)') is not null)::text,
+            (to_regprocedure('public.minuta_cancel_catchup_reminder_claim(uuid,uuid)') is not null)::text,
+            (to_regprocedure('public.claim_minuta_notification_outbox_before_catchup_once(text[],integer)') is not null)::text,
+            (to_regprocedure('public.claim_minuta_notification_test_outbox_v128_before_catchup_once(uuid,text,text)') is not null)::text,
+            ((select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ 'catchup')=4)::text;
           select :'tag' as tag,'counts' as k,
             (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ 'catchup'),
             (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in(
@@ -124,9 +124,9 @@ jobs:
           select :'tag' as tag,'tblpriv' as k,
             case when to_regclass('public.minuta_catchup_install_state') is null then 'absent'
               else concat_ws(',',
-                has_table_privilege('anon','public.minuta_catchup_install_state','SELECT'),has_table_privilege('anon','public.minuta_catchup_install_state','INSERT'),has_table_privilege('anon','public.minuta_catchup_install_state','UPDATE'),has_table_privilege('anon','public.minuta_catchup_install_state','DELETE'),
-                has_table_privilege('authenticated','public.minuta_catchup_install_state','SELECT'),has_table_privilege('authenticated','public.minuta_catchup_install_state','INSERT'),has_table_privilege('authenticated','public.minuta_catchup_install_state','UPDATE'),has_table_privilege('authenticated','public.minuta_catchup_install_state','DELETE'),
-                has_table_privilege('service_role','public.minuta_catchup_install_state','SELECT'),has_table_privilege('service_role','public.minuta_catchup_install_state','INSERT'),has_table_privilege('service_role','public.minuta_catchup_install_state','UPDATE'),has_table_privilege('service_role','public.minuta_catchup_install_state','DELETE'))
+                has_table_privilege('anon','public.minuta_catchup_install_state','SELECT')::text,has_table_privilege('anon','public.minuta_catchup_install_state','INSERT')::text,has_table_privilege('anon','public.minuta_catchup_install_state','UPDATE')::text,has_table_privilege('anon','public.minuta_catchup_install_state','DELETE')::text,
+                has_table_privilege('authenticated','public.minuta_catchup_install_state','SELECT')::text,has_table_privilege('authenticated','public.minuta_catchup_install_state','INSERT')::text,has_table_privilege('authenticated','public.minuta_catchup_install_state','UPDATE')::text,has_table_privilege('authenticated','public.minuta_catchup_install_state','DELETE')::text,
+                has_table_privilege('service_role','public.minuta_catchup_install_state','SELECT')::text,has_table_privilege('service_role','public.minuta_catchup_install_state','INSERT')::text,has_table_privilege('service_role','public.minuta_catchup_install_state','UPDATE')::text,has_table_privilege('service_role','public.minuta_catchup_install_state','DELETE')::text)
             end;
           rollback;
           REMINDER_STATE_SQL
