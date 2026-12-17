@@ -2458,15 +2458,15 @@ jobs:
           CHECK165
           bash -n "$RUNNER_TEMP/access165.sh"
           bash "$RUNNER_TEMP/access165.sh"
-      - name: ${{ github.event.before == 'f49d29d94c5700e562760638b71f003466f701dd' && 'Rehearse Pro addon offers with post-rollback comparison on the shared ACL clone' || 'Test report receipts on the same fresh isolated ACL clone' }}
-        if: github.event_name == 'push' && (github.event.before == '1879485d7568698498a0fb1a91e0d32cfd73d88f' || (github.event.before == 'f49d29d94c5700e562760638b71f003466f701dd' && github.run_attempt == 1 && github.ref == 'refs/heads/main'))
+      - name: ${{ github.event.before == 'f7b8ec8412a1115c3834ecb28a9db9df46a86f43' && 'Rehearse Pro addon offers with post-rollback comparison on the shared ACL clone' || 'Test report receipts on the same fresh isolated ACL clone' }}
+        if: github.event_name == 'push' && (github.event.before == '1879485d7568698498a0fb1a91e0d32cfd73d88f' || (github.event.before == 'f7b8ec8412a1115c3834ecb28a9db9df46a86f43' && github.run_attempt == 1 && github.ref == 'refs/heads/main'))
         env:
           ACL_REHEARSAL_BASE: ${{ github.event.before }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$ACL_REHEARSAL_BASE" == "f49d29d94c5700e562760638b71f003466f701dd" ]]; then
+          if [[ "$ACL_REHEARSAL_BASE" == "f7b8ec8412a1115c3834ecb28a9db9df46a86f43" ]]; then
             test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "$ACL_REHEARSAL_BASE"
           fi
@@ -2532,7 +2532,7 @@ jobs:
               and current_setting('max_worker_processes')='0'" </dev/null)" = t
           }
           check165
-          if [[ "$ACL_REHEARSAL_BASE" == "f49d29d94c5700e562760638b71f003466f701dd" ]]; then
+          if [[ "$ACL_REHEARSAL_BASE" == "f7b8ec8412a1115c3834ecb28a9db9df46a86f43" ]]; then
           set -euo pipefail
           umask 077
           stage=addon-preflight
