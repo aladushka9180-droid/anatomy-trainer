@@ -1,0 +1,165 @@
+name: Reminder live probe
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reminder-live-probe.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: reminder-live-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b3bba0ec81b04a598b63de05f9df00e446fe3eef' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Read-only schema probe and rolled-back upsert probe for Telegram client subscription save
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=probe-setup
+          trap 'printf "Reminder probe workflow stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "b3bba0ec81b04a598b63de05f9df00e446fe3eef"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/reminder-probe"
+          mkdir -m 700 "$work"
+          echo 'PASS probe target guard verified the exact Supabase project and session endpoint'
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Probe phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -4 >&2 || true
+            exit 1
+          }
+
+          stage=probe-schema
+          cat > "$work/probe.sql" <<'REMINDER_PROBE_SQL'
+          \set ON_ERROR_STOP on
+          set statement_timeout='60000';
+          set lock_timeout='5000';
+          set search_path=pg_catalog;
+          set timezone='UTC';
+          set row_security=off;
+          do $guard$
+          begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regclass('public.client_telegram_subscriptions') is null
+               or to_regclass('public.notification_recipient_endpoints') is null then
+              raise exception 'probe_tables_missing';
+            end if;
+          end $guard$;
+          select 'wf|now' as k,to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as utc;
+          select 'wf|sub_cols' as k,
+            string_agg(column_name||':'||data_type||':'||is_nullable||':'||coalesce(column_default,'-'),', ' order by ordinal_position)
+          from information_schema.columns
+          where table_schema='public' and table_name='client_telegram_subscriptions';
+          select 'wf|ep_cols' as k,
+            string_agg(column_name||':'||data_type||':'||is_nullable||':'||coalesce(column_default,'-'),', ' order by ordinal_position)
+          from information_schema.columns
+          where table_schema='public' and table_name='notification_recipient_endpoints';
+          select 'wf|sub_cons' as k,
+            string_agg(conname||':'||contype||':'||pg_get_constraintdef(oid),' ; ' order by conname)
+          from pg_constraint where conrelid='public.client_telegram_subscriptions'::regclass;
+          select 'wf|ep_cons' as k,
+            string_agg(conname||':'||contype||':'||pg_get_constraintdef(oid),' ; ' order by conname)
+          from pg_constraint where conrelid='public.notification_recipient_endpoints'::regclass;
+          select 'wf|sub_trg' as k,
+            string_agg(t.tgname||':'||t.tgenabled||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
+          from pg_trigger t where t.tgrelid='public.client_telegram_subscriptions'::regclass and not t.tgisinternal;
+          select 'wf|ep_trg' as k,
+            string_agg(t.tgname||':'||t.tgenabled||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
+          from pg_trigger t where t.tgrelid='public.notification_recipient_endpoints'::regclass and not t.tgisinternal;
+          select 'wf|rls' as k,
+            (select relrowsecurity::text||'|'||relforcerowsecurity::text from pg_class where oid='public.client_telegram_subscriptions'::regclass) as sub_rls,
+            (select relrowsecurity::text||'|'||relforcerowsecurity::text from pg_class where oid='public.notification_recipient_endpoints'::regclass) as ep_rls;
+          select 'wf|perf' as k,
+            (select count(*) from public.performer_profiles p where p.id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f')::text as profile_rows,
+            (select count(*) from auth.users u where u.id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f')::text as auth_rows;
+          select 'wf|priv' as k,
+            has_table_privilege('service_role','public.client_telegram_subscriptions','INSERT')::text as s_ins,
+            has_table_privilege('service_role','public.client_telegram_subscriptions','SELECT')::text as s_sel,
+            has_table_privilege('service_role','public.client_telegram_subscriptions','UPDATE')::text as s_upd,
+            has_table_privilege('service_role','public.notification_recipient_endpoints','INSERT')::text as e_ins,
+            (select rolbypassrls::text from pg_roles where rolname='service_role') as s_bypass;
+          select 'wf|sync_fn' as k,length(p.prosrc)::text,md5(p.prosrc) as md5,p.prosecdef::text as secdef,
+            coalesce(array_to_string(p.proconfig,','),'-') as cfg
+          from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='sync_minuta_client_telegram_subscription_v114';
+          select 'wf|ctx' as k,
+            (x.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f')::text as perf_ok,
+            (regexp_replace(coalesce(x.client_phone,''),'[^0-9]','','g')='79990000001')::text as phone_ok,
+            x.status,x.booking_date::text,x.booking_time::text,coalesce(x.service_name,'') as service_name,
+            coalesce(x.performer_name,'-') as performer_name
+          from public.get_booking_telegram_context(
+            (select b.manage_token from public.bookings b
+             where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+               and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001'),null) x;
+          select 'wf|pre_state' as k,
+            (select count(*) from public.client_telegram_subscriptions where client_phone='79990000001')::text as sub_rows,
+            (select count(*) from public.notification_recipient_endpoints where subject_key='79990000001')::text as ep_rows;
+          begin;
+          set local role service_role;
+          do $probe$
+          declare v_state text:='OK'; v_msg text:=''; v_detail text:=''; v_ctx text:='';
+          begin
+            begin
+              insert into public.client_telegram_subscriptions(performer_id,client_phone,chat_id,telegram_user_id,telegram_username,active,updated_at)
+              values('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f','79990000001',1000000001,1000000001,'probe',true,now())
+              on conflict(performer_id,client_phone) do update set
+                chat_id=excluded.chat_id,telegram_user_id=excluded.telegram_user_id,
+                telegram_username=excluded.telegram_username,active=true,updated_at=now();
+            exception when others then
+              v_state:=sqlstate; v_msg:=sqlerrm;
+              get stacked diagnostics v_detail=pg_exception_detail, v_ctx=pg_exception_context;
+            end;
+            perform set_config('wf.probe_state',v_state,false);
+            perform set_config('wf.probe_msg',v_msg,false);
+            perform set_config('wf.probe_detail',v_detail,false);
+            perform set_config('wf.probe_ctx',v_ctx,false);
+          end $probe$;
+          select 'wf|probe' as k,current_setting('wf.probe_state') as state,current_setting('wf.probe_msg') as msg,
+            current_setting('wf.probe_detail') as detail,current_setting('wf.probe_ctx') as ctx,
+            (select count(*) from public.client_telegram_subscriptions where client_phone='79990000001')::text as sub_rows_in_txn,
+            (select count(*) from public.notification_recipient_endpoints where subject_key='79990000001' and audience='client' and channel='telegram')::text as ep_rows_in_txn;
+          rollback;
+          select 'wf|after_rollback' as k,
+            (select count(*) from public.client_telegram_subscriptions where client_phone='79990000001')::text as sub_rows,
+            (select count(*) from public.notification_recipient_endpoints where subject_key='79990000001')::text as ep_rows;
+          select 'wf|probe_marker' as k,'schema-probe' as m;
+          REMINDER_PROBE_SQL
+          if run_prod '-c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/probe.sql" > "$work/probe.out"; then
+            cat "$work/probe.out"
+          else
+            cat "$work/probe.out" || true
+            fail_prod
+          fi
+          grep -q '^wf|probe_marker|' "$work/probe.out" || { echo 'Probe failed: marker missing' >&2; exit 1; }
+          echo "REMINDER_PROBE_OK commit=$GITHUB_SHA"
