@@ -4744,3 +4744,258 @@ jobs:
           CHECKVISIT
           bash -n "$RUNNER_TEMP/visit-check.sh"
           bash "$RUNNER_TEMP/visit-check.sh"
+      - name: Rehearse pinned loyalty audit hardening on a fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'e240e1840b383440754462a601c920a7fdbb82f9' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "e240e1840b383440754462a601c920a7fdbb82f9"
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'loyalty-check.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/loyalty-check.sh" <<'CHECKLOYALTY'
+
+          stage=loyalty-isolation
+          check183() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" = t
+          }
+          check183
+          test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
+            and pid<>pg_backend_pid() and backend_type='client backend'" </dev/null)" = t
+          echo 'PASS loyalty rehearsal uses the one-time networkless clone with no other client sessions'
+
+          stage=loyalty-setup
+          check183
+          mkdir -m 700 loyalty-check
+          cd loyalty-check
+          git -C "$GITHUB_WORKSPACE" show "HEAD:supabase/migrations/20261217120000_loyalty_audit_hardening.sql" > migration.sql
+          git -C "$GITHUB_WORKSPACE" show "HEAD:minuta-online-booking/recovery/loyalty-audit/isolated-exact-rollback.sql" > rollback.sql
+          test "$(sha256sum migration.sql | cut -d' ' -f1)" = c8d6df59678071a01d31426e38cb2934547b10bb026ba2cdbbece08dc0d353ee
+          test "$(sha256sum rollback.sql | cut -d' ' -f1)" = a5a7809471b61b8279963d5cb3f6cbf1f892eb99db6330f9726dd34d9856c0d5
+          echo 'PASS pinned PR 183 migration and isolated-only rollback extracted from main by exact SHA256'
+
+          cat > state183.sql <<'LOYALTY_STATE_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(regexp_replace(p.prosrc,'[[:space:]]','','g'))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ '(loyalty|referral)' order by 2;
+          select 'trg',c.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled::text
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid
+           where not t.tgisinternal and c.relnamespace='public'::regnamespace and c.relname in ('bookings','booking_outcomes') order by 2,3;
+          select 'rel',c.oid::regclass::text,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity::text,c.relforcerowsecurity::text
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relkind in ('r','p') and c.relname in ('loyalty_program_settings_v166','loyalty_program_rules_v166','loyalty_program_accounts_v166','loyalty_program_visits_v166','loyalty_program_rewards_v166','loyalty_program_history_v166','referral_settings_v208','referral_codes_v208','referrals_v208','referral_credits_v208','referral_source_v208','referral_compat_source_v208') order by 2;
+          select 'rows','loyalty_program_settings_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_settings_v166 r;
+          select 'rows','loyalty_program_rules_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_rules_v166 r;
+          select 'rows','loyalty_program_accounts_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_accounts_v166 r;
+          select 'rows','loyalty_program_visits_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_visits_v166 r;
+          select 'rows','loyalty_program_rewards_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_rewards_v166 r;
+          select 'rows','loyalty_program_history_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_history_v166 r;
+          select 'rows','referral_settings_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_settings_v208 r;
+          select 'rows','referral_codes_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_codes_v208 r;
+          select 'rows','referrals_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referrals_v208 r;
+          select 'rows','referral_credits_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_credits_v208 r;
+          select 'rows','referral_source_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_source_v208 r;
+          select 'rows','referral_compat_source_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_compat_source_v208 r;
+          rollback;
+          LOYALTY_STATE_SQL
+
+          cat > acl183.sql <<'LOYALTY_ACL_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          select 'priv',p.oid::regprocedure::text,has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_loyalty_program_role_v166','set_minuta_loyalty_program_v166','reconcile_minuta_loyalty_outcome_v166','reconcile_minuta_loyalty_booking_status_v166','get_minuta_loyalty_program_workspace_v166','adjust_minuta_loyalty_progress_v166','redeem_minuta_loyalty_reward_v166','get_client_loyalty_program_v166','set_minuta_referrals_v208','get_minuta_referral_code_v208','bind_minuta_referral_v208','get_minuta_referrals_v208') order by 2;
+          rollback;
+          LOYALTY_ACL_SQL
+
+          cat > pins-baseline.txt <<'LOYALTY_PINS'
+          get_minuta_loyalty_program_role_v166 42b48830369886c68603cc55be240eeb
+          set_minuta_loyalty_program_v166 162844b1e10afece68d91ee9dae219a8
+          reconcile_minuta_loyalty_outcome_v166 2de8023f9a116523d7a1c6170d013515
+          reconcile_minuta_loyalty_booking_status_v166 bc27ca579aba43630656c8d897f32a3f
+          get_minuta_loyalty_program_workspace_v166 b27e6b19ee8f10e986349570bd9c9e3a
+          adjust_minuta_loyalty_progress_v166 3641ce496216aa863daa83362b39e6de
+          redeem_minuta_loyalty_reward_v166 d8d11b4ad3d10caf03a0d2ffad9ae1d4
+          get_client_loyalty_program_v166 bf217a5c8eb26b13b72e523406e2ac2b
+          reconcile_minuta_loyalty_booking_v166 7de6d25a7abef7d2a27cb7e18c9e16e7
+          expire_minuta_loyalty_rewards_v166 1c5f13232aa50c7f922a7f9f257232c6
+          apply_minuta_loyalty_progress_v208 8090f303a8591869fa547efd4185e0d3
+          reverse_minuta_loyalty_unit_v208 94548b5c7c76181f779740f7af74c362
+          LOYALTY_PINS
+          cat > pins-installed.txt <<'LOYALTY_PINS'
+          get_minuta_loyalty_program_role_v166 c11941f09afc6c10793c7c01c0c5d700
+          set_minuta_loyalty_program_v166 199d79c41afee0e95f6c8bcfaf34124b
+          reconcile_minuta_loyalty_outcome_v166 fbf9780aa91b2cdc018123cece767cc5
+          reconcile_minuta_loyalty_booking_status_v166 e1c97a0d263fe6900e34040212056848
+          get_minuta_loyalty_program_workspace_v166 47eabf7e073997a097c2ce5cd690e124
+          adjust_minuta_loyalty_progress_v166 3641ce496216aa863daa83362b39e6de
+          redeem_minuta_loyalty_reward_v166 d8d11b4ad3d10caf03a0d2ffad9ae1d4
+          get_client_loyalty_program_v166 bf217a5c8eb26b13b72e523406e2ac2b
+          reconcile_minuta_loyalty_booking_v166 7de6d25a7abef7d2a27cb7e18c9e16e7
+          expire_minuta_loyalty_rewards_v166 1c5f13232aa50c7f922a7f9f257232c6
+          apply_minuta_loyalty_progress_v208 8090f303a8591869fa547efd4185e0d3
+          reverse_minuta_loyalty_unit_v208 94548b5c7c76181f779740f7af74c362
+          LOYALTY_PINS
+          cat > privs-expected.txt <<'LOYALTY_PRIVS'
+          get_minuta_loyalty_program_role_v166 f|f|f
+          set_minuta_loyalty_program_v166 f|t|f
+          reconcile_minuta_loyalty_outcome_v166 f|f|f
+          reconcile_minuta_loyalty_booking_status_v166 f|f|f
+          get_minuta_loyalty_program_workspace_v166 f|t|f
+          adjust_minuta_loyalty_progress_v166 f|t|f
+          redeem_minuta_loyalty_reward_v166 f|t|f
+          get_client_loyalty_program_v166 t|t|f
+          set_minuta_referrals_v208 f|t|f
+          get_minuta_referral_code_v208 f|t|f
+          bind_minuta_referral_v208 f|t|f
+          get_minuta_referrals_v208 f|t|f
+          LOYALTY_PRIVS
+
+          run183() {
+            check183
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics183 || {
+              printf 'Offline loyalty phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics183 | tail -1 || true
+              exit 1
+            }
+          }
+          checkpins183() {
+            local file="$1" list="$2" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="fn" && index($2,"public." n "(")==1 {print $NF}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Pin check failed for %s.\n' "$name" >&2; return 1; fi
+            done < "$list"
+          }
+          checkpriv183() {
+            local file="$1" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="priv" && index($2,"public." n "(")==1 {print $3"|"$4"|"$5}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Privilege check failed for %s.\n' "$name" >&2; return 1; fi
+            done < privs-expected.txt
+          }
+          trig183() {
+            awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {print $4}' "$1"
+          }
+
+          stage=loyalty-before
+          check183
+          run183 supabase_admin state183.sql before183
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before183)" = 1
+          test "$(grep -c '^fn|' before183)" -ge 20
+          test "$(grep -c '^trg|' before183)" = 7
+          test "$(grep -c '^trg|.*|O$' before183)" = 7
+          test "$(grep -c '^rel|' before183)" = 12
+          test "$(grep -c '^rows|' before183)" = 12
+          checkpins183 before183 pins-baseline.txt
+          test "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status ON public.bookings FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" = 1
+          test "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'booking_date')" = 0
+          echo 'PASS fresh isolated clone matches v166 + v208-referrals baseline: 12 pins, 7 triggers, 12 tables'
+
+          stage=loyalty-install
+          check183
+          run183 postgres migration.sql install183.log
+          test ! -s install183.log
+
+          stage=loyalty-installed
+          run183 supabase_admin state183.sql installed183
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' installed183)" = 1
+          test "$(grep -c '^fn|' installed183)" = "$(grep -c '^fn|' before183)"
+          cmp -s <(grep '^fn|' before183 | cut -d'|' -f1,2) <(grep '^fn|' installed183 | cut -d'|' -f1,2)
+          test "$(grep -c '^trg|' installed183)" = 7
+          test "$(grep -c '^trg|.*|O$' installed183)" = 7
+          test "$(grep -c '^rel|' installed183)" = 12
+          test "$(grep -c '^rows|' installed183)" = 12
+          checkpins183 installed183 pins-installed.txt
+          cmp -s <(grep '^trg|' before183 | grep -v '|bookings_loyalty_program_v166|') <(grep '^trg|' installed183 | grep -v '|bookings_loyalty_program_v166|')
+          test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status, booking_date, booking_time ON public.bookings FOR EACH ROW WHEN ')" = 1
+          test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'old.status IS DISTINCT FROM new.status')" = 1
+          test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'old.booking_date IS DISTINCT FROM new.booking_date')" = 1
+          test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'old.booking_time IS DISTINCT FROM new.booking_time')" = 1
+          test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" = 1
+          cmp -s <(grep '^rows|' before183) <(grep '^rows|' installed183)
+          cmp -s <(grep '^rel|' before183) <(grep '^rel|' installed183)
+          run183 supabase_admin acl183.sql priv-installed183
+          test "$(grep -c '^priv|' priv-installed183)" = 12
+          checkpriv183 priv-installed183
+          test "$(diff <(grep '^fn|' before183) <(grep '^fn|' installed183) | grep -c '^<' || true)" = 5
+          echo 'PASS pinned loyalty migration installed: 5 patched functions, signatures, triggers, grants and all 12 tables verified'
+
+          stage=loyalty-repeat
+          check183
+          run183 postgres migration.sql repeat183.log
+          test ! -s repeat183.log
+          stage=loyalty-repeated
+          run183 supabase_admin state183.sql repeated183
+          cmp -s installed183 repeated183
+          echo 'PASS repeated pinned loyalty migration left the isolated clone in the identical installed state'
+
+          stage=loyalty-rollback-refused
+          check183
+          if docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d eldion_rehearsal -f - < rollback.sql > rollback-refused.out 2> rollback-refused.err; then
+            echo 'Isolated rollback without the test marker unexpectedly succeeded.' >&2
+            exit 1
+          fi
+          grep -Fq 'loyalty_audit_rollback_requires_isolated_test' rollback-refused.err
+          test ! -s rollback-refused.out
+          run183 supabase_admin state183.sql refused183
+          cmp -s installed183 refused183
+          echo 'PASS exact rollback without the isolated test marker was refused and changed nothing'
+
+          stage=loyalty-rollback
+          check183
+          { printf "select set_config('minuta.loyalty_audit_isolated_rollback','enabled',false);\n"; cat rollback.sql; } | docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U postgres -d eldion_rehearsal -f - > rollback.out 2> rollback.err || {
+            printf 'Offline loyalty exact rollback stopped.\n' >&2
+            exit 1
+          }
+          stage=loyalty-rolled
+          run183 supabase_admin state183.sql rolled183
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' rolled183)" = 1
+          checkpins183 rolled183 pins-baseline.txt
+          cmp -s <(grep '^fn|' before183) <(grep '^fn|' rolled183)
+          cmp -s <(grep '^trg|' before183) <(grep '^trg|' rolled183)
+          cmp -s <(grep '^rel|' before183) <(grep '^rel|' rolled183)
+          cmp -s <(grep '^rows|' before183) <(grep '^rows|' rolled183)
+          run183 supabase_admin acl183.sql priv-rolled183
+          checkpriv183 priv-rolled183
+          cmp -s priv-installed183 priv-rolled183
+          echo 'PASS isolated exact rollback restored the baseline bodies, trigger, grants, v208 definitions and all 12 tables'
+
+          stage=loyalty-reapply
+          check183
+          run183 postgres migration.sql reapply183.log
+          test ! -s reapply183.log
+          stage=loyalty-reapplied
+          run183 supabase_admin state183.sql reapplied183
+          cmp -s installed183 reapplied183
+          run183 supabase_admin acl183.sql priv-reapplied183
+          cmp -s priv-installed183 priv-reapplied183
+          check183
+          echo 'LOYALTY_REHEARSAL_OK'
+          CHECKLOYALTY
+          test -f "$RUNNER_TEMP/sealed/SHA256SUMS"
+          test "$(wc -l < "$RUNNER_TEMP/sealed/SHA256SUMS")" = 4
+          (cd "$RUNNER_TEMP/sealed" && sha256sum --strict -c SHA256SUMS >/dev/null)
+          bash -n "$RUNNER_TEMP/loyalty-check.sh"
+          bash "$RUNNER_TEMP/loyalty-check.sh"
+          name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter "name=^/${name}\$")"
+          echo 'PASS one-time loyalty rehearsal container removed'
