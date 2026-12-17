@@ -2865,3 +2865,1049 @@ jobs:
           CHECK21
           bash -n "$RUNNER_TEMP/access21.sh"
           bash "$RUNNER_TEMP/access21.sh"
+      - name: Rehearse pinned payment audit fixes on the fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'f49d29d94c5700e562760638b71f003466f701dd'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'access107.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/access107.sh" <<'CHECK107'
+
+          stage=payment-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          check107() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" = t
+          }
+          check107
+          test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
+            and pid<>pg_backend_pid() and backend_type='client backend'" </dev/null)" = t
+          echo 'PASS payment rehearsal uses the one-time networkless clone with no other client sessions'
+          stage=payment-sql
+          check107
+          mkdir -m 700 payment-check
+          cd payment-check
+          cat > offline-rehearsal.sql <<'PAYMENT_REHEARSAL_SQL'
+          -- OFFLINE ONLY. Run inside the approved networkless recovery container via local psql with ON_ERROR_STOP. The owner verifies external isolation first.
+          begin;
+          do $$ begin if current_database()<>'eldion_rehearsal' or current_setting('cron.launch_active_jobs',true) is distinct from 'off' or current_setting('max_worker_processes')<>'0' or inet_client_addr() is not null then raise exception 'offline_rehearsal_only';end if;end $$;
+          set local statement_timeout='30s'; set local lock_timeout='3s'; set local row_security=off;
+          do $$ begin if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null or exists(select from public.organization_payment_provider_settings where enabled) then raise exception 'unexpected_dispatch_or_enabled_shop';end if;end $$;
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+
+          create temp table baseline_acl on commit drop as select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure);
+          create temp table baseline_rows on commit drop as select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r;
+          alter table public.payment_provider_refunds add column if not exists first_provider_request_at timestamptz;
+          -- Existing unknown operations may already have reached the provider. Use a
+          -- conservative lower bound; never extend their retry window on first claim.
+          update public.payment_provider_refunds set first_provider_request_at=created_at
+          where first_provider_request_at is null and status in ('creating','pending');
+
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'reserved_refund_amount_minor',balance.reserved_minor,
+                    'refundable_amount_minor',greatest(0,attempt.captured_amount_minor-attempt.refunded_amount_minor-balance.reserved_minor),
+                    'refund_in_progress',balance.in_progress,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  left join lateral (
+                    select coalesce(sum(refund.amount_minor),0)::bigint reserved_minor,count(*)>0 in_progress
+                    from public.payment_provider_refunds refund
+                    where refund.attempt_id=attempt.id and refund.organization_id=p_organization
+                      and refund.status in ('creating','pending')
+                  ) balance on true
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if not found and v_booking.payment_status='paid' then
+              -- Concurrent browser keys can alias the same open attempt. After settlement
+              -- recover that exact booking/amount/environment rather than issuing a charge.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.organization_id=v_booking.organization_id and attempt.booking_id=v_booking.id
+                and attempt.amount_minor=v_amount and attempt.currency='RUB'
+                and attempt.environment=v_setting.environment and attempt.status='succeeded'
+                and attempt.provider_payment_id is not null and attempt.captured_amount_minor=v_amount
+              order by attempt.created_at desc,attempt.id desc limit 1 for update;
+            end if;
+            if v_attempt.id is not null then
+              if v_attempt.booking_id is distinct from v_booking.id or v_attempt.amount_minor is distinct from v_amount
+                or v_attempt.currency is distinct from 'RUB' or v_attempt.environment is distinct from v_setting.environment then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+              -- Recover this exact confirmed operation before rejecting a new payment.
+              -- No new provider operation is prepared for an already paid booking.
+              if v_attempt.status='succeeded' and v_attempt.provider_payment_id is not null
+                and v_attempt.captured_amount_minor=v_attempt.amount_minor then
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+              end if;
+            end if;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            if v_attempt.id is null then
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,
+              -- Old handlers must stop before POST; the new handler claims dispatch below.
+              'status',case when v_refund.status='creating' and v_refund.provider_refund_id is null
+                then 'dispatch_required' else v_refund.status end,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+
+          create or replace function public.claim_yookassa_refund_dispatch(p_refund uuid,p_request_id uuid,p_actor uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare v_refund public.payment_provider_refunds%rowtype; v_now timestamptz; v_expires timestamptz;
+          begin
+            select * into v_refund from public.payment_provider_refunds where id=p_refund for update;
+            if not found then raise exception using errcode='P0002',message='refund_unavailable'; end if;
+            perform public.require_minuta_payment_role(v_refund.organization_id,p_actor,array['owner','admin']);
+            if v_refund.request_id is distinct from p_request_id or v_refund.status<>'creating'
+              or v_refund.provider_refund_id is not null then
+              raise exception using errcode='55000',message='refund_not_dispatchable';
+            end if;
+            v_now:=clock_timestamp();
+            if v_refund.first_provider_request_at is null then
+              update public.payment_provider_refunds set first_provider_request_at=v_now where id=p_refund
+              returning * into v_refund;
+            end if;
+            -- Leave five minutes for execution/network delays inside the provider's 24h
+            -- guarantee. Expiry never frees the reservation or generates a new key.
+            v_expires:=v_refund.first_provider_request_at+interval '23 hours 55 minutes';
+            return jsonb_build_object('refund_id',v_refund.id,'request_id',v_refund.request_id,
+              'allowed',v_now<v_expires,'first_provider_request_at',v_refund.first_provider_request_at,'expires_at',v_expires);
+          end $$;
+          revoke all on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) from public,anon,authenticated;
+          grant execute on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) to service_role;
+          notify pgrst,'reload schema';
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+          ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+          do $$ begin if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') then raise exception 'dispatch_access';end if;end $$;
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists(select from public.payment_provider_refunds where status in ('creating','pending') and first_provider_request_at is null) then raise exception 'missing_dispatch_history';end if;end $$;
+          create temp table installed_dispatch on commit drop as select id,first_provider_request_at from public.payment_provider_refunds;
+          do $$ begin
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then
+              raise exception using errcode='55000',message='disable_payments_before_rollback';
+            end if;
+          end $$;
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if found then
+              if v_attempt.booking_id<>v_booking.id or v_attempt.amount_minor<>v_amount then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+            else
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,'status',v_refund.status,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+          drop function if exists public.claim_yookassa_refund_dispatch(uuid,uuid,uuid);
+          do $$ begin if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null or exists(select from public.organization_payment_provider_settings where enabled) then raise exception 'unexpected_dispatch_or_enabled_shop';end if;end $$;
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists((table installed_dispatch except select id,first_provider_request_at from public.payment_provider_refunds) union all (select id,first_provider_request_at from public.payment_provider_refunds except table installed_dispatch)) then raise exception 'first_dispatch_changed';end if;end $$;
+          alter table public.payment_provider_refunds add column if not exists first_provider_request_at timestamptz;
+          -- Existing unknown operations may already have reached the provider. Use a
+          -- conservative lower bound; never extend their retry window on first claim.
+          update public.payment_provider_refunds set first_provider_request_at=created_at
+          where first_provider_request_at is null and status in ('creating','pending');
+
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'reserved_refund_amount_minor',balance.reserved_minor,
+                    'refundable_amount_minor',greatest(0,attempt.captured_amount_minor-attempt.refunded_amount_minor-balance.reserved_minor),
+                    'refund_in_progress',balance.in_progress,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  left join lateral (
+                    select coalesce(sum(refund.amount_minor),0)::bigint reserved_minor,count(*)>0 in_progress
+                    from public.payment_provider_refunds refund
+                    where refund.attempt_id=attempt.id and refund.organization_id=p_organization
+                      and refund.status in ('creating','pending')
+                  ) balance on true
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if not found and v_booking.payment_status='paid' then
+              -- Concurrent browser keys can alias the same open attempt. After settlement
+              -- recover that exact booking/amount/environment rather than issuing a charge.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.organization_id=v_booking.organization_id and attempt.booking_id=v_booking.id
+                and attempt.amount_minor=v_amount and attempt.currency='RUB'
+                and attempt.environment=v_setting.environment and attempt.status='succeeded'
+                and attempt.provider_payment_id is not null and attempt.captured_amount_minor=v_amount
+              order by attempt.created_at desc,attempt.id desc limit 1 for update;
+            end if;
+            if v_attempt.id is not null then
+              if v_attempt.booking_id is distinct from v_booking.id or v_attempt.amount_minor is distinct from v_amount
+                or v_attempt.currency is distinct from 'RUB' or v_attempt.environment is distinct from v_setting.environment then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+              -- Recover this exact confirmed operation before rejecting a new payment.
+              -- No new provider operation is prepared for an already paid booking.
+              if v_attempt.status='succeeded' and v_attempt.provider_payment_id is not null
+                and v_attempt.captured_amount_minor=v_attempt.amount_minor then
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+              end if;
+            end if;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            if v_attempt.id is null then
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,
+              -- Old handlers must stop before POST; the new handler claims dispatch below.
+              'status',case when v_refund.status='creating' and v_refund.provider_refund_id is null
+                then 'dispatch_required' else v_refund.status end,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+
+          create or replace function public.claim_yookassa_refund_dispatch(p_refund uuid,p_request_id uuid,p_actor uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare v_refund public.payment_provider_refunds%rowtype; v_now timestamptz; v_expires timestamptz;
+          begin
+            select * into v_refund from public.payment_provider_refunds where id=p_refund for update;
+            if not found then raise exception using errcode='P0002',message='refund_unavailable'; end if;
+            perform public.require_minuta_payment_role(v_refund.organization_id,p_actor,array['owner','admin']);
+            if v_refund.request_id is distinct from p_request_id or v_refund.status<>'creating'
+              or v_refund.provider_refund_id is not null then
+              raise exception using errcode='55000',message='refund_not_dispatchable';
+            end if;
+            v_now:=clock_timestamp();
+            if v_refund.first_provider_request_at is null then
+              update public.payment_provider_refunds set first_provider_request_at=v_now where id=p_refund
+              returning * into v_refund;
+            end if;
+            -- Leave five minutes for execution/network delays inside the provider's 24h
+            -- guarantee. Expiry never frees the reservation or generates a new key.
+            v_expires:=v_refund.first_provider_request_at+interval '23 hours 55 minutes';
+            return jsonb_build_object('refund_id',v_refund.id,'request_id',v_refund.request_id,
+              'allowed',v_now<v_expires,'first_provider_request_at',v_refund.first_provider_request_at,'expires_at',v_expires);
+          end $$;
+          revoke all on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) from public,anon,authenticated;
+          grant execute on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) to service_role;
+          notify pgrst,'reload schema';
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+          ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+          do $$ begin if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') then raise exception 'dispatch_access';end if;end $$;
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists((table installed_dispatch except select id,first_provider_request_at from public.payment_provider_refunds) union all (select id,first_provider_request_at from public.payment_provider_refunds except table installed_dispatch)) then raise exception 'first_dispatch_changed';end if;end $$;
+          rollback;
+          select 'PAYMENT_REHEARSAL_OK';
+          PAYMENT_REHEARSAL_SQL
+          cat > SHA256SUMS <<'PAYMENT_REHEARSAL_SQL'
+          edad507fcc5921d2f8e1922c96e308a47e88186a7466897bb3d2175fafb92e01  offline-rehearsal.sql
+          PAYMENT_REHEARSAL_SQL
+          sha256sum --strict -c SHA256SUMS > manifest.log
+          cat > state.sql <<'PAYMENT_STATE_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'claim_absent',to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is null;
+          select 'column_absent',not exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped);
+          select 'enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'refunds',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'routine',p.oid::regprocedure::text,p.prosecdef,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,''),encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund','claim_yookassa_refund_dispatch') order by 1,2;
+          select 'relation',c.oid::regclass::text,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity,c.relforcerowsecurity from pg_class c where c.relnamespace='public'::regnamespace and c.relname in ('payment_provider_refunds','payment_provider_attempts','payment_provider_events','payment_provider_reconciliations','payment_provider_audit_log','organization_payment_provider_settings') order by 1,2;
+          rollback;
+          PAYMENT_STATE_SQL
+          run_payment() {
+            check107
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
+              printf 'Offline payment phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics | tail -1 || true
+              classify diagnostics
+              exit 1
+            }
+          }
+          stage=payment-before
+          run_payment supabase_admin state.sql before
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before)" = 1
+          test "$(grep -c '^claim_absent|t$' before)" = 1
+          test "$(grep -c '^column_absent|t$' before)" = 1
+          test "$(grep -c '^enabled_shops|0$' before)" = 1
+          test "$(grep -c '^routine|public\.get_minuta_payment_workspace(uuid)|' before)" = 1
+          test "$(grep -c '^routine|public\.prepare_yookassa_payment(uuid,uuid)|' before)" = 1
+          test "$(grep -c '^routine|public\.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)|' before)" = 1
+          test "$(grep -c '^relation|' before)" = 6
+          echo 'PASS payment rehearsal baseline: dispatch absent, no enabled shop, three original routines on the isolated clone'
+          stage=payment-rehearsal
+          run_payment postgres offline-rehearsal.sql rehearsal.log
+          test "$(cat rehearsal.log)" = 'PAYMENT_REHEARSAL_OK'
+          echo 'PASS pinned payment rehearsal exited zero and reported PAYMENT_REHEARSAL_OK after the common ROLLBACK'
+          stage=payment-after
+          run_payment supabase_admin state.sql after
+          cmp -s before after
+          (cd "$private" && sql <roles.sql >result.json && python3 compare.py >compare107.out 2>&1) && cat "$private/compare107.out"
+          check107
+          echo 'PASS payment rehearsal left routines, payment rows, schema and ACL inventory unchanged'
+          CHECK107
+          test -f "$RUNNER_TEMP/sealed/SHA256SUMS"
+          test "$(wc -l < "$RUNNER_TEMP/sealed/SHA256SUMS")" = 4
+          (cd "$RUNNER_TEMP/sealed" && sha256sum --strict -c SHA256SUMS >/dev/null)
+          bash -n "$RUNNER_TEMP/access107.sh"
+          bash "$RUNNER_TEMP/access107.sh"
+          name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter "name=^/${name}\$")"
+          echo 'PASS one-time payment rehearsal container removed'
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        with:
+          version: 2.117.0
+      - name: Apply pinned payment audit migration to production and deploy only yookassa-refund
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=release-setup
+          trap 'printf "Order107 production release stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}" && test -n "${SUPABASE_ACCESS_TOKEN:-}" && test -n "${GH_TOKEN:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/order107-release"
+          mkdir -m 700 "$work"
+          echo 'PASS production target guard verified the exact Supabase project and session endpoint'
+
+          stage=fetch-pinned-build
+          pr_sha=b8904cc14666f3570b16df7ff96877758cdb04ba
+          pr_get() {
+            curl --fail --silent --show-error --location \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/$1?ref=$pr_sha"
+          }
+          pr_get supabase/migrations/20261014232422_payment_audit_fixes.sql > "$work/payment_audit_fixes.sql"
+          pr_get supabase/functions/yookassa-refund/index.ts > "$work/yookassa-refund.index.ts"
+          test "$(sha256sum "$work/payment_audit_fixes.sql" | cut -d' ' -f1)" = e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916
+          test "$(sha256sum "$work/yookassa-refund.index.ts" | cut -d' ' -f1)" = f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca
+          test "$(git rev-parse HEAD:supabase/functions/_shared/yookassa.ts)" = 4683ae846b959d21f2a9cf0e8ca2701518bd5004
+          test "$(git rev-parse HEAD:supabase/config.toml)" = ed4d028d9ada655be69225541e30186e509edbdd
+          echo 'PASS PR 180 migration SQL and only the yookassa-refund handler fetched with exact pinned SHA256'
+
+          stage=precheck-sql
+          cat > "$work/pre.sql" <<'PRE107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $pre$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null then raise exception 'dispatch_already_present'; end if;
+            if exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped) then raise exception 'dispatch_column_already_present'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_drift'; end if;
+          end $pre$;
+          select 'pre','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'pre','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at')::text,chr(10) order by (to_jsonb(r)-'updated_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'pre','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'pre','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'pre','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'pre','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'pre','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'pre','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          rollback;
+          PRE107_SQL
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e ORDER107_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$ORDER107_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Production phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -2 >&2 || true
+            exit 1
+          }
+
+          stage=production-precheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/pre.sql" > "$work/pre.out" || fail_prod
+          test "$(wc -l < "$work/pre.out")" = 10 || fail_prod
+          test "$(grep -c '^pre|enabled_shops|0$' "$work/pre.out")" = 1 || fail_prod
+          test "$(grep -c '^pre|acl|' "$work/pre.out")" = 3 || fail_prod
+          for t in refunds attempts events reconciliations audit_log settings; do
+            test "$(grep -c "^pre|$t|" "$work/pre.out")" = 1 || fail_prod
+          done
+          echo 'PASS production precheck: original definitions, absent dispatch, no enabled payment shop, baseline rows hashed'
+          sed 's/^pre[|]/evidence-pre /' "$work/pre.out" | grep -E '^evidence-pre (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' || true
+
+          stage=management-preflight
+          supabase --version
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-before.json"
+          jq -e 'any(.[]; (.slug // .name) == "yookassa-refund")' "$work/functions-before.json" >/dev/null
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions before yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-before.json"
+          echo 'PASS Supabase management token listed functions read-only; yookassa-refund present'
+
+          stage=production-apply
+          run_prod '-c statement_timeout=600000 -c lock_timeout=5000' \
+            psql -X -q -v ON_ERROR_STOP=1 -f - < "$work/payment_audit_fixes.sql" > "$work/apply.out" || fail_prod
+          echo 'PASS pinned payment_audit_fixes migration applied to production in one transaction'
+
+          stage=postcheck-sql
+          cat > "$work/post.sql" <<'POST107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $post$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is null then raise exception 'dispatch_missing'; end if;
+            if not exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped and format_type(atttypid,atttypmod)='timestamp with time zone') then raise exception 'dispatch_column_missing'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select 1 from public.payment_provider_refunds where status in ('creating','pending') and (first_provider_request_at is null or first_provider_request_at is distinct from created_at)) then raise exception 'dispatch_history_mismatch'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+                ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_post_drift'; end if;
+            if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+            then raise exception 'dispatch_access'; end if;
+          end $post$;
+          select 'post','claim_present','t';
+          select 'post','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'post','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at'-'first_provider_request_at')::text,chr(10) order by (to_jsonb(r)-'updated_at'-'first_provider_request_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'post','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'post','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'post','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'post','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'post','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'post','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          select 'post','claim_acl',coalesce(p.proacl::text,''),has_function_privilege('anon',p.oid,'execute'),has_function_privilege('authenticated',p.oid,'execute'),has_function_privilege('service_role',p.oid,'execute') from pg_proc p where p.oid='public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)'::regprocedure;
+          rollback;
+          POST107_SQL
+
+          stage=production-postcheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/post.sql" > "$work/post.out" || fail_prod
+          test "$(wc -l < "$work/post.out")" = 12 || fail_prod
+          test "$(grep -c '^post|claim_present|t$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|enabled_shops|0$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|claim_acl|.*|f|f|t$' "$work/post.out")" = 1 || fail_prod
+          grep -E '^pre[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/pre.out" | sed 's/^pre[|]/rows|/' > "$work/pre.rows"
+          grep -E '^post[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/post.out" | sed 's/^post[|]/rows|/' > "$work/post.rows"
+          test "$(wc -l < "$work/pre.rows")" = 7 || fail_prod
+          test "$(wc -l < "$work/post.rows")" = 7 || fail_prod
+          cmp -s "$work/pre.rows" "$work/post.rows" || fail_prod
+          grep '^pre|acl|' "$work/pre.out" | sed 's/^pre|/acl|/' > "$work/pre.acl"
+          grep '^post|acl|' "$work/post.out" | sed 's/^post|/acl|/' > "$work/post.acl"
+          test "$(wc -l < "$work/pre.acl")" = 3 || fail_prod
+          cmp -s "$work/pre.acl" "$work/post.acl" || fail_prod
+          echo 'PASS production postcheck: four pinned contract hashes, dispatch privileges and enabled shops verified; payment rows, settings and ACLs match baseline'
+          sed 's/^post[|]/evidence-post /' "$work/post.out" | grep -E '^evidence-post (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings|claim_present|claim_acl)[|]' || true
+
+          stage=edge-deploy
+          cp "$work/yookassa-refund.index.ts" supabase/functions/yookassa-refund/index.ts
+          test "$(git hash-object --no-filters supabase/functions/yookassa-refund/index.ts)" = ef541cc3e45b2ec8de8f869916a8b39256d35228
+          supabase functions deploy yookassa-refund --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+          echo 'PASS deployed only yookassa-refund from exact PR 180 build'
+
+          stage=edge-route
+          status="$(curl --silent --show-error --output "$work/yookassa-refund-route.json" --write-out '%{http_code}' "https://$PROJECT_REF.supabase.co/functions/v1/yookassa-refund")"
+          test "$status" = 405
+          jq -e '.error == "method_not_allowed"' "$work/yookassa-refund-route.json" >/dev/null
+          echo 'PASS yookassa-refund route answered 405 method_not_allowed without a provider request'
+
+          stage=edge-inventory
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-after.json" || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions after yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"

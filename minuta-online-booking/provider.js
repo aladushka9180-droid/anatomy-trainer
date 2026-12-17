@@ -9672,7 +9672,7 @@ function attachHistoryView(panel,key,bookingId='') {
     };
     openHistoryViews.set(key,active);
     const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
-    const href = file+'.css?v=1136';
+    const href = file+'.css?v=1138';
     if (!document.querySelector('link[href="'+href+'"]')) {
       const css = document.createElement('link');
       css.rel='stylesheet';css.href=href;
@@ -9681,8 +9681,8 @@ function attachHistoryView(panel,key,bookingId='') {
     }
     host.textContent='Загружаем…';
     try {
-      const module = materials ? await import('./visit-materials.mjs?v=1136')
-        : named ? await import('./organization-named-roles.mjs?v=1136') : await import('./action-history-ui.mjs?v=1136');
+      const module = materials ? await import('./visit-materials.mjs?v=1138')
+        : named ? await import('./organization-named-roles.mjs?v=1138') : await import('./action-history-ui.mjs?v=1138');
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);

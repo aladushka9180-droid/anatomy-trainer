@@ -272,7 +272,8 @@
     function selectOptions(items,label,emptyLabel) { return items.length ? optionsList(items,label) : `<option value="" selected disabled>${escapeHtml(emptyLabel)}</option>`; }
     function empty(title,text) { return `<div class="provider-empty compact-empty"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(text)}</small></div>`; }
     function todayIso() {
-      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Samara',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+      if(/^\d{4}-\d{2}-\d{2}$/.test(payload.business_date))return payload.business_date;
+      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:payload.timezone||'Europe/Samara',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
       const values=Object.fromEntries(parts.map(part=>[part.type,part.value]));
       return `${values.year}-${values.month}-${values.day}`;
     }
@@ -424,6 +425,7 @@
 
     function messageFor(error) {
       const text=`${error?.message||''} ${error?.details||''}`;
+      if(text.includes('certificate_amount_exceeds_booking_price'))return 'Сумма сертификата превышает стоимость записи. Уменьшите сумму или оставьте поле пустым.';
       const rows=[['benefits_disabled','Сначала включите абонементы.'],['release_reserved_benefits_before_freeze','Сначала верните резерв по будущей записи.'],['benefit_expired','Срок продукта уже истёк.'],['benefit_exhausted','Продукт уже полностью использован.'],['invalid_benefit_status_transition','Состояние уже изменилось. Данные обновлены.'],['benefit_lifecycle_request_conflict','Сохранённая операция не совпала с запросом. Обновите раздел.'],['booking_benefit_conflict','Для одной записи можно выбрать только один вариант: абонемент или сертификат, бонусы либо промокод.'],['package_units_mismatch','Для пакета выберите услуги и укажите количество посещений для каждой.'],['invalid_benefit_product_service','Выберите действующие услуги и проверьте количество посещений.'],['invalid_benefit_product','Заполните название, цену, срок и данные выбранного типа продукта.'],['benefit_application_idempotency_conflict','Параметры повторной операции изменились. Обновите раздел и повторите действие.'],['benefit_application_request_id_required','Не удалось защитить применение от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_application','Проверьте запись, продукт и сумму сертификата.'],['benefit_request_conflict','Параметры выдачи изменились. Проверьте форму и повторите.'],['benefit_request_id_required','Не удалось защитить выдачу от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_expiry','Срок действия не может быть в прошлом и не должен превышать 10 лет.'],['benefit_product_not_found','Выбранный продукт недоступен. Обновите раздел.'],['benefit_client_not_in_organization','Клиент должен иметь хотя бы одну запись в этой организации.'],['benefit_client_mismatch','Продукт принадлежит другому клиенту.'],['benefit_not_available','Продукт заморожен, закончился или истёк к дате записи.'],['booking_already_has_benefit','К этой записи уже применён другой продукт.'],['complete_visit_before_redemption','Сначала отметьте визит завершённым.'],['insufficient_certificate_balance','Недостаточно средств на сертификате.'],['package_service_exhausted','Эта услуга в пакете закончилась.'],['visit_pass_not_applicable','Абонемент не действует на эту услугу.'],['benefit_reservation_not_found','Резерв для этой записи не найден.'],['owner_required_to_release_redeemed_benefit','Вернуть уже погашенный продукт может только владелец.']];
       return rows.find(([key])=>text.includes(key))?.[1]||'Изменение не сохранено. Записи и деньги не затронуты.';
     }
@@ -443,6 +445,23 @@
       if(!scopeMatches(data,organizationId)){notify('Ответ другой организации заблокирован.');await load();return false;}
       notify(success);await load();return isContextCurrent();
     }
+    async function certificateError(request) {
+      const instrument=payload.instruments.find(item=>item.id===request.p_instrument);
+      const booking=payload.bookings.find(item=>item.id===request.p_booking);
+      if(!booking||!instrument||instrument.product_snapshot?.kind!=='certificate')return 'Выберите сертификат и подходящую запись.';
+      const amount=request.p_amount_rub;
+      if(!Number.isSafeInteger(amount)||amount<1)return 'Введите целую сумму в рублях.';
+      if(amount>instrument.remaining_amount_rub)return 'Сумма превышает остаток сертификата.';
+      let price=booking.total_price_rub;
+      if(price===undefined){
+        const {data,error}=await db.from('bookings').select('total_price_rub')
+          .eq('organization_id',request.p_organization).eq('id',request.p_booking).maybeSingle();
+        if(error||!data)return 'Не удалось проверить стоимость записи. Обновите раздел или оставьте сумму пустой.';
+        price=data.total_price_rub;
+      }
+      if(!Number.isSafeInteger(price)||price<=0)return 'У записи нет положительной стоимости. Проверьте цену записи.';
+      return amount>price?`Стоимость записи — ${rubles(price)}. Укажите сумму не больше этой стоимости или оставьте поле пустым.`:'';
+    }
     async function applyBenefit(parameters,button,success,errorHolder) {
       if(!requireWrites()||writing||availability!=='ready'||!scopeMatches(payload,organization?.id))return false;
       let requestId;
@@ -452,13 +471,25 @@
       const scope = scopeRevision, role = organization.current_role;
       const isContextCurrent = () => scope === scopeRevision && sessionIsCurrent(userId,generation) && organization?.id === organizationId && organization?.current_role === role;
       const owner={button,caption:button?.textContent};mutationOwner=owner;writing=true;setBusy(true);if(errorHolder){$(errorHolder).hidden=true;$(errorHolder).textContent='';}const old=button?.textContent;if(button){button.disabled=true;button.textContent='Сохраняем…';}
-      let data=null,error=null;
+      let data=null,error=null,validation='';
       try {
-        ({data,error}=await db.rpc('apply_minuta_benefit_v149',guarded));
+        if(guarded.p_action==='reserve'&&guarded.p_amount_rub!==null){
+          try{validation=await certificateError(guarded);}
+          catch{validation='Не удалось проверить стоимость записи. Обновите раздел или оставьте сумму пустой.';}
+          if(!validation&&isContextCurrent()&&current===revision){
+            if($('#benefitApplyInstrument').value!==guarded.p_instrument||$('#benefitApplyBooking').value!==guarded.p_booking||
+              Number($('#benefitApplyAmount').value)!==guarded.p_amount_rub)validation='Данные изменились. Проверьте сумму и запись.';
+            else if(!requireWrites())validation='Изменения сейчас недоступны.';
+          }
+        }
+        if(!validation&&mutationOwner===owner&&isContextCurrent()&&current===revision){
+          ({data,error}=await db.rpc('apply_minuta_benefit_v149',guarded));
+        }
       } catch(reason){error=reason instanceof Error?reason:{message:String(reason||'')};}
       if(mutationOwner!==owner)return false;
       mutationOwner=null;if(button)button.textContent=old;const stale=!isContextCurrent()||current!==revision;writing=false;
       if(stale){const next=pendingOrganization;pendingOrganization=undefined;if(next!==undefined)await setOrganization(next);return false;}
+      if(validation){setBusy(false);applyWriteAvailability();showFormError(errorHolder,validation);return false;}
       if(error){const message=messageFor(error);if(!errorHolder)notify(message);await load();if(!isContextCurrent())return false;if(errorHolder){$(errorHolder).textContent=message;$(errorHolder).hidden=false;}return false;}
       if(!scopeMatches(data,organizationId)){notify('Ответ другой организации заблокирован.');await load();return false;}
       notify(success);await load();return isContextCurrent();
@@ -519,7 +550,7 @@
         if(ok){event.target.reset();renderProductServices();$('#benefitProductCreator').open=false;}return;
       }
       if(event.target.id==='benefitIssueForm'){event.preventDefault();await issueBenefit(event);return;}
-      if(event.target.id==='benefitApplyForm'){event.preventDefault();const ok=await applyBenefit({p_organization:organization.id,p_instrument:$('#benefitApplyInstrument').value,p_booking:$('#benefitApplyBooking').value,p_action:'reserve',p_amount_rub:$('#benefitApplyAmount').value?Math.round(Number($('#benefitApplyAmount').value)):null},event.submitter,'Баланс зарезервирован для записи. После завершения визита нажмите «Погасить».','#benefitApplyError');if(ok)$('#benefitApplyCreator').open=false;}
+      if(event.target.id==='benefitApplyForm'){event.preventDefault();const ok=await applyBenefit({p_organization:organization.id,p_instrument:$('#benefitApplyInstrument').value,p_booking:$('#benefitApplyBooking').value,p_action:'reserve',p_amount_rub:$('#benefitApplyAmount').value?Number($('#benefitApplyAmount').value):null},event.submitter,'Баланс зарезервирован для записи. После завершения визита нажмите «Погасить».','#benefitApplyError');if(ok)$('#benefitApplyCreator').open=false;}
     }
     async function click(event) {
       if(event.target.closest('#benefitClientConnectionRefresh')){await refreshConnectionBookings();return;}
