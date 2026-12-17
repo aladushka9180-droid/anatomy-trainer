@@ -9656,7 +9656,7 @@ function attachHistoryView(panel,key,bookingId='') {
     };
     openHistoryViews.set(key,active);
     const file = 'action-history';
-    const href = file+'.css?v=1135';
+    const href = file+'.css?v=1136';
     if (!document.querySelector('link[href="'+href+'"]')) {
       const css = document.createElement('link');
       css.rel='stylesheet';css.href=href;
@@ -9665,7 +9665,7 @@ function attachHistoryView(panel,key,bookingId='') {
     }
     host.textContent='Загружаем…';
     try {
-      const module = await import('./action-history-ui.mjs?v=1135');
+      const module = await import('./action-history-ui.mjs?v=1136');
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
