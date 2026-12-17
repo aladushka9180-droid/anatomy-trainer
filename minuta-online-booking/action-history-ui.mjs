@@ -1,4 +1,4 @@
-import {labels,readActions,filterActions} from './action-history.mjs?v=1139';
+import {labels,readActions,filterActions} from './action-history.mjs?v=1140';
 
 export function mountHistory(host,{db,organization,bookingId,locationId,period,timezone,isCurrent,getOrganization=()=>organization}){
   if(!host || typeof isCurrent!=='function' || !timezone || !bookingId && (!period?.start || !period?.end)) throw Error('history context');

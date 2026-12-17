@@ -520,6 +520,7 @@ let offlineBookingAccessReady = false;
 let editingOfflineBookingId = '';
 let lastConnectionLogSignature = '';
 let teamCalendarController = null;
+let serviceOffersController = null;
 let batchBookingsController = null;
 let resourceController = null;
 let shiftController = null;
@@ -9672,7 +9673,7 @@ function attachHistoryView(panel,key,bookingId='') {
     };
     openHistoryViews.set(key,active);
     const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
-    const href = file+'.css?v=1139';
+    const href = file+'.css?v=1140';
     if (!document.querySelector('link[href="'+href+'"]')) {
       const css = document.createElement('link');
       css.rel='stylesheet';css.href=href;
@@ -9681,8 +9682,8 @@ function attachHistoryView(panel,key,bookingId='') {
     }
     host.textContent='Загружаем…';
     try {
-      const module = materials ? await import('./visit-materials.mjs?v=1139')
-        : named ? await import('./organization-named-roles.mjs?v=1139') : await import('./action-history-ui.mjs?v=1139');
+      const module = materials ? await import('./visit-materials.mjs?v=1140')
+        : named ? await import('./organization-named-roles.mjs?v=1140') : await import('./action-history-ui.mjs?v=1140');
       if (!isCurrent()) return;
       const end = businessTodayIso(), start = parseLocalIsoDate(end);
       start.setDate(start.getDate()-29);
@@ -17031,6 +17032,7 @@ async function movePortfolioItem(id, direction) {
 }
 
 function renderOwnServices() {
+  serviceOffersController?.setServices();
   const list = $('#serviceManageList');
   refreshSettingsQuickStart();
   $('#servicesCount').textContent = String(ownServices.length);
@@ -18368,6 +18370,29 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
 });
 new MutationObserver(() => applyWriteAvailability()).observe($('#dashboard'), { childList: true, subtree: true });
 updateJournalModeButtons();
+
+$('#openServiceOffers').addEventListener('click', async event => {
+  const entry = event.currentTarget;
+  if (entry.disabled) return;
+  entry.disabled = true;
+  const actor = currentUser?.id, generation = sessionGeneration;
+  try {
+    await window.MinutaProviderFeatureAssets.ensure('service-offers');
+    if (!sessionIsCurrent(actor, generation)) return;
+    serviceOffersController ||= window.MinutaServiceOffers.createController({
+      db, $, escapeHtml, notify, requireWrites,
+      getCurrentUser: () => currentUser,
+      getSessionGeneration: () => sessionGeneration,
+      sessionIsCurrent,
+      getServices: () => ownServices.filter(item => item.name !== SCHEDULE_BLOCK_SERVICE_NAME),
+      getDefaultDuration: serviceDefaultDuration,
+    });
+    entry.remove();
+    await serviceOffersController.open();
+  } catch {
+    notify('Не удалось загрузить предложения. Проверьте подключение и повторите.');
+  } finally { entry.disabled = false; }
+});
 
 teamCalendarController = window.MinutaTeamCalendar.createController({
   db,
