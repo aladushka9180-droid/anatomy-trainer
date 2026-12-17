@@ -4242,12 +4242,12 @@ jobs:
           jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
           echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"
       - name: Prepare pinned offline visit changes from the reviewed candidate
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4a500a59723b984ea9740d218583693109ad8e1e"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4b102d07af317b9a5a22fff7fae0292a6080cbe0"
           mkdir -m 700 "$RUNNER_TEMP/visit-source"
           while read -r out src; do
             git show "HEAD:$src" > "$RUNNER_TEMP/visit-source/$out"
@@ -4273,7 +4273,7 @@ jobs:
           VISIT_SOURCES
           test "$(ls -1 "$RUNNER_TEMP/visit-source/"*.sql | wc -l)" -eq 18
       - name: Prepare pinned offline acl.sql
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4326,7 +4326,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline catalog.sql
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4379,7 +4379,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline legacy.sql
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4391,7 +4391,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline cases.sql
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4578,14 +4578,14 @@ jobs:
           select 'VISIT_REHEARSAL_OK';
           END_VISIT_SQL
       - name: Rehearse pinned visit changes on a fresh isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '4a500a59723b984ea9740d218583693109ad8e1e' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '4b102d07af317b9a5a22fff7fae0292a6080cbe0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4a500a59723b984ea9740d218583693109ad8e1e"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4b102d07af317b9a5a22fff7fae0292a6080cbe0"
           source_path=.github/workflows/eldion-verify-archive-access.yml
           test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
           python3 - "$source_path" <<'PY'
@@ -4654,6 +4654,8 @@ jobs:
           sql -c "select 'prosrc64', p.proname, encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('capture_minuta_booking_event_v93','capture_minuta_outcome_event_v93') order by 2" </dev/null || true
           sql -c "select 'fn', p.oid::regprocedure::text, md5(replace(p.prosrc,chr(13),'')), length(p.prosrc) from pg_proc p where p.pronamespace='public'::regnamespace and p.prokind in ('f','p') order by 2" </dev/null || true
           sql -c "select 'src64', p.oid::regprocedure::text, encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('minuta_finance_event_rows_v163','minuta_branch_finance_v201','has_organization_role','write_minuta_group_booking_audit','minuta_financial_sha256_v129','require_minuta_financial_manager_v129','protect_minuta_financial_ledger_v129','assert_minuta_financial_transaction_balanced_v129','assert_minuta_financial_postings_balanced_v129','get_minuta_group_booking_role','get_minuta_group_booking_admin','claim_notification_outbox','claim_minuta_notification_outbox','fail_notification_outbox','ack_minuta_notification_outbox_v114','retry_notification_outbox','confirm_minuta_notification_delivery_v114','confirm_minuta_notification_delivery_v126','deactivate_minuta_notification_endpoint_v114','minuta_notification_next_allowed_at_v126','get_minuta_notification_workspace','record_minuta_inventory_cost_v130','minuta_provider_repeat_visit_payload_v164','create_minuta_team_booking_v102','get_minuta_report_export_bookings','get_minuta_report_export_imported_history','record_minuta_report_file','list_minuta_report_files','get_provider_booking_reviews','get_public_booking_reviews','get_client_bookings_v2','get_client_bookings_v3','get_public_service_cards_v159','get_public_service_reviews_v159') and md5(replace(p.prosrc,chr(13),'')) not in ('0bdf3b0983610a8954db719efbc6a18e','15be688877a275f32d4a84a67120714f','19693a3b132379ce13c22368a72b7d67','1ad0cf7e9492e0c689b97140a04bafc3','1ea101917ffe9bbcb9cf184f24f1622b','200c79408d6dce205b79168c17426a3b','25854544246a20731f82f2d9ef24d95d','26f49f82a4daaf51851d1d6425396496','28b98628dea0f955f3ee256bbfd078cd','2a0426f4beb28c689ee450b7dc66f7b3','30e68872ed0addf4630c1a6ed20082af','453c0dace435fd7a470fb75d3ef4b7b7','59c6cdeea66ceaafc1911c56b126e5da','61c3cd36e6678e896b69dc1566247623','65d39c12486b86ea138639a3bce63dee','681e1c7638507f314f5931283a338719','70c5d60f8c7372ed557c10578226ce41','789cbf6ff41a4e3c02ba1d6a0b48eac2','8362560ce1ad409a578d1a1967af4154','85f22f83e1aaa85b7f84f8030bdc3e1c','8e961cdc2d066c1d6c66edcba3ded322','9172827aaf5b1425333311aa113f65bd','9953a969721cc05ff3758c88d5a1fc0d','a585bac5de5d1aa837b5cce774ab1834','ad9b1adb4c74879c4ddc123aa870aa2e','b3478d17ca89629d7cd4e8cf0d9ac995','b6342a87fa3d7c9bc0803f4a52c9ae5d','bd12cd7f9b824336c5800774e946abbf','be07b6e734d4edb035bd1a69ada663b1','c55a431bd4d324b44b032d9fb306324a','cf24b8dfb149fcaece3e49f64f5504ce','d0552ab402572ff75a06e865d19487b9','d8b64816e5437d1bdee1ff718bd421a8','d98bad87f89a5116b9c4df99c197419d','e1f00bb34daa2802011237ef301a1c53','e9fbba8f0087dac7993bda98966217f4','eb94d6b0217f318dd6afdd00e1c6417f','f2783d8a8de3b4fb3b5ad7202f8d37cf','f3a1722dab47096327201a2d25986beb','f52ae242bc88a8d301c94b35749d4035','f9fc2852bd8c829742d7ece1f2367384') order by 2" </dev/null || true
+          sql -c "select 'review_diag1', count(*), count(*) filter (where b.id is null), count(*) filter (where b.id is not null and o.id is null), count(*) filter (where b.id is not null and b.client_account_id is distinct from r.client_account_id), count(*) filter (where b.id is not null and b.performer_id is distinct from r.performer_id), count(*) filter (where s.id is null), count(*) filter (where s.id is not null and s.performer_id is distinct from r.performer_id), count(*) filter (where b.id is not null and b.service_id is distinct from r.service_id), from public.booking_reviews r left join public.bookings b on b.id=r.booking_id left join public.services s on s.id=r.service_id left join public.organizations o on o.id=b.organization_id" </dev/null || true
+          sql -c "select 'review_diag2', r.published, count(*), count(*) filter (where r.client_account_id is null), count(*) filter (where r.performer_id is null), count(*) filter (where b.id is null), count(*) filter (where s.id is null), count(*) filter (where b.id is not null and o.id is null), count(*) filter (where b.id is not null and b.client_account_id is distinct from r.client_account_id), count(*) filter (where b.id is not null and b.performer_id is distinct from r.performer_id), count(*) filter (where s.id is not null and s.performer_id is distinct from r.performer_id), count(*) filter (where b.id is not null and b.service_id is distinct from r.service_id) from public.booking_reviews r left join public.bookings b on b.id=r.booking_id left join public.services s on s.id=r.service_id left join public.organizations o on o.id=b.organization_id where o.id is null or b.client_account_id is distinct from r.client_account_id or b.performer_id is distinct from r.performer_id or s.performer_id is distinct from r.performer_id or b.service_id is distinct from r.service_id group by 2 order by 2" </dev/null || true
           mkdir -m 700 "$private/visits"
           cp "$RUNNER_TEMP/visit-source/"*.sql "$private/visits/"
           cd "$private/visits"
