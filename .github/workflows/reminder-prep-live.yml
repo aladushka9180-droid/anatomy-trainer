@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   prep:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '0c86a9cb2aa8011c0c78dac83348e3f820bd65d2' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '3b0b7b2b0b5f4066d984d85fe697ba00c43d8cc3' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder prep workflow stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "0c86a9cb2aa8011c0c78dac83348e3f820bd65d2"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "3b0b7b2b0b5f4066d984d85fe697ba00c43d8cc3"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -198,6 +198,40 @@ jobs:
             and b.booking_date between (clock_timestamp() at time zone 'Europe/Samara')::date
               and (clock_timestamp() at time zone 'Europe/Samara')::date + 2
           group by b.booking_date order by b.booking_date;
+          select 'wf|sched' as k,ps.weekday::text,ps.enabled::text,ps.start_time::text,ps.end_time::text,
+            coalesce(ps.break_start::text,'') as break_start,coalesce(ps.break_end::text,'') as break_end
+          from public.provider_schedule ps
+          where ps.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+          order by ps.weekday;
+          select 'wf|daysoff' as k,d.off_date::text,d.all_day::text
+          from public.provider_days_off d
+          where d.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+            and d.off_date between (clock_timestamp() at time zone 'Europe/Samara')::date
+              and (clock_timestamp() at time zone 'Europe/Samara')::date + 21
+          order by d.off_date;
+          select 'wf|svc' as k,s.id::text,coalesce(to_jsonb(s)->>'name','') as name,
+            coalesce(to_jsonb(s)->>'duration_minutes','') as duration_minutes,
+            coalesce(to_jsonb(s)->>'is_active',coalesce(to_jsonb(s)->>'active','')) as active_flag,
+            coalesce(to_jsonb(s)->>'online_booking_enabled','') as online_flag
+          from public.services s
+          where s.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+          order by s.id;
+          select 'wf|bcol' as k,c.column_name,c.data_type,c.is_nullable,coalesce(c.column_default,'') as column_default
+          from information_schema.columns c
+          where c.table_schema='public' and c.table_name='bookings'
+          order by c.ordinal_position;
+          select 'wf|btrg' as k,t.tgname,t.tgtype::text,p.proname
+          from pg_trigger t join pg_proc p on p.oid=t.tgfoid
+          where t.tgrelid='public.bookings'::regclass and not t.tgisinternal
+          order by t.tgname;
+          select 'wf|bcons' as k,con.conname,pg_get_constraintdef(con.oid) as def
+          from pg_constraint con
+          where con.conrelid='public.bookings'::regclass and con.contype='c'
+          order by con.conname;
+          select 'wf|gsrc' as k,
+            replace(replace(pg_get_functiondef(to_regprocedure('public.get_available_slots(uuid,date,date,uuid)')),chr(10),' '),chr(13),' ') as src;
+          select 'wf|basrc' as k,
+            replace(replace(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')),chr(10),' '),chr(13),' ') as src;
           rollback;
           REMINDER_PREP_GUARD_SQL
           if run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
