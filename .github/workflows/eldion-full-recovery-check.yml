@@ -3721,3 +3721,193 @@ jobs:
           name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test -z "$(docker ps -aq --filter "name=^/${name}\$")"
           echo 'PASS one-time payment rehearsal container removed'
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        with:
+          version: 2.117.0
+      - name: Apply pinned payment audit migration to production and deploy only yookassa-refund
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=release-setup
+          trap 'printf "Order107 production release stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}" && test -n "${SUPABASE_ACCESS_TOKEN:-}" && test -n "${GH_TOKEN:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/order107-release"
+          mkdir -m 700 "$work"
+          echo 'PASS production target guard verified the exact Supabase project and session endpoint'
+
+          stage=fetch-pinned-build
+          pr_sha=b8904cc14666f3570b16df7ff96877758cdb04ba
+          pr_get() {
+            curl --fail --silent --show-error --location \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/$1?ref=$pr_sha"
+          }
+          pr_get supabase/migrations/20261014232422_payment_audit_fixes.sql > "$work/payment_audit_fixes.sql"
+          pr_get supabase/functions/yookassa-refund/index.ts > "$work/yookassa-refund.index.ts"
+          test "$(sha256sum "$work/payment_audit_fixes.sql" | cut -d' ' -f1)" = e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916
+          test "$(sha256sum "$work/yookassa-refund.index.ts" | cut -d' ' -f1)" = f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca
+          test "$(git rev-parse HEAD:supabase/functions/_shared/yookassa.ts)" = 4683ae846b959d21f2a9cf0e8ca2701518bd5004
+          test "$(git rev-parse HEAD:supabase/config.toml)" = ed4d028d9ada655be69225541e30186e509edbdd
+          echo 'PASS PR 180 migration SQL and only the yookassa-refund handler fetched with exact pinned SHA256'
+
+          stage=precheck-sql
+          cat > "$work/pre.sql" <<'PRE107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $pre$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null then raise exception 'dispatch_already_present'; end if;
+            if exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped) then raise exception 'dispatch_column_already_present'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_drift'; end if;
+          end $pre$;
+          select 'pre','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'pre','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at')::text,chr(10) order by (to_jsonb(r)-'updated_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'pre','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'pre','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'pre','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'pre','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'pre','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'pre','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          rollback;
+          PRE107_SQL
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e ORDER107_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$ORDER107_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Production phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -2 >&2 || true
+            exit 1
+          }
+
+          stage=production-precheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/pre.sql" > "$work/pre.out" || fail_prod
+          test "$(wc -l < "$work/pre.out")" = 10 || fail_prod
+          test "$(grep -c '^pre|enabled_shops|0$' "$work/pre.out")" = 1 || fail_prod
+          test "$(grep -c '^pre|acl|' "$work/pre.out")" = 3 || fail_prod
+          for t in refunds attempts events reconciliations audit_log settings; do
+            test "$(grep -c "^pre|$t|" "$work/pre.out")" = 1 || fail_prod
+          done
+          echo 'PASS production precheck: original definitions, absent dispatch, no enabled payment shop, baseline rows hashed'
+          sed 's/^pre[|]/evidence-pre /' "$work/pre.out" | grep -E '^evidence-pre (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' || true
+
+          stage=management-preflight
+          supabase --version
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-before.json"
+          jq -e 'any(.[]; (.slug // .name) == "yookassa-refund")' "$work/functions-before.json" >/dev/null
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions before yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-before.json"
+          echo 'PASS Supabase management token listed functions read-only; yookassa-refund present'
+
+          stage=production-apply
+          run_prod '-c statement_timeout=600000 -c lock_timeout=5000' \
+            psql -X -q -v ON_ERROR_STOP=1 -f - < "$work/payment_audit_fixes.sql" > "$work/apply.out" || fail_prod
+          echo 'PASS pinned payment_audit_fixes migration applied to production in one transaction'
+
+          stage=postcheck-sql
+          cat > "$work/post.sql" <<'POST107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $post$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is null then raise exception 'dispatch_missing'; end if;
+            if not exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped and format_type(atttypid,atttypmod)='timestamp with time zone') then raise exception 'dispatch_column_missing'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select 1 from public.payment_provider_refunds where status in ('creating','pending') and (first_provider_request_at is null or first_provider_request_at is distinct from created_at)) then raise exception 'dispatch_history_mismatch'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+                ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_post_drift'; end if;
+            if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+            then raise exception 'dispatch_access'; end if;
+          end $post$;
+          select 'post','claim_present','t';
+          select 'post','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'post','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at'-'first_provider_request_at')::text,chr(10) order by (to_jsonb(r)-'updated_at'-'first_provider_request_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'post','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'post','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'post','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'post','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'post','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'post','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          select 'post','claim_acl',coalesce(p.proacl::text,''),has_function_privilege('anon',p.oid,'execute'),has_function_privilege('authenticated',p.oid,'execute'),has_function_privilege('service_role',p.oid,'execute') from pg_proc p where p.oid='public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)'::regprocedure;
+          rollback;
+          POST107_SQL
+
+          stage=production-postcheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/post.sql" > "$work/post.out" || fail_prod
+          test "$(wc -l < "$work/post.out")" = 12 || fail_prod
+          test "$(grep -c '^post|claim_present|t$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|enabled_shops|0$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|claim_acl|.*|f|f|t$' "$work/post.out")" = 1 || fail_prod
+          grep -E '^pre[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/pre.out" | sed 's/^pre[|]/rows|/' > "$work/pre.rows"
+          grep -E '^post[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/post.out" | sed 's/^post[|]/rows|/' > "$work/post.rows"
+          test "$(wc -l < "$work/pre.rows")" = 7 || fail_prod
+          test "$(wc -l < "$work/post.rows")" = 7 || fail_prod
+          cmp -s "$work/pre.rows" "$work/post.rows" || fail_prod
+          grep '^pre|acl|' "$work/pre.out" | sed 's/^pre|/acl|/' > "$work/pre.acl"
+          grep '^post|acl|' "$work/post.out" | sed 's/^post|/acl|/' > "$work/post.acl"
+          test "$(wc -l < "$work/pre.acl")" = 3 || fail_prod
+          cmp -s "$work/pre.acl" "$work/post.acl" || fail_prod
+          echo 'PASS production postcheck: four pinned contract hashes, dispatch privileges and enabled shops verified; payment rows, settings and ACLs match baseline'
+          sed 's/^post[|]/evidence-post /' "$work/post.out" | grep -E '^evidence-post (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings|claim_present|claim_acl)[|]' || true
+
+          stage=edge-deploy
+          cp "$work/yookassa-refund.index.ts" supabase/functions/yookassa-refund/index.ts
+          test "$(git hash-object --no-filters supabase/functions/yookassa-refund/index.ts)" = ef541cc3e45b2ec8de8f869916a8b39256d35228
+          supabase functions deploy yookassa-refund --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+          echo 'PASS deployed only yookassa-refund from exact PR 180 build'
+
+          stage=edge-route
+          status="$(curl --silent --show-error --output "$work/yookassa-refund-route.json" --write-out '%{http_code}' "https://$PROJECT_REF.supabase.co/functions/v1/yookassa-refund")"
+          test "$status" = 405
+          jq -e '.error == "method_not_allowed"' "$work/yookassa-refund-route.json" >/dev/null
+          echo 'PASS yookassa-refund route answered 405 method_not_allowed without a provider request'
+
+          stage=edge-inventory
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-after.json" || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions after yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"
