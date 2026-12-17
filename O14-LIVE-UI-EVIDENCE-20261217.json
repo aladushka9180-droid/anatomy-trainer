@@ -1,0 +1,71 @@
+{
+  "format": "o14-user-supplied-live-ui-acceptance-v1",
+  "date": "2026-12-17",
+  "source": "User-supplied Qoder live acceptance; not rerun by this Codex session",
+  "uiAcceptance": "PASS_USER_SUPPLIED",
+  "fullO14": {
+    "completed": 0,
+    "total": 1,
+    "remaining": 1,
+    "status": "OPEN_GATE_DECISION_AND_ACQUIRING_UNPROVEN"
+  },
+  "testedMain": "c2ea1fe1e5a9d8b8bcf63c2003862d2fa53bdd34",
+  "documentationBase": "aad4c69f5c6ca829bebb5ecc47235a7cec907881",
+  "settingsSaved": false,
+  "providerTestRun": false,
+  "paymentRun": false,
+  "productionSqlRun": false,
+  "newBrowserSession": false,
+  "measurementsSource": "User report; not remeasured from PNG",
+  "screenshots": [
+    {
+      "file": "live-initial.png",
+      "sha256": "96fb7dfb2907b7e020a89f719627c5cc9757e4cb1cf10636a4820f7ec3aaf54b",
+      "bytes": 216881,
+      "pixelWidth": 3738,
+      "pixelHeight": 1773
+    },
+    {
+      "file": "live-draft-production-1661.png",
+      "sha256": "e535782de385576e70d583cf9bfbe6891882ffdd9de82f5172052b3a66d2a1b1",
+      "bytes": 242313,
+      "pixelWidth": 3738,
+      "pixelHeight": 1773
+    },
+    {
+      "file": "live-draft-prod-1440-top.png",
+      "sha256": "7348c55fe9b7d04a66847af5817730b6bfd1a1e6aff8fed63dd6f255c0f53334",
+      "bytes": 231488,
+      "pixelWidth": 3240,
+      "pixelHeight": 1886
+    },
+    {
+      "file": "live-draft-prod-1440-pr.png",
+      "sha256": "cf1a77bfd8db3e833a2eb45f7f956ee3b1190c2dfb19367aa96efca1d103a8ea",
+      "bytes": 224653,
+      "pixelWidth": 3240,
+      "pixelHeight": 1886
+    },
+    {
+      "file": "live-draft-prod-760-pr-1x.png",
+      "sha256": "ee127164aa4e18944f365c55257859f7f606cde43b48d47f08f13b84f547958f",
+      "bytes": 62303,
+      "pixelWidth": 760,
+      "pixelHeight": 900
+    },
+    {
+      "file": "live-draft-prod-390-top-1x.png",
+      "sha256": "6f58bdc328efdfde3dfbb59e6148993aa8ab13918216706fa5b1c977c859645e",
+      "bytes": 42220,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    },
+    {
+      "file": "live-draft-prod-390-pr-1x.png",
+      "sha256": "bed0f3bac0d29b94563dea4ecb21a64ca8e6c136c4de164b73895e6c3c8cfd1c",
+      "bytes": 48288,
+      "pixelWidth": 390,
+      "pixelHeight": 844
+    }
+  ]
+}

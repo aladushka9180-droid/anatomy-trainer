@@ -34,7 +34,7 @@ const grouping = {
   overview:['organizationOverviewSection'],
   team:['organizationPeopleSection','resourcesPanel','shiftsPanel','inventoryPanel'],
   finance:['payrollPanel','paymentProviderPanel'],
-  sales:['commercePanel','benefitsPanel','loyaltyPanel','retentionPanel']
+  sales:['commercePanel','benefitsPanel','certificateDesignerPanel','loyaltyPanel','retentionPanel']
 };
 
 async function fixture({ width=390, theme='pink-porcelain', selected='organizationOverviewSection', enhance=true, failed=false, deferred=false, longPanels=false } = {}) {
@@ -92,19 +92,21 @@ async function fixture({ width=390, theme='pink-porcelain', selected='organizati
   await page.addScriptTag({ content:`
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
     const providerSectionSelections=new Map(), providerSectionPresentation=new Map(), PROVIDER_SECTION_STORAGE_PREFIX='minuta-provider-subsection-v1';
-    const PROVIDER_SECTION_COMPANIONS={organizationPeopleSection:['invitationsPanel','organizationAuditPanel']};
+    ${source.match(/const PROVIDER_SECTION_COMPANIONS = Object\.freeze\([\s\S]*?\n\}\);/)[0]}
     let sectionNavigationFrame=0,currentUser={id:'test-user'},sessionGeneration=1;
-    let resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
+    let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Exclude unrelated tools from the navigation fixture.
     const organizationController={getActiveOrganization:()=>window.activeOrg};
     const db={},escapeHtml=x=>x,requireWrites=()=>true,applyWriteAvailability=()=>{},notify=x=>window.notices.push(x);
     const requestProviderConfirmation=async()=>false;
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
     async function loadProviderFeatureScript(){window.loads++;if(window.deferred)await new Promise(resolve=>window.release=resolve);if(window.failed)throw Error('fixture network');}
     ${navigation}
+    ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
     for(const[id,definition]of organizationFeatureDefinitions){
-      const apiName=({'resourcesPanel':'MinutaResources','shiftsPanel':'MinutaShifts','payrollPanel':'MinutaPayroll','commercePanel':'MinutaCommerce','benefitsPanel':'MinutaBenefits','loyaltyPanel':'MinutaLoyalty','inventoryPanel':'MinutaInventory','retentionPanel':'MinutaRetention'})[id];
+      const apiName=({'certificateDesignerPanel':'MinutaCertificateDesigner','resourcesPanel':'MinutaResources','shiftsPanel':'MinutaShifts','payrollPanel':'MinutaPayroll','commercePanel':'MinutaCommerce','benefitsPanel':'MinutaBenefits','loyaltyPanel':'MinutaLoyalty','inventoryPanel':'MinutaInventory','retentionPanel':'MinutaRetention'})[id];
       window[apiName]={createController:()=>({bind(){window.binds++;},async setOrganization(){window.sets++;const panel=document.getElementById(id);panel.hidden=false;panel.querySelector('.loading-state').hidden=true;const workspace=panel.querySelector('[id$="Workspace"]');if(workspace)workspace.hidden=false;}})};
     }
     document.addEventListener('click',event=>{const button=event.target.closest('[data-section-target]');if(button){event.preventDefault();window.visits.push(button.dataset.sectionTarget);scrollToProviderSection(button);}});
@@ -239,18 +241,22 @@ try {
       navBottom:document.querySelector('.organization-group-navigation').getBoundingClientRect().bottom}));
     assert.ok(externalScroll.panelTop>=externalScroll.navBottom-1,`external section change must not cover its heading ${JSON.stringify(externalScroll)}`);
     await page.evaluate(()=>{
-      document.querySelector('#invitationsPanel').hidden=false;document.querySelector('#organizationAuditPanel').hidden=false;refreshSectionNavigation();
+      document.querySelector('#invitationsPanel').hidden=false;document.querySelector('#organizationAuditPanel').hidden=false;document.querySelector('#organizationNamedRoles').hidden=false;refreshSectionNavigation();
     });
     assert.equal(await page.locator('#invitationsPanel').isVisible(),true);assert.equal(await page.locator('#organizationAuditPanel').isVisible(),true);
+    assert.equal(await page.locator('#organizationNamedRoles').isVisible(),true);
     await page.locator('[data-organization-group="overview"]').click();
     assert.equal(await page.locator('#invitationsPanel').isVisible(),false);assert.equal(await page.locator('#organizationAuditPanel').isVisible(),false);
+    assert.equal(await page.locator('#organizationNamedRoles').isVisible(),false);
     await choose(page,'team','inventoryPanel');
     await page.locator('[data-organization-group="overview"]').click();
     await page.evaluate(()=>{
       window.activeOrg.current_role='specialist';document.querySelector('#paymentProviderPanel').hidden=true;
       document.querySelector('#inventoryPanel').hidden=true;prepareOrganizationFeatures(window.activeOrg);refreshSectionNavigation();
     });
-    await page.waitForFunction(()=>document.querySelector('[data-organization-group="sales"]').hidden);
+    await page.waitForFunction(()=>!document.querySelector('[data-organization-group="sales"]').hidden);
+    await choose(page,'sales','certificateDesignerPanel');
+    assert.equal(await page.locator('#organizationSectionNav [data-section-target="commercePanel"]').isHidden(),true);
     await page.locator('[data-organization-group="team"]').click();
     assert.notEqual(await page.locator('#organizationSectionSelect').inputValue(),'inventoryPanel','revoked last section must not open');
     assert.equal(await page.locator('#organizationSectionNav [data-section-target="inventoryPanel"]').getAttribute('hidden'),'');
@@ -279,7 +285,7 @@ try {
     assert.equal(await delayed.page.locator('#organizationSectionNav [data-section-target="loyaltyPanel"]').isVisible(),true);
     await delayed.page.evaluate(()=>{window.deferred=false;window.release();});
     await delayed.page.waitForFunction(()=>window.sets===1);
-    assert.equal(await delayed.page.evaluate(()=>window.loads),1);
+    assert.equal(await delayed.page.evaluate(()=>window.loads),await delayed.page.evaluate(()=>1+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length));
     delayed.check();console.log('PASS transient lazy loading preserves selected group and loads the existing controller once');
   }finally{await delayed.page.close();}
 
@@ -288,7 +294,7 @@ try {
     await failed.page.evaluate(()=>{window.failed=false;});
     await failed.page.locator('#organizationSectionNav [data-section-target="loyaltyPanel"]').click();
     await failed.page.waitForFunction(()=>window.sets===1);
-    assert.equal(await failed.page.evaluate(()=>window.loads),2);
+    assert.equal(await failed.page.evaluate(()=>window.loads),await failed.page.evaluate(()=>2+[organizationFeatureDefinitions.get('loyaltyPanel').before].flat().filter(Boolean).length));
     failed.check();console.log('PASS failed lazy module retries through the original section action');
   }finally{await failed.page.close();}
 

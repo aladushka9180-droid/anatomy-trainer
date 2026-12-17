@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { reportTestCrypto, reportTestReceipt } from './report-file-test-fixture.mjs';
 const modulePath = process.argv[2] || new URL('../report-export-provider.js', import.meta.url);
 const source = readFileSync(modulePath, 'utf8');
 const results = [];
@@ -15,7 +16,7 @@ function harness({ role='owner', privacy='masked', performer='all', team=true, l
     booking_time:'10:00', visit_status:'completed', client_had_previous:prior });
   const live=[booking('visit-a','branch-a','record:new',false),booking('visit-b','branch-b','record:returning',true,'actor-b')];
   const imports=[{...booking('imported-history:a',null,'record:import',false),is_imported_history:true}];
-  const c={Blob, state, downloads, notices, calls, built,
+  const c={Blob, state, downloads, notices, calls, built, TextEncoder, crypto:reportTestCrypto,
     get currentUser(){return {id:state.user}}, get sessionGeneration(){return state.generation},
     get reportDataSource(){return state.source}, get reportPeriod(){return state.period},
     get reportCanViewTeam(){return state.team}, get reportPerformerFilter(){return state.performer},
@@ -26,6 +27,7 @@ function harness({ role='owner', privacy='masked', performer='all', team=true, l
     document:{querySelector:selector=>selector==='#reportExportLocation'?{value:state.location}
       :selector==='#reportExportSegment'?{value:state.segment}:state.consent?{checked:true}:null},
     db:{auth:{getUser:async()=>({data:{user:{id:state.auth}}})},rpc:async(name,params)=>{
+      if(name==='record_minuta_report_file')return reportTestReceipt(params,state.auth);
       calls.push({name,params});
       if(name==='get_minuta_workspace') { state.workspaceReads++; const role=state.role;
         state.afterWorkspace?.(state.workspaceReads); return {data:{organizations:[{id:state.org,current_role:role,status:'active',locations:[{id:'branch-a'},{id:'branch-b'}]}]}}; }
@@ -101,6 +103,13 @@ await check('specialist stale all performer rejected before RPC',async()=>{
  assert.equal(h.calls.some(c=>c.name==='get_minuta_report_export_bookings'),false);
 });
 await check('full owner without consent denied',async()=>{const h=harness();h.state.consent=false;await h.run("exportBookingsCsv('full')");assert.equal(h.built.length,0);assert.equal(h.downloads.length,0)});
+await check('confirmed full consent survives the normal review-dialog close reset',async()=>{
+ const h=harness();const pending=h.run("exportBookingsXlsxInBackground('full')");
+ for(let turn=0;turn<80&&!h.state.worker;turn++)await Promise.resolve();assert.ok(h.state.worker);
+ h.state.consent=false; // statistics-audit-ui clears the checkbox when confirmation closes the dialog.
+ h.state.worker.onmessage({data:{blob:new Blob(['fictional consented file'])}});await pending;
+ assert.equal(h.downloads.length,1);
+});
 await check('unknown branch denied',async()=>{const h=harness({location:'foreign'});await h.run("exportBookingsCsv('masked')");assert.equal(h.downloads.length,0)});
 for(const mismatch of ['phone','branch'])await check(`bad RPC ${mismatch} rejected`,async()=>{
  const h=harness({location:'branch-a'});h.state.mismatch=mismatch;await h.run("exportBookingsCsv('masked')");assert.equal(h.downloads.length,0);

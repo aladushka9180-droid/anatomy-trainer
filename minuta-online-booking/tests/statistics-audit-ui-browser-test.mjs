@@ -15,7 +15,7 @@ const browser = await chromium.launch({ headless:true, ...(process.env.BROWSER_C
 
 try {
   for (const width of [360, 390, 760, 1440]) {
-    const page = await browser.newPage({ viewport:{ width, height:900 } });
+    const page = await browser.newPage({ viewport:{ width, height:900 }, deviceScaleFactor:Number(process.env.STATISTICS_DEVICE_SCALE || 1) });
     await page.route('**/*', route => route.abort());
     await page.goto('about:blank');
     await page.evaluate(source => {
@@ -113,6 +113,18 @@ try {
     }));
     assert.ok(retentionLayout.consent >= retentionLayout.available * .95, 'Unknown-consent card keeps its original full-row width');
     assert.equal(await page.locator('.report-segment-button').count(), 3);
+    const labelsFit = await page.locator('.report-clients .report-segment-button small').evaluateAll(labels =>
+      labels.every(label => {
+        if (!label.clientWidth || label.scrollWidth > label.clientWidth + 1) return false;
+        const text = label.firstChild;
+        return [...text.data.matchAll(/\S+/g)].every(match => {
+          const word = document.createRange();
+          word.setStart(text, match.index);
+          word.setEnd(text, match.index + match[0].length);
+          return word.getClientRects().length === 1;
+        });
+      }));
+    assert.ok(labelsFit, width + 'px: client groups must fit without breaking words');
     await page.locator('[data-report-segment="new"]').click();
     assert.match(await page.locator('.report-segment-dialog').innerText(), /1 клиент/);
     assert.match(await page.locator('.report-segment-dialog').innerText(), /визитов 2/);

@@ -46,8 +46,9 @@ async function fixture(width = 390, role = 'owner', visible = true) {
     const providerSectionSelections=new Map(),providerSectionPresentation=new Map(),PROVIDER_SECTION_STORAGE_PREFIX='minuta-provider-subsection-v1';
     ${companions}
     let sectionNavigationFrame=0,currentUser={id:'u1'},sessionGeneration=1;
-    let resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
+    let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
+    const providerFourController=null,providerFour=async()=>{}; // Separate feature fixture covers these optional tools.
     const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     const notify=value=>notices.push(value),requireWrites=()=>Boolean(currentUser&&['owner','admin'].includes(window.role)),applyWriteAvailability=()=>{},requestProviderConfirmation=async()=>false;
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
@@ -75,6 +76,7 @@ async function fixture(width = 390, role = 'owner', visible = true) {
       });
     }
     ${navigation}
+    ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
     window.flow=MinutaOrganizationFlow.createController({db,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,now:()=>new Date('2026-10-01T20:30:00Z')});flow.bind();
     const organizationController=MinutaOrganization.createController({db,$,$$,escapeHtml,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,applyWriteAvailability,onActiveOrganizationChange:organization=>{

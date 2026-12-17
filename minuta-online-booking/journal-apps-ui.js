@@ -1,0 +1,66 @@
+(function () {
+  'use strict';
+  const key=getScope=>{const s=getScope();return s?.organizationId&&s?.userId?JSON.stringify([s.organizationId,s.userId,s.generation,s.role]):'';};
+  const make=(doc,tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const[k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
+
+  function createManager({db,container,getScope,requireWrites,requestConfirmation}) {
+    const doc=container.ownerDocument,node=(...args)=>make(doc,...args);
+    const panel=node('details','',{class:'minuta-four-tool organization-create journal-apps'});panel.append(node('summary','Приложения в журнале и визите'));
+    const status=node('p','',{role:'status'}),reload=node('button','Обновить список',{type:'button',class:'secondary-button'}),list=node('div');
+    const form=node('form'),title=node('input','',{required:'',maxlength:'120'}),url=node('input','',{type:'url',required:'',maxlength:'1000',placeholder:'https://example.com/app'});
+    const journal=node('input','',{type:'checkbox'}),booking=node('input','',{type:'checkbox'}),enabled=node('input','',{type:'checkbox'});
+    const field=(text,el)=>{const label=node('label',text);label.append(el);form.append(label);};
+    field('Название',title);field('Адрес HTTPS без параметров',url);field('Показывать в журнале',journal);field('Показывать в окне визита',booking);field('Разрешить открытие приложения',enabled);
+    const save=node('button','Сохранить приложение',{type:'submit',class:'primary'}),fresh=node('button','Новое приложение',{type:'button',class:'secondary-button'});
+    const retry=node('button','Повторить сохранение',{type:'button',class:'secondary-button'});retry.hidden=true;
+    form.append(node('p','Приложение откроется по нажатию. Имена, телефоны и другие данные клиентов ему не передаются.'),save,fresh,retry);
+    panel.append(status,reload,list,form);container.append(panel);
+    let active='',epoch=0,model=null,editing=null,appId='',pending=null,busy=false,disposed=false;
+    const controls=[reload,title,url,journal,booking,enabled,save,fresh];
+    const current=(snapshot,version)=>!disposed&&key(getScope)===snapshot&&epoch===version;
+    function lock(){for(const el of controls)el.disabled=busy||Boolean(pending)||!model?.can_manage;reload.disabled=busy||Boolean(pending);retry.hidden=!pending||busy;}
+    function edit(app=null){if(busy||pending)return;editing=app;appId=app?.id||crypto.randomUUID();title.value=app?.title||'';url.value=app?.url||'';journal.checked=app?app.slots.includes('journal'):true;booking.checked=app?app.slots.includes('booking'):true;enabled.checked=app?.enabled===true;}
+    function render(){list.replaceChildren();for(const app of model?.apps||[]){const row=node('article','',{class:'organization-audit-data-row'}),text=node('span',`${app.title} · ${app.origin} · ${app.enabled?'Включено':'Выключено'}`),button=node('button','Изменить',{type:'button',class:'secondary-button'});button.disabled=!model.can_manage;button.addEventListener('click',()=>edit(app));row.append(text,button);list.append(row);}lock();}
+    async function load(){if(!active||busy||pending)return;const snapshot=active,version=epoch;busy=true;lock();status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(!current(snapshot,version))return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');model=r.data;status.textContent='';render();if(!appId)edit();}catch{if(current(snapshot,version))status.textContent='Приложения не загрузились. Повторите обновление списка.';}finally{if(current(snapshot,version)){busy=false;lock();if(model&&!appId)edit();}}}
+    async function write(intent=pending){
+      if(busy||!model?.can_manage||!intent||pending&&pending!==intent||active!==key(getScope))return;
+      try{if(requireWrites()===false)return;}catch{return;}
+      const snapshot=active,version=epoch;pending=intent;busy=true;lock();status.textContent='Сохраняем приложение…';let succeeded=false;
+      try{const r=await db.rpc('save_minuta_journal_app_v209',intent);if(!current(snapshot,version))return;if(r.error){if(/^(42501|22023|40001)$/.test(String(r.error.code||''))){pending=null;status.textContent='Сохранение отклонено. Обновите список и проверьте адрес и права.';}else status.textContent='Сохранение не подтверждено. Повторите это же действие.';return;}
+        if(r.data?.id!==intent.p_app||r.data?.organization_id!==intent.p_organization||!Number.isInteger(r.data?.revision))throw Error('invalid_receipt');
+        pending=null;succeeded=true;status.textContent='Приложение сохранено.';
+      }catch{if(current(snapshot,version))status.textContent='Сохранение не подтверждено. Повторите это же действие.';}
+      finally{if(current(snapshot,version)){busy=false;lock();if(succeeded){appId='';editing=null;void load();}}}
+    }
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();if(busy||pending||!model?.can_manage)return;
+      const slots=[...(journal.checked?['journal']:[]),...(booking.checked?['booking']:[])];let target;
+      try{target=new URL(url.value.trim());window.MinutaJournalApps.descriptor({id:appId,title:title.value.trim(),url:target.href,slots,enabled:true},slots[0],[target.origin]);}catch{status.textContent='Укажите название, адрес HTTPS без параметров и место показа.';return;}
+      const intent=Object.freeze({p_organization:getScope().organizationId,p_app:appId,p_title:title.value.trim(),p_url:target.href,p_slots:Object.freeze(slots),p_enabled:enabled.checked,p_revision:editing?.revision||0});
+      const snapshot=active,version=epoch;
+      if(intent.p_enabled&&(!editing?.enabled||editing.url!==intent.p_url)){
+        if(typeof requestConfirmation!=='function'){status.textContent='Подтверждение включения недоступно. Сохраните приложение выключенным.';return;}
+        busy=true;lock();let ok=false;try{ok=await requestConfirmation({title:'Разрешить приложение?',message:`В журнале и визите можно будет открыть ${target.origin}. Данные клиентов ему не передаются.`,confirmLabel:'Разрешить',cancelLabel:'Отмена'});}catch{if(current(snapshot,version))status.textContent='Подтверждение не открылось. Повторите сохранение.';}finally{if(current(snapshot,version)){busy=false;lock();}}
+        if(!ok||!current(snapshot,version))return;
+      }
+      void write(intent);
+    });
+    retry.addEventListener('click',()=>void write());fresh.addEventListener('click',()=>edit());reload.addEventListener('click',()=>void load());panel.addEventListener('toggle',()=>{if(panel.open&&!model)void load();});
+    function reset(){epoch++;active='';model=null;editing=null;appId='';pending=null;busy=false;title.value='';url.value='';enabled.checked=false;list.replaceChildren();panel.hidden=true;lock();}
+    reset();return Object.freeze({setContext(){const next=key(getScope);if(next!==active){reset();active=next;panel.hidden=!next;if(panel.open)void load();}},reset,destroy(){disposed=true;reset();panel.remove();}});
+  }
+
+  function createSlot({db,container,getScope,slot}) {
+    const doc=container.ownerDocument,node=(...args)=>make(doc,...args),panel=node('details','',{class:'minuta-four-tool organization-create journal-apps-slot'});
+    panel.append(node('summary','Приложения'));const status=node('p','',{role:'status'}),list=node('div'),reload=node('button','Обновить приложения',{type:'button',class:'secondary-button'});panel.append(status,reload,list);container.append(panel);
+    let active='',epoch=0,frames=[],disposed=false;
+    const clear=()=>{epoch++;for(const frame of frames)frame.destroy();frames=[];list.replaceChildren();};
+    async function load(){clear();const snapshot=active,version=epoch;if(!snapshot||!panel.open)return;status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(disposed||active!==snapshot||key(getScope)!==snapshot||epoch!==version)return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');
+      const apps=(r.data.apps||[]).filter(app=>app.enabled&&app.slots.includes(slot));for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin]));status.textContent=apps.length?'':'Приложения пока не подключены.';
+      list.querySelectorAll('iframe').forEach(frame=>{frame.style.width='100%';frame.style.height='360px';frame.style.border='0';});
+    }catch{if(!disposed&&epoch===version&&key(getScope)===snapshot){clear();status.textContent='Приложения не загрузились. Повторите обновление.';}}}
+    panel.addEventListener('toggle',()=>{if(panel.open)void load();else clear();});reload.addEventListener('click',()=>void load());
+    return Object.freeze({setContext(){const next=key(getScope);if(next===active)return;clear();active=next;panel.hidden=!next;if(panel.open)void load();},reset(){clear();active='';panel.hidden=true;},destroy(){disposed=true;clear();panel.remove();}});
+  }
+  window.MinutaJournalAppsUI=Object.freeze({createManager,createSlot});
+})();

@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact main commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRM: "${{ inputs.confirmation }}", GH_TOKEN: "${{ github.token }}" }
@@ -44,7 +44,7 @@ jobs:
             apply-production-v124) test "$CONFIRM" = APPLY_V124_TO_PRODUCTION ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: node minuta-online-booking/visit-outcome-defaults-v124-static-test.mjs
 
@@ -60,9 +60,9 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       MINUTA_TEST_MIGRATION_CONFIRM: ${{ vars.MINUTA_TEST_MIGRATION_CONFIRM }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Guard isolated test database
@@ -92,7 +92,7 @@ jobs:
       - name: Attest test cycle
         env: { SHA: "${{ inputs.commit_sha }}" }
         run: jq -n --arg sha "$SHA" --arg run "$GITHUB_RUN_ID" '{status:"success",phase:"test-v124",commitSha:$sha,runId:$run,cycle:["apply","integration","rollback","reapply"],productionWritten:false}' > "$RUNNER_TEMP/v124-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v124-test-${{ github.run_id }}", path: "${{ runner.temp }}/v124-test.json", if-no-files-found: error, retention-days: 35 }
 
   validate-production-v124:
@@ -116,7 +116,7 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('base',to_regprocedure('public.process_minuta_auto_completed_visits_v106(integer)') is not null and to_regclass('public.booking_policies') is not null,'clean',not exists(select 1 from information_schema.columns where table_schema='public' and table_name='booking_policies' and column_name='auto_complete_payment_method'))")"
           jq -e '.base and .clean' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v124-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v124-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v124-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v124:
@@ -130,7 +130,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify pinned test, validation, encrypted backup and current main
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", BACKUP: "${{ inputs.backup_run_id }}", TEST: "${{ inputs.test_run_id }}", VALIDATION: "${{ inputs.validation_run_id }}" }
@@ -178,7 +178,7 @@ jobs:
           state="$(PGOPTIONS='-c default_transaction_read_only=on' psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('column',exists(select 1 from information_schema.columns where table_schema='public' and table_name='booking_policies' and column_name='auto_complete_payment_method'),'function',position('auto_complete_payment_method' in pg_get_functiondef('public.process_minuta_auto_completed_visits_v106(integer)'::regprocedure))>0)")"
           jq -e '.column and .function' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v124-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v124-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v124-apply.json", if-no-files-found: error, retention-days: 90 }
 
   observe-production-v124:
@@ -192,7 +192,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify exact apply run
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", APPLY: "${{ inputs.apply_run_id }}" }
@@ -214,5 +214,5 @@ jobs:
           jq -e '.column and .constraint and .function' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v124-observation.json"
       - run: node minuta-online-booking/production-health-check.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v124-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v124-observation.json", if-no-files-found: error, retention-days: 90 }

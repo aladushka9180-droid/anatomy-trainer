@@ -84,7 +84,8 @@ function fixture() {
     return { data:{ participant_id:'participant-a', booking_code:'OK-123', status:'confirmed' }, error:null };
   } };
   const window = { confirm:() => true };
-  runInNewContext(source, { window, crypto:webcrypto, console, setTimeout, clearTimeout });
+  runInNewContext(source, { window, crypto:webcrypto, console, setTimeout, clearTimeout,
+    FormData:class { constructor(form) { return Object.entries(form.fields); } } });
   const provider = window.MinutaGroupBookings.createProviderController({
     db, $:dom.$, escapeHtml, notify:message => notices.push(message), requireWrites:() => true,
     getCurrentUser:() => state.user ? { id:state.user } : null,
@@ -97,7 +98,7 @@ function fixture() {
   });
   provider.bind();
   publicController.bind();
-  return { ...dom, calls, notices, state, provider, publicController,
+  return { ...dom, db, calls, notices, state, provider, publicController,
     override:handler => { rpcOverride = handler; } };
 }
 async function readyProvider(f) {
@@ -541,3 +542,110 @@ for (const data of [null, { status:'confirmed', booking_code:'NO-PARTICIPANT' },
     assert.equal(f.notices.length, 0);
   });
 }
+
+async function filterProvider(f, fields) {
+  await f.elements.groupEventsPanel.dispatch('submit', {target:{matches:()=>true,fields}});
+  await flush();
+}
+const archive = {start:'2020-01-01',end:'2020-12-31',status:'',performer:'',location:'',search:''};
+test('provider: archive selection reaches the existing range RPC and narrows status, staff, branch and title', async()=>{
+  const f=fixture(); await readyProvider(f);
+  f.override(name=>name==='get_minuta_group_booking_admin'?{data:{...workspace(),events:[
+    {...eventRecord('archived','Архив йоги'),status:'closed'},
+    {...eventRecord('draft','Другой'),status:'draft'},
+    {...eventRecord('foreign','Архив йоги'),status:'closed',location_id:'elsewhere'}
+  ]}}:undefined);
+  await filterProvider(f,{...archive,status:'closed',performer:'performer',location:'location',search:'ЙОГИ'});
+  const call=f.calls.at(-1);
+  assert.equal(call.args.p_start,archive.start);assert.equal(call.args.p_end,archive.end);
+  const html=f.elements.groupEventsList.innerHTML;
+  assert.ok(html.includes('data-edit-group-event="archived"'));
+  assert.ok(!html.includes('data-edit-group-event="draft"'));
+  assert.ok(!html.includes('data-edit-group-event="foreign"'));
+});
+for(const end of ['2019-01-01','2025-02-29','bad'])test('provider: invalid archive range does not query '+end,async()=>{
+  const f=fixture();await readyProvider(f);const count=f.calls.length;
+  await filterProvider(f,{...archive,end});assert.equal(f.calls.length,count);assert.equal(f.notices.length,1);
+});
+test('multi-year archive pages honor the v80 limit, preserve the full selection and stop at both ends', async()=>{
+  const f=fixture();await readyProvider(f);
+  const move=async direction=>{
+    await f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-period]'?{dataset:{groupPeriod:direction}}:null}});
+    await flush();
+  };
+  await filterProvider(f,{...archive,end:'2025-01-01',status:'cancelled',search:'Йога'});
+  const from = f.calls.length-1;
+  for (const dir of [-1,1,1,1,-1,-1,-1]) await move(String(dir));
+  const pages = f.calls.slice(from).map(({args})=>[args.p_start,args.p_end]);
+  assert.deepEqual(pages,[
+    ['2020-01-01','2021-12-31'], ['2022-01-01','2024-01-01'], ['2024-01-02','2025-01-01'],
+    ['2022-01-01','2024-01-01'], ['2020-01-01','2021-12-31']
+  ]);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="2025-01-01"/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="cancelled" selected/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="Йога"/);
+  assert.match(f.elements.groupEventsList.innerHTML,/Часть 1 из 3/);
+});
+test('provider: a changed organization clears archive filters and a specialist has no audit affordance',async()=>{
+  const f=fixture();await readyProvider(f);await filterProvider(f,archive);
+  await f.provider.setOrganization({id:'org-b',current_role:'specialist'});
+  assert.notEqual(f.calls.at(-1).args.p_start,archive.start);
+  assert.ok(!f.elements.groupEventsList.innerHTML.includes('data-group-audit="'));
+});
+test('provider: audit is read only, scoped, escaped and ignores a late reply after role change',async()=>{
+  const f=fixture();await readyProvider(f);const wait=deferred(),calls=[];
+  const target={dataset:{},isConnected:true,textContent:'',innerHTML:''};
+  const details={open:true,dataset:{groupAudit:'event-a'},matches:()=>true,querySelector:()=>target};
+  const query={select(...a){calls.push(['select',...a]);return this;},eq(...a){calls.push(['eq',...a]);return this;},order(){return this;},limit(){return wait.promise;}};
+  f.db.from=table=>{calls.push(['from',table]);return query;};
+  await f.elements.groupEventsPanel.dispatch('toggle',{target:details});
+  assert.deepEqual(calls.filter(x=>x[0]==='eq'),[['eq','organization_id','org-a'],['eq','event_id','event-a']]);
+  await f.provider.setOrganization({id:'org-a',current_role:'specialist'});
+  wait.resolve({data:[{id:1,action:'<img>',created_at:'2020-01-01'}]});await flush();
+  assert.equal(target.innerHTML,'');assert.equal(target.dataset.loaded,undefined);
+});
+
+test('adjacent periods include leap day exactly once, preserve filters and can be reversed', async()=>{
+  const f=fixture();await readyProvider(f);
+  const move=async direction=>{
+    await f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-period]'?{dataset:{groupPeriod:direction}}:null}});
+    await flush();
+    const args=f.calls.at(-1).args;
+    return [args.p_start,args.p_end];
+  };
+  await filterProvider(f,{...archive,start:'2024-03-01',end:'2024-03-02',status:'cancelled',search:'Йога'});
+  assert.deepEqual(await move('-1'),['2024-02-28','2024-02-29']);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="cancelled" selected/);
+  assert.match(f.elements.groupEventsList.innerHTML,/value="Йога"/);
+  assert.deepEqual(await move('1'),['2024-03-01','2024-03-02']);
+  await filterProvider(f,{...archive,start:'2025-01-01',end:'2025-01-01'});
+  assert.deepEqual(await move('-1'),['2024-12-31','2024-12-31']);
+  assert.deepEqual(await move('1'),['2025-01-01','2025-01-01']);
+});
+
+test('earlier activity survives a failed page and duplicate clicks, then resumes from the exact bigint', async()=>{
+  const f=fixture();await readyProvider(f);
+  const last=9007199254740997n, calls=[], wait=deferred();
+  const row=i=>({id:String(last-BigInt(i)),action:'<change-'+i+'>',created_at:'2020-01-01T10:00:00Z'});
+  const first=Array.from({length:21},(_,i)=>row(i));
+  const button={remove(){this.removed=true;},closest:()=>details};
+  const list={html:'',insertAdjacentHTML(_,html){this.html+=html;}};
+  const target={dataset:{},isConnected:true,insertAdjacentHTML(){this.hasMore=true;},
+    querySelector:key=>key==='ol'?list:(target.hasMore?button:null)};
+  const details={open:true,dataset:{groupAudit:'event-a'},matches:()=>true,querySelector:()=>target};
+  f.db.from=()=>({
+    select(){return this;},eq(){return this;},order(){return this;},
+    lt(key,id){assert.equal(key,'id');this.before=id;return this;},
+    limit(){calls.push(this.before);return [null,{data:first},{error:{code:'timeout'}},wait.promise][calls.length];}
+  });
+  const more=()=>f.elements.groupEventsPanel.dispatch('click',{target:{closest:key=>key==='[data-group-audit-more]'?button:null}});
+  await f.elements.groupEventsPanel.dispatch('toggle',{target:details});await flush();
+  assert.ok(target.hasMore);assert.match(target.innerHTML,/&lt;change-19&gt;/);
+  assert.doesNotMatch(target.innerHTML,/change-20/);
+  await more();await flush();
+  assert.match(button.textContent,/Повторить/);assert.match(target.innerHTML,/change-19/);
+  await more();await more();
+  assert.deepEqual(calls,[undefined,row(19).id,row(19).id]);
+  wait.resolve({data:[row(20)]});await flush();
+  assert.equal(button.removed,true);assert.match(list.html,/&lt;change-20&gt;/);
+});

@@ -76,4 +76,15 @@ assert.doesNotMatch(rubles.changeLabel(200000, 0), /%/);
 assert.equal(rubles.changeLabel(200000, 100000), '+1\u00a0000\u00a0₽ к прошлому периоду');
 assert.doesNotMatch(rubles.changeLabel(200000, 100000), /%/, 'selected overview compares absolute amounts without percentages');
 assert.equal(rubles.changeLabel(200000, null), '', 'missing comparison is not zero');
+// The booking report and the cash projection must use the same calendar bounds.
+const provider = readFileSync(new URL('../provider.js', import.meta.url), 'utf8');
+const rangeContext = vm.createContext({
+  parseLocalIsoDate:value=>new Date(value+'T12:00:00'),
+  localIsoDate:value=>[value.getFullYear(),String(value.getMonth()+1).padStart(2,'0'),String(value.getDate()).padStart(2,'0')].join('-')
+});
+vm.runInContext(provider.slice(provider.indexOf('function previousReportRange('),provider.indexOf('function reportCompletedItems(')),rangeContext);
+for (const [period,start,end] of [['month','2026-10-01','2026-10-12'],['month','2026-03-01','2026-03-29'],['month','2024-03-01','2024-03-29'],['month','2026-01-01','2026-01-15'],['custom','2026-09-19','2026-10-18'],['all','2026-01-01','2026-12-01']]) {
+  const prior = rangeContext.previousReportRange({period,start,end});
+  assert.equal(JSON.stringify(prior && {start:prior.start,end:prior.end}),JSON.stringify(previous({start,end},period)),period+' '+end);
+}
 console.log('Seven financial scenarios, exact operation dates, reversals, goods scope and comparable periods passed.');

@@ -23,14 +23,53 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: node minuta-online-booking/client-url-redirect-test.mjs
+      - run: node --test minuta-online-booking/tests/messages-avatar-scope-test.mjs
+      - run: node --test minuta-online-booking/scripts/remaining-eight-restore-test.mjs
+      - run: node --test minuta-online-booking/tests/sw-cache-failure-test.mjs
+      - run: node --test minuta-online-booking/tests/provider-visit-terms-test.mjs
+      - run: node --test minuta-online-booking/tests/provider-visit-create-contract-test.mjs
       - run: node minuta-online-booking/provider-ux-audit-test.mjs
       - run: node minuta-online-booking/provider-startup-performance-v565-test.mjs
+      - name: Run Pro audit NoIO regressions
+        env:
+          MESSAGES_CENTER_SOURCE_REF: ""
+        run: >-
+          node --test
+          minuta-online-booking/tests/integration-missing-rpc-test.mjs
+          minuta-online-booking/tests/commerce-finance-toggle-lifecycle-test.mjs
+          minuta-online-booking/tests/finance-operations-availability-test.cjs
+          minuta-online-booking/tests/provider-phone-social-context-test.mjs
+          minuta-online-booking/tests/provider-install-event-state-test.mjs
+          minuta-online-booking/tests/provider-client-directory-tools-escape-test.mjs
+          minuta-online-booking/tests/provider-account-context-test.mjs
+          minuta-online-booking/tests/benefit-inventory-crud-scope-test.mjs
+          minuta-online-booking/tests/client-profile-button-owner-test.mjs
+          minuta-online-booking/tests/inventory-rpc-rejection-noio-test.mjs
+          minuta-online-booking/tests/loyalty-program-scope-test.mjs
+          minuta-online-booking/tests/notification-center-save-lifecycle-noio-test.mjs
+          minuta-online-booking/tests/payroll-plan-refresh-scope-test.mjs
+          minuta-online-booking/tests/provider-booking-audit-regression-test.mjs
+          minuta-online-booking/tests/provider-clients-waitlist-context-test.mjs
+          minuta-online-booking/tests/provider-feedback-inbox-lifecycle-noio-test.mjs
+          minuta-online-booking/tests/provider-messages-lifecycle-noio-test.mjs
+          minuta-online-booking/tests/provider-messages-outbox-owner-noio-test.mjs
+          minuta-online-booking/tests/provider-portfolio-delete-scope-test.mjs
+          minuta-online-booking/tests/provider-service-actions-toggle-noio-test.mjs
+          minuta-online-booking/tests/provider-settings-session-scope-test.mjs
+          minuta-online-booking/tests/resource-mutation-lifecycle-test.mjs
+          minuta-online-booking/tests/team-calendar-move-scope-regression-test.mjs
       - run: node minuta-online-booking/loyalty-program-v166-static-test.mjs
+      - name: Проверить перенос оставшихся критериев без рабочей базы
+        run: |
+          node minuta-online-booking/tests/loyalty-preview-source-test.mjs
+          node minuta-online-booking/tests/loyalty-preview-full-restore-probe-contract-test.mjs
+          node minuta-online-booking/tests/statistics-branch-scope-test.mjs
+          node minuta-online-booking/tests/statistics-branch-relocation-test.mjs
       - run: node minuta-online-booking/help-knowledge-refresh-v565-test.mjs
       - run: node minuta-online-booking/tests/help-editorial-quality-test.mjs
       - run: node minuta-online-booking/primetime-pro-brand-v598-test.mjs
@@ -98,6 +137,8 @@ jobs:
       - run: node minuta-online-booking/report-xlsx-test.mjs
       - run: node minuta-online-booking/tests/report-export-owner-guard-test.mjs
       - run: node minuta-online-booking/tests/report-export-late-role-test.mjs
+      - run: node minuta-online-booking/tests/report-export-concurrency-test.mjs
+      - run: node minuta-online-booking/tests/delivery-report-context-test.mjs
       - run: node minuta-online-booking/tests/report-export-composer-test.mjs
       - run: node --test minuta-online-booking/tests/report-reconciliation-unit-test.mjs minuta-online-booking/tests/analytics-reconciliation-test.mjs minuta-online-booking/tests/analytics-reconciliation-adversarial-test.mjs
       - run: node minuta-online-booking/tests/client-waitlist-v111-schema-static-test.mjs

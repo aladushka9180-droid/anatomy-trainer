@@ -79,11 +79,11 @@ function harness(pendingStage = null) {
   };
   const context = vm.createContext({
     $:selector => nodes[selector], $$:() => [],
-    currentUser:{ id:userId }, sessionGeneration:7, activeClientOrganizationId:'org-A', writesAllowed:true,pendingClientNotes:new Map(),
+    providerFourController:null,currentUser:{ id:userId }, sessionGeneration:7, activeClientOrganizationId:'org-A', writesAllowed:true,pendingClientNotes:new Map(),
     localStorage:{setItem(){},getItem:()=>null},
     editingOfflineBookingId:'', newBookingHistoricalMode:false,
     window:{ addEventListener:(name, callback) => { if (name === 'minuta:provider-session-reset') resetListeners.push(callback); } },
-    organizationFlowController:null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} }, providerReadFetch:{ cancelPendingReads(){} },
     allBookings:['A', 'B'].map(label => ({ id:ids[label], series_id:seriesIds[label], service_id:serviceId,
       booking_date:'2026-09-15', booking_time:'10:00:00', duration_minutes:60,
@@ -122,6 +122,7 @@ function harness(pendingStage = null) {
     }
   });
   vm.runInContext(lifecycleDeclarations + '\n' + resetHooks + '\n' + orgHook + '\n' + metadataDependencies + '\n' + realController
+    + (source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '')
     + between('function closeBookingSheet()', 'function calendarRangeTitle('), context);
   const open = (label = 'A') => {
     context.openBookingEditor(ids[label], { date:'2026-09-20', time:'12:00' });
@@ -267,7 +268,7 @@ test('fulfilled unsuccessful refresh does not reopen a stale booking summary', a
 function helperHarness() {
   const gate = deferred(), effects = [];
   const state = {
-    currentUser:{ id:userId }, sessionGeneration:1, activeClientOrganizationId:'org-A', allBookings:[{ id:ids.A }], writesAllowed:true,
+    providerFourController:null,currentUser:{ id:userId }, sessionGeneration:1, activeClientOrganizationId:'org-A', allBookings:[{ id:ids.A }], writesAllowed:true,
     bookingColors:new Map(), pendingBookingColors:new Set(),
     bookingNotes:new Map(), pendingBookingNotes:new Set(),
     validBookingColor:value => value,
@@ -280,7 +281,7 @@ function helperHarness() {
   vm.runInContext(lifecycleDeclarations + '\n' + source.match(/^function sessionIsCurrent[^\n]+/m)[0]
     + '\n' + between('function captureBookingMetadataContext(', 'async function loadRemoteBookingColors('), context);
   const replaceAccount = () => Object.assign(state, {
-    currentUser:{ id:'new-account' }, allBookings:[{ id:ids.A, color_key:'green', provider_note:'new note' }],
+    providerFourController:null,currentUser:{ id:'new-account' }, allBookings:[{ id:ids.A, color_key:'green', provider_note:'new note' }],
     bookingColors:new Map([[ids.A, 'green']]), pendingBookingColors:new Set([ids.A]),
     bookingNotes:new Map([[ids.A, 'new note']]), pendingBookingNotes:new Set([ids.A])
   });
