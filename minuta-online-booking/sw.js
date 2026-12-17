@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1138`;
-const CACHE_READY = './.precache-ready-v1138';
+const CACHE = `${CACHE_PREFIX}v1139`;
+const CACHE_READY = './.precache-ready-v1139';
 
 const ASSETS = [
   './provider.html',
@@ -36,13 +36,13 @@ const ASSETS = [
   './vendor/supabase-2.112.4.min.js',
   './config.js?v=1112',
   './pwa-install.js?v=811',
-  './site-update.js?v=1138',
+  './site-update.js?v=1139',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
   './social-auth.js?v=1113',
   './organization.js?v=1138',
-  './payment-management.js?v=1088',
+  './payment-management.js?v=1139',
   './commerce-management.js?v=1138',
   './client-fields.js?v=1138',
   './client-import.js?v=1112',
@@ -63,7 +63,7 @@ const ASSETS = [
   './provider-service-actions.js?v=1113',
   './provider-price-list.js?v=1138',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1138',
+  './provider.js?v=1139',
   './provider-feature-assets.js?v=1085',
 ];
 
