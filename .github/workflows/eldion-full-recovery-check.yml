@@ -5344,3 +5344,198 @@ jobs:
           name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test -z "$(docker ps -aq --filter "name=^/${name}\$")"
           echo 'PASS one-time reminder rehearsal container removed'
+      - name: Rehearse pinned team schedule end boundary on a fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'acd1f9325890ef78e6d97944a347f8b644dfc3f8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "acd1f9325890ef78e6d97944a347f8b644dfc3f8"
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'f06-check.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/f06-check.sh" <<'CHECKF06'
+
+          stage=f06-isolation
+          fitssig='public.minuta_booking_fits_active_shift(uuid,uuid,uuid,date,time without time zone,integer)'
+          plainsig='public.set_minuta_branch_shifts_enabled(uuid,boolean)'
+          coresig='public.set_minuta_branch_shifts_enabled_v71_core(uuid,boolean)'
+          tf06() {
+            local name="$1" op="$2" got="$3" want="$4"
+            case "$op" in
+              eq) [ "$got" = "$want" ] || { printf 'CHECKF06 failed: %s got=%s want=%s\n' "$name" "$got" "$want" >&2; return 1; } ;;
+              ge) [ "$got" -ge "$want" ] 2>/dev/null || { printf 'CHECKF06 failed: %s got=%s min=%s\n' "$name" "$got" "$want" >&2; return 1; } ;;
+              *) echo 'CHECKF06 internal error' >&2; return 1 ;;
+            esac
+          }
+          checkf06() {
+            tf06 db-name eq "$db" "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            tf06 network eq "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" none
+            tf06 ports eq "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" 0
+            [ -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}" ] || { echo 'CHECKF06 failed: env-secret-flags' >&2; return 1; }
+            tf06 sql-guard eq "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" t
+          }
+          checkf06
+          test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
+            and pid<>pg_backend_pid() and backend_type='client backend'" </dev/null)" = t
+          echo 'PASS F06 rehearsal uses the one-time networkless clone with no other client sessions'
+
+          stage=f06-setup
+          checkf06
+          mkdir -m 700 f06-check
+          cd f06-check
+          git -C "$GITHUB_WORKSPACE" show "HEAD:minuta-online-booking/sql-candidates/team-schedule-end-boundary/apply.sql" > apply.sql
+          git -C "$GITHUB_WORKSPACE" show "HEAD:minuta-online-booking/sql-candidates/team-schedule-end-boundary/rollback.sql" > rollback.sql
+          test "$(sha256sum apply.sql | cut -d' ' -f1)" = e47d9b7b7de6bc84fe12a8b3b91836939371d6088fc3856d75fadea894a8863f
+          test "$(sha256sum rollback.sql | cut -d' ' -f1)" = 4faa55c9c57f102d2d0807726d5b79fd47e9f21887008fc93562f36979bbf93f
+          test "$(git -C "$GITHUB_WORKSPACE" ls-tree --name-only HEAD supabase/migrations/ | grep -c 'team.schedule.end.boundary' || true)" = 0
+          test "$(git -C "$GITHUB_WORKSPACE" grep -l 'team_schedule_end_boundary_source_mismatch' HEAD -- supabase/migrations minuta-online-booking/supabase/migrations | wc -l)" = 0
+          test "$(git -C "$GITHUB_WORKSPACE" ls-tree -r --name-only HEAD minuta-online-booking/sql-candidates/team-schedule-end-boundary/ | wc -l)" = 3
+          echo 'PASS pinned F06 shift end boundary candidate apply and rollback extracted from main by exact SHA256'
+
+          cat > statef06.sql <<'F06_STATE_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,p.proparallel::text,p.procost::text,p.prorows::text,p.proleakproof::text,p.proisstrict::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(regexp_replace(p.prosrc,'[[:space:]]','','g')),md5(pg_get_functiondef(p.oid))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('minuta_booking_fits_active_shift','set_minuta_branch_shifts_enabled','set_minuta_branch_shifts_enabled_v71_core') order by 2;
+          select 'expr',p.oid::regprocedure::text,
+           (length(p.prosrc)-length(replace(p.prosrc,'p_time + make_interval(mins=>p_duration) <= shift_row.end_time','')))/length('p_time + make_interval(mins=>p_duration) <= shift_row.end_time'),
+           (length(p.prosrc)-length(replace(p.prosrc,'p_date + p_time + make_interval(mins=>p_duration) <= p_date + shift_row.end_time','')))/length('p_date + p_time + make_interval(mins=>p_duration) <= p_date + shift_row.end_time'),
+           (length(p.prosrc)-length(replace(p.prosrc,'booking.booking_time+make_interval(mins=>booking.duration_minutes)<=shift_row.end_time','')))/length('booking.booking_time+make_interval(mins=>booking.duration_minutes)<=shift_row.end_time'),
+           (length(p.prosrc)-length(replace(p.prosrc,'booking.booking_date+booking.booking_time+make_interval(mins=>booking.duration_minutes)<=booking.booking_date+shift_row.end_time','')))/length('booking.booking_date+booking.booking_time+make_interval(mins=>booking.duration_minutes)<=booking.booking_date+shift_row.end_time')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('minuta_booking_fits_active_shift','set_minuta_branch_shifts_enabled','set_minuta_branch_shifts_enabled_v71_core') order by 2;
+          select 'priv',p.oid::regprocedure::text,has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('minuta_booking_fits_active_shift','set_minuta_branch_shifts_enabled','set_minuta_branch_shifts_enabled_v71_core') order by 2;
+          select 'fnother',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select p.oid::regprocedure::text||'|'||p.prosecdef::text||'|'||p.provolatile::text||'|'||pg_get_userbyid(p.proowner)||'|'||coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),'')||'|'||coalesce(array_to_string(p.proconfig,','),'')||'|'||md5(regexp_replace(p.prosrc,'[[:space:]]','','g')) as x
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname not in ('minuta_booking_fits_active_shift','set_minuta_branch_shifts_enabled','set_minuta_branch_shifts_enabled_v71_core')) s;
+          select 'fncount',count(*) from pg_proc p where p.pronamespace='public'::regnamespace;
+          select 'relall',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select c.oid::regclass::text||'|'||c.relkind::text||'|'||pg_get_userbyid(c.relowner)||'|'||coalesce(c.relacl::text,'')||'|'||c.relrowsecurity::text||'|'||c.relforcerowsecurity::text as x
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relkind in ('r','p','v','m','S')) s;
+          select 'trgall',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select c.oid::regclass::text||'|'||t.tgname||'|'||pg_get_triggerdef(t.oid)||'|'||t.tgenabled::text as x
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid where not t.tgisinternal and c.relnamespace='public'::regnamespace) s;
+          select 'rows','bookings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.bookings r;
+          select 'rows','staff_location_shifts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.staff_location_shifts r;
+          select 'rows','staff_absences',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.staff_absences r;
+          select 'rows','organization_shift_settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_shift_settings r;
+          rollback;
+          F06_STATE_SQL
+
+          runf06() {
+            checkf06
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnosticsf06 || {
+              printf 'Offline F06 phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnosticsf06 | tail -1 || true
+              sed -n 's/^psql:[^ ]* //p' diagnosticsf06 | cut -c1-200 | tail -2 >&2 || true
+              exit 1
+            }
+          }
+          exprf06() {
+            awk -F'|' -v s="$2" -v a="$3" -v b="$4" '$1=="expr" && $2==s {print $a"|"$b}' "$1"
+          }
+          fnmeta() {
+            grep '^fn|' "$1" | sed -E 's/\|[^|]*\|[^|]*$//'
+          }
+
+          stage=f06-before
+          checkf06
+          runf06 supabase_admin statef06.sql beforef06
+          tf06 guard eq "$(grep -c '^guard|eldion_rehearsal|off|0|t$' beforef06)" 1
+          tf06 fits-count eq "$(grep -c "^fn|${fitssig}|" beforef06)" 1
+          tf06 fits-name eq "$(grep -c '^fn|public.minuta_booking_fits_active_shift(' beforef06)" 1
+          tf06 plain-count eq "$(grep -c "^fn|${plainsig}|" beforef06)" 1
+          tf06 plain-name eq "$(grep -c '^fn|public.set_minuta_branch_shifts_enabled(' beforef06)" 1
+          corecount="$(grep -c '^fn|public.set_minuta_branch_shifts_enabled_v71_core(' beforef06 || true)"
+          case "$corecount" in 0|1) ;; *) echo "CHECKF06 failed: core-name-count got=$corecount" >&2; exit 1 ;; esac
+          tf06 fn-count eq "$(grep -c '^fn|' beforef06)" "$((2 + corecount))"
+          if [ "$corecount" = 1 ]; then targetsig="$coresig"; targetmode='o08-core'; else targetsig="$plainsig"; targetmode='plain'; fi
+          tf06 priv-count eq "$(grep -c '^priv|' beforef06)" "$(grep -c '^fn|' beforef06)"
+          cmp -s <(grep '^fn|' beforef06 | cut -d'|' -f2) <(grep '^priv|' beforef06 | cut -d'|' -f2)
+          tf06 fits-old-before eq "$(exprf06 beforef06 "$fitssig" 3 4)" "1|0"
+          tf06 target-old-before eq "$(exprf06 beforef06 "$targetsig" 5 6)" "1|0"
+          tf06 fnother-count eq "$(grep -c '^fnother|' beforef06)" 1
+          tf06 fncount-count eq "$(grep -c '^fncount|' beforef06)" 1
+          tf06 relall-count eq "$(grep -c '^relall|' beforef06)" 1
+          tf06 trgall-count eq "$(grep -c '^trgall|' beforef06)" 1
+          tf06 rows-count eq "$(grep -c '^rows|' beforef06)" 4
+          tf06 rel-many ge "$(awk -F'|' '$1=="relall"{print $2}' beforef06)" 5
+          awk -F'|' -v t="$targetmode" '$1=="fn"{fn++} $1=="fnother"{fo=$2} $1=="fncount"{fc=$2} $1=="relall"{ra=$2} $1=="trgall"{ta=$2} $1=="rows"{rw++} END{printf "DIAGF06 before target=%s fn=%d fncount=%d fnother=%d rel=%d trg=%d rows=%d\n", t, fn, fc, fo, ra, ta, rw}' beforef06
+          grep -E '^(guard|fn|expr|priv|fnother|fncount|relall|trgall|rows)[|]' beforef06 | sed 's/^/evidence-f06-before /'
+          echo 'PASS fresh isolated clone shows the expected pre-change function state: signatures, grants, catalog and 4 data tables captured'
+
+          stage=f06-install
+          checkf06
+          runf06 postgres apply.sql installf06.log
+          test ! -s installf06.log
+
+          stage=f06-installed
+          runf06 supabase_admin statef06.sql installedf06
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' installedf06)" = 1
+          tf06 fn-count-stable eq "$(grep -c '^fn|' installedf06)" "$(grep -c '^fn|' beforef06)"
+          cmp -s <(grep '^fn|' beforef06 | cut -d'|' -f1,2) <(grep '^fn|' installedf06 | cut -d'|' -f1,2)
+          tf06 fn-changed eq "$(diff <(grep '^fn|' beforef06) <(grep '^fn|' installedf06) | grep -c '^<' || true)" 2
+          tf06 fn-changed-new eq "$(diff <(grep '^fn|' beforef06) <(grep '^fn|' installedf06) | grep -c '^>' || true)" 2
+          tf06 fn-changed-set eq "$(diff <(grep '^fn|' beforef06) <(grep '^fn|' installedf06) | sed -n 's/^< fn|\([^|]*\)|.*/\1/p' | LC_ALL=C sort | tr '\n' ';')" "$(printf '%s\n%s\n' "$fitssig" "$targetsig" | LC_ALL=C sort | tr '\n' ';')"
+          cmp -s <(fnmeta beforef06) <(fnmeta installedf06)
+          tf06 expr-changed eq "$(diff <(grep '^expr|' beforef06) <(grep '^expr|' installedf06) | grep -c '^<' || true)" 2
+          tf06 expr-changed-new eq "$(diff <(grep '^expr|' beforef06) <(grep '^expr|' installedf06) | grep -c '^>' || true)" 2
+          tf06 fits-expr-installed eq "$(exprf06 installedf06 "$fitssig" 3 4)" "0|1"
+          tf06 target-expr-installed eq "$(exprf06 installedf06 "$targetsig" 5 6)" "0|1"
+          cmp -s <(grep '^priv|' beforef06) <(grep '^priv|' installedf06)
+          cmp -s <(grep -E '^(fnother|fncount|relall|trgall|rows)\|' beforef06) <(grep -E '^(fnother|fncount|relall|trgall|rows)\|' installedf06)
+          grep -E '^(fn|expr|priv)[|]' installedf06 | sed 's/^/evidence-f06-installed /'
+          echo 'PASS pinned shift end boundary candidate installed: exactly two function bodies changed, signatures, security, grants, catalog and 4 data tables preserved'
+
+          stage=f06-repeat
+          checkf06
+          runf06 postgres apply.sql repeatf06.log
+          test ! -s repeatf06.log
+          stage=f06-repeated
+          runf06 supabase_admin statef06.sql repeatedf06
+          cmp -s installedf06 repeatedf06
+          echo 'PASS repeated pinned candidate left the isolated clone in the identical installed state'
+
+          stage=f06-rollback
+          checkf06
+          runf06 postgres rollback.sql rollbackf06.log
+          test ! -s rollbackf06.log
+          stage=f06-rolled
+          runf06 supabase_admin statef06.sql rolledf06
+          cmp -s beforef06 rolledf06
+          echo 'PASS exact rollback restored the isolated clone byte-identically to the baseline state'
+
+          stage=f06-reapply
+          checkf06
+          runf06 postgres apply.sql reapplyf06.log
+          test ! -s reapplyf06.log
+          stage=f06-reapplied
+          runf06 supabase_admin statef06.sql reappliedf06
+          cmp -s installedf06 reappliedf06
+          checkf06
+          echo 'F06_REHEARSAL_OK'
+          CHECKF06
+          test -f "$RUNNER_TEMP/sealed/SHA256SUMS"
+          test "$(wc -l < "$RUNNER_TEMP/sealed/SHA256SUMS")" = 4
+          (cd "$RUNNER_TEMP/sealed" && sha256sum --strict -c SHA256SUMS >/dev/null)
+          bash -n "$RUNNER_TEMP/f06-check.sh"
+          bash "$RUNNER_TEMP/f06-check.sh"
+          name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter "name=^/${name}\$")"
+          echo 'PASS one-time F06 rehearsal container removed'
