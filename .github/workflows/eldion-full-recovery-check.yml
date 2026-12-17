@@ -4242,12 +4242,12 @@ jobs:
           jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
           echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"
       - name: Prepare pinned offline visit changes from the reviewed candidate
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "480230446548b44ceaf4c18cc760998b7146f0e8"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "87edc570b287a799e1cdfe31493fe9d06391161b"
           mkdir -m 700 "$RUNNER_TEMP/visit-source"
           while read -r out src; do
             git show "HEAD:$src" > "$RUNNER_TEMP/visit-source/$out"
@@ -4273,7 +4273,7 @@ jobs:
           VISIT_SOURCES
           test "$(ls -1 "$RUNNER_TEMP/visit-source/"*.sql | wc -l)" -eq 18
       - name: Prepare pinned offline acl.sql
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4326,7 +4326,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline catalog.sql
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4379,7 +4379,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline legacy.sql
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4391,7 +4391,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline cases.sql
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4578,14 +4578,14 @@ jobs:
           select 'VISIT_REHEARSAL_OK';
           END_VISIT_SQL
       - name: Rehearse pinned visit changes on a fresh isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '480230446548b44ceaf4c18cc760998b7146f0e8' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '87edc570b287a799e1cdfe31493fe9d06391161b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "480230446548b44ceaf4c18cc760998b7146f0e8"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "87edc570b287a799e1cdfe31493fe9d06391161b"
           source_path=.github/workflows/eldion-verify-archive-access.yml
           test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
           python3 - "$source_path" <<'PY'
@@ -4650,6 +4650,7 @@ jobs:
           check165
           stage=visits-verify-source
           check165
+          sql -c "select 'capture', p.proname, md5(replace(p.prosrc,chr(13),'')), length(p.prosrc) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('capture_minuta_booking_event_v93','capture_minuta_outcome_event_v93') order by 2" </dev/null || true
           mkdir -m 700 "$private/visits"
           cp "$RUNNER_TEMP/visit-source/"*.sql "$private/visits/"
           cd "$private/visits"
@@ -4680,10 +4681,11 @@ jobs:
           sha256sum --strict -c SHA256SUMS > manifest.log
           run_report() {
             check165
-            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
               printf 'Offline phase %s stopped.\n' "$stage" >&2
               grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics | tail -1 || true
               classify diagnostics
+              sed -n '1,12p' diagnostics >&2 || true
               exit 1
             }
           }
