@@ -1,0 +1,7 @@
+.visit-materials { min-width:0; color:inherit; overflow-wrap:anywhere; }
+.visit-materials article { display:grid; gap:6px; border-top:1px solid color-mix(in srgb,currentColor 18%,transparent); padding:12px 0; }
+.visit-materials :is(label,small,span) { display:block; font-size:14px; line-height:1.45; }
+.visit-materials :is(input,button) { box-sizing:border-box; width:100%; min-width:0; min-height:44px; margin:4px 0; border:1px solid color-mix(in srgb,currentColor 32%,transparent); border-radius:12px; padding:8px; background:transparent; color:inherit; font:inherit; }
+.visit-materials button { cursor:pointer; font-weight:600; background:color-mix(in srgb,currentColor 6%,transparent); }
+.visit-materials summary { padding:14px 0; cursor:pointer; }
+.visit-materials [role=status]:empty { display:none; }

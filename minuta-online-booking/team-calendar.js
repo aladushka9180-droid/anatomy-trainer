@@ -730,6 +730,7 @@ return services.find(service => service.performer_id === targetPerformer && serv
 
     function actionError(error) {
       const text = `${error?.message || ''} ${error?.details || ''}`;
+      if (/named_role_denied/i.test(text)) return 'Действие ограничено ролью';
       if (/team_booking_changed/i.test(text)) return 'Запись уже изменена другим администратором. Расписание обновлено, чужие изменения сохранены.';
       if (/atomic_team_booking_move_unavailable/i.test(text)) return 'Безопасная отмена переноса станет доступна после обновления базы. Запись не изменена.';
       if (/team_series_move_requires_scope/i.test(text)) return 'Эта запись входит в серию. Откройте управление серией и выберите область изменений.';
@@ -973,6 +974,7 @@ return success;
       const moveForm = canMove ? `<form class="team-booking-move-form" id="teamBookingMoveForm"><div class="form-row"><label>Специалист<select id="teamBookingMovePerformer">${performerOptions}</select></label><label>Дата<input id="teamBookingMoveDate" type="date" value="${escapeHtml(item.booking_date)}" required></label></div><label>Время<input id="teamBookingMoveTime" type="time" step="300" value="${escapeHtml(item.booking_time)}" required></label><p class="team-booking-move-hint">Можно также перетащить карточку прямо в календаре.</p><p class="form-error" id="teamBookingMoveError" role="alert" hidden></p><button class="primary" type="submit">Перенести запись</button></form>` : dispatcherActions && restriction ? `<div class="booking-sheet-block"><span>!</span><div><small>Перенос недоступен</small><strong>${escapeHtml(restriction)}</strong></div></div>` : '';
       if (!setSheet(`<small class="booking-sheet-kicker">Командное расписание · ${escapeHtml(item.location_name)}</small><h2 id="bookingSheetTitle">${escapeHtml(item.service_name)}</h2><div class="booking-sheet-meta"><strong>${escapeHtml(item.booking_time)}–${escapeHtml(end)}</strong><span>${item.duration_minutes} минут</span><span class="booking-status status-${escapeHtml(String(item.status).replaceAll('_','-'))}">${escapeHtml(statusLabels[item.status] || item.status)}</span></div><div class="booking-sheet-summary"><div class="booking-sheet-client"><small class="booking-sheet-client-label">Клиент</small><div class="booking-sheet-client-name"><strong>${escapeHtml(item.client_name)}</strong></div>${item.client_phone ? `<a href="tel:${escapeHtml(item.client_phone.replace(/[^+\d]/g,''))}">${escapeHtml(item.client_phone)}</a>` : ''}</div><div class="booking-sheet-price"><small>Специалист</small><strong>${escapeHtml(item.performer_name)}</strong></div></div>${resourceNames ? `<div class="booking-sheet-block"><span>⌂</span><div><small>Ресурсы</small><strong>${escapeHtml(resourceNames)}</strong></div></div>` : ''}${teamActions(item)}${moveForm}`)) return;
       bindTeamActions(item);
+      options.attachVisitLinks?.(item,organization.id,$('#bookingSheetContent'));
       $('#teamBookingMoveForm')?.addEventListener('submit',async event => {
         event.preventDefault();
         const targetPerformer = $('#teamBookingMovePerformer').value;

@@ -1,0 +1,60 @@
+{
+  "scope": "Loyalty audit server fixes F01/F02/F04/F05, rebased onto production v166 + v208-referrals; client fixes F03/F06/F07/F08 are already published from main",
+  "stage": "source candidate; not deployed",
+  "migration": "supabase/migrations/20261217120000_loyalty_audit_hardening.sql",
+  "supersedes": "supabase/migrations/20261014230135_loyalty_audit_hardening.sql (PR105 candidate, predates v208; must not be applied now)",
+  "baseDefinitions": "v166 + v208-referrals as read back from production on 2026-12-17",
+  "immutableBaseline": "minuta-online-booking/supabase-migration-v166.sql",
+  "v208Base": "minuta-online-booking/supabase-migration-v208-referrals.sql",
+  "functionPins": "source-pins.json",
+  "productionWritesAuthorized": false,
+  "fullSupabaseRestoreQualified": false,
+  "rootIntakeAccepted": false,
+  "liveAcceptance": false,
+  "physicalDeviceVerified": false,
+  "compatibility": {
+    "rpcSignaturesChanged": false,
+    "rowsRewrittenByMigration": false,
+    "newWorkspaceField": "accounts[].reward_title from the account's current rule",
+    "v208Interplay": "adjust wrapper, v208 compat reconcile_booking and the referral engine stay intact; the migration pins apply_v208/reverse_v208 and, on resume after a hold, re-enables referral_sync_v208 triggers and re-grants the four public referral RPCs",
+    "listRowsPerPage": 50,
+    "allRowsAndAdjustmentClientsRemainAccessible": true,
+    "storageUnavailableBeforePreparation": "Do not send a write without a durable request identity",
+    "preparedUnknownWrite": "Keep the original identity in memory and storage; block changed parameters until original resolution"
+  },
+  "localProof": {
+    "environment": "Synthetic in-memory PGlite 0.5.8, v166 + v208-referrals + hardening patch; no production connection",
+    "serverChecksTotal": 46,
+    "serverChecksPassed": 46,
+    "inheritedV166ChecksPassed": 44,
+    "v208ReferralChecksPassed": 2,
+    "sourcePinsMatchedAfterPatch": true,
+    "repeatApplyPreservesRows": true,
+    "exactIsolatedRollbackRestoresBaselineBodies": true,
+    "v208DefinitionsPreservedAcrossRollback": true,
+    "allLoyaltyAndReferralTablesComparedAcrossRollback": true,
+    "operationalHoldAndResumePassed": true,
+    "unknownServerDefinitionRejected": true
+  },
+  "releaseOrder": [
+    "Coordinator/ROOT accepts the exact source commit and CI; check compatibility with the current assembly",
+    "Qualify the complete isolated DB contour and protected original according to project gates against a v166 + v208-referrals base",
+    "Apply/read/exact isolated rollback/reapply; compare definitions, grants, triggers and all loyalty + referral data",
+    "Obtain the separate production SQL write authorization for the reviewed exact migration",
+    "Coordinator applies the approved SQL (guard refuses any base other than pinned v166 + v208 definitions) and verifies catalog readback",
+    "Individual acceptance of F01/F02/F04/F05 on the production readback follows apply; F03/F06/F07/F08 target-route acceptance is tracked separately"
+  ],
+  "recovery": {
+    "defaultOption": "operational-hold.sql; explicitly authorized operation only",
+    "operationalHoldEffect": "Keep membership protection and all data; temporarily disable public Loyalty and referral RPCs and all four accrual triggers (booking_outcomes_loyalty_program_v166, bookings_loyalty_program_v166, referral_sync_v208 on booking_outcomes and on bookings). Bookings stay outside this hold.",
+    "holdWindowCompletions": "Not backfilled automatically. Any reconciliation requires a separate reviewed decision.",
+    "resume": "Reapply the reviewed forward migration; grants (including the four referral RPCs) and all four accrual triggers are restored",
+    "exactBaselineRollback": "isolated-exact-rollback.sql; TEST ONLY because the v166 baseline has the known membership bug; requires the explicit isolated-test marker and leaves v208 definitions untouched",
+    "v208RollbackNote": "Rolling back v208-referrals while this hardening is applied is not supported: the guard pins the v208 definitions, so re-review/rollback this migration first"
+  },
+  "exclusions": [
+    "No main, provider.html, provider.js, styles.css or sw.js changes in this package",
+    "No working records, payments, messages or production SQL writes",
+    "No full restore, physical device or live acceptance claim from fixtures"
+  ]
+}

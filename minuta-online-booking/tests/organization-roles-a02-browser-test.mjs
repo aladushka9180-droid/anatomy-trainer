@@ -57,9 +57,10 @@ try {
   // v1133 owner report history adds 5872 measured bytes without adding a core file.
   // v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
   // v1135 on-demand history panels add 5303 measured bytes without adding a core file.
-  // v1137 uses a four-digit benefit-lifecycle.js URL in provider.html (+1 byte).
-  // Lazy service offers add 1,419 measured bytes to the shell. No new core assets.
-  assert.ok(precacheBytes <= 3_858_983, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1136 benefit lifecycle URL adds one byte.
+  // v1138 visit controls and integration add 18835 measured bytes without adding a core file.
+  // Lazy service offers add 1,419 measured bytes to the shell without adding a core file.
+  assert.ok(precacheBytes <= 3_877_780, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');

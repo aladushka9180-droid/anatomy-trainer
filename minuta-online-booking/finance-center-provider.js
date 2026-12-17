@@ -86,10 +86,14 @@
       if (!cash) continue;
       const base = row.operation_type === 'reversal' ? bases.get(row.reversal_of) : row;
       const kind = base?.operation_type;
-      const income = ['visit_service', 'customer_debt_settlement', 'commercial_sale', 'commercial_refund'].includes(kind);
+      const income = ['visit_service', 'customer_debt_settlement', 'commercial_sale', 'commercial_refund', 'group_receipt', 'group_refund'].includes(kind);
       const expense = ['supplier_expense_payment', 'payroll_payment'].includes(kind);
       if (!income && !expense) { classified = false; continue; }
       if (masterId) {
+        if (['group_receipt','group_refund'].includes(kind)) {
+          base.scopeResolved = UUID.test(String(base.explanation?.performer_id));
+          base.performerId = base.explanation?.performer_id;
+        }
         if (!base.scopeResolved) { classified = false; continue; }
         if (base.performerId !== masterId) continue;
       }
@@ -124,9 +128,9 @@
         current.amountMinor -= cash; categories.set(categoryId, current);
       }
       movement.set(day, bucket);
-      operations.push({ id:row.id, occurredAt:row.occurred_at, type:row.operation_type === 'reversal' ? 'adjustment' : kind === 'commercial_refund' ? 'refund' : income ? 'income' : 'expense',
+      operations.push({ id:row.id, occurredAt:row.occurred_at, type:row.operation_type === 'reversal' ? 'adjustment' : ['commercial_refund','group_refund'].includes(kind) ? 'refund' : income ? 'income' : 'expense',
         flow:income ? 'received' : 'expense', category:expense ? category : '', categoryId:expense ? categoryId : '',
-        label:row.operation_type === 'reversal' ? 'Корректировка операции' : ({ visit_service:'Оплата визита', customer_debt_settlement:'Погашение долга', commercial_sale:'Продажа', commercial_refund:'Возврат', supplier_expense_payment:'Оплата расхода', payroll_payment:'Выплата зарплаты' })[kind],
+        label:row.operation_type === 'reversal' ? 'Корректировка операции' : ({ visit_service:'Оплата визита', customer_debt_settlement:'Погашение долга', commercial_sale:'Продажа', commercial_refund:'Возврат', group_receipt:'Оплата группового занятия', group_refund:'Возврат за групповое занятие', supplier_expense_payment:'Оплата расхода', payroll_payment:'Выплата зарплаты' })[kind],
         actorName:'', datePrecision:row.explanation?.date_precision === 'day' ? 'day' : 'instant', amountMinor:income ? receipt : cash,
         manualExpense:source?.id && source.payment_transaction_id === row.id && source.amount_minor === -cash
           && kind === 'supplier_expense_payment' && row.operation_type !== 'reversal'
