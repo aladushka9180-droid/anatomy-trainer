@@ -127,3 +127,31 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
   #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .booking-sheet-panel { width:min(640px,calc(100% - 32px)); }
 }
 @media(prefers-reduced-motion:reduce) { #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) * { scroll-behavior:auto; transition:none; } }
+
+#bookingSheet .visit-links-panel label.visit-link-item {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-height:48px;
+  margin-block:6px;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+#bookingSheet .visit-links-panel .visit-link-item input[type=checkbox] {
+  flex:0 0 20px;
+  width:20px;
+  height:20px;
+  min-height:20px;
+  margin:0;
+  accent-color:var(--theme-accent,currentColor);
+}
+#bookingSheet .visit-links-panel .visit-link-item input[hidden] {display:none;}
+#bookingSheet .visit-links-panel .visit-link-item span {display:grid;gap:3px;min-width:0;}
+#bookingSheet .visit-links-panel .visit-link-item small {font-size:13px;font-weight:500;line-height:1.4;}
+#bookingSheet .visit-links-panel p {margin-block:8px;font-weight:700;font-variant-numeric:tabular-nums;}
+#bookingSheet :is(.visit-links-panel,.visit-materials-panel,.visit-history-panel,.visit-fields-panel) summary {
+  display:list-item;
+  cursor:pointer;
+  font-weight:650;
+  line-height:1.5;
+}

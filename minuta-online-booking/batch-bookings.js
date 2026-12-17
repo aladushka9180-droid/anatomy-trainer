@@ -143,6 +143,10 @@ return { ok:true, optional:true };
 }
 
 function setOrganization(next) {
+if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) {
+  linkPanel?.remove();
+  linkPanel = null;
+}
 const changed = next?.id !== organization?.id;
 organization = next || null;
 if (!organization) {
@@ -303,7 +307,116 @@ $('#batchBookingForm')?.addEventListener('input',newDraftIdentity);
 $('#batchBookingForm')?.addEventListener('submit',createBatch);
 }
 
-return { bind,load,setOrganization,setClient };
+let linkPanel;
+
+function attachLinks(item,root) {
+  const orgId = organization?.id, role = organization?.current_role;
+  const uid = getCurrentUser()?.id, generation = getSessionGeneration();
+  if (!uid || !orgId || item?.organization_id !== orgId || !item.id || !root || !['owner','admin'].includes(role)) return;
+  const panel = document.createElement('details');
+  linkPanel = panel;
+  panel.className = 'client-fields-settings visit-links-panel';
+  panel.innerHTML = '<summary>Записи одного визита</summary><div class="client-fields-settings-body"></div>';
+  root.insertBefore(panel,root.querySelector(':scope > .booking-delete-zone'));
+  const box = panel.lastElementChild;
+  const valid = () => panel === linkPanel && panel.isConnected && !$('#bookingSheet').hidden
+    && organization?.id === orgId && organization.current_role === role && sessionIsCurrent(uid,generation);
+  const scope = {p_organization:orgId,p_booking:item.id};
+  let busy = false, pending;
+  function add(host,tag,label) {
+    const node = document.createElement(tag);
+    if (label) node.textContent = label;
+    host.append(node);
+    return node;
+  }
+  async function loadLinks() {
+    if (busy || !valid()) return;
+    busy = true;
+    box.textContent = 'Проверяем записи…';
+    try {
+      const {data,error} = await db.rpc('get_minuta_visit_links',scope);
+      if (!valid()) return;
+      if (error || data?.organization_id !== orgId || data.booking_id !== item.id || !Array.isArray(data.visits)) throw Error('visit_links_scope');
+      renderLinks(data);
+    } catch {
+      if (valid()) box.textContent = 'Не удалось прочитать записи. Откройте раздел ещё раз.';
+    } finally { busy = false; }
+  }
+  function renderLinks({visits,group_id:groupId,stale}) {
+    box.replaceChildren();
+    if (!groupId && visits.length < 2) {
+      add(box,'p','Других подходящих записей этого клиента или гостя на день визита нет.');
+      return;
+    }
+    const selected = new Set([item.id]);
+    if (groupId) for (const visit of visits) selected.add(visit.id);
+    add(box,'strong',stale ? 'Состав изменился. Разъедините записи и выберите их заново.' :
+      groupId ? 'Общий расчёт по визиту' : 'Выберите записи за этот день');
+    const format = n => new Intl.NumberFormat('ru-RU').format(n)+' ₽';
+    const list = add(box,'div');
+    for (const visit of visits) {
+      const label = add(list,'label');
+      label.className = 'visit-link-item';
+      const check = add(label,'input');
+      check.type = 'checkbox';
+      check.value = visit.id;
+      check.checked = selected.has(visit.id);
+      check.disabled = Boolean(groupId) || visit.id === item.id;
+      if (groupId) check.hidden = true;
+      const title = add(label,'span');
+      add(title,'strong',String(visit.booking_time).slice(0,5)+' · '+visit.service_name);
+      add(title,'small',[visit.performer_name,visit.price_rub == null ? 'Нет цены' : format(visit.price_rub)].join(' · '));
+      check.addEventListener('change',() => {
+        if (check.checked) selected.add(visit.id); else selected.delete(visit.id);
+        update();
+      });
+    }
+    const sum = add(box,'p');
+    const status = add(box,'small','Расписание, платежи и начисления по каждой записи сохранятся.');
+    status.setAttribute('role','status');
+    const button = add(box,'button',groupId ? 'Разъединить записи' : 'Объединить записи');
+    button.type = 'button';
+    button.className = 'secondary-button';
+    function update() {
+      const items = visits.filter(v => selected.has(v.id));
+      const total = items.some(v=>v.price_rub==null) ? 'Цена уточняется' : format(items.reduce((s,v)=>s+Number(v.price_rub),0));
+      const received = items.some(v=>v.completed && v.received_rub==null) ? 'Нет полных данных' :
+        format(items.reduce((s,v)=>s+Number(v.received_rub||0),0));
+      sum.textContent = stale ? '' : 'Сумма · '+total+' · Получено · '+received;
+      button.disabled = Boolean(busy && pending) || (!groupId && (items.length < 2 || items.length > 50));
+    }
+    button.addEventListener('click',async () => {
+      if (busy || !valid() || !requireWrites()) return;
+      const members = groupId ? null : [...selected].sort();
+      const key = JSON.stringify([groupId,members]);
+      if (pending?.key !== key) pending = {key,id:uuid()};
+      busy = true;
+      button.disabled = true;
+      for (const input of list.querySelectorAll('input')) input.disabled = true;
+      try {
+        const {data,error} = await db.rpc('set_minuta_visit_links',{...scope,p_members:members,p_detach:groupId,p_request:pending.id});
+        if (!valid()) return;
+        if (error || !data?.group_id || data.booking_id !== item.id || data.organization_id !== orgId ||
+          data.request_id !== pending.id || data.linked !== !groupId || (groupId && data.group_id !== groupId))
+          throw error || Error('visit_link_receipt');
+        pending = null;
+        notify(groupId ? 'Записи разъединены' : 'Записи объединены в один визит');
+      } catch {
+        if (valid()) status.textContent = 'Изменение не подтверждено. Повторите действие или откройте раздел заново.';
+        return;
+      } finally {
+        busy = false;
+        for (const input of list.querySelectorAll('input')) input.disabled = Boolean(groupId) || input.value === item.id;
+        update();
+      }
+      await loadLinks();
+    });
+    update();
+  }
+  panel.addEventListener('toggle',() => { if (panel.open) void loadLinks(); });
+}
+
+return { bind,load,setOrganization,setClient,attachLinks };
 }
 
 window.MinutaBatchBookings = Object.freeze({ createController });

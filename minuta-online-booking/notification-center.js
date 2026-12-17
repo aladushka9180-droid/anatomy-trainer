@@ -7,7 +7,7 @@
   const EVENT_LABELS = {
     booking_created:'Запись создана', booking_confirmed:'Запись подтверждена',
     booking_rescheduled:'Запись перенесена', booking_cancelled:'Запись отменена',
-    booking_reminder:'Напоминание', booking_confirmation_request:'Запрос подтверждения записи'
+    booking_reminder:'Напоминание', group_reminder:'Напоминание о групповом занятии', booking_confirmation_request:'Запрос подтверждения записи'
   };
   const EVENT_GROUPS = [
     { title:'При записи', items:[
@@ -83,6 +83,9 @@
       || !OUTBOX_STATUSES.has(item.status)
       || !Number.isSafeInteger(item.attempts)
       || item.attempts < 0
+      || ((item.subject_kind === 'group_participant' || item.dispatcher === 'group_candidate')
+        && (item.subject_kind !== 'group_participant' || item.dispatcher !== 'group_candidate'
+          || item.kind !== 'group_reminder' || item.booking_id !== null || !nonEmptyText(item.group_participant_id)))
       || (item.context != null && !record(item.context)))
       || !unique(value.outbox, item => item.id)) return null;
 
@@ -106,7 +109,7 @@
   }
 
   function deliveryStatus(item) {
-    const deliveryUnknown = item.status === 'failed' && item.last_error_code === 'telegram_delivery_unknown';
+    const deliveryUnknown = item.status === 'failed' && String(item.last_error_code || '').includes('delivery_unknown');
     const attempts = Math.max(0, Number(item.attempts) || 0);
     if (item.delivered_at) return {
       label:'доставлено',
@@ -115,7 +118,7 @@
     };
     if (deliveryUnknown) return {
       label:'нужна проверка',
-      detail:'Telegram мог принять сообщение; автоматический повтор отключён',
+      detail:'Канал мог принять сообщение; автоматический повтор отключён',
       deliveryUnknown:true
     };
     if (item.status === 'sent') return {
@@ -157,7 +160,7 @@
       if (status === 'all') return true;
       if (status === 'delivered') return Boolean(item.delivered_at);
       if (status === 'transit') return !item.delivered_at && ['pending','sending','sent'].includes(item.status);
-      return item.status === 'failed' || item.status === 'cancelled' || item.last_error_code === 'telegram_delivery_unknown';
+      return item.status === 'failed' || item.status === 'cancelled' || String(item.last_error_code || '').includes('delivery_unknown');
     });
   }
 
@@ -618,13 +621,16 @@
       if (event.target.closest('#saveUnifiedNotifications')) { await save(); return; }
       const retry = event.target.closest('[data-unified-retry]');
       if (!retry || !organization || busy || !requireWrites()) return;
+      const item = (payload?.outbox || []).find(row => row.id === retry.dataset.unifiedRetry);
+      if (!item || item.status !== 'failed' || String(item.last_error_code || '').includes('delivery_unknown')) return;
       const organizationId = organization.id;
       const operationRevision = revision;
       setBusy(true);
       let result = null;
       let rejected = false;
       try {
-        result = await db.rpc('retry_notification_outbox', { p_outbox:retry.dataset.unifiedRetry });
+        result = await db.rpc(item.subject_kind === 'group_participant' && item.dispatcher === 'group_candidate'
+          ? 'retry_group_reminder_candidate' : 'retry_notification_outbox', { p_outbox:item.id });
       } catch {
         rejected = true;
       } finally {

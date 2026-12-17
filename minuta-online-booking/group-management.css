@@ -1,0 +1,14 @@
+.group-management {margin:12px 0;padding:12px;border:1px solid var(--border,#e8d3df);border-radius:14px;min-width:0}
+.group-management form {display:grid;gap:10px;margin:12px 0}
+.group-management label {display:grid;gap:6px;min-width:0}
+.group-management input,.group-management select {max-width:100%;min-width:0;width:100%;box-sizing:border-box}
+#groupEventsPanel .group-management .group-hidden-toggle {display:flex;align-items:center;gap:10px;min-height:44px;font-weight:400}
+#groupEventsPanel .group-management input[type=checkbox] {flex:0 0 18px;width:18px!important;height:18px!important;min-height:18px!important;margin:0!important;padding:0!important}
+.group-management button {min-height:44px;white-space:normal}
+.group-management p,.group-management li {overflow-wrap:anywhere;line-height:1.5}
+.is-hidden-group-event {opacity:.85}
+#groupEventsPanel .group-management {font-size:14px;line-height:1.5;color:var(--text,#292329)}
+#groupEventsPanel .group-management :is(p,label,li,button,summary) {font-size:14px;line-height:1.5}
+#groupEventsPanel .group-management :is(input,select) {font-size:16px}
+#groupEventsPanel .group-event-card.is-hidden-group-event {opacity:1}
+@media(min-width:761px){.group-management form {grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}.group-management form p {grid-column:1/-1}}

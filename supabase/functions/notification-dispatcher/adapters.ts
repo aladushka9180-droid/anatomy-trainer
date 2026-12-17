@@ -1,20 +1,23 @@
 export const notificationChannels = ["telegram", "email", "sms", "max", "push"] as const;
 export type NotificationChannel = typeof notificationChannels[number];
 
-export type NotificationJob = {
+type NotificationBase = {
   outbox_id: string;
   lock_token: string;
   event_key: string;
   organization_id: string;
   performer_id: string;
-  booking_id: string;
-  kind: "booking_created" | "booking_confirmed" | "booking_confirmation_request" | "booking_rescheduled" | "booking_cancelled" | "booking_reminder";
   channel: NotificationChannel;
   audience: "provider" | "client";
   attempt_no: number;
   destination: Record<string, unknown> | null;
   message_payload: Record<string, unknown>;
 };
+export type NotificationJob = NotificationBase & (
+  { booking_id:string; group_participant_id?:never; subject_kind?:"booking";
+    kind:"booking_created"|"booking_confirmed"|"booking_confirmation_request"|"booking_rescheduled"|"booking_cancelled"|"booking_reminder" }
+  | { booking_id:null; group_participant_id:string; subject_kind:"group_participant"; kind:"group_reminder" }
+);
 
 export type DeliveryResult = {
   ok: boolean;
@@ -94,6 +97,7 @@ function eventTitle(job: NotificationJob): string {
     booking_rescheduled: "Запись перенесена",
     booking_cancelled: "Запись отменена",
     booking_reminder: "Напоминание о записи",
+    group_reminder: "Напоминание о групповом занятии",
   } as const)[job.kind];
 }
 
@@ -170,6 +174,22 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
   }
   let body: Record<string, unknown> = {};
   try { body = await response.json(); } catch { /* status is enough */ }
+  if (job.kind === "group_reminder") {
+    // A successful HTTP exchange alone is not a Bot API acknowledgment.
+    // Keep this stricter group contract out of the legacy booking path.
+    const object = body !== null && typeof body === "object" && !Array.isArray(body);
+    const result = object ? body.result as Record<string, unknown> | null | undefined : undefined;
+    const accepted = response.ok && object && body.ok === true
+      && result !== null && typeof result === "object" && !Array.isArray(result)
+      && typeof result.message_id === "number" && Number.isSafeInteger(result.message_id) && result.message_id > 0;
+    const rejected = !response.ok && object && body.ok === false
+      && Number.isInteger(body.error_code) && body.error_code === response.status
+      && response.status >= 400 && response.status < 500 && response.status !== 408;
+    if (!accepted && !rejected) return {
+      ok:false,errorCode:"telegram_delivery_unknown",
+      errorMessage:"Подтверждение Telegram неоднозначно; повтор заблокирован",retryable:false,
+    };
+  }
   if (!response.ok || body.ok !== true) return {
     ok: false,
     errorCode: `telegram_${Number(body.error_code || response.status)}`,
@@ -228,6 +248,7 @@ async function gatewayDelivery(job: NotificationJob, configuration: GatewayConfi
           event_key: job.event_key,
           organization_id: job.organization_id,
           booking_id: job.booking_id,
+          ...(job.kind === "group_reminder" ? {subject_kind:job.subject_kind,group_participant_id:job.group_participant_id} : {}),
         },
       }),
     });

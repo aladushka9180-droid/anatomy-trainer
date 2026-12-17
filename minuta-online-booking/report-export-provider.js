@@ -134,7 +134,7 @@ async function reportFileStart(scope, privacy, consent) {
     notify('Предыдущий запрос завершён. Если нужен новый файл, повторите выгрузку.');
   } catch (error) {
     if (['55000','55006','22023','42501'].includes(error?.code)) reportFileForget(job);
-    notify(error?.code === '55006' ? 'Такой отчёт уже формируется в другой вкладке.'
+    notify(error?.message === 'named_role_denied' ? 'Действие ограничено ролью' : error?.code === '55006' ? 'Такой отчёт уже формируется в другой вкладке.'
       : 'Не удалось подтвердить запрос отчёта. Проверьте доступ и повторите выгрузку.');
   }
   return false;
