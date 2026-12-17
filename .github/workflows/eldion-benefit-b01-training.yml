@@ -1,0 +1,41 @@
+name: Eldion B01 training acceptance
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-benefit-b01-training.yml']
+permissions:
+  contents: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  accept:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'b3e52066c1a314140d3b829e51594a87eea7906f' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this training acceptance and the reviewed guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = b3e52066c1a314140d3b829e51594a87eea7906f
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b01-training.yml minuta-online-booking/scripts/benefit-b01-training.cjs)"
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b01-training.cjs)" = f985c9e9104c2b53d212ab7840f2d71c0ecf2b2e
+          command -v psql >/dev/null
+      - name: Run the one-pass B01 training acceptance and seal the evidence
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node minuta-online-booking/scripts/benefit-b01-training.cjs
