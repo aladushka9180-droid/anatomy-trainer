@@ -11,8 +11,14 @@ declare src record; f regprocedure;
 begin
   if exists(select from public.booking_reviews r
     left join public.bookings b on b.id=r.booking_id
+    left join public.services s on s.id=r.service_id
     left join public.organizations o on o.id=b.organization_id
-    where o.id is null or not public.minuta_review_matches(r,b))
+    where o.id is null
+      or (not public.minuta_review_matches(r,b)
+        and not (b.id is not null and s.id is not null
+          and b.client_account_id is null and r.client_account_id is not null
+          and b.performer_id=r.performer_id and s.performer_id=r.performer_id
+          and b.service_id=r.service_id)))
     then raise exception 'review_binding_rollback_failed'; end if;
   if exists(select from public.minuta_review_actions)
     or exists(select from public.booking_reviews where portfolio_removed or widget_approved or moderation_revision<>0)

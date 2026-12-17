@@ -25,11 +25,11 @@ const outcome=p=>p.then(()=>({code:'ok'}),e=>({code:e.code,message:e.message}));
   assert.equal((await a.query("select count(*)::int n from pg_class where relnamespace='public'::regnamespace")).rows[0].n,0);
   const {sql,rows}=await fixture(a);
   if(process.env.REVIEW_REPRO!=='1'){
-    await rows('update bookings set client_account_id=null where id=$1',[id(10)]);
+    await rows('update bookings set service_id=$1 where id=$2',[id(91),id(10)]);
     await assert.rejects(sql(candidate),/review_binding_preflight_failed/);await sql('rollback');
-    assert.equal((await rows('select client_account_id from bookings where id=$1',[id(10)]))[0].client_account_id,null);
+    assert.equal((await rows('select service_id from bookings where id=$1',[id(10)]))[0].service_id,id(91));
     assert.equal((await rows("select to_regclass('public.minuta_review_actions') x"))[0].x,null);
-    await rows('update bookings set client_account_id=$1 where id=$2',[id(40),id(10)]);
+    await rows('update bookings set service_id=$1 where id=$2',[id(90),id(10)]);
   }
   await sql(candidate);
   if(process.env.REVIEW_REPRO!=='1'){

@@ -101,7 +101,7 @@ if(require.main===module)(async()=>{
     await sql("begin;alter function public.get_client_bookings_v3(text) security invoker");
     await deny(sql(candidate),'P0002');await sql('rollback');
     eq(await legacy(),original);
-    for(const [field,next] of [['client_account_id',null],['client_account_id',id(41)],['service_id',id(91)],['performer_id',id(30)],['organization_id',null]]){
+    for(const [field,next] of [['client_account_id',id(41)],['service_id',id(91)],['performer_id',id(30)],['organization_id',null]]){
       await sql('begin');
       await rows('update bookings set '+field+'=$1 where id=$2',[next,id(10)]);
       await assert.rejects(sql(candidate),/review_binding_preflight_failed/);checks++;
@@ -109,7 +109,7 @@ if(require.main===module)(async()=>{
     }
     await sql(candidate);eq((await feed()).items.length,3);eq(await widget(),[]);
     eq(await permissions(),acl);
-    for(const [field,next] of [['client_account_id',null],['client_account_id',id(41)],['service_id',id(90)],['performer_id',id(30)],['organization_id',id(50)]]){
+    for(const [field,next] of [['client_account_id',id(41)],['service_id',id(90)],['performer_id',id(30)],['organization_id',id(50)]]){
       await sql('begin');
       await rows('update bookings set '+field+'=$1 where id=$2',[next,id(11)]);
       await assert.rejects(sql(rollback),/review_binding_rollback_failed/);checks++;
@@ -252,6 +252,19 @@ if(require.main===module)(async()=>{
     await deny(feed());await deny(change('remove',14));
     await deny(sql(rollback),'P0001');await sql('rollback');
     eq((await rows('select count(*)::int n from booking_reviews'))[0].n,3);
+    {const detached=await fixture();
+     try{
+       await detached.rows('update bookings set client_account_id=null where id=$1',[id(10)]);
+       await detached.sql(candidate);
+       const visible=(await detached.rpc(user,'get_minuta_portfolio_reviews',{p_organization:org})).items;
+       eq(visible.length,2);eq(visible.some(r=>r.review_id===id(1)),false);
+       eq((await detached.as(user,'select * from get_provider_booking_reviews()')).length,2);
+       await detached.sql(rollback);
+       eq((await detached.rows("select count(*)::int n from pg_proc where pronamespace='public'::regnamespace and proname='get_minuta_portfolio_reviews'"))[0].n,0);
+       checks++;
+       console.log('PASS detached legacy review is hidden by every reading and tolerated by install and rollback preflight');
+     } finally {await detached.db.close()}
+    }
     console.log('PASS '+checks+' assertions, offline PGlite, real v61/v155 writer/v159, rollback + reapply and history guard');
   } finally {await db.close()}
 })().catch(e=>{console.error(e.message,e.code,e.where?.slice(0,240),e.stack.split('\n').filter(l=>l.includes(__filename)).slice(0,2));process.exitCode=1});
