@@ -285,7 +285,7 @@ const PROVIDER_SECTION_STORAGE_PREFIX = 'minuta-provider-subsection-v1';
 const providerSectionMobileQuery = window.matchMedia('(max-width: 760px)');
 const providerColorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 const PROVIDER_SECTION_COMPANIONS = Object.freeze({
-  organizationPeopleSection:['invitationsPanel', 'organizationAuditPanel'],
+  organizationPeopleSection:['invitationsPanel', 'organizationAuditPanel', 'organizationNamedRoles'],
   telegramClientSettingsCard:['visitorAlertSettingsCard'],
   bookingRulesCard:['batchBookingSettingsCard', 'teamCalendarSettingsCard', 'groupBookingSettingsCard'],
   installAppCard:['appNavigationSettingsCard'],
@@ -1668,6 +1668,14 @@ function applyWriteAvailability() {
 }
 function setWritesAllowed(value) {
   writesAllowed = Boolean(value);
+  if (!writesAllowed && $('.visit-materials-panel')?.open) {
+    $('.visit-materials-panel').open = false;
+    closeHistoryView('materials');
+  }
+  if (!writesAllowed && $('#organizationNamedRoles')?.open) {
+    $('#organizationNamedRoles').open = false;
+    closeHistoryView('roles');
+  }
   applyWriteAvailability();
   if ($('#newBookingForm')) updateNewBookingConnectivity();
 }
@@ -9604,7 +9612,100 @@ function focusCreatedBooking(id) {
   }, 4200);
 }
 
+// The team journal and visit timeline share one read-only renderer. Never retain one across scopes.
+const openHistoryViews = new Map();
+function closeHistoryView(key) {
+  const active = openHistoryViews.get(key);
+  if (!active) return;
+  openHistoryViews.delete(key);
+  active.view?.destroy();
+  active.host.replaceChildren();
+}
+function closeOrganizationHistory() {
+  closeHistoryView('all');
+  const panel = $('#organizationAuditPanel');
+  if (panel) {
+    panel.open = false;
+    panel.querySelector('[data-history-host]')?.replaceChildren();
+  }
+}
+function resetHistoryViews() {
+  for (const key of openHistoryViews.keys()) closeHistoryView(key);
+  closeOrganizationHistory();
+  const roles = $('#organizationNamedRoles');
+  if (roles) roles.open = false;
+}
+function attachHistoryView(panel,key,bookingId='') {
+  if (!panel) return;
+  const host = panel.querySelector('[data-history-host]');
+  if (!host) return;
+  panel.addEventListener('toggle',async () => {
+    closeHistoryView(key);
+    if (!panel.open || panel.hidden || !panel.isConnected) return;
+    const organization = organizationController?.getActiveOrganization?.();
+    const user = currentUser?.id, generation = sessionGeneration;
+    const orgId = organization?.id, role = organization?.current_role;
+    const scope = organizationFeatureContextRevision;
+    const named = key === 'roles', materials = key === 'materials';
+    if (materials && (!['owner','admin'].includes(role) || !navigator.onLine || !writesAllowed)) {
+      host.textContent='Дождитесь синхронизации и откройте материалы ещё раз.';return;
+    }
+    const branch = () => window.MinutaStatisticsBranchRuntime?.enabled
+      ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
+    if (!orgId || !user || (named ? role !== 'owner' : !bookingId && !['owner','admin'].includes(role))) return;
+    if (named && !writesAllowed) { host.textContent='Дождитесь синхронизации и откройте роли ещё раз.';return; }
+    const branchToken = () => {
+      try { return window.MinutaStatisticsBranchRuntime?.token || ''; } catch { return null; }
+    };
+    const openedAt = named || bookingId ? '' : branchToken();
+    if (!named && !bookingId && (organization.can_manage === false || openedAt === null || branch() !== 'all')) {
+      host.textContent='Для поиска по всей организации выберите все филиалы в статистике.';return;
+    }
+    const active = {host};
+    const isCurrent = () => {
+      const org = organizationController?.getActiveOrganization?.();
+      return openHistoryViews.get(key) === active && panel.open && panel.isConnected && !panel.hidden
+        && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
+        && org?.id === orgId && org.current_role === role
+        && (!materials || (navigator.onLine && writesAllowed && ['owner','admin'].includes(role)))
+        && (named ? writesAllowed : bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : org.can_manage !== false && branch() === 'all' && branchToken() === openedAt);
+    };
+    openHistoryViews.set(key,active);
+    const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
+    const href = file+'.css?v=1138';
+    if (!document.querySelector('link[href="'+href+'"]')) {
+      const css = document.createElement('link');
+      css.rel='stylesheet';css.href=href;
+      css.addEventListener('error',()=>css.remove(),{once:true});
+      document.head.append(css);
+    }
+    host.textContent='Загружаем…';
+    try {
+      const module = materials ? await import('./visit-materials.mjs?v=1138')
+        : named ? await import('./organization-named-roles.mjs?v=1138') : await import('./action-history-ui.mjs?v=1138');
+      if (!isCurrent()) return;
+      const end = businessTodayIso(), start = parseLocalIsoDate(end);
+      start.setDate(start.getDate()-29);
+      const getOrganization = () => {
+        if (!isCurrent()) return null;
+        const latest = organizationController.getActiveOrganization();
+        if (key === 'all') latest.audit = organizationController.getAuditSnapshot?.(orgId);
+        return latest;
+      };
+      const opts = {db,organization,isCurrent,getOrganization};
+      active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
+        : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
+        ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
+      });
+      await active.view.ready;
+      if (!isCurrent()) active.view.destroy();
+    } catch { if (isCurrent()) host.textContent='Раздел не загрузился. Повторите после обновления.'; }
+  });
+}
+
 function openBookingSheet(id) {
+  closeHistoryView('visit');
+  closeHistoryView('materials');
   const item = bookingSourceItems().find(booking => booking.id === id);
   if (!item) return;
   $('#bookingSheet').classList.remove('booking-sheet-reference');
@@ -9696,6 +9797,24 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  if (item.organization_id && item.organization_id === organizationController?.getActiveOrganization?.()?.id) {
+    const timeline = document.createElement('details');
+    timeline.className = 'client-fields-settings visit-history-panel';
+    timeline.innerHTML = '<summary>История визита</summary><div data-history-host></div>';
+    const root = $('#bookingSheetContent');
+    root.insertBefore(timeline,root.querySelector(':scope > .booking-delete-zone'));
+    attachHistoryView(timeline,'visit',String(item.id));
+    if (navigator.onLine && !item.is_offline && !bookingsSnapshotFromCache &&
+        ['owner','admin'].includes(organizationController.getActiveOrganization().current_role)) {
+      const materials = document.createElement('details');
+      materials.className = 'client-fields-settings visit-materials-panel';
+      materials.innerHTML = '<summary>Материалы визита</summary><div data-history-host></div>';
+      root.insertBefore(materials,timeline);
+      attachHistoryView(materials,'materials',String(item.id));
+    }
+    batchBookingsController?.attachLinks?.(item,root);
+    clientFieldsController?.attachVisit?.(item,root);
+  }
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);
@@ -12961,6 +13080,8 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  closeHistoryView('visit');
+  closeHistoryView('materials');
   providerFourBookingRequest = null;
   $('#newBookingRecentClients')?.refreshAvailability?.();
   providerFourController?.close();
@@ -15046,6 +15167,7 @@ finally { await handleSession(null); }
 }
 
 async function handleSession(session) {
+  resetHistoryViews();
   const { cachedOnly=false, accessVerified=false } = arguments[1] || {};
   const sameUser = session?.user?.id && session.user.id === currentUser?.id;
   const recoveringCachedSession = window.MinutaProviderConnectionGuidance?.shouldRecoverCachedSession?.({
@@ -16480,6 +16602,7 @@ async function loadPortfolio() {
 }
 
 function renderProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.render();
   const list = $('#providerReviewsList');
   if (!list) return;
   $('#providerReviewsCount').textContent = providerReviewsState === 'error' && !providerReviews.length ? 'Не загружены' : `${providerReviews.length} ${portfolioCountLabel(providerReviews.length, 'отзыв', 'отзыва', 'отзывов')}`;
@@ -16502,6 +16625,7 @@ function renderProviderReviews() {
 }
 
 async function loadProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.load();
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok:false, optional:true };
@@ -18262,6 +18386,7 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
     && allBookings.some(row => row.id === item.id && row.organization_id === orgId
       && row.performer_id === item.performer_id && normalizePhone(row.client_phone) === normalizePhone(item.client_phone)),
   onTeamProfile:item => openClientProfileFromBooking(item.id,item.client_phone),
+  attachVisitLinks:(item,orgId,root) => batchBookingsController?.attachLinks?.({...item,organization_id:orgId},root),
   onTeamSale:async (item,orgId,role,current) => {
     const {data:stores,error} = await db.from('inventory_warehouses')
       .select('id,organization_id,location_id,active').eq('organization_id',orgId)
@@ -18330,6 +18455,7 @@ function prepareOrganizationFeatures(organization) {
   if (organizationFeatureContext !== context) {
     organizationFeatureContext = context;
     organizationFeatureContextRevision += 1;
+    resetHistoryViews();
     organizationFeatureRequests.clear();
   }
   const allowedAdmin = ['owner', 'admin'].includes(organization?.current_role);
@@ -18581,6 +18707,16 @@ const organizationFlowController = window.MinutaOrganizationFlow?.createControll
 });
 organizationFlowController?.bind();
 
+attachHistoryView($('#organizationAuditPanel'),'all');
+attachHistoryView($('#organizationNamedRoles'),'roles');
+const portfolioReviewsController = window.MinutaPortfolioReviews?.connect({
+  db, escapeHtml, notify, canWrite:requireWrites, confirm:requestProviderConfirmation, download:reportExportDownload,
+  scope:()=>{
+    const org=organizationController?.getActiveOrganization?.();
+    return {actor:currentUser?.id,org:org?.id,role:org?.current_role,generation:sessionGeneration,demo:bookingUsesDemoData()};
+  }
+});
+
 const organizationController = window.MinutaOrganization.createController({
   db,
   $,
@@ -18593,6 +18729,12 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (organization?.can_manage === false) closeOrganizationHistory();
+    if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) {
+      portfolioReviewsController.clear();
+      if (organization && $('#dashboard')?.dataset.activeView === 'portfolio')
+        queueMicrotask(() => { void portfolioReviewsController.load(); });
+    }
     resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';

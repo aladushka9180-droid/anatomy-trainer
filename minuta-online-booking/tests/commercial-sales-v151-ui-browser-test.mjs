@@ -162,7 +162,8 @@ try {
         refreshSectionNavigation();
       }
       ${navigation}
-      ${features}
+      ${providerSource.slice(providerSource.indexOf('const openHistoryViews ='),providerSource.indexOf('function openBookingSheet(id)'))}
+    ${features}
       ${saleEntry}
       prepareOrganizationFeatures(activeOrganization);
       refreshSectionNavigation();

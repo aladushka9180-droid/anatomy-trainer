@@ -92,7 +92,7 @@ async function fixture({ width=390, theme='pink-porcelain', selected='organizati
   await page.addScriptTag({ content:`
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
     const providerSectionSelections=new Map(), providerSectionPresentation=new Map(), PROVIDER_SECTION_STORAGE_PREFIX='minuta-provider-subsection-v1';
-    const PROVIDER_SECTION_COMPANIONS={organizationPeopleSection:['invitationsPanel','organizationAuditPanel']};
+    ${source.match(/const PROVIDER_SECTION_COMPANIONS = Object\.freeze\([\s\S]*?\n\}\);/)[0]}
     let sectionNavigationFrame=0,currentUser={id:'test-user'},sessionGeneration=1;
     let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
@@ -103,6 +103,7 @@ async function fixture({ width=390, theme='pink-porcelain', selected='organizati
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
     async function loadProviderFeatureScript(){window.loads++;if(window.deferred)await new Promise(resolve=>window.release=resolve);if(window.failed)throw Error('fixture network');}
     ${navigation}
+    ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
     for(const[id,definition]of organizationFeatureDefinitions){
       const apiName=({'certificateDesignerPanel':'MinutaCertificateDesigner','resourcesPanel':'MinutaResources','shiftsPanel':'MinutaShifts','payrollPanel':'MinutaPayroll','commercePanel':'MinutaCommerce','benefitsPanel':'MinutaBenefits','loyaltyPanel':'MinutaLoyalty','inventoryPanel':'MinutaInventory','retentionPanel':'MinutaRetention'})[id];
@@ -240,11 +241,13 @@ try {
       navBottom:document.querySelector('.organization-group-navigation').getBoundingClientRect().bottom}));
     assert.ok(externalScroll.panelTop>=externalScroll.navBottom-1,`external section change must not cover its heading ${JSON.stringify(externalScroll)}`);
     await page.evaluate(()=>{
-      document.querySelector('#invitationsPanel').hidden=false;document.querySelector('#organizationAuditPanel').hidden=false;refreshSectionNavigation();
+      document.querySelector('#invitationsPanel').hidden=false;document.querySelector('#organizationAuditPanel').hidden=false;document.querySelector('#organizationNamedRoles').hidden=false;refreshSectionNavigation();
     });
     assert.equal(await page.locator('#invitationsPanel').isVisible(),true);assert.equal(await page.locator('#organizationAuditPanel').isVisible(),true);
+    assert.equal(await page.locator('#organizationNamedRoles').isVisible(),true);
     await page.locator('[data-organization-group="overview"]').click();
     assert.equal(await page.locator('#invitationsPanel').isVisible(),false);assert.equal(await page.locator('#organizationAuditPanel').isVisible(),false);
+    assert.equal(await page.locator('#organizationNamedRoles').isVisible(),false);
     await choose(page,'team','inventoryPanel');
     await page.locator('[data-organization-group="overview"]').click();
     await page.evaluate(()=>{

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const context={Intl,Date,Map,Set,console};context.globalThis=context;
+vm.runInNewContext(readFileSync(new URL('../finance-center-provider.js',import.meta.url),'utf8'),context);
+const master='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002';
+const account={account_class:'asset',account_type:'cash'};
+const row=(id,kind,amount)=>({id,operation_type:kind,occurred_at:'2026-12-16T08:00:00Z',explanation:{performer_id:master,location_id:'original-branch'},financial_postings:[{side:amount>0?'debit':'credit',amount_minor:Math.abs(amount),financial_accounts:account}]});
+const rows=[row('charge','group_complete_and_accrue',0),row('receipt','group_receipt',60000),row('void','reversal',0),row('refund','group_refund',-20000)];
+const options={bounds:{start:'2026-12-16',end:'2026-12-16'},timezone:'Europe/Samara',masterId:master};
+const result=context.MinutaFinanceProvider.projectCashLedger(rows,options);
+assert.equal(result.receivedMinor,40000);assert.equal(result.expenseMinor,0);
+assert.equal(result.operations.length,2);assert.equal(result.operations.find(r=>r.id==='refund').type,'refund');
+assert.equal(result.classified,true);
+assert.equal(context.MinutaFinanceProvider.projectCashLedger(rows,{...options,masterId:other}).receivedMinor,0);
+assert.equal(context.MinutaFinanceProvider.projectCashLedger(rows.map(r=>({...r,explanation:{}})),options).classified,false);
+console.log('PASS group receipt/refund cash projection, original master, missing evidence; accrual/void excluded');

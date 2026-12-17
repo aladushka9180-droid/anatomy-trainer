@@ -13,7 +13,8 @@ const between = (start, end) => {
   return source.slice(from, to);
 };
 const controller = between('function openBookingSeriesCancellation(', 'async function saveBookingBlockNote(')
-  + between('function closeBookingSheet()', 'function calendarRangeTitle(')
+  + (source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '')
+    + between('function closeBookingSheet()', 'function calendarRangeTitle(')
   + between('function seriesRpcErrorMessage(', 'function stackMinuteTimelineItems(')
   + source.match(/^function sessionIsCurrent[^\n]+/m)[0];
 const resetHook = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]

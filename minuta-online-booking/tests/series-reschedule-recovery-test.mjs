@@ -122,6 +122,7 @@ function harness(pendingStage = null) {
     }
   });
   vm.runInContext(lifecycleDeclarations + '\n' + resetHooks + '\n' + orgHook + '\n' + metadataDependencies + '\n' + realController
+    + (source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '')
     + between('function closeBookingSheet()', 'function calendarRangeTitle('), context);
   const open = (label = 'A') => {
     context.openBookingEditor(ids[label], { date:'2026-09-20', time:'12:00' });

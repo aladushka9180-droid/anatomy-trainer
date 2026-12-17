@@ -56,7 +56,9 @@ const orgHook = source.slice(orgStart,orgEnd).replace('  onActiveOrganizationCha
 const colorOperationRegistry = source.match(/^const bookingColorOperations = .*;$/m)?.[0];
 assert.ok(colorOperationRegistry, 'Actual per-map operation registry declaration');
 const metadataDependencies = source.includes('// Background replay') ? source.slice(source.indexOf('// Background replay'), source.indexOf('// Local completion ownership')) : '';
-const loader = [metadataDependencies,lifecycle, resetHooks, orgHook, colorConstants, colorOperationRegistry, ...names.map(declaration),
+const historyDependencies = source.includes('const openHistoryViews =')
+  ? source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)')) : '';
+const loader = [historyDependencies,metadataDependencies,lifecycle, resetHooks, orgHook, colorConstants, colorOperationRegistry, ...names.map(declaration),
   declaration('saveBookingColor').replace('function saveBookingColor(', 'function actualSaveBookingColor('),
   declaration('saveBookingNote').replace('function saveBookingNote(', 'function actualSaveBookingNote('),
   listener("document.addEventListener('click', async event => {"),

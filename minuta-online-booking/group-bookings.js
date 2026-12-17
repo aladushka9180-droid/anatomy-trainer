@@ -50,6 +50,9 @@
     let formRevision = 0;
     let pendingSave = null;
     const pendingActions = new Set();
+    const tools = window.MinutaGroupManagement?.create({db,escapeHtml,notify,requireWrites,
+      getScope:()=>({organizationId:organization?.id,userId:getCurrentUser()?.id,generation:getSessionGeneration(),role:organization?.current_role}),
+      reload:()=>load()});
     const DAY_MS = 86400000;
     const PAGE_DAYS = 731; // v80 permits 730 days between the two inclusive endpoints.
     const isoDay = ms => new Date(ms).toISOString().split('T')[0];
@@ -204,6 +207,7 @@
     }
 
     function reset() {
+      tools?.reset();
       revision += 1;
       scopeRevision += 1;
       invalidateForm();
@@ -220,6 +224,7 @@
       organization = next || null;
       if (!organization) return reset();
       if (changed) {
+        tools?.reset();
         view = defaultView();
         scopeRevision += 1;
         invalidateForm();
@@ -238,11 +243,13 @@
       available = 'loading';
       render();
       const scope = scopeSnapshot();
-      const { data, error } = await callRpc(db, 'get_minuta_group_booking_admin', {
+      const { data, error } = await (tools ? tools.workspace({
+        p_organization:organization.id,p_start:view.start,p_end:view.end
+      }) : callRpc(db, 'get_minuta_group_booking_admin', {
         p_organization:organization.id,
         p_start:view.start,
         p_end:view.end
-      });
+      }));
       if (!sessionIsCurrent(userId, generation) || !scopeIsCurrent(scope) || currentRevision !== revision) return { ok:false, optional:true, stale:true };
       if (error) {
         available = isMissingRpc(error, 'get_minuta_group_booking_admin') ? 'unsupported' : 'error';
@@ -289,27 +296,29 @@
       }
       const events = filteredEvents();
       const participants = events.flatMap(item => Array.isArray(item.participants) ? item.participants : []);
-      list.innerHTML = filtersMarkup() + `<p role="status">${view.range ? 'В этой части · ' : ''}Событий: ${events.length} · Действующих участников: ${participants.filter(p => p.status !== 'cancelled').length} · Посетили: ${participants.filter(p => p.status === 'attended').length} · Не пришли: ${participants.filter(p => p.status === 'no_show').length}</p>`
+      list.innerHTML = (tools?.header(payload) || '') + filtersMarkup() + `<p role="status">${view.range ? 'В этой части · ' : ''}Событий: ${events.length} · Действующих участников: ${participants.filter(p => p.status !== 'cancelled').length} · Посетили: ${participants.filter(p => p.status === 'attended').length} · Не пришли: ${participants.filter(p => p.status === 'no_show').length}</p>`
         + (events.length ? events.map(eventMarkup).join('') : '<div class="provider-empty"><strong>В выбранном периоде событий не найдено</strong><small>Измените период или фильтры либо создайте новое событие.</small></div>');
       applyWriteAvailability?.();
+      tools?.bind(panel,payload);
     }
 
     function eventMarkup(item) {
       const participants = Array.isArray(item.participants) ? item.participants : [];
       const active = participants.filter(entry => entry.status !== 'cancelled');
       const statusLabel = ({ draft:'Черновик', published:'Опубликовано', closed:'Набор закрыт', cancelled:'Отменено' })[item.status] || item.status;
-      return `<article class="group-event-card status-${escapeHtml(item.status)}">
+      return `<article class="group-event-card status-${escapeHtml(item.status)}${item.hidden ? ' is-hidden-group-event' : ''}">
         <div class="group-event-head"><div><small>${escapeHtml(eventDateLabel(item, true))}</small><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.performer_name)} · ${escapeHtml(item.location_name)} · ${escapeHtml(durationLabel(item.duration_minutes))}</p></div><span>${active.length}/${Number(item.capacity || 0)}</span></div>
         ${item.description ? `<p class="group-event-description">${escapeHtml(item.description)}</p>` : ''}
-        <div class="group-event-actions"><span class="booking-status">${escapeHtml(statusLabel)}</span><button class="secondary-button" type="button" data-edit-group-event="${escapeHtml(item.id)}" data-group-booking-write>Изменить</button>${item.status === 'published' ? `<button class="secondary-button" type="button" data-group-event-status="closed" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Закрыть набор</button>` : item.status === 'draft' || item.status === 'closed' ? `<button class="secondary-button" type="button" data-group-event-status="published" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Опубликовать</button>` : ''}${item.status !== 'cancelled' ? `<button class="danger" type="button" data-group-event-status="cancelled" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : ''}</div>
-        <details class="group-participants"><summary><span>Участники</span><strong>${participants.length}</strong></summary><div>${participants.length ? participants.map(participantMarkup).join('') : '<p class="group-participant-empty">Пока никто не записался.</p>'}</div></details>
+        <div class="group-event-actions"><span class="booking-status">${escapeHtml(statusLabel)}${item.hidden ? ' · Скрыто' : ''}</span>${!item.hidden ? `<button class="secondary-button" type="button" data-edit-group-event="${escapeHtml(item.id)}" data-group-booking-write>Изменить</button>${item.status === 'published' ? `<button class="secondary-button" type="button" data-group-event-status="closed" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Закрыть набор</button>` : item.status === 'draft' || item.status === 'closed' ? `<button class="secondary-button" type="button" data-group-event-status="published" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Опубликовать</button>` : ''}${item.status !== 'cancelled' ? `<button class="danger" type="button" data-group-event-status="cancelled" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : ''}` : ''}</div>
+        ${tools?.event(item,payload) || ''}
+        <details class="group-participants"><summary><span>Участники</span><strong>${participants.length}</strong></summary><div>${participants.length ? participants.map(p=>participantMarkup(p,item)).join('') : '<p class="group-participant-empty">Пока никто не записался.</p>'}</div></details>
         ${['owner','admin'].includes(organization?.current_role) ? `<details data-group-audit="${escapeHtml(item.id)}"><summary>История изменений</summary><div data-group-audit-rows role="status"></div></details>` : ''}
       </article>`;
     }
 
-    function participantMarkup(item) {
+    function participantMarkup(item, group) {
       const statusLabel = ({ confirmed:'Участвует', cancelled:'Отменён', attended:'Посетил', no_show:'Не пришёл' })[item.status] || item.status;
-      return `<article class="group-participant status-${escapeHtml(item.status)}"><div><strong>${escapeHtml(item.name)}</strong><a href="tel:${escapeHtml(String(item.phone || '').replace(/[^+0-9]/g,''))}">${escapeHtml(item.phone)}</a>${item.comment ? `<p><b>Комментарий:</b> ${escapeHtml(item.comment)}</p>` : ''}<small>${escapeHtml(statusLabel)}</small></div><div>${item.status !== 'cancelled' ? `<button type="button" data-group-participant-status="attended" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Посетил</button><button type="button" data-group-participant-status="no_show" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Не пришёл</button><button type="button" data-group-participant-status="cancelled" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : `<button type="button" data-group-participant-status="confirmed" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Вернуть</button>`}</div></article>`;
+      return `<article class="group-participant status-${escapeHtml(item.status)}"><div><strong>${escapeHtml(item.name)}</strong><a href="tel:${escapeHtml(String(item.phone || '').replace(/[^+0-9]/g,''))}">${escapeHtml(item.phone)}</a>${item.comment ? `<p><b>Комментарий:</b> ${escapeHtml(item.comment)}</p>` : ''}<small>${escapeHtml(statusLabel)}</small>${tools?.participant(item,group,payload)||''}</div><div>${!group?.hidden ? (item.status !== 'cancelled' ? `<button type="button" data-group-participant-status="attended" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Посетил</button><button type="button" data-group-participant-status="no_show" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Не пришёл</button><button type="button" data-group-participant-status="cancelled" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : `<button type="button" data-group-participant-status="confirmed" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Вернуть</button>`) : ''}</div></article>`;
     }
 
     function populateEventForm(item = null) {

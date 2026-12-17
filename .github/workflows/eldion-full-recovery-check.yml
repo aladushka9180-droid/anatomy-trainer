@@ -2458,13 +2458,18 @@ jobs:
           CHECK165
           bash -n "$RUNNER_TEMP/access165.sh"
           bash "$RUNNER_TEMP/access165.sh"
-      - name: Test report receipts on the same fresh isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '1879485d7568698498a0fb1a91e0d32cfd73d88f'
+      - name: ${{ github.event.before == '74934f3ba4ad542f8be14d5509ea24ded1575778' && 'Rehearse Pro addon offers with post-rollback comparison on the shared ACL clone' || 'Test report receipts on the same fresh isolated ACL clone' }}
+        if: github.event_name == 'push' && (github.event.before == '1879485d7568698498a0fb1a91e0d32cfd73d88f' || (github.event.before == '74934f3ba4ad542f8be14d5509ea24ded1575778' && github.run_attempt == 1 && github.ref == 'refs/heads/main'))
         env:
+          ACL_REHEARSAL_BASE: ${{ github.event.before }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
+          if [[ "$ACL_REHEARSAL_BASE" == "74934f3ba4ad542f8be14d5509ea24ded1575778" ]]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "$ACL_REHEARSAL_BASE"
+          fi
           source_path=.github/workflows/eldion-verify-archive-access.yml
           test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
           python3 - "$source_path" <<'PY'
@@ -2527,6 +2532,330 @@ jobs:
               and current_setting('max_worker_processes')='0'" </dev/null)" = t
           }
           check165
+          if [[ "$ACL_REHEARSAL_BASE" == "74934f3ba4ad542f8be14d5509ea24ded1575778" ]]; then
+          set -euo pipefail
+          umask 077
+          stage=addon-preflight
+          check165
+          test -d "$private" && test ! -L "$private" || exit 1
+          test "$GITHUB_REPOSITORY" = aladushka9180-droid/anatomy-trainer
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_EVENT_NAME" = push
+          cmp -s "$rights" observed-rights
+          addon_dir="$private/addon-88"
+          mkdir -m 700 "$addon_dir"
+          base64 --decode <<'ADDON_SOURCE' | gzip -dc > "$addon_dir/before.sql"
+          H4sIAAAAAAACCr1WwW7jOAy99yt0KCAbMAZuk7ZpM93jfsHuWZAl2tZUFj0UnaZ/v5DtpN1Jmsli0ZwkmyL5yEeRqqBxYX1lUVxf
+          iyp9CFcLMxBBYGU160pHyHLx/Q8hwVuHQRG0oClqLwWScAFYGe/SeW0tZblwUQRkEQbv04mdtQjMLjSZNIThm9dDMK3Sht0G1A+s
+          oiyYBhjVrYvsgmFRE3ZCYl3Lo5Y6vVWvSC9Aqic0ECNEOYEtpeAWgiDtIgjYGujZYRiNeRdAYfBvci0gWOHqab2+Xl9FYOHRaC8I
+          X1UEM5Djt2es67V4l3k0L4pdBzjws1xE+VEYWTN0Cej+xG3ngjzIM6MiaILuIPbaQCY7FwbWCut6jMhtNIM8SOikZryOMZP9UHln
+          vkWgjTOgKsQXF5rJRDzUzSJ4MCwgGLSQxVbf3t1nBsMGiBVjRtD7hKUnjGQK01J2s8gLKfNC/v3XnyuZ54VsYSvziZy+GVMvXlsg
+          EOjs8w6S9ikdDGqOageNIOJABmI2DM7m8umJoBnpswMd5b+2lYG7+wdjV4vbmxKsebQrU5ZltShhCbcalvX98kE/rMqH5fKuLG25
+          Wt3Xj4+6Xi4WN4vPSmEIsO3BMFjlgmOnvYqmhU7L9VwWu6owBJpBMHS9YF15EEiuUdp4gUEY7DrHwhL2QkcxpxidLXpCfA1AaaON
+          T4vBULsm7SIYC3XabdBrdh7SnoD5rYevye6xSNINH2/EbCJ+CKknSJUF6TLED7Ed1g2j+hExVBnlT08MW96XS1Jr53Am7HtHdA4e
+          FSHG1HgcQ3cxcL94/W9ICTYubS6P9t3zacRzv/h6gHtHZ+HZl68i+Dk4GtvoxUB+4v087ve68828KP1HnZ/GvW8UXw7y3dN5iFRD
+          OPSXw7Xzdxrd2Id/D+n/df3iMKK+UQ2wqodgEq0W6gydzf8VV4X2TbU6tsemRk+4f2Lsxsc0Fva/hQ52d064IDL52/EiCxnfgjkl
+          T7Bn8e6Czc+SQka9gaPCWW+C+an64ZHpzRQ9cpInOJ8o5ydZZnLNmSxzQ+DHtZ4+ISRbtpgZS6YaoB1hSdtCvWdoFs8kzcam5P8y
+          JieyxvdeIc/pWB8UUrRjKOurfwB/g+Mq7AsAAA==
+          ADDON_SOURCE
+          base64 --decode <<'ADDON_SOURCE' | gzip -dc > "$addon_dir/offline-rehearsal.sql"
+          H4sIAAAAAAACCu19a4/rxpHo9/kV3IUdijkcRZoZzeuMJjDs2dzgGvbi2AEWcLxCi2xpmEOROiQ1j8TZ335R/axuNilSD5947wSB
+          z4hs9qO6urredXrqfZ+lr16eedUj9QqaUlJSL3/OaOGX3hMtkkVCYy+j1XNefDzN8ox6cVKu85LMU+p99fW3XkHLKi/o0FuXn1Lv
+          9L+80yfv++9mDx8+fP9h9sOP3//ndOw9JcRL84ikXplHH2k1PJnTZZK9P4lz74svPPbDSxZetCkKmlWzmFRkTko6CLy7e8+naZzk
+          2aygj5QUJUl9Ly+8JKPVLEoTaE/iuBgEXlJ6WV552SZNoYXsraRVlWTLgR8VeTZMySaLHmckqpInOvtbPi/9sCo2lH0eJ2WVZFHl
+          LYp85fn5YuE7e1qRlxlAhBazdZFHtCxp6fPJjnyAZeYVJCmpR18iuq6SPGOdpUlGZ3mWvvrvPZrFXrLg/37xxfuTklYCRkX+PCtp
+          tCmS6nWaLxbvPf0uzaOPsypZ0XxTTf3z0scvy4pUdAUTVS3OVknm1+Bc5bOCLjOyouWaRHTgr5JsU5FZvliwFSVPpKJ+DaD8sygl
+          ZTnw15t5mkTDkhZPSURn8zz/mGRL3kVZ/3ZQ0pRGlUezKI/poHwkZ5PLQZRnT7SoZlU+KOg6hbmsi7wsojB6LAbj8yD0/SD0//Lj
+          f1z7QRD6j/TFD/jmrJcM9N7zIy2olyfxVE6JpACOis7EquTUClrmmyKi5WCzSeLAv70t6JJtX7wpnPu/iOcRnVxeRfH1+dl4ROPo
+          Jr6ORqPR/HxEL+gZoReLy4srcnU9urq4mIxG8ej6+nJxc0MWF+fn4/MmVNhk9GVNo4rGsyRLqoSkszJ6pCvivxdoIbEiKiipqFfR
+          1dqr2JnLi2Q5I1EKhzbKV6uk8uIiX3uk9ASI8yQO10XOTjH8QaIU/onybJEs4a+SRjFdwF9PeUqqJKXwd0Gr6nVNjwNd10rKiqzW
+          8vuyeT11XKny2d/KPJsPiuD2tqIvlUIR+OxRLIHPV/VfbJ3DrKRlCZQmqejq2BOyBusxu4I+JfDHrzZDPWDLLAUhONqkVP/b56Bw
+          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
+          ADDON_SOURCE
+          base64 --decode <<'ADDON_SOURCE' | gzip -dc > "$addon_dir/after.sql"
+          H4sIAAAAAAACCu2Y32/bNhDH3/NX8CEAJcAInNhNnHgZ0K3YS4tl2LpngiJPEhuKp5Enx/nvC1o/ksZ2a3fRsAF7Em3yvnf8HEkd
+          lUFh3PJEIzs9ZVn8wUzOVOM9OBJaksxkgCRlP/zIOFht0AkPJUgfpOUMPTMOSChr4niptU9SZgJzSMw11sYRvVoAIuOKhCuP7szK
+          xqlSSEVmBeITZoFPyDewMdcmkHGKWO6xYhzznO9UquRaPKC/By9qjwpCgMDbYKecUQmOeWkCMFgrqMmg24hZ40Cgs498ycBpZvL2
+          eXq6PAlAzKKSlnl8EAFU4w093mKeL9lTn0V1L8hUgA3d8lngzzsDSYIqBjqMuKiM41ucCYWHwskKQi0VJLwyriEpMM83MzIrScC3
+          gLZmysoQEl43mTXqLIBfGQUiQ7w3rmglwrZtEsCCIgZOoYYklPLizWWi0K3AkyBMPNQ2xlJ7DF5NVOmT81k64Tyd8D8//rLgaTrh
+          Jax52ianLjbo2UMJHhgafduHJG3EQSC6WfWheQjYeAUhaRqjU35z46HYpE83fmf+c50peHN5pfRidnE+Ba2u9UJNp9NsNoU5XEiY
+          55fzK3m1mF7N52+mUz1dLC7z62uZz2ez89m+pdA4WNegCLQwzpCRVgRVQiX5slsW/apQHiQBI6hqRjKzwNCbQkhlGTqmsKoMMe2x
+          ZjKwDjEaPak94oMDHxtS2fhQ6HJTxFYApSGPrRVaScZCbHsgeqxhHLpbSxDWJlBIknZSdSHiFM/ipt9skk41dNSYtLaf3vbSIRSf
+          Aros8enNDcGahhUTqZTdjNrwB2GfssbFbETp5JW1n4f9jRmm6UncH4fxEAFCiGehIahGg/PCy3ikXjo6HNuXlt/H0MPKxMb4HJ88
+          /QMsnzn7Dp6D9WFMu+P/9REOwiMQe9I+AFA/+Cgew2koPPzVGL95K48GaY+38cjtc3g4zt0Kx+3jQaJ7JY26lXc6G3E37/Z3xIbe
+          JXAY3+FN/uown5RHIPdM/ABMw+jjmIjCY1OPR6bXH5HP4OIISp1Nmu4paOOFTahSugL0Vg17XOW3KTu38f69onayja4uRAEk8sap
+          OAcNeYJGp18AzFA/ilKGcldRXHscblB9ddxWvcPfTDrdj2PGsYR/s3rmEx4enfpafwy76+5P0+7WNeFBrmBnZ2fXhrnXfHtIeyUM
+          Fin2x3D2GKe7Vuz/Wfu3Z+2AQyDSS9MDDknyptizdanwYDfPvP0JLmroSZfQaFqA7/MZ06ghHxLYdXc57MTa3Ly4e7W53HyjmPBD
+          qpZnBnuX8H8j+gNSGSPZe4jXGEh4tDaT6l5UQPKrx3o/Mn662pDib9+9u/tV/Hb3x0fx+92HDz+9/fm9uHvPlyefAULf8HjuEwAA
+          ADDON_SOURCE
+          # Local review only. Use inside the existing isolated ACL check after check165 is defined.
+          # Inputs must be staged from the reviewed package in a private directory.
+          set -euo pipefail
+          umask 077
+          stage=addons-verify
+          check165
+          (
+            cd "$addon_dir"
+            sha256sum --strict -c - >/dev/null <<'HASHES'
+          ccabebf8f86be9dc91d1be2e357a0cfcf4d748298ce858cd0f0c77b2f5679383  before.sql
+          cda04e741dc4a12ac476edfea334e86e471313acba19a56bb4c53d76b0a4b1c4  offline-rehearsal.sql
+          b449aa02980bd4bb42810ca1869a37f8a6448adfcb02314c64a9a9099a011183  after.sql
+          HASHES
+          )
+          stage=addons-offline
+          check165
+          cat "$addon_dir/before.sql" "$addon_dir/offline-rehearsal.sql" "$addon_dir/after.sql" |
+            docker exec -i "$db" psql -X -qAt -w -h /var/run/postgresql -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U postgres -d eldion_rehearsal -f - >"$addon_dir/result" 2>"$addon_dir/diagnostics"
+          check165
+          printf '%s\n' ADDON_REHEARSAL_OK ADDON_POST_ROLLBACK_OK | cmp -s - "$addon_dir/result"
+          echo 'PASS isolated addon rehearsal and post-rollback comparison'
+          echo "PASS addon source 70eff846189cb8373bd179fd8e9e15cd29f6daf0 after rollback b449aa02980bd4bb42810ca1869a37f8a6448adfcb02314c64a9a9099a011183"
+          else
+          test "$ACL_REHEARSAL_BASE" = 1879485d7568698498a0fb1a91e0d32cfd73d88f
           stage=reports-offline
           check165
           mkdir -m 700 report-check
@@ -2862,6 +3191,1556 @@ jobs:
           run_report supabase_admin catalog.sql final
           cmp -s installed final
           echo 'PASS report-file ACL, empty rollback, reapply, synthetic request ownership, replay and owner history on the isolated clone'
+          fi
           CHECK21
           bash -n "$RUNNER_TEMP/access21.sh"
           bash "$RUNNER_TEMP/access21.sh"
+      - name: Rehearse pinned payment audit fixes on the fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'f49d29d94c5700e562760638b71f003466f701dd'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'access107.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/access107.sh" <<'CHECK107'
+
+          stage=payment-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          check107() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" = t
+          }
+          check107
+          test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
+            and pid<>pg_backend_pid() and backend_type='client backend'" </dev/null)" = t
+          echo 'PASS payment rehearsal uses the one-time networkless clone with no other client sessions'
+          stage=payment-sql
+          check107
+          mkdir -m 700 payment-check
+          cd payment-check
+          cat > offline-rehearsal.sql <<'PAYMENT_REHEARSAL_SQL'
+          -- OFFLINE ONLY. Run inside the approved networkless recovery container via local psql with ON_ERROR_STOP. The owner verifies external isolation first.
+          begin;
+          do $$ begin if current_database()<>'eldion_rehearsal' or current_setting('cron.launch_active_jobs',true) is distinct from 'off' or current_setting('max_worker_processes')<>'0' or inet_client_addr() is not null then raise exception 'offline_rehearsal_only';end if;end $$;
+          set local statement_timeout='30s'; set local lock_timeout='3s'; set local row_security=off;
+          do $$ begin if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null or exists(select from public.organization_payment_provider_settings where enabled) then raise exception 'unexpected_dispatch_or_enabled_shop';end if;end $$;
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+
+          create temp table baseline_acl on commit drop as select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure);
+          create temp table baseline_rows on commit drop as select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r;
+          alter table public.payment_provider_refunds add column if not exists first_provider_request_at timestamptz;
+          -- Existing unknown operations may already have reached the provider. Use a
+          -- conservative lower bound; never extend their retry window on first claim.
+          update public.payment_provider_refunds set first_provider_request_at=created_at
+          where first_provider_request_at is null and status in ('creating','pending');
+
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'reserved_refund_amount_minor',balance.reserved_minor,
+                    'refundable_amount_minor',greatest(0,attempt.captured_amount_minor-attempt.refunded_amount_minor-balance.reserved_minor),
+                    'refund_in_progress',balance.in_progress,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  left join lateral (
+                    select coalesce(sum(refund.amount_minor),0)::bigint reserved_minor,count(*)>0 in_progress
+                    from public.payment_provider_refunds refund
+                    where refund.attempt_id=attempt.id and refund.organization_id=p_organization
+                      and refund.status in ('creating','pending')
+                  ) balance on true
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if not found and v_booking.payment_status='paid' then
+              -- Concurrent browser keys can alias the same open attempt. After settlement
+              -- recover that exact booking/amount/environment rather than issuing a charge.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.organization_id=v_booking.organization_id and attempt.booking_id=v_booking.id
+                and attempt.amount_minor=v_amount and attempt.currency='RUB'
+                and attempt.environment=v_setting.environment and attempt.status='succeeded'
+                and attempt.provider_payment_id is not null and attempt.captured_amount_minor=v_amount
+              order by attempt.created_at desc,attempt.id desc limit 1 for update;
+            end if;
+            if v_attempt.id is not null then
+              if v_attempt.booking_id is distinct from v_booking.id or v_attempt.amount_minor is distinct from v_amount
+                or v_attempt.currency is distinct from 'RUB' or v_attempt.environment is distinct from v_setting.environment then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+              -- Recover this exact confirmed operation before rejecting a new payment.
+              -- No new provider operation is prepared for an already paid booking.
+              if v_attempt.status='succeeded' and v_attempt.provider_payment_id is not null
+                and v_attempt.captured_amount_minor=v_attempt.amount_minor then
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+              end if;
+            end if;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            if v_attempt.id is null then
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,
+              -- Old handlers must stop before POST; the new handler claims dispatch below.
+              'status',case when v_refund.status='creating' and v_refund.provider_refund_id is null
+                then 'dispatch_required' else v_refund.status end,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+
+          create or replace function public.claim_yookassa_refund_dispatch(p_refund uuid,p_request_id uuid,p_actor uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare v_refund public.payment_provider_refunds%rowtype; v_now timestamptz; v_expires timestamptz;
+          begin
+            select * into v_refund from public.payment_provider_refunds where id=p_refund for update;
+            if not found then raise exception using errcode='P0002',message='refund_unavailable'; end if;
+            perform public.require_minuta_payment_role(v_refund.organization_id,p_actor,array['owner','admin']);
+            if v_refund.request_id is distinct from p_request_id or v_refund.status<>'creating'
+              or v_refund.provider_refund_id is not null then
+              raise exception using errcode='55000',message='refund_not_dispatchable';
+            end if;
+            v_now:=clock_timestamp();
+            if v_refund.first_provider_request_at is null then
+              update public.payment_provider_refunds set first_provider_request_at=v_now where id=p_refund
+              returning * into v_refund;
+            end if;
+            -- Leave five minutes for execution/network delays inside the provider's 24h
+            -- guarantee. Expiry never frees the reservation or generates a new key.
+            v_expires:=v_refund.first_provider_request_at+interval '23 hours 55 minutes';
+            return jsonb_build_object('refund_id',v_refund.id,'request_id',v_refund.request_id,
+              'allowed',v_now<v_expires,'first_provider_request_at',v_refund.first_provider_request_at,'expires_at',v_expires);
+          end $$;
+          revoke all on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) from public,anon,authenticated;
+          grant execute on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) to service_role;
+          notify pgrst,'reload schema';
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+          ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+          do $$ begin if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') then raise exception 'dispatch_access';end if;end $$;
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists(select from public.payment_provider_refunds where status in ('creating','pending') and first_provider_request_at is null) then raise exception 'missing_dispatch_history';end if;end $$;
+          create temp table installed_dispatch on commit drop as select id,first_provider_request_at from public.payment_provider_refunds;
+          do $$ begin
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then
+              raise exception using errcode='55000',message='disable_payments_before_rollback';
+            end if;
+          end $$;
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if found then
+              if v_attempt.booking_id<>v_booking.id or v_attempt.amount_minor<>v_amount then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+            else
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,'status',v_refund.status,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+          drop function if exists public.claim_yookassa_refund_dispatch(uuid,uuid,uuid);
+          do $$ begin if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null or exists(select from public.organization_payment_provider_settings where enabled) then raise exception 'unexpected_dispatch_or_enabled_shop';end if;end $$;
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists((table installed_dispatch except select id,first_provider_request_at from public.payment_provider_refunds) union all (select id,first_provider_request_at from public.payment_provider_refunds except table installed_dispatch)) then raise exception 'first_dispatch_changed';end if;end $$;
+          alter table public.payment_provider_refunds add column if not exists first_provider_request_at timestamptz;
+          -- Existing unknown operations may already have reached the provider. Use a
+          -- conservative lower bound; never extend their retry window on first claim.
+          update public.payment_provider_refunds set first_provider_request_at=created_at
+          where first_provider_request_at is null and status in ('creating','pending');
+
+          create or replace function public.get_minuta_payment_workspace(p_organization uuid)
+          returns jsonb language plpgsql stable security definer set search_path to '' as $$
+          declare v_role text; v_setting public.organization_payment_provider_settings%rowtype;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,auth.uid(),array['owner','admin']);
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization;
+            return jsonb_build_object(
+              'organization_id',p_organization,'current_role',v_role,
+              'settings',jsonb_build_object(
+                'enabled',coalesce(v_setting.enabled,false),'provider','yookassa',
+                'environment',coalesce(v_setting.environment,'test'),
+                'fiscalization_enabled',coalesce(v_setting.fiscalization_enabled,false),
+                'taxation',v_setting.taxation,'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+              ),
+              'recent_attempts',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select attempt.created_at,attempt.id,jsonb_build_object(
+                    'id',attempt.id,'booking_id',attempt.booking_id,'amount_minor',attempt.amount_minor,
+                    'currency',attempt.currency,'status',attempt.status,'captured_amount_minor',attempt.captured_amount_minor,
+                    'refunded_amount_minor',attempt.refunded_amount_minor,'environment',attempt.environment,
+                    'reserved_refund_amount_minor',balance.reserved_minor,
+                    'refundable_amount_minor',greatest(0,attempt.captured_amount_minor-attempt.refunded_amount_minor-balance.reserved_minor),
+                    'refund_in_progress',balance.in_progress,
+                    'created_at',attempt.created_at,'updated_at',attempt.updated_at,'last_error_code',attempt.last_error_code
+                  ) payload from public.payment_provider_attempts attempt
+                  left join lateral (
+                    select coalesce(sum(refund.amount_minor),0)::bigint reserved_minor,count(*)>0 in_progress
+                    from public.payment_provider_refunds refund
+                    where refund.attempt_id=attempt.id and refund.organization_id=p_organization
+                      and refund.status in ('creating','pending')
+                  ) balance on true
+                  where attempt.organization_id=p_organization order by attempt.created_at desc,attempt.id desc limit 50) row),'[]'::jsonb),
+              'recent_refunds',coalesce((select jsonb_agg(row.payload order by row.created_at desc,row.id desc)
+                from (select refund.created_at,refund.id,jsonb_build_object(
+                    'id',refund.id,'attempt_id',refund.attempt_id,'amount_minor',refund.amount_minor,
+                    'currency',refund.currency,'status',refund.status,'reason',refund.reason,
+                    'created_at',refund.created_at,'updated_at',refund.updated_at,'last_error_code',refund.last_error_code
+                  ) payload from public.payment_provider_refunds refund
+                  where refund.organization_id=p_organization order by refund.created_at desc,refund.id desc limit 50) row),'[]'::jsonb),
+              'recent_reconciliations',coalesce((select jsonb_agg(row.payload order by row.checked_at desc,row.id desc)
+                from (select reconciliation.checked_at,reconciliation.id,jsonb_build_object(
+                    'object_kind',reconciliation.object_kind,'attempt_id',reconciliation.attempt_id,
+                    'refund_id',reconciliation.refund_id,'provider_status',reconciliation.provider_status,
+                    'amount_minor',reconciliation.amount_minor,'currency',reconciliation.currency,
+                    'source',reconciliation.source,'outcome',reconciliation.outcome,
+                    'error_code',reconciliation.error_code,'checked_at',reconciliation.checked_at
+                  ) payload from public.payment_provider_reconciliations reconciliation
+                  where reconciliation.organization_id=p_organization
+                  order by reconciliation.checked_at desc,reconciliation.id desc limit 50) row),'[]'::jsonb)
+            );
+          end $$;
+
+          create or replace function public.prepare_yookassa_payment(p_manage_token uuid,p_idempotency_key uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_booking public.bookings%rowtype; v_setting public.organization_payment_provider_settings%rowtype;
+            v_attempt public.payment_provider_attempts%rowtype; v_service_name text; v_amount bigint;
+          begin
+            if p_manage_token is null or p_idempotency_key is null then
+              raise exception using errcode='22023',message='invalid_payment_request';
+            end if;
+            select booking.* into v_booking from public.bookings booking where booking.manage_token=p_manage_token;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.id::text,8701));
+            select booking.* into v_booking from public.bookings booking
+            where booking.manage_token=p_manage_token for update;
+            if not found then raise exception using errcode='P0002',message='booking_unavailable'; end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=v_booking.organization_id;
+            v_amount:=v_booking.deposit_amount_rub::bigint*100;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking.organization_id::text||':'||p_idempotency_key::text,8702));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.organization_id=v_booking.organization_id and attempt.idempotency_key=p_idempotency_key for update;
+            if not found and v_booking.payment_status='paid' then
+              -- Concurrent browser keys can alias the same open attempt. After settlement
+              -- recover that exact booking/amount/environment rather than issuing a charge.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.organization_id=v_booking.organization_id and attempt.booking_id=v_booking.id
+                and attempt.amount_minor=v_amount and attempt.currency='RUB'
+                and attempt.environment=v_setting.environment and attempt.status='succeeded'
+                and attempt.provider_payment_id is not null and attempt.captured_amount_minor=v_amount
+              order by attempt.created_at desc,attempt.id desc limit 1 for update;
+            end if;
+            if v_attempt.id is not null then
+              if v_attempt.booking_id is distinct from v_booking.id or v_attempt.amount_minor is distinct from v_amount
+                or v_attempt.currency is distinct from 'RUB' or v_attempt.environment is distinct from v_setting.environment then
+                raise exception using errcode='23505',message='payment_idempotency_conflict';
+              end if;
+              -- Recover this exact confirmed operation before rejecting a new payment.
+              -- No new provider operation is prepared for an already paid booking.
+              if v_attempt.status='succeeded' and v_attempt.provider_payment_id is not null
+                and v_attempt.captured_amount_minor=v_attempt.amount_minor then
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+              end if;
+            end if;
+            if v_booking.status='cancelled' or v_booking.deposit_amount_rub<=0 then
+              raise exception using errcode='P0001',message='booking_payment_not_available';
+            end if;
+            if v_booking.payment_status is distinct from 'pending' then
+              raise exception using errcode='P0001',message='booking_payment_not_pending';
+            end if;
+            if v_booking.payment_due_at is not null and v_booking.payment_due_at<=now() then
+              raise exception using errcode='P0001',message='booking_payment_expired';
+            end if;
+            if not coalesce(v_setting.enabled,false) then
+              return jsonb_build_object(
+                'mode','legacy_link','enabled',false,'booking_id',v_booking.id,
+                'fallback_url',case when coalesce(v_booking.payment_url,'')~*'^https://' then v_booking.payment_url else null end
+              );
+            end if;
+            if v_attempt.id is null then
+              -- A browser may lose its local request id after navigation or a crash. Reuse
+              -- the one open provider operation for this exact booking instead of creating
+              -- a second YooKassa payment with a fresh idempotence key.
+              select * into v_attempt from public.payment_provider_attempts attempt
+              where attempt.booking_id=v_booking.id and attempt.amount_minor=v_amount
+                and attempt.environment=v_setting.environment and attempt.status in ('creating','pending')
+              order by attempt.created_at desc limit 1 for update;
+            end if;
+            if v_attempt.id is null then
+              if exists(select 1 from public.payment_provider_attempts attempt
+                where attempt.booking_id=v_booking.id and attempt.status='succeeded'
+                  and attempt.captured_amount_minor>attempt.refunded_amount_minor) then
+                raise exception using errcode='P0001',message='booking_already_paid';
+              end if;
+              insert into public.payment_provider_attempts(
+                organization_id,booking_id,environment,idempotency_key,amount_minor
+              ) values(v_booking.organization_id,v_booking.id,v_setting.environment,p_idempotency_key,v_amount)
+              returning * into v_attempt;
+            end if;
+            select service.name into v_service_name from public.services service where service.id=v_booking.service_id;
+            return jsonb_build_object(
+              'mode','yookassa','enabled',true,'attempt_id',v_attempt.id,'organization_id',v_booking.organization_id,
+              'booking_id',v_booking.id,'booking_code',v_booking.booking_code,'environment',v_attempt.environment,
+              'idempotency_key',v_attempt.idempotency_key,'amount_minor',v_attempt.amount_minor,
+              'currency',v_attempt.currency,'status',v_attempt.status,
+              'provider_payment_id',v_attempt.provider_payment_id,'confirmation_url',v_attempt.confirmation_url,
+              'client_phone',v_booking.client_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          exception when unique_violation then
+            raise exception using errcode='P0001',message='payment_attempt_in_progress';
+          end $$;
+
+          create or replace function public.prepare_yookassa_refund(
+            p_organization uuid,p_attempt uuid,p_amount_minor bigint,p_request_id uuid,p_reason text,p_actor uuid
+          ) returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare
+            v_role text; v_attempt public.payment_provider_attempts%rowtype;
+            v_refund public.payment_provider_refunds%rowtype; v_reserved bigint; v_setting public.organization_payment_provider_settings%rowtype;
+            v_phone text; v_service_name text; v_booking uuid;
+          begin
+            v_role:=public.require_minuta_payment_role(p_organization,p_actor,array['owner','admin']);
+            if p_request_id is null or coalesce(p_amount_minor,0)<100 or char_length(btrim(coalesce(p_reason,''))) not between 8 and 500 then
+              raise exception using errcode='22023',message='invalid_refund_request';
+            end if;
+            select attempt.booking_id into v_booking from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization;
+            if v_booking is null then raise exception using errcode='P0001',message='payment_not_refundable'; end if;
+            perform pg_advisory_xact_lock(hashtextextended(v_booking::text,8701));
+            perform pg_advisory_xact_lock(hashtextextended(p_attempt::text,8703));
+            select * into v_attempt from public.payment_provider_attempts attempt
+            where attempt.id=p_attempt and attempt.organization_id=p_organization for update;
+            if not found or v_attempt.status<>'succeeded' or v_attempt.provider_payment_id is null then
+              raise exception using errcode='P0001',message='payment_not_refundable';
+            end if;
+            select * into v_setting from public.organization_payment_provider_settings setting
+            where setting.organization_id=p_organization and setting.enabled;
+            if not found then raise exception using errcode='P0001',message='yookassa_not_enabled'; end if;
+            select * into v_refund from public.payment_provider_refunds refund
+            where refund.organization_id=p_organization and refund.request_id=p_request_id for update;
+            if found then
+              if v_refund.attempt_id<>p_attempt or v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='23505',message='refund_idempotency_conflict';
+              end if;
+            else
+              select * into v_refund from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status in ('creating','pending')
+              order by refund.created_at desc limit 1 for update;
+              if found and v_refund.amount_minor<>p_amount_minor then
+                raise exception using errcode='55000',message='refund_in_progress';
+              end if;
+            end if;
+            if v_refund.id is null then
+              select coalesce(sum(refund.amount_minor),0) into v_reserved
+              from public.payment_provider_refunds refund
+              where refund.attempt_id=p_attempt and refund.status='succeeded';
+              if v_reserved+p_amount_minor>v_attempt.captured_amount_minor then
+                raise exception using errcode='P0001',message='refund_amount_exceeds_available';
+              end if;
+              if v_attempt.captured_amount_minor-(v_reserved+p_amount_minor) between 1 and 99 then
+                raise exception using errcode='P0001',message='refund_remainder_below_minimum';
+              end if;
+              insert into public.payment_provider_refunds(
+                organization_id,attempt_id,request_id,amount_minor,reason,requested_by
+              ) values(p_organization,p_attempt,p_request_id,p_amount_minor,btrim(p_reason),p_actor)
+              returning * into v_refund;
+              insert into public.payment_provider_audit_log(organization_id,actor_id,action,subject_id,details)
+              values(p_organization,p_actor,'refund_requested',v_refund.id,
+                jsonb_build_object('attempt_id',p_attempt,'amount_minor',p_amount_minor));
+            end if;
+            select booking.client_phone,service.name into v_phone,v_service_name
+            from public.bookings booking join public.services service on service.id=booking.service_id
+            where booking.id=v_attempt.booking_id;
+            return jsonb_build_object(
+              'refund_id',v_refund.id,'organization_id',p_organization,'attempt_id',p_attempt,
+              'request_id',v_refund.request_id,
+              -- Old handlers must stop before POST; the new handler claims dispatch below.
+              'status',case when v_refund.status='creating' and v_refund.provider_refund_id is null
+                then 'dispatch_required' else v_refund.status end,'amount_minor',v_refund.amount_minor,
+              'currency',v_refund.currency,'provider_payment_id',v_attempt.provider_payment_id,
+              'provider_refund_id',v_refund.provider_refund_id,
+              'environment',v_attempt.environment,'client_phone',v_phone,'service_name',coalesce(v_service_name,'Услуга'),
+              'fiscalization_enabled',v_setting.fiscalization_enabled,'taxation',v_setting.taxation,
+              'vat_code',v_setting.vat_code,'payment_mode',v_setting.payment_mode
+            );
+          end $$;
+
+          create or replace function public.claim_yookassa_refund_dispatch(p_refund uuid,p_request_id uuid,p_actor uuid)
+          returns jsonb language plpgsql security definer set search_path to '' as $$
+          declare v_refund public.payment_provider_refunds%rowtype; v_now timestamptz; v_expires timestamptz;
+          begin
+            select * into v_refund from public.payment_provider_refunds where id=p_refund for update;
+            if not found then raise exception using errcode='P0002',message='refund_unavailable'; end if;
+            perform public.require_minuta_payment_role(v_refund.organization_id,p_actor,array['owner','admin']);
+            if v_refund.request_id is distinct from p_request_id or v_refund.status<>'creating'
+              or v_refund.provider_refund_id is not null then
+              raise exception using errcode='55000',message='refund_not_dispatchable';
+            end if;
+            v_now:=clock_timestamp();
+            if v_refund.first_provider_request_at is null then
+              update public.payment_provider_refunds set first_provider_request_at=v_now where id=p_refund
+              returning * into v_refund;
+            end if;
+            -- Leave five minutes for execution/network delays inside the provider's 24h
+            -- guarantee. Expiry never frees the reservation or generates a new key.
+            v_expires:=v_refund.first_provider_request_at+interval '23 hours 55 minutes';
+            return jsonb_build_object('refund_id',v_refund.id,'request_id',v_refund.request_id,
+              'allowed',v_now<v_expires,'first_provider_request_at',v_refund.first_provider_request_at,'expires_at',v_expires);
+          end $$;
+          revoke all on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) from public,anon,authenticated;
+          grant execute on function public.claim_yookassa_refund_dispatch(uuid,uuid,uuid) to service_role;
+          notify pgrst,'reload schema';
+          do $$ begin if exists(select from (values ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+          ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+          ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+          ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6')) v(sig,h) left join pg_proc p on p.oid=to_regprocedure(v.sig) where not coalesce(p.prosecdef,false) or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h) then raise exception 'payment_contract_drift';end if;end $$;
+          do $$ begin if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute') then raise exception 'dispatch_access';end if;end $$;
+          do $$ begin if exists((table baseline_acl except select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure)) union all (select oid,proacl,proowner,proconfig from pg_proc where oid in ('public.get_minuta_payment_workspace(uuid)'::regprocedure,'public.prepare_yookassa_payment(uuid,uuid)'::regprocedure,'public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)'::regprocedure) except table baseline_acl)) then raise exception 'payment_permissions_changed';end if;end $$;
+          do $$ begin if exists((table baseline_rows except select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r) union all (select id, to_jsonb(r)-'updated_at'-'first_provider_request_at' as preserved from public.payment_provider_refunds r except table baseline_rows)) then raise exception 'refund_history_changed';end if;end $$;
+          do $$ begin if exists((table installed_dispatch except select id,first_provider_request_at from public.payment_provider_refunds) union all (select id,first_provider_request_at from public.payment_provider_refunds except table installed_dispatch)) then raise exception 'first_dispatch_changed';end if;end $$;
+          rollback;
+          select 'PAYMENT_REHEARSAL_OK';
+          PAYMENT_REHEARSAL_SQL
+          cat > SHA256SUMS <<'PAYMENT_REHEARSAL_SQL'
+          edad507fcc5921d2f8e1922c96e308a47e88186a7466897bb3d2175fafb92e01  offline-rehearsal.sql
+          PAYMENT_REHEARSAL_SQL
+          sha256sum --strict -c SHA256SUMS > manifest.log
+          cat > state.sql <<'PAYMENT_STATE_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'claim_absent',to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is null;
+          select 'column_absent',not exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped);
+          select 'enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'refunds',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'routine',p.oid::regprocedure::text,p.prosecdef,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,''),encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund','claim_yookassa_refund_dispatch') order by 1,2;
+          select 'relation',c.oid::regclass::text,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity,c.relforcerowsecurity from pg_class c where c.relnamespace='public'::regnamespace and c.relname in ('payment_provider_refunds','payment_provider_attempts','payment_provider_events','payment_provider_reconciliations','payment_provider_audit_log','organization_payment_provider_settings') order by 1,2;
+          rollback;
+          PAYMENT_STATE_SQL
+          run_payment() {
+            check107
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
+              printf 'Offline payment phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics | tail -1 || true
+              classify diagnostics
+              exit 1
+            }
+          }
+          stage=payment-before
+          run_payment supabase_admin state.sql before
+          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before)" = 1
+          test "$(grep -c '^claim_absent|t$' before)" = 1
+          test "$(grep -c '^column_absent|t$' before)" = 1
+          test "$(grep -c '^enabled_shops|0$' before)" = 1
+          test "$(grep -c '^routine|public\.get_minuta_payment_workspace(uuid)|' before)" = 1
+          test "$(grep -c '^routine|public\.prepare_yookassa_payment(uuid,uuid)|' before)" = 1
+          test "$(grep -c '^routine|public\.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)|' before)" = 1
+          test "$(grep -c '^relation|' before)" = 6
+          echo 'PASS payment rehearsal baseline: dispatch absent, no enabled shop, three original routines on the isolated clone'
+          stage=payment-rehearsal
+          run_payment postgres offline-rehearsal.sql rehearsal.log
+          test "$(cat rehearsal.log)" = 'PAYMENT_REHEARSAL_OK'
+          echo 'PASS pinned payment rehearsal exited zero and reported PAYMENT_REHEARSAL_OK after the common ROLLBACK'
+          stage=payment-after
+          run_payment supabase_admin state.sql after
+          cmp -s before after
+          (cd "$private" && sql <roles.sql >result.json && python3 compare.py >compare107.out 2>&1) && cat "$private/compare107.out"
+          check107
+          echo 'PASS payment rehearsal left routines, payment rows, schema and ACL inventory unchanged'
+          CHECK107
+          test -f "$RUNNER_TEMP/sealed/SHA256SUMS"
+          test "$(wc -l < "$RUNNER_TEMP/sealed/SHA256SUMS")" = 4
+          (cd "$RUNNER_TEMP/sealed" && sha256sum --strict -c SHA256SUMS >/dev/null)
+          bash -n "$RUNNER_TEMP/access107.sh"
+          bash "$RUNNER_TEMP/access107.sh"
+          name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter "name=^/${name}\$")"
+          echo 'PASS one-time payment rehearsal container removed'
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        with:
+          version: 2.117.0
+      - name: Apply pinned payment audit migration to production and deploy only yookassa-refund
+        if: github.event_name == 'push' && github.event.before == 'b7175c70e2f22cc2253bffdf2e6324e2ff93c5f1'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=release-setup
+          trap 'printf "Order107 production release stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}" && test -n "${SUPABASE_ACCESS_TOKEN:-}" && test -n "${GH_TOKEN:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/order107-release"
+          mkdir -m 700 "$work"
+          echo 'PASS production target guard verified the exact Supabase project and session endpoint'
+
+          stage=fetch-pinned-build
+          pr_sha=b8904cc14666f3570b16df7ff96877758cdb04ba
+          pr_get() {
+            curl --fail --silent --show-error --location \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/$1?ref=$pr_sha"
+          }
+          pr_get supabase/migrations/20261014232422_payment_audit_fixes.sql > "$work/payment_audit_fixes.sql"
+          pr_get supabase/functions/yookassa-refund/index.ts > "$work/yookassa-refund.index.ts"
+          test "$(sha256sum "$work/payment_audit_fixes.sql" | cut -d' ' -f1)" = e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916
+          test "$(sha256sum "$work/yookassa-refund.index.ts" | cut -d' ' -f1)" = f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca
+          test "$(git rev-parse HEAD:supabase/functions/_shared/yookassa.ts)" = 4683ae846b959d21f2a9cf0e8ca2701518bd5004
+          test "$(git rev-parse HEAD:supabase/config.toml)" = ed4d028d9ada655be69225541e30186e509edbdd
+          echo 'PASS PR 180 migration SQL and only the yookassa-refund handler fetched with exact pinned SHA256'
+
+          stage=precheck-sql
+          cat > "$work/pre.sql" <<'PRE107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $pre$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is not null then raise exception 'dispatch_already_present'; end if;
+            if exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped) then raise exception 'dispatch_column_already_present'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','c302388fa96e77271c5c564af1c5deb2714b1ef9718da41a6a7e458c357e23f4'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','afc47d78e3fb376d5817cd7c6c9649b4a3d92a6628e9a2826f0a58ec4cd733ea'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','66e3fd7d097c429b8ce43adf9e269282ac89aa967460e77df27f32dbb2aab07e'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_drift'; end if;
+          end $pre$;
+          select 'pre','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'pre','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at')::text,chr(10) order by (to_jsonb(r)-'updated_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'pre','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'pre','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'pre','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'pre','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'pre','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'pre','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          rollback;
+          PRE107_SQL
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e ORDER107_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$ORDER107_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Production phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -2 >&2 || true
+            exit 1
+          }
+
+          stage=production-precheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/pre.sql" > "$work/pre.out" || fail_prod
+          test "$(wc -l < "$work/pre.out")" = 10 || fail_prod
+          test "$(grep -c '^pre|enabled_shops|0$' "$work/pre.out")" = 1 || fail_prod
+          test "$(grep -c '^pre|acl|' "$work/pre.out")" = 3 || fail_prod
+          for t in refunds attempts events reconciliations audit_log settings; do
+            test "$(grep -c "^pre|$t|" "$work/pre.out")" = 1 || fail_prod
+          done
+          echo 'PASS production precheck: original definitions, absent dispatch, no enabled payment shop, baseline rows hashed'
+          sed 's/^pre[|]/evidence-pre /' "$work/pre.out" | grep -E '^evidence-pre (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' || true
+
+          stage=management-preflight
+          supabase --version
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-before.json"
+          jq -e 'any(.[]; (.slug // .name) == "yookassa-refund")' "$work/functions-before.json" >/dev/null
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions before yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-before.json"
+          echo 'PASS Supabase management token listed functions read-only; yookassa-refund present'
+
+          stage=production-apply
+          run_prod '-c statement_timeout=600000 -c lock_timeout=5000' \
+            psql -X -q -v ON_ERROR_STOP=1 -f - < "$work/payment_audit_fixes.sql" > "$work/apply.out" || fail_prod
+          echo 'PASS pinned payment_audit_fixes migration applied to production in one transaction'
+
+          stage=postcheck-sql
+          cat > "$work/post.sql" <<'POST107_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $post$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if to_regprocedure('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)') is null then raise exception 'dispatch_missing'; end if;
+            if not exists(select 1 from pg_attribute where attrelid='public.payment_provider_refunds'::regclass and attname='first_provider_request_at' and not attisdropped and format_type(atttypid,atttypmod)='timestamp with time zone') then raise exception 'dispatch_column_missing'; end if;
+            if exists(select 1 from public.organization_payment_provider_settings where enabled) then raise exception 'payment_shop_enabled'; end if;
+            if exists(select 1 from public.payment_provider_refunds where status in ('creating','pending') and (first_provider_request_at is null or first_provider_request_at is distinct from created_at)) then raise exception 'dispatch_history_mismatch'; end if;
+            if exists(select from (values
+                ('public.get_minuta_payment_workspace(uuid)','1c214781cfc3ff5094963cc648be101c1996d3d74cfe2896292c4c233deee297'),
+                ('public.prepare_yookassa_payment(uuid,uuid)','542c0801e25274a7279254bc409ac1b823ba46d140aba1cb03c02227f3e6beef'),
+                ('public.prepare_yookassa_refund(uuid,uuid,bigint,uuid,text,uuid)','dcfafee6cbbf9c997b464aa3b0d223cce4cdfd9e7b68827f6ddb3b780997a1be'),
+                ('public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','fd19d5948b1c610999adf9f49db280f440f37f2b95c6435ebaea15a045f194f6'))
+              v(sig,h)
+              left join pg_proc p on p.oid=to_regprocedure(v.sig)
+              where p.oid is null or not coalesce(p.prosecdef,false)
+                or encode(sha256(convert_to(replace(p.prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex') is distinct from v.h)
+            then raise exception 'payment_contract_post_drift'; end if;
+            if has_function_privilege('anon','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or has_function_privilege('authenticated','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+               or not has_function_privilege('service_role','public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)','execute')
+            then raise exception 'dispatch_access'; end if;
+          end $post$;
+          select 'post','claim_present','t';
+          select 'post','enabled_shops',count(*) from public.organization_payment_provider_settings where enabled;
+          select 'post','refunds',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)-'updated_at'-'first_provider_request_at')::text,chr(10) order by (to_jsonb(r)-'updated_at'-'first_provider_request_at')::text),''),'UTF8')),'hex') from public.payment_provider_refunds r;
+          select 'post','attempts',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_attempts r;
+          select 'post','events',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_events r;
+          select 'post','reconciliations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_reconciliations r;
+          select 'post','audit_log',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.payment_provider_audit_log r;
+          select 'post','settings',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_payment_provider_settings r;
+          select 'post','acl',p.oid::regprocedure::text,pg_get_userbyid(p.proowner),coalesce(p.proacl::text,'') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_payment_workspace','prepare_yookassa_payment','prepare_yookassa_refund') order by 2;
+          select 'post','claim_acl',coalesce(p.proacl::text,''),has_function_privilege('anon',p.oid,'execute'),has_function_privilege('authenticated',p.oid,'execute'),has_function_privilege('service_role',p.oid,'execute') from pg_proc p where p.oid='public.claim_yookassa_refund_dispatch(uuid,uuid,uuid)'::regprocedure;
+          rollback;
+          POST107_SQL
+
+          stage=production-postcheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/post.sql" > "$work/post.out" || fail_prod
+          test "$(wc -l < "$work/post.out")" = 12 || fail_prod
+          test "$(grep -c '^post|claim_present|t$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|enabled_shops|0$' "$work/post.out")" = 1 || fail_prod
+          test "$(grep -c '^post|claim_acl|.*|f|f|t$' "$work/post.out")" = 1 || fail_prod
+          grep -E '^pre[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/pre.out" | sed 's/^pre[|]/rows|/' > "$work/pre.rows"
+          grep -E '^post[|](enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings)[|]' "$work/post.out" | sed 's/^post[|]/rows|/' > "$work/post.rows"
+          test "$(wc -l < "$work/pre.rows")" = 7 || fail_prod
+          test "$(wc -l < "$work/post.rows")" = 7 || fail_prod
+          cmp -s "$work/pre.rows" "$work/post.rows" || fail_prod
+          grep '^pre|acl|' "$work/pre.out" | sed 's/^pre|/acl|/' > "$work/pre.acl"
+          grep '^post|acl|' "$work/post.out" | sed 's/^post|/acl|/' > "$work/post.acl"
+          test "$(wc -l < "$work/pre.acl")" = 3 || fail_prod
+          cmp -s "$work/pre.acl" "$work/post.acl" || fail_prod
+          echo 'PASS production postcheck: four pinned contract hashes, dispatch privileges and enabled shops verified; payment rows, settings and ACLs match baseline'
+          sed 's/^post[|]/evidence-post /' "$work/post.out" | grep -E '^evidence-post (enabled_shops|refunds|attempts|events|reconciliations|audit_log|settings|claim_present|claim_acl)[|]' || true
+
+          stage=edge-deploy
+          cp "$work/yookassa-refund.index.ts" supabase/functions/yookassa-refund/index.ts
+          test "$(git hash-object --no-filters supabase/functions/yookassa-refund/index.ts)" = ef541cc3e45b2ec8de8f869916a8b39256d35228
+          supabase functions deploy yookassa-refund --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+          echo 'PASS deployed only yookassa-refund from exact PR 180 build'
+
+          stage=edge-route
+          status="$(curl --silent --show-error --output "$work/yookassa-refund-route.json" --write-out '%{http_code}' "https://$PROJECT_REF.supabase.co/functions/v1/yookassa-refund")"
+          test "$status" = 405
+          jq -e '.error == "method_not_allowed"' "$work/yookassa-refund-route.json" >/dev/null
+          echo 'PASS yookassa-refund route answered 405 method_not_allowed without a provider request'
+
+          stage=edge-inventory
+          curl --fail --silent --show-error -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" > "$work/functions-after.json" || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-refund") | "evidence-functions after yookassa-refund version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
+          echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"
+      - name: Prepare pinned offline visit changes from the reviewed candidate
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "1bb3da06536436040b8411ebea2065f31e20306a"
+          mkdir -m 700 "$RUNNER_TEMP/visit-source"
+          while read -r out src; do
+            git show "HEAD:$src" > "$RUNNER_TEMP/visit-source/$out"
+          done <<'VISIT_SOURCES'
+          links-up.sql minuta-online-booking/recovery/candidates/visit-tools/links.sql
+          links-down.sql minuta-online-booking/recovery/candidates/visit-tools/links-rollback.sql
+          fields-up.sql minuta-online-booking/recovery/candidates/visit-tools/fields.sql
+          fields-down.sql minuta-online-booking/recovery/candidates/visit-tools/fields-rollback.sql
+          action-history-up.sql minuta-online-booking/scripts/action-history-candidate.sql
+          action-history-down.sql minuta-online-booking/scripts/action-history-rollback.sql
+          visit-materials-up.sql minuta-online-booking/scripts/visit-materials-candidate.sql
+          visit-materials-down.sql minuta-online-booking/scripts/visit-materials-rollback.sql
+          finance-up.sql minuta-online-booking/recovery/candidates/group-participant/finance-candidate.sql
+          finance-down.sql minuta-online-booking/recovery/candidates/group-participant/finance-rollback.sql
+          reminder-up.sql minuta-online-booking/recovery/candidates/group-participant/reminder-candidate.sql
+          reminder-down.sql minuta-online-booking/recovery/candidates/group-participant/reminder-rollback.sql
+          archive-up.sql minuta-online-booking/recovery/candidates/group-participant/archive-candidate.sql
+          archive-down.sql minuta-online-booking/recovery/candidates/group-participant/archive-rollback.sql
+          portfolio-reviews-up.sql minuta-online-booking/recovery/candidates/portfolio-reviews/candidate.sql
+          portfolio-reviews-down.sql minuta-online-booking/recovery/candidates/portfolio-reviews/rollback.sql
+          named-roles-up.sql minuta-online-booking/scripts/named-roles-candidate.sql
+          named-roles-down.sql minuta-online-booking/scripts/named-roles-rollback.sql
+          VISIT_SOURCES
+          test "$(ls -1 "$RUNNER_TEMP/visit-source/"*.sql | wc -l)" -eq 18
+      - name: Prepare pinned offline acl.sql
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/visit-source"
+          cat > acl.sql <<'END_VISIT_SQL'
+          begin read only;
+          do $acl$
+          declare n text; f oid; t oid; r text; p text;
+          begin
+           if current_database()<>'eldion_rehearsal' or current_user<>'postgres' then raise exception 'offline_only';end if;
+
+           if not has_schema_privilege('authenticated','public','usage') or not has_schema_privilege('anon','public','usage')
+           or not has_schema_privilege('service_role','public','usage') then raise exception 'schema_acl';end if;
+           if exists(select from (values ('ack_group_notification_candidate','public.ack_group_notification_candidate(uuid,uuid,text,text,timestamptz,text)'),('apply_visit_materials','public.apply_visit_materials(uuid,text,uuid,text,jsonb,text)'),('authorize_group_notification_candidate','public.authorize_group_notification_candidate(uuid,uuid)'),('claim_group_notifications_candidate','public.claim_group_notifications_candidate(text[],integer)'),('confirm_group_notification_delivery_candidate','public.confirm_group_notification_delivery_candidate(uuid,text,text,timestamptz,text)'),('correct_visit_materials','public.correct_visit_materials(uuid,uuid,text,jsonb,text)'),('enqueue_due_group_reminders_candidate','public.enqueue_due_group_reminders_candidate(integer)'),('enqueue_group_reminder_candidate','public.enqueue_group_reminder_candidate(uuid)'),('fail_group_notification_candidate','public.fail_group_notification_candidate(uuid,uuid,text,text,boolean,integer)'),('get_group_workspace_candidate','public.get_group_workspace_candidate(uuid,date,date,boolean)'),('get_minuta_portfolio_reviews','public.get_minuta_portfolio_reviews(uuid)'),('get_minuta_review_widget','public.get_minuta_review_widget(text,text)'),('get_minuta_visit_fields','public.get_minuta_visit_fields(uuid,uuid)'),('get_minuta_visit_links','public.get_minuta_visit_links(uuid,uuid)'),('group_event_start_candidate','public.group_event_start_candidate(date,time,text)'),('group_finance_cash_rows_candidate','public.group_finance_cash_rows_candidate(uuid,timestamptz,timestamptz,uuid)'),('group_reminder_current_candidate','public.group_reminder_current_candidate(public.notification_outbox)'),('group_reminder_payload_candidate','public.group_reminder_payload_candidate(public.notification_outbox)'),('minuta_named_change','public.minuta_named_change(uuid,text,text,boolean,boolean,uuid,uuid,uuid,text)'),('minuta_named_guard','public.minuta_named_guard(uuid,text)'),('minuta_named_workspace','public.minuta_named_workspace(uuid,bigint)'),('minuta_review_bind','public.minuta_review_bind()'),('minuta_review_edition','public.minuta_review_edition(public.booking_reviews,uuid,text)'),('minuta_review_guard','public.minuta_review_guard()'),('minuta_review_matches','public.minuta_review_matches(public.booking_reviews,public.bookings)'),('minuta_review_revoke','public.minuta_review_revoke()'),('moderate_minuta_portfolio_review','public.moderate_minuta_portfolio_review(uuid,uuid,bigint,text,text,boolean)'),('protect_group_outbox_candidate','public.protect_group_outbox_candidate()'),('protect_hidden_group_event_candidate','public.protect_hidden_group_event_candidate()'),('record_group_finance_candidate','public.record_group_finance_candidate(uuid,uuid,text,bigint,uuid,uuid,integer,uuid)'),('restore_visit_layers','public.restore_visit_layers(public.inventory_movements)'),('retry_group_reminder_candidate','public.retry_group_reminder_candidate(uuid)'),('save_minuta_visit_fields','public.save_minuta_visit_fields(uuid,uuid,integer,jsonb,uuid)'),('set_group_event_hidden_candidate','public.set_group_event_hidden_candidate(uuid,uuid,boolean,text,uuid)'),('set_minuta_visit_links','public.set_minuta_visit_links(uuid,uuid,uuid[],uuid,uuid)'),('sync_visit_materials','public.sync_visit_materials()'),('track_group_location_reminders_candidate','public.track_group_location_reminders_candidate()'),('track_group_reminder_epoch_candidate','public.track_group_reminder_epoch_candidate()'),('visit_material_actual','public.visit_material_actual(uuid)'),('visit_material_state','public.visit_material_state(uuid)')) v(nm,sig) left join pg_proc pp on pp.oid=to_regprocedure(v.sig)
+             where pp.oid is null or pp.prosecdef is distinct from (v.nm<>'minuta_review_edition')
+               or pp.proconfig is distinct from case when v.nm='claim_group_notifications_candidate' then array['search_path=pg_catalog, extensions'] else array['search_path=""'] end)
+           then raise exception 'signature_or_configuration';end if;
+           foreach n in array array['group_event_epochs_candidate','group_event_visibility_candidate','group_finance_original_checks_candidate','group_finance_original_functions_candidate','group_finance_sources_candidate','group_notification_leases_candidate','group_notification_receipts_candidate','group_participant_epochs_candidate','group_participant_terms_candidate','group_reminder_original_checks_candidate','group_reminder_original_functions_candidate','group_reminder_settings_candidate','group_visibility_commands_candidate','minuta_named_assignments','minuta_named_role_events','minuta_named_roles','minuta_review_actions','minuta_review_bindings','minuta_review_sources','visit_field_definitions','visit_field_requests','visit_field_values','visit_link_requests','visit_links','visit_material_before_fifo','visit_material_events','visit_material_returns']::text[] loop
+            select oid into strict t from pg_class where relnamespace='public'::regnamespace and relname=n and relkind='r' and relrowsecurity;
+            if pg_get_userbyid((select relowner from pg_class where oid=t))<>'postgres' then raise exception 'table_owner';end if;
+
+            if exists(select from pg_attribute where attrelid=t and attnum>0 and not attisdropped and attacl is not null)
+              then raise exception 'column_acl';end if;
+            if n=any(array['group_event_visibility_candidate','group_participant_terms_candidate','group_finance_sources_candidate']) then
+              if (select count(*) from pg_policy where polrelid=t)<>1 or not exists(
+                select from pg_policy where polrelid=t and polcmd='r' and polroles=array['authenticated'::regrole::oid] and polpermissive
+                  and polwithcheck is null and replace(pg_get_expr(polqual,polrelid),'public.','')=
+                  'has_organization_role(organization_id, ARRAY[''owner''::text, ''admin''::text])')
+                then raise exception 'group_policy_drift';end if;
+            elsif exists(select from pg_policy where polrelid=t) then raise exception 'unexpected_private_policy';end if;
+            foreach r in array array['anon','authenticated','service_role'] loop
+             if has_table_privilege(r,t,'SELECT') is distinct from (r='authenticated' and n=any(array['group_event_visibility_candidate','group_finance_sources_candidate','group_participant_terms_candidate']::text[]))
+              or has_table_privilege(r,t,'UPDATE,INSERT,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'table_acl';end if;
+            end loop;
+            if n=any(array['group_event_visibility_candidate','group_finance_sources_candidate','group_participant_terms_candidate']::text[]) and not exists(select from pg_policy where polrelid=t and polcmd='r') then raise exception 'policy_required';end if;
+           end loop;
+           foreach n in array array['ack_group_notification_candidate','apply_visit_materials','authorize_group_notification_candidate','claim_group_notifications_candidate','confirm_group_notification_delivery_candidate','correct_visit_materials','enqueue_due_group_reminders_candidate','enqueue_group_reminder_candidate','fail_group_notification_candidate','get_group_workspace_candidate','get_minuta_portfolio_reviews','get_minuta_review_widget','get_minuta_visit_fields','get_minuta_visit_links','group_event_start_candidate','group_finance_cash_rows_candidate','group_reminder_current_candidate','group_reminder_payload_candidate','minuta_named_change','minuta_named_guard','minuta_named_workspace','minuta_review_bind','minuta_review_edition','minuta_review_guard','minuta_review_matches','minuta_review_revoke','moderate_minuta_portfolio_review','protect_group_outbox_candidate','protect_hidden_group_event_candidate','record_group_finance_candidate','restore_visit_layers','retry_group_reminder_candidate','save_minuta_visit_fields','set_group_event_hidden_candidate','set_minuta_visit_links','sync_visit_materials','track_group_location_reminders_candidate','track_group_reminder_epoch_candidate','visit_material_actual','visit_material_state']::text[] loop
+            select oid into strict f from pg_proc where pronamespace='public'::regnamespace and proname=n;
+            if pg_get_userbyid((select proowner from pg_proc where oid=f))<>'postgres'
+               or has_function_privilege('authenticated',f,'EXECUTE') is distinct from (n=any(array['correct_visit_materials','get_group_workspace_candidate','get_minuta_portfolio_reviews','get_minuta_review_widget','get_minuta_visit_fields','get_minuta_visit_links','minuta_named_change','minuta_named_workspace','moderate_minuta_portfolio_review','record_group_finance_candidate','retry_group_reminder_candidate','save_minuta_visit_fields','set_group_event_hidden_candidate','set_minuta_visit_links','visit_material_state']::text[]))
+               or has_function_privilege('anon',f,'EXECUTE') is distinct from (n=any(array['get_minuta_review_widget']::text[]))
+               or has_function_privilege('service_role',f,'EXECUTE') is distinct from (n=any(array['ack_group_notification_candidate','authorize_group_notification_candidate','claim_group_notifications_candidate','confirm_group_notification_delivery_candidate','enqueue_due_group_reminders_candidate','enqueue_group_reminder_candidate','fail_group_notification_candidate']::text[]))
+               or exists(select from pg_proc p1, lateral aclexplode(coalesce(p1.proacl,acldefault('f',p1.proowner))) e where p1.oid=f and e.grantee=0)
+             then raise exception 'function_acl'; end if;
+           end loop;
+           if exists(select from public.booking_reviews where widget_approved or portfolio_removed or widget_context is not null or moderation_revision<>0)
+             or exists(select from public.notification_outbox where group_participant_id is not null)
+             or exists(select from public.inventory_movements where visit_origin is not null) then raise exception 'unexpected_seed';end if;
+          end $acl$;
+          rollback;
+          END_VISIT_SQL
+      - name: Prepare pinned offline catalog.sql
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/visit-source"
+          cat > catalog.sql <<'END_VISIT_SQL'
+          -- Rehearsal only. Compare catalog content by name to include ACL, role membership, RLS, triggers and definitions.
+          begin read only;
+          set local statement_timeout='100s';
+          set local search_path=pg_catalog,public;
+          do $guard$
+          begin
+           if current_database()<>'eldion_rehearsal' or current_setting('cron.launch_active_jobs')<>'off'
+             or current_setting('max_worker_processes')<>'0' or current_user<>'postgres'
+             or exists(select from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and backend_type='client backend')
+           then raise exception 'offline_only'; end if;
+          end $guard$;
+          with definitions(t,key,signature) as (
+           select 'table',c.relname::text,jsonb_build_array(c.relkind,pg_get_userbyid(c.relowner),c.relrowsecurity,c.relforcerowsecurity,c.relacl)::text
+           from pg_class c where relnamespace='public'::regnamespace and relkind in ('r','p','S','v','m')
+           union all select 'column',c.relname||'.'||a.attname,jsonb_build_array(format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attacl,a.attidentity,a.attgenerated,pg_get_expr(d.adbin,d.adrelid))::text
+           from pg_attribute a join pg_class c on c.oid=a.attrelid left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+           where c.relnamespace='public'::regnamespace and a.attnum>0 and not a.attisdropped
+           union all select 'function',oid::regprocedure::text,jsonb_build_array(pg_get_userbyid(proowner),proacl,pg_get_functiondef(oid))::text
+           from pg_proc where pronamespace='public'::regnamespace and prokind in ('f','p')
+           union all select 'constraint',conrelid::regclass::text||'.'||conname,pg_get_constraintdef(oid)||convalidated::text
+           from pg_constraint where connamespace='public'::regnamespace
+           union all select 'index',indexname,indexdef from pg_indexes where schemaname='public'
+           union all select 'policy',tablename||'.'||policyname,jsonb_build_array(permissive,roles,cmd,qual,with_check)::text from pg_policies where schemaname='public'
+           union all select 'trigger',tgrelid::regclass::text||'.'||tgname,pg_get_triggerdef(t.oid)||tgenabled::text from pg_trigger t join pg_class c on c.oid=t.tgrelid
+           where not t.tgisinternal and c.relnamespace='public'::regnamespace
+           union all select 'role',rolname,jsonb_build_array(rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolbypassrls,rolconfig)::text from pg_roles
+           union all select 'membership',roleid::text||':'||member::text,to_jsonb(a)::text from pg_auth_members a
+          )
+          select encode(sha256(convert_to(string_agg(jsonb_build_array(t,key,signature)::text,E'\n' order by t,key,signature),'UTF8')),'hex') from definitions;
+          -- Never output row contents. Compare the selected existing rows without the new nullable fields.
+          do $data$
+          declare t text; v text; n bigint; h text; combined text:='';
+          begin
+           foreach t in array array['bookings','booking_outcomes','booking_events','financial_transactions','inventory_movements','inventory_cost_allocations',
+           'inventory_cost_layers','inventory_movement_cost_snapshots','notification_outbox','group_booking_events','group_booking_participants',
+           'booking_reviews','organization_memberships','guest_bookings_v207','client_guests_v207'] loop
+            if to_regclass('public.'||t) is null or row_security_active(('public.'||t)::regclass) then raise exception 'incomplete_data_view';end if;
+            v:=case t when 'inventory_movements' then 'to_jsonb(r)-''visit_origin''' when 'notification_outbox' then 'to_jsonb(r)-''group_participant_id''' when 'booking_reviews' then 'to_jsonb(r)-array[''portfolio_removed'',''widget_approved'',''widget_context'',''moderation_revision'']' else 'to_jsonb(r)' end;
+            execute format('select count(*),coalesce(bit_xor(hashtextextended((%s)::text,11)),0)::text from public.%I r',v,t) into n,h;
+            combined:=combined||'/'||t||':'||n::text||':'||h;
+           end loop;
+           perform set_config('qa.records',encode(sha256(convert_to(combined,'UTF8')),'hex'),true);
+          end $data$;
+          select current_setting('qa.records');
+          rollback;
+          END_VISIT_SQL
+      - name: Prepare pinned offline legacy.sql
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/visit-source"
+          cat > legacy.sql <<'END_VISIT_SQL'
+          begin read only;
+          select encode(sha256(convert_to(string_agg(jsonb_build_array(oid,oid::regprocedure::text,proowner,proacl,prosecdef,proconfig)::text,E'\n' order by oid),'UTF8')),'hex')
+          from pg_proc where pronamespace='public'::regnamespace and not proname=any(array['ack_group_notification_candidate','apply_visit_materials','authorize_group_notification_candidate','claim_group_notifications_candidate','confirm_group_notification_delivery_candidate','correct_visit_materials','enqueue_due_group_reminders_candidate','enqueue_group_reminder_candidate','fail_group_notification_candidate','get_group_workspace_candidate','get_minuta_portfolio_reviews','get_minuta_review_widget','get_minuta_visit_fields','get_minuta_visit_links','group_event_start_candidate','group_finance_cash_rows_candidate','group_reminder_current_candidate','group_reminder_payload_candidate','minuta_named_change','minuta_named_guard','minuta_named_workspace','minuta_review_bind','minuta_review_edition','minuta_review_guard','minuta_review_matches','minuta_review_revoke','moderate_minuta_portfolio_review','protect_group_outbox_candidate','protect_hidden_group_event_candidate','record_group_finance_candidate','restore_visit_layers','retry_group_reminder_candidate','save_minuta_visit_fields','set_group_event_hidden_candidate','set_minuta_visit_links','sync_visit_materials','track_group_location_reminders_candidate','track_group_reminder_epoch_candidate','visit_material_actual','visit_material_state']::text[]);
+          rollback;
+          END_VISIT_SQL
+      - name: Prepare pinned offline cases.sql
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/visit-source"
+          cat > cases.sql <<'END_VISIT_SQL'
+          begin;
+          do $guard$
+          begin
+            if current_database() <> 'eldion_rehearsal' or current_setting('cron.launch_active_jobs') <> 'off'
+              or current_setting('max_worker_processes') <> '0' then raise exception 'isolated_database_required'; end if;
+            if (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace
+                and p.proname in ('record_minuta_report_file','list_minuta_report_files')
+                and p.prosecdef and p.proowner='postgres'::regrole
+                and has_function_privilege('authenticated',p.oid,'execute')
+                and not has_function_privilege('anon',p.oid,'execute')
+                and not has_function_privilege('service_role',p.oid,'execute')) <> 2
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','select')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','insert')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','update')
+              or has_table_privilege('authenticated','public.minuta_personal_data_access_log','delete')
+              then raise exception 'acl_mismatch'; end if;
+          end
+          $guard$;
+          -- ISOLATED TEST DATABASE ONLY. Caller owns transaction and cleanup.
+          select set_config('v123.actor',gen_random_uuid()::text,false);
+          select set_config('v123.org',gen_random_uuid()::text,false);
+          select set_config('v123.loc',gen_random_uuid()::text,false);
+          select set_config('v123.service',gen_random_uuid()::text,false);
+          select set_config('v123.date',(current_date+30)::text,false);
+          -- Avoid Auth signup hooks in synthetic test setup only. Product triggers below
+          -- run normally; migration/RPC never changes session_replication_role.
+          select set_config('qa11.staff',gen_random_uuid()::text,true),set_config('qa11.foreign',gen_random_uuid()::text,true);
+          set local session_replication_role=replica;
+          insert into auth.users(id,instance_id,aud,role,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+          select u::uuid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
+           u||'@example.invalid',now(),'{}','{}',now(),now() from unnest(array[current_setting('qa11.staff'),current_setting('qa11.foreign')]) as t(u);
+          insert into auth.users(id,instance_id,aud,role,email,email_confirmed_at,raw_app_meta_data,raw_user_meta_data,created_at,updated_at)
+          values(current_setting('v123.actor')::uuid,'00000000-0000-0000-0000-000000000000','authenticated','authenticated',
+           current_setting('v123.actor')||'@example.invalid',now(),'{}','{}',now(),now());
+          set local session_replication_role=origin;
+          set local role postgres;
+          insert into public.performer_profiles(id,display_name) values(current_setting('qa11.foreign')::uuid,'Other organization QA');
+          insert into public.performer_profiles(id,display_name) values(current_setting('v123.actor')::uuid,'V123 isolated fixture');
+          do $scope_fixture$
+          declare org uuid; loc uuid;
+          begin
+           select o.id,l.id into strict org,loc from public.organizations o
+           join public.locations l on l.organization_id=o.id and l.active and l.is_primary
+           join public.organization_memberships m on m.organization_id=o.id and m.user_id=current_setting('v123.actor')::uuid and m.active and m.role='owner'
+           where o.legacy_performer_id=current_setting('v123.actor')::uuid and o.status='active';
+           perform set_config('v123.org',org::text,true);
+           perform set_config('v123.loc',loc::text,true);
+          end
+          $scope_fixture$;
+          select set_config('request.jwt.claim.sub',current_setting('v123.actor'),true);
+          insert into public.services(id,performer_id,name,duration_minutes,price_rub,active)
+          values(current_setting('v123.service')::uuid,current_setting('v123.actor')::uuid,'V123 sixty minute technical reference',60,1000,true);
+          insert into public.provider_schedule(performer_id,weekday,enabled,start_time,end_time,slot_interval_minutes)
+          select current_setting('v123.actor')::uuid,day,true,'09:00','18:00',15 from generate_series(1,7) day
+          on conflict(performer_id,weekday) do update set enabled=true,start_time='09:00',end_time='18:00',break_start=null,break_end=null;
+          do $contact$
+          declare phone text:='+79'||lpad((floor(random()*1000000000))::bigint::text,9,'0');
+          begin
+           if exists(select from public.bookings where public.normalize_client_phone(client_phone)=public.normalize_client_phone(phone))
+             or exists(select from public.client_accounts where normalized_phone=public.normalize_client_phone(phone))
+           then raise exception 'fixture_collision';end if;
+           perform set_config('qa11.phone',phone,true);
+          end $contact$;
+          select set_config('qa11.a',gen_random_uuid()::text,true),set_config('qa11.b',gen_random_uuid()::text,true);
+          set local role authenticated;
+          select public.provider_book_appointment(current_setting('qa11.a')::uuid,current_setting('v123.service')::uuid,
+           current_date+3,'10:00'::time,'QA reference',current_setting('qa11.phone'));
+          select public.provider_book_appointment(current_setting('qa11.b')::uuid,current_setting('v123.service')::uuid,
+           current_date+3,'14:00'::time,'QA reference',current_setting('qa11.phone'));
+          set local role postgres;
+          do $rows$
+          declare a uuid;b uuid;org uuid:=current_setting('v123.org')::uuid;
+          begin
+           select id into strict a from public.bookings where request_id=current_setting('qa11.a')::uuid and organization_id=org and performer_id=current_setting('v123.actor')::uuid;
+           select id into strict b from public.bookings where request_id=current_setting('qa11.b')::uuid and organization_id=org and performer_id=current_setting('v123.actor')::uuid;
+           if a=b then raise exception 'fixture_conflict';end if;
+           perform set_config('qa11.first',a::text,true);
+           perform set_config('qa11.second',b::text,true);
+          end $rows$;
+          set local role authenticated;
+          set local role postgres;
+          select set_config('qa11.event',gen_random_uuid()::text,true),set_config('qa11.p',gen_random_uuid()::text,true),
+           set_config('qa11.cancelled',gen_random_uuid()::text,true);
+          insert into public.organization_memberships(organization_id,user_id,role,active,is_bookable)
+          values(current_setting('v123.org')::uuid,current_setting('qa11.staff')::uuid,'specialist',true,false);
+          do $membership$
+          begin
+           if not exists(select from public.organization_memberships where user_id=current_setting('qa11.foreign')::uuid and organization_id<>current_setting('v123.org')::uuid and active)
+           or exists(select from public.organization_memberships where user_id=current_setting('qa11.foreign')::uuid and organization_id=current_setting('v123.org')::uuid) then raise exception 'peer_fixture';end if;
+          end $membership$;
+          insert into public.group_booking_events(id,organization_id,location_id,performer_id,title,event_date,start_time,duration_minutes,capacity,status)
+          select id,current_setting('v123.org')::uuid,current_setting('v123.loc')::uuid,current_setting('v123.actor')::uuid,
+           'QA group',current_date+5,'11:00'::time,45,5,s from (values (current_setting('qa11.event')::uuid,'published'),(current_setting('qa11.cancelled')::uuid,'cancelled')) t(id,s);
+          insert into public.group_booking_participants(id,organization_id,event_id,request_id,booking_code,client_name,client_phone,phone_digits,status)
+          values(current_setting('qa11.p')::uuid,current_setting('v123.org')::uuid,current_setting('qa11.event')::uuid,gen_random_uuid(),
+          'GRP-'||upper(substr(md5(current_setting('qa11.p')),1,10)),'Sample',current_setting('qa11.phone'),public.normalize_client_phone(current_setting('qa11.phone')),'confirmed');
+          set local role authenticated;
+          do $actions$
+          declare org uuid:=current_setting('v123.org')::uuid; part uuid:=current_setting('qa11.p')::uuid;
+           ev uuid:=current_setting('qa11.cancelled')::uuid; req uuid:=gen_random_uuid(); rec jsonb; retry jsonb; actor uuid;
+          begin
+           if current_user<>'authenticated' or auth.uid() is distinct from current_setting('v123.actor')::uuid then raise exception 'scope';end if;
+           rec:=public.record_group_finance_candidate(org,part,'terms',10000,null,null,0,req);
+           retry:=public.record_group_finance_candidate(org,part,'terms',10000,null,null,0,req);
+           if (rec->'replayed') is distinct from 'false'::jsonb or retry is distinct from (rec||jsonb_build_object('replayed',true))
+             or (rec->>'terms_revision')::int is distinct from 1 or rec->>'transaction_id' is not null then raise exception 'terms_replay';end if;
+           req:=gen_random_uuid();
+           rec:=public.set_group_event_hidden_candidate(org,ev,true,'Sample event',req);
+           retry:=public.set_group_event_hidden_candidate(org,ev,true,'Sample event',req);
+           if (rec->>'hidden')::boolean is distinct from true or (rec->'replayed') is distinct from 'false'::jsonb
+            or retry is distinct from (rec||jsonb_build_object('replayed',true))
+            then raise exception 'visibility_replay';end if;
+           if (select count(*) from public.group_participant_terms_candidate where participant_id=part)<>1
+            or (select count(*) from public.group_finance_sources_candidate where participant_id=part)<>1
+            or (select count(*) from public.group_event_visibility_candidate where event_id=ev)<>1 then raise exception 'manager_scope';end if;
+           foreach actor in array array[current_setting('qa11.staff')::uuid,current_setting('qa11.foreign')::uuid] loop
+             perform set_config('request.jwt.claim.sub',actor::text,true);
+             if current_user<>'authenticated' or auth.uid() is distinct from actor then raise exception 'identity_change';end if;
+             if exists(select from public.group_participant_terms_candidate where participant_id=part)
+              or exists(select from public.group_finance_sources_candidate where participant_id=part)
+              or exists(select from public.group_event_visibility_candidate where event_id=ev) then raise exception 'unauthorized_ledger';end if;
+             begin
+              perform public.get_group_workspace_candidate(org,current_date,current_date+6,true);
+              raise exception 'hidden_events_leak';
+             exception when sqlstate '42501' then
+              if sqlerrm is distinct from (case when actor=current_setting('qa11.staff')::uuid then 'group_visibility_manager_required' else 'group_booking_management_denied' end) then raise;end if;
+             end;
+           end loop;
+           perform set_config('request.jwt.claim.sub',current_setting('v123.actor'),true);
+          end $actions$;
+
+          do $cases$
+          declare org uuid:=current_setting('v123.org')::uuid;
+           a uuid:=current_setting('qa11.first')::uuid;b uuid:=current_setting('qa11.second')::uuid;
+           req uuid:=gen_random_uuid();rec jsonb;field uuid;data jsonb;
+          begin
+           if auth.uid() is distinct from current_setting('v123.actor')::uuid then raise exception 'scope';end if;
+           rec:=public.set_minuta_visit_links(org,a,array[a,b],null,req);
+           if (rec->>'linked')::boolean is distinct from true
+            or rec is distinct from public.set_minuta_visit_links(org,a,array[b,a],null,req)
+            or jsonb_array_length(public.get_minuta_visit_links(org,b)->'visits') is distinct from 2
+           then raise exception 'links_replay';end if;
+           if (public.set_minuta_visit_links(org,b,null,(rec->>'group_id')::uuid,gen_random_uuid())->>'linked')::boolean is distinct from false then raise exception 'detach';end if;
+           rec:=public.save_minuta_visit_fields(org,null,0,'{"field_type":"text","field_key":"qa_field","label":"QA text","options":[],"required":true}'::jsonb,gen_random_uuid());
+           field:=(rec->>'definition_id')::uuid;
+           data:=jsonb_build_object(field::text,'Sample');req:=gen_random_uuid();
+           rec:=public.save_minuta_visit_fields(org,a,0,data,req);
+           if (rec->>'revision')::int is distinct from 1 or rec is distinct from public.save_minuta_visit_fields(org,a,0,data,req)
+             or (public.get_minuta_visit_fields(org,b)->>'revision')::int is distinct from 0 then raise exception 'fields_isolation';end if;
+           begin
+            perform public.save_minuta_visit_fields(org,a,0,data,gen_random_uuid());
+            raise exception 'missing_revision_conflict';
+           exception when sqlstate '40001' then null;
+           end;
+           if public.minuta_named_workspace(org,null) is null or public.get_minuta_portfolio_reviews(org) is null
+             or public.get_group_workspace_candidate(org,current_date,current_date+6,false) is null then raise exception 'read_contract';end if;
+           if not exists(select from public.booking_events where booking_id=a and organization_id=org and details->>'new_performer_id'=current_setting('v123.actor') and details ? 'new_duration_minutes') then raise exception 'event_missing';end if;
+           perform set_config('request.jwt.claim.sub',current_setting('qa11.foreign'),true);
+           if current_user<>'authenticated' or auth.uid() is distinct from current_setting('qa11.foreign')::uuid then raise exception 'foreign_identity';end if;
+           begin
+            perform public.get_minuta_visit_fields(org,a);raise exception 'foreign_fields';
+           exception when sqlstate '42501' then if sqlerrm<>'client_field_membership_required' then raise;end if;
+           end;
+           begin
+            perform public.get_minuta_visit_links(org,a);raise exception 'foreign_links';
+           exception when sqlstate '42501' then if sqlerrm<>'visit_link_denied' then raise;end if;
+           end;
+           begin
+            perform public.get_minuta_portfolio_reviews(org);raise exception 'foreign_reviews';
+           exception when sqlstate '42501' then if sqlerrm<>'review_access_denied' then raise;end if;
+           end;
+           begin
+            perform public.minuta_named_workspace(org,null);raise exception 'foreign_roles';
+           exception when sqlstate '42501' then if sqlerrm<>'owner_required' then raise;end if;
+           end;
+          end $cases$;
+          reset role;
+          rollback;
+          select 'VISIT_REHEARSAL_OK';
+          END_VISIT_SQL
+      - name: Rehearse pinned visit changes on a fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "1bb3da06536436040b8411ebea2065f31e20306a"
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          if script.count('unset password\n')!=1: raise SystemExit('archive guard drift')
+          script=script.replace('unset password\n','decrypt configuration.tgz | tar -xzOf - source-config/v204-rights > "$RUNNER_TEMP/source-config/v204-rights"\nunset password\n')
+          (Path(os.environ['RUNNER_TEMP'])/'visit-check.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/visit-check.sh" <<'CHECKVISIT'
+
+          stage=visits-isolation
+          [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+          test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+          test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+            and current_setting('max_worker_processes')='0'
+            and to_regprocedure('public.record_minuta_branch_expense_v201(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid,uuid)') is not null
+            and to_regprocedure('public.minuta_payroll_received_v202(uuid,uuid,integer)') is not null
+            and to_regclass('public.certificate_design_issues') is not null" </dev/null)" = t
+          stage=visits-access
+          rights="$RUNNER_TEMP/source-config/v204-rights"
+          if ! grep -Fxq 't|t|t|t|t|t|t' "$rights"; then
+            echo 'Required source capability missing. No grant inferred.'
+            exit 1
+          fi
+          # Each local grant is allowed only after the above read-only source proof.
+          check_rights(){ sql -f - < "$RUNNER_TEMP/v204-rights.sql" > observed-rights 2>rights.err; }
+          check_rights
+          IFS='|' read -r pu pc au ref cu ca uid < observed-rights
+          mirror(){
+            if [[ "$1" == f ]]; then
+              echo "Restoring missing local capability: $2"
+              sql -c "$3" </dev/null >grant.log 2>grant.err || { classify grant.err; exit 1; }
+            fi
+          }
+          mirror "$pu" postgres-public-usage 'GRANT USAGE ON SCHEMA public TO postgres'
+          mirror "$pc" postgres-public-create 'GRANT CREATE ON SCHEMA public TO postgres'
+          mirror "$au" postgres-auth-usage 'GRANT USAGE ON SCHEMA auth TO postgres'
+          mirror "$ref" postgres-auth-user-id-references 'GRANT REFERENCES (id) ON auth.users TO postgres'
+          mirror "$cu" authenticated-public-usage 'GRANT USAGE ON SCHEMA public TO authenticated'
+          mirror "$ca" authenticated-auth-usage 'GRANT USAGE ON SCHEMA auth TO authenticated'
+          mirror "$uid" authenticated-uid 'GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated'
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS seven required source capabilities matched on isolated database'
+          stage=check-offline-165
+          check165() {
+            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
+            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0'" </dev/null)" = t
+          }
+          check165
+          stage=visits-verify-source
+          check165
+          sql -c "select 'capture', p.proname, md5(replace(p.prosrc,chr(13),'')), length(p.prosrc) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('capture_minuta_booking_event_v93','capture_minuta_outcome_event_v93') order by 2" </dev/null || true
+          sql -c "select 'prosrc64', p.proname, encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('capture_minuta_booking_event_v93','capture_minuta_outcome_event_v93') order by 2" </dev/null || true
+          sql -c "select 'fn', p.oid::regprocedure::text, md5(replace(p.prosrc,chr(13),'')), length(p.prosrc) from pg_proc p where p.pronamespace='public'::regnamespace and p.prokind in ('f','p') order by 2" </dev/null || true
+          sql -c "select 'src64', p.oid::regprocedure::text, encode(convert_to(p.prosrc,'UTF8'),'base64') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('minuta_finance_event_rows_v163','minuta_branch_finance_v201','has_organization_role','write_minuta_group_booking_audit','minuta_financial_sha256_v129','require_minuta_financial_manager_v129','protect_minuta_financial_ledger_v129','assert_minuta_financial_transaction_balanced_v129','assert_minuta_financial_postings_balanced_v129','get_minuta_group_booking_role','get_minuta_group_booking_admin','claim_notification_outbox','claim_minuta_notification_outbox','fail_notification_outbox','ack_minuta_notification_outbox_v114','retry_notification_outbox','confirm_minuta_notification_delivery_v114','confirm_minuta_notification_delivery_v126','deactivate_minuta_notification_endpoint_v114','minuta_notification_next_allowed_at_v126','get_minuta_notification_workspace','record_minuta_inventory_cost_v130','minuta_provider_repeat_visit_payload_v164','create_minuta_team_booking_v102','get_minuta_report_export_bookings','get_minuta_report_export_imported_history','record_minuta_report_file','list_minuta_report_files','get_provider_booking_reviews','get_public_booking_reviews','get_client_bookings_v2','get_client_bookings_v3','get_public_service_cards_v159','get_public_service_reviews_v159') and md5(replace(p.prosrc,chr(13),'')) not in ('0bdf3b0983610a8954db719efbc6a18e','15be688877a275f32d4a84a67120714f','19693a3b132379ce13c22368a72b7d67','1ad0cf7e9492e0c689b97140a04bafc3','1ea101917ffe9bbcb9cf184f24f1622b','200c79408d6dce205b79168c17426a3b','25854544246a20731f82f2d9ef24d95d','26f49f82a4daaf51851d1d6425396496','28b98628dea0f955f3ee256bbfd078cd','2a0426f4beb28c689ee450b7dc66f7b3','30e68872ed0addf4630c1a6ed20082af','453c0dace435fd7a470fb75d3ef4b7b7','59c6cdeea66ceaafc1911c56b126e5da','61c3cd36e6678e896b69dc1566247623','65d39c12486b86ea138639a3bce63dee','681e1c7638507f314f5931283a338719','70c5d60f8c7372ed557c10578226ce41','789cbf6ff41a4e3c02ba1d6a0b48eac2','8362560ce1ad409a578d1a1967af4154','85f22f83e1aaa85b7f84f8030bdc3e1c','8e961cdc2d066c1d6c66edcba3ded322','9172827aaf5b1425333311aa113f65bd','9953a969721cc05ff3758c88d5a1fc0d','a585bac5de5d1aa837b5cce774ab1834','ad9b1adb4c74879c4ddc123aa870aa2e','b3478d17ca89629d7cd4e8cf0d9ac995','b6342a87fa3d7c9bc0803f4a52c9ae5d','bd12cd7f9b824336c5800774e946abbf','be07b6e734d4edb035bd1a69ada663b1','c55a431bd4d324b44b032d9fb306324a','cf24b8dfb149fcaece3e49f64f5504ce','d0552ab402572ff75a06e865d19487b9','d8b64816e5437d1bdee1ff718bd421a8','d98bad87f89a5116b9c4df99c197419d','e1f00bb34daa2802011237ef301a1c53','e9fbba8f0087dac7993bda98966217f4','eb94d6b0217f318dd6afdd00e1c6417f','f2783d8a8de3b4fb3b5ad7202f8d37cf','f3a1722dab47096327201a2d25986beb','f52ae242bc88a8d301c94b35749d4035','f9fc2852bd8c829742d7ece1f2367384') order by 2" </dev/null || true
+          sql -c "select 'review_diag1', count(*), count(*) filter (where b.id is null), count(*) filter (where b.id is not null and o.id is null), count(*) filter (where b.id is not null and b.client_account_id is distinct from r.client_account_id), count(*) filter (where b.id is not null and b.performer_id is distinct from r.performer_id), count(*) filter (where s.id is null), count(*) filter (where s.id is not null and s.performer_id is distinct from r.performer_id), count(*) filter (where b.id is not null and b.service_id is distinct from r.service_id) from public.booking_reviews r left join public.bookings b on b.id=r.booking_id left join public.services s on s.id=r.service_id left join public.organizations o on o.id=b.organization_id" </dev/null || true
+          sql -c "select 'review_diag2', r.published, count(*), count(*) filter (where r.client_account_id is null), count(*) filter (where r.performer_id is null), count(*) filter (where b.id is null), count(*) filter (where s.id is null), count(*) filter (where b.id is not null and o.id is null), count(*) filter (where b.id is not null and b.client_account_id is distinct from r.client_account_id), count(*) filter (where b.id is not null and b.performer_id is distinct from r.performer_id), count(*) filter (where s.id is not null and s.performer_id is distinct from r.performer_id), count(*) filter (where b.id is not null and b.service_id is distinct from r.service_id) from public.booking_reviews r left join public.bookings b on b.id=r.booking_id left join public.services s on s.id=r.service_id left join public.organizations o on o.id=b.organization_id where o.id is null or b.client_account_id is distinct from r.client_account_id or b.performer_id is distinct from r.performer_id or s.performer_id is distinct from r.performer_id or b.service_id is distinct from r.service_id group by 2 order by 2" </dev/null || true
+          sql -c "select 'review_diag3', count(*) filter (where b.client_account_id is null), count(*) filter (where b.client_account_id is not null), count(*) filter (where b.client_account_id is not null and b.client_account_id is distinct from r.client_account_id), count(*) filter (where r.client_account_id is null), count(*) filter (where b.id is null), count(*) filter (where s.id is null), count(*) filter (where o.id is null), count(*) filter (where b.performer_id is distinct from r.performer_id), count(*) filter (where s.performer_id is distinct from r.performer_id), count(*) filter (where b.service_id is distinct from r.service_id) from public.booking_reviews r left join public.bookings b on b.id=r.booking_id left join public.services s on s.id=r.service_id left join public.organizations o on o.id=b.organization_id where o.id is null or b.client_account_id is distinct from r.client_account_id or b.performer_id is distinct from r.performer_id or s.performer_id is distinct from r.performer_id or b.service_id is distinct from r.service_id" </dev/null || true
+          mkdir -m 700 "$private/visits"
+          cp "$RUNNER_TEMP/visit-source/"*.sql "$private/visits/"
+          cd "$private/visits"
+          cat > SHA256SUMS <<'PINNED_SUMS'
+          ec516aa511d8c946bca89fb9fbc6a11ff48d6665eae1ed734012940ee4fc02c4  links-up.sql
+          3ba947c5a7e380fed4fbca9e1b32c3862636d24d93a9db3d43fd2dca09836d46  links-down.sql
+          7009c6bb81ea52c733d560f0363c5ed8d093f2ba65857202e1a8b3ec651cdce8  fields-up.sql
+          601e487e1b5a10f6cf9aed50be5d918ec284134675fa012ac0fdff2deef3c8e1  fields-down.sql
+          36b09f80fdd88a5b026fe6d68ca3a0611eb41c52455958eba3016e96bf34f5e6  action-history-up.sql
+          be970b5d4bfeb0ed32ff0e4dd7f63f40854bb767a7a40172baee7504db51eaef  action-history-down.sql
+          2852502fa8de0a2a4f4799eadc7f1c6c9b1545c9a9f0d1cacdf875804618a34b  visit-materials-up.sql
+          d6cabf4855e704d017e9b275bdc387985b9eb1efce099cb5f450ca0f812726a1  visit-materials-down.sql
+          bb778faa9abdd75d49456c5a841219ef696b70c8d4d680df84222111d9f97289  finance-up.sql
+          06e169b37ea8156d367fa4027028e840969df94bd83ffc03fcbf5b689e9e0867  finance-down.sql
+          b1fa79878f33be2368af68068e72a432aefd1ce8c66d4e074808327201cd16b9  reminder-up.sql
+          d590afae3e844f6cfecf2bb2bb9b9b37bb5dde0618f221a3b43f3ac6d2a38dc5  reminder-down.sql
+          964ae026d106e4773b534ea5fba949d65337ba30f93b8415010ec209999181b2  archive-up.sql
+          f92fef0cfe661c567eb32230c78fbeb48f61efa2eac1cb88b03a15456c1e6f65  archive-down.sql
+          d436665e9bf42621e490828361b83072f262058a251177e9c0cd1ebb36432fa4  portfolio-reviews-up.sql
+          4844f75993db9db241f43fb4919485b3700e9378f2bfd06c5b1a5ec02d2e8140  portfolio-reviews-down.sql
+          32d2f0f06c5d224cd7106de72274ddc00be66e816307a7ec14472f1152951c54  named-roles-up.sql
+          00f6ee0e64e5b182b7f8d01f8d53ed91021865b313420d5cbb1ba03b00ff60a5  named-roles-down.sql
+          99608aa5de966075cc33ec1c4f8d5155aeea22f5839f0dc796990e5404ec887f  acl.sql
+          37513de8398795c65ec3d932c080782c03a2e4b3e9fe44767a7959ebbf5d571c  catalog.sql
+          6ea7a6ecad5ae59976ee2da3b03e9e2bc92f5237b2845abd34dfb6cbf76a88c3  legacy.sql
+          d0c27ddc07196374bc5a79ba6ffb80e3153ae0217a43eb3398b2bb711e4ed08d  cases.sql
+          PINNED_SUMS
+          sha256sum --strict -c SHA256SUMS > manifest.log
+          run_report() {
+            check165
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics || {
+              printf 'Offline phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics | tail -1 || true
+              classify diagnostics
+              sed -n '1,12p' diagnostics >&2 || true
+              exit 1
+            }
+          }
+
+          catalog(){
+            run_report postgres catalog.sql "$1"
+            run_report postgres legacy.sql "$1.legacy"
+            grep -Eq '^[0-9a-f]{64}$' "$1.legacy"
+            if [[ "$1" != before ]]; then cmp -s before.legacy "$1.legacy";fi
+            test "$(wc -l < "$1")" -eq 2
+            test "$(grep -cE '^[0-9a-f]{64}$' "$1")" -eq 2
+          }
+          stage=visits-before
+          catalog before
+          for f in links-up.sql fields-up.sql action-history-up.sql visit-materials-up.sql finance-up.sql reminder-up.sql archive-up.sql portfolio-reviews-up.sql named-roles-up.sql; do
+            stage="visits-install-$f"
+            run_report postgres "$f" "$f.log"
+          done
+          stage=visits-installed
+          catalog installed
+          cmp -s <(tail -1 before) <(tail -1 installed)
+          run_report postgres acl.sql access.log
+          echo 'PASS installed, original business-row checksums unchanged, ACL checked'
+          for f in named-roles-down.sql portfolio-reviews-down.sql archive-down.sql reminder-down.sql finance-down.sql visit-materials-down.sql action-history-down.sql fields-down.sql links-down.sql; do
+            stage="visits-rollback-$f"
+            run_report postgres "$f" "$f.log"
+          done
+          stage=visits-reverted
+          catalog reverted
+          cmp -s before reverted
+          (cd "$private" && sql <roles.sql >result.json && python3 compare.py >compare11.out 2>&1)
+          check_rights
+          cmp -s "$rights" observed-rights
+          echo 'PASS offline empty rollback restored baseline catalog, effective grants and row checksums'
+          sha256sum --strict -c SHA256SUMS > manifest.repeat.log
+          for f in links-up.sql fields-up.sql action-history-up.sql visit-materials-up.sql finance-up.sql reminder-up.sql archive-up.sql portfolio-reviews-up.sql named-roles-up.sql; do
+            stage="visits-reapply-$f"
+            run_report postgres "$f" "$f.repeat.log"
+          done
+          stage=visits-reapplied
+          catalog reapplied
+          cmp -s installed reapplied
+          run_report postgres acl.sql access.repeat.log
+          stage=visits-synthetic
+          run_report supabase_admin cases.sql cases.log
+          grep -Fxq 'VISIT_REHEARSAL_OK' cases.log
+          catalog final
+          cmp -s installed final
+          echo 'PASS isolated reapply, synthetic visit commands and foreign actor checks source dd2520fd7c2b97a05d3fd3ade4bcefa88b1eec27'
+          CHECKVISIT
+          bash -n "$RUNNER_TEMP/visit-check.sh"
+          bash "$RUNNER_TEMP/visit-check.sh"
