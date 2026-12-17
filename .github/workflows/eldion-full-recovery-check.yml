@@ -5020,3 +5020,327 @@ jobs:
           name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           test -z "$(docker ps -aq --filter "name=^/${name}\$")"
           echo 'PASS one-time loyalty rehearsal container removed'
+      - name: Rehearse pinned reminder single catch-up on a fresh isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'dff587e9c29226f15a99efb666de9cb4c0f221e0' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "dff587e9c29226f15a99efb666de9cb4c0f221e0"
+          source_path=.github/workflows/eldion-verify-archive-access.yml
+          test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
+          python3 - "$source_path" <<'PY'
+          from pathlib import Path
+          import os, sys, textwrap
+          parts=Path(sys.argv[1]).read_text().split('      - name: Verify access on isolated PostgreSQL with no network\n')
+          if len(parts)!=2: raise SystemExit('archive tool boundary changed')
+          script=textwrap.dedent(parts[1].split('        run: |\n',1)[1])
+          if script.count('$RUNNER_TEMP/encrypted/')!=1: raise SystemExit('archive path drift')
+          script=script.replace('$RUNNER_TEMP/encrypted/','$RUNNER_TEMP/sealed/')
+          (Path(os.environ['RUNNER_TEMP'])/'reminder-check.sh').write_text(script, encoding='utf-8')
+          PY
+          cat >> "$RUNNER_TEMP/reminder-check.sh" <<'CHECKREMINDER'
+
+          stage=reminder-isolation
+          t84() {
+            local name="$1" op="$2" got="$3" want="$4"
+            case "$op" in
+              eq) [ "$got" = "$want" ] || { printf 'CHECK84 failed: %s got=%s want=%s\n' "$name" "$got" "$want" >&2; return 1; } ;;
+              *) echo 'CHECK84 internal error' >&2; return 1 ;;
+            esac
+          }
+          check84() {
+            t84 db-name eq "$db" "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            t84 network eq "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" none
+            t84 ports eq "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" 0
+            [ -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}" ] || { echo 'CHECK84 failed: env-secret-flags' >&2; return 1; }
+            t84 sql-guard eq "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" t
+          }
+          check84
+          test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
+            and pid<>pg_backend_pid() and backend_type='client backend'" </dev/null)" = t
+          echo 'PASS reminder rehearsal uses the one-time networkless clone with no other client sessions'
+
+          stage=reminder-setup
+          check84
+          mkdir -m 700 reminder-check
+          cd reminder-check
+          git -C "$GITHUB_WORKSPACE" show "HEAD:minuta-online-booking/scripts/reminder-single-catchup-candidate.sql" > candidate.sql
+          git -C "$GITHUB_WORKSPACE" show "HEAD:minuta-online-booking/scripts/reminder-single-catchup-rollback.sql" > rollback.sql
+          test "$(sha256sum candidate.sql | cut -d' ' -f1)" = 052c22e7375049da2de92b08afde2b6545b341cdb553a76a7c00249ae683d937
+          test "$(sha256sum rollback.sql | cut -d' ' -f1)" = e4372a3fb936fadd0d305f5a9e1c21f16d7f1d56ed5cce320b906d0ebe81d64f
+          echo 'PASS pinned reminder candidate and rollback extracted from main by exact SHA256'
+
+          cat > state84.sql <<'STATE84'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(replace(p.prosrc,chr(13),''))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in('claim_minuta_notification_outbox','claim_minuta_notification_test_outbox_v128','claim_minuta_notification_outbox_before_catchup_once','claim_minuta_notification_test_outbox_v128_before_catchup_once','minuta_allow_catchup_reminder_claim','minuta_cancel_catchup_reminder_claim') order by 2;
+          select 'objects',to_regclass('public.minuta_catchup_install_state') is null,
+            to_regprocedure('public.minuta_allow_catchup_reminder_claim(uuid,uuid[],jsonb)') is null,
+            to_regprocedure('public.minuta_cancel_catchup_reminder_claim(uuid,uuid)') is null,
+            to_regprocedure('public.claim_minuta_notification_outbox_before_catchup_once(text[],integer)') is null,
+            to_regprocedure('public.claim_minuta_notification_test_outbox_v128_before_catchup_once(uuid,text,text)') is null,
+            (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ 'catchup')=0;
+          select 'rows','notification_outbox',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_outbox r;
+          select 'rows','notification_delivery_attempts',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_delivery_attempts r;
+          select 'rows','notification_recipient_endpoints',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_recipient_endpoints r;
+          select 'rows','organization_notification_settings',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.organization_notification_settings r;
+          select 'rows','organization_notification_channels',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.organization_notification_channels r;
+          select 'rows','notification_v114_organization_cutovers',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_v114_organization_cutovers r;
+          select 'bookings',count(*) from public.bookings;
+          select 'cron',count(*),encode(sha256(convert_to(coalesce(string_agg(jobid::text||':'||coalesce(jobname,'')||':'||schedule||':'||command||':'||active::text,'|' order by jobid),''),'UTF8')),'hex') from cron.job;
+          rollback;
+          STATE84
+
+          cat > state-installed84.sql <<'STATE84I'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(replace(p.prosrc,chr(13),''))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in('claim_minuta_notification_outbox','claim_minuta_notification_test_outbox_v128','claim_minuta_notification_outbox_before_catchup_once','claim_minuta_notification_test_outbox_v128_before_catchup_once','minuta_allow_catchup_reminder_claim','minuta_cancel_catchup_reminder_claim') order by 2;
+          select 'objects',to_regclass('public.minuta_catchup_install_state') is not null,
+            to_regprocedure('public.minuta_allow_catchup_reminder_claim(uuid,uuid[],jsonb)') is not null,
+            to_regprocedure('public.minuta_cancel_catchup_reminder_claim(uuid,uuid)') is not null,
+            to_regprocedure('public.claim_minuta_notification_outbox_before_catchup_once(text[],integer)') is not null,
+            to_regprocedure('public.claim_minuta_notification_test_outbox_v128_before_catchup_once(uuid,text,text)') is not null,
+            (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ 'catchup')=6;
+          select 'state',installed::text from public.minuta_catchup_install_state;
+          select 'key',k from public.minuta_catchup_install_state s, lateral jsonb_object_keys(s.fingerprint) k order by 2;
+          select 'rel',c.oid::regclass::text,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity::text,c.relforcerowsecurity::text
+           from pg_class c where c.oid='public.minuta_catchup_install_state'::regclass;
+          select 'rows','notification_outbox',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_outbox r;
+          select 'rows','notification_delivery_attempts',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_delivery_attempts r;
+          select 'rows','notification_recipient_endpoints',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_recipient_endpoints r;
+          select 'rows','organization_notification_settings',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.organization_notification_settings r;
+          select 'rows','organization_notification_channels',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.organization_notification_channels r;
+          select 'rows','notification_v114_organization_cutovers',count(*),encode(sha256(convert_to(coalesce(string_agg((to_jsonb(r)::text) collate "C",chr(10) order by (to_jsonb(r)::text) collate "C"),''),'UTF8')),'hex') from public.notification_v114_organization_cutovers r;
+          select 'bookings',count(*) from public.bookings;
+          select 'cron',count(*),encode(sha256(convert_to(coalesce(string_agg(jobid::text||':'||coalesce(jobname,'')||':'||schedule||':'||command||':'||active::text,'|' order by jobid),''),'UTF8')),'hex') from cron.job;
+          rollback;
+          STATE84I
+
+          cat > priv-before84.sql <<'PRIV84'
+          begin read only;
+          set local search_path=pg_catalog;
+          select 'priv',p.oid::regprocedure::text,has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in('claim_minuta_notification_outbox','claim_minuta_notification_test_outbox_v128') order by 2;
+          rollback;
+          PRIV84
+
+          cat > priv-installed84.sql <<'PRIV84I'
+          begin read only;
+          set local search_path=pg_catalog;
+          select 'priv',p.oid::regprocedure::text,has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in('claim_minuta_notification_outbox','claim_minuta_notification_test_outbox_v128','claim_minuta_notification_outbox_before_catchup_once','claim_minuta_notification_test_outbox_v128_before_catchup_once','minuta_allow_catchup_reminder_claim','minuta_cancel_catchup_reminder_claim') order by 2;
+          select 'tbl',has_table_privilege('anon','public.minuta_catchup_install_state','SELECT'),has_table_privilege('authenticated','public.minuta_catchup_install_state','SELECT'),has_table_privilege('service_role','public.minuta_catchup_install_state','SELECT');
+          rollback;
+          PRIV84I
+
+          cat > pins-before84.txt <<'PINS84'
+          claim_minuta_notification_outbox 61c3cd36e6678e896b69dc1566247623
+          claim_minuta_notification_test_outbox_v128 65ee03bbea0ce1739edda0a6d8d27470
+          PINS84
+          cat > pins-installed84.txt <<'PINS84I'
+          claim_minuta_notification_outbox 2e877f0b5e577e32c8b1a40a07874170
+          claim_minuta_notification_test_outbox_v128 465d7eabbb9cc291726a9ffec03ad8ac
+          claim_minuta_notification_outbox_before_catchup_once 61c3cd36e6678e896b69dc1566247623
+          claim_minuta_notification_test_outbox_v128_before_catchup_once 65ee03bbea0ce1739edda0a6d8d27470
+          minuta_allow_catchup_reminder_claim 9f1ae064e50e8762f773038734b9cc93
+          minuta_cancel_catchup_reminder_claim c411500b2e206bd60ba96579b81fa0b0
+          PINS84I
+          cat > privs-before84.txt <<'PRIVS84'
+          claim_minuta_notification_outbox f|f|t
+          claim_minuta_notification_test_outbox_v128 f|f|t
+          PRIVS84
+          cat > privs-installed84.txt <<'PRIVS84I'
+          claim_minuta_notification_outbox f|f|t
+          claim_minuta_notification_test_outbox_v128 f|f|t
+          claim_minuta_notification_outbox_before_catchup_once f|f|f
+          claim_minuta_notification_test_outbox_v128_before_catchup_once f|f|f
+          minuta_allow_catchup_reminder_claim f|f|f
+          minuta_cancel_catchup_reminder_claim f|f|f
+          PRIVS84I
+
+          run84() {
+            check84
+            docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics84 || {
+              printf 'Offline reminder phase %s stopped.\n' "$stage" >&2
+              grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics84 | tail -1 >&2 || true
+              sed -n 's/^psql:[^ ]* //p' diagnostics84 | cut -c1-200 | tail -2 >&2 || true
+              exit 1
+            }
+          }
+          checkpins84() {
+            local file="$1" list="$2" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="fn" && index($2,"public." n "(")==1 {print $NF}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Pin check failed for %s.\n' "$name" >&2; return 1; fi
+            done < "$list"
+          }
+          checkpriv84() {
+            local file="$1" list="$2" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="priv" && index($2,"public." n "(")==1 {print $3"|"$4"|"$5}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Privilege check failed for %s.\n' "$name" >&2; return 1; fi
+            done < "$list"
+          }
+          fn84() {
+            awk -F'|' -v n="$2" 'index($2,"public." n "(")==1 {print $3"|"$4"|"$5"|"$6"|"$7}' "$1"
+          }
+
+          stage=reminder-before
+          check84
+          run84 supabase_admin state84.sql before84
+          printf 'DIAG84 before fn=%s objects=%s rows=%s cron=%s\n' "$(grep -c '^fn|' before84)" "$(grep -c '^objects|' before84)" "$(grep -c '^rows|' before84)" "$(grep -c '^cron|' before84)"
+          t84 guard eq "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before84)" 1
+          t84 fn-count eq "$(grep -c '^fn|' before84)" 2
+          t84 objects-absent eq "$(grep '^objects|' before84)" 'objects|t|t|t|t|t|t'
+          t84 rows-count eq "$(grep -c '^rows|' before84)" 6
+          t84 bookings-count eq "$(grep -c '^bookings|' before84)" 1
+          t84 cron-count eq "$(grep -c '^cron|' before84)" 1
+          checkpins84 before84 pins-before84.txt
+          t84 meta-outbox eq "$(fn84 before84 claim_minuta_notification_outbox)" 'true|v|postgres|postgres=X/postgres,service_role=X/postgres|search_path=pg_catalog, extensions'
+          t84 meta-test-outbox eq "$(fn84 before84 claim_minuta_notification_test_outbox_v128)" 'true|v|postgres|postgres=X/postgres,service_role=X/postgres|search_path=""'
+          run84 supabase_admin priv-before84.sql priv-before84
+          checkpriv84 priv-before84 privs-before84.txt
+          echo 'PASS fresh isolated clone matches the reminder notification baseline: 2 pinned claim functions, no catch-up objects'
+
+          stage=reminder-install
+          check84
+          run84 postgres candidate.sql install84.log
+          test ! -s install84.log
+
+          stage=reminder-installed
+          run84 supabase_admin state-installed84.sql installed84
+          t84 guard eq "$(grep -c '^guard|eldion_rehearsal|off|0|t$' installed84)" 1
+          t84 fn-count eq "$(grep -c '^fn|' installed84)" 6
+          checkpins84 installed84 pins-installed84.txt
+          t84 meta-outbox eq "$(fn84 installed84 claim_minuta_notification_outbox)" 'true|v|postgres|postgres=X/postgres,service_role=X/postgres|search_path=""'
+          t84 meta-test-outbox eq "$(fn84 installed84 claim_minuta_notification_test_outbox_v128)" 'true|v|postgres|postgres=X/postgres,service_role=X/postgres|search_path=""'
+          t84 meta-allow eq "$(fn84 installed84 minuta_allow_catchup_reminder_claim)" 'true|v|postgres|postgres=X/postgres|search_path=""'
+          t84 meta-cancel eq "$(fn84 installed84 minuta_cancel_catchup_reminder_claim)" 'true|v|postgres|postgres=X/postgres|search_path=""'
+          t84 meta-outbox-before eq "$(fn84 installed84 claim_minuta_notification_outbox_before_catchup_once)" 'true|v|postgres|postgres=X/postgres|search_path=pg_catalog, extensions'
+          t84 meta-test-outbox-before eq "$(fn84 installed84 claim_minuta_notification_test_outbox_v128_before_catchup_once)" 'true|v|postgres|postgres=X/postgres|search_path=""'
+          t84 objects eq "$(grep '^objects|' installed84)" 'objects|t|t|t|t|t|t'
+          t84 manifest-state eq "$(grep '^state|' installed84)" 'state|true'
+          t84 manifest-keys eq "$(grep -c '^key|' installed84)" 6
+          for name in claim_minuta_notification_outbox claim_minuta_notification_outbox_before_catchup_once claim_minuta_notification_test_outbox_v128 claim_minuta_notification_test_outbox_v128_before_catchup_once minuta_allow_catchup_reminder_claim minuta_cancel_catchup_reminder_claim; do
+            t84 "manifest-key-${name}" eq "$(grep -cF -e "key|public.${name}(" -e "key|${name}(" installed84)" 1
+          done
+          t84 manifest-rel eq "$(grep -cE '^rel\|(public\.)?minuta_catchup_install_state\|postgres\|' installed84)" 1
+          t84 manifest-rel-acl eq "$(grep -E '^rel\|' installed84 | grep -cE '(anon|authenticated|service_role)=')" 0
+          t84 manifest-rel-rls eq "$(grep -E '^rel\|' installed84 | awk -F'|' '{print $5"|"$6}')" 'false|false'
+          run84 supabase_admin priv-installed84.sql priv-installed84
+          checkpriv84 priv-installed84 privs-installed84.txt
+          t84 table-priv eq "$(awk -F'|' '$1=="tbl" {print $2"|"$3"|"$4}' priv-installed84)" 'f|f|f'
+          cmp -s <(grep -E '^(rows|bookings|cron)\|' before84) <(grep -E '^(rows|bookings|cron)\|' installed84)
+          echo 'PASS pinned reminder candidate installed: 6 functions, manifest fingerprints, grants and row digests verified'
+
+          stage=reminder-smoke
+          cat > smoke84.sql <<'SMOKE84'
+          begin;
+          set local lock_timeout='5s';
+          set local statement_timeout='30s';
+          select 'guard',current_database(),current_setting('cron.launch_active_jobs'),current_setting('max_worker_processes'),inet_client_addr() is null;
+          select 'claim_empty',count(*) from public.claim_minuta_notification_outbox(array[]::text[],1);
+          select 'allow_missing',public.minuta_allow_catchup_reminder_claim('00000000-0000-4000-8000-000000000000'::uuid,array[]::uuid[],null::jsonb);
+          select 'cancel_missing' from (select public.minuta_cancel_catchup_reminder_claim('00000000-0000-4000-8000-000000000000'::uuid,'00000000-0000-4000-8000-000000000001'::uuid)) s;
+          set local "request.jwt.claim.role"='service_role';
+          set local "request.jwt.claims"='{"role":"service_role"}';
+          do $smoke$
+          begin
+            perform 1 from public.claim_minuta_notification_test_outbox_v128('00000000-0000-4000-8000-000000000000'::uuid,'rehearsal-reminder-none','telegram');
+            raise exception using errcode='P0001',message='reminder_rehearsal_test_claim_unexpected';
+          exception when sqlstate 'P0001' then
+            if sqlerrm<>'notification_test_target_not_claimable' then raise; end if;
+          end
+          $smoke$;
+          select 'smoke',1;
+          rollback;
+          SMOKE84
+          run84 postgres smoke84.sql smoke84.out
+          test "$(wc -l < smoke84.out)" = 5
+          grep -Fxq 'guard|eldion_rehearsal|off|0|t' smoke84.out
+          grep -Fxq 'claim_empty|0' smoke84.out
+          grep -Fxq 'allow_missing|f' smoke84.out
+          grep -Fxq 'cancel_missing' smoke84.out
+          grep -Fxq 'smoke|1' smoke84.out
+          run84 supabase_admin state-installed84.sql post-smoke84
+          cmp -s installed84 post-smoke84
+          echo 'PASS rolled-back scoped smoke: empty channel claim returned no rows, missing lookups refused, service_role test claim reached the original scope guard, no state change'
+
+          stage=reminder-repeat
+          check84
+          run84 postgres candidate.sql repeat84.log
+          test ! -s repeat84.log
+          stage=reminder-repeated
+          run84 supabase_admin state-installed84.sql repeated84
+          cmp -s installed84 repeated84
+          echo 'PASS repeated pinned reminder installation left the isolated clone in the identical installed state'
+
+          stage=reminder-drift-refused
+          cat > drift84-on.sql <<'DRIFT84'
+          alter function public.minuta_cancel_catchup_reminder_claim(uuid,uuid) rename to minuta_cancel_catchup_reminder_claim_drift84;
+          DRIFT84
+          cat > drift84-off.sql <<'DRIFT84'
+          alter function public.minuta_cancel_catchup_reminder_claim_drift84(uuid,uuid) rename to minuta_cancel_catchup_reminder_claim;
+          DRIFT84
+          run84 postgres drift84-on.sql drift84-on.log
+          test ! -s drift84-on.log
+          if docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d eldion_rehearsal -f - < rollback.sql > drift-refused.out 2> drift-refused.err; then
+            echo 'Isolated reminder rollback with a renamed helper unexpectedly succeeded.' >&2
+            exit 1
+          fi
+          grep -Fq 'single_catchup_wrapper_changed' drift-refused.err
+          test ! -s drift-refused.out
+          t84 drift-state eq "$(sql -c "select (to_regclass('public.minuta_catchup_install_state') is not null)
+            and (to_regprocedure('public.claim_minuta_notification_outbox(text[],integer)') is not null)
+            and (to_regprocedure('public.minuta_cancel_catchup_reminder_claim(uuid,uuid)') is null)
+            and exists(select 1 from public.minuta_catchup_install_state where installed)" </dev/null)" t
+          run84 postgres drift84-off.sql drift84-off.log
+          test ! -s drift84-off.log
+          run84 supabase_admin state-installed84.sql drift-restored84
+          cmp -s installed84 drift-restored84
+          echo 'PASS reminder rollback refused a renamed helper without changing state and continued after the helper was restored'
+
+          stage=reminder-rollback
+          check84
+          run84 postgres rollback.sql rollback84.log
+          test ! -s rollback84.log
+          stage=reminder-rolled
+          run84 supabase_admin state84.sql rolled84
+          cmp -s before84 rolled84
+          run84 supabase_admin priv-before84.sql priv-rolled84
+          cmp -s priv-before84 priv-rolled84
+          checkpins84 rolled84 pins-before84.txt
+          echo 'PASS isolated reminder rollback restored the baseline definitions, ownership, grants and row digests exactly'
+
+          stage=reminder-reapply
+          check84
+          run84 postgres candidate.sql reapply84.log
+          test ! -s reapply84.log
+          stage=reminder-reapplied
+          run84 supabase_admin state-installed84.sql reapplied84
+          cmp -s installed84 reapplied84
+          run84 supabase_admin priv-installed84.sql priv-reapplied84
+          cmp -s priv-installed84 priv-reapplied84
+          check84
+          echo 'REMINDER_REHEARSAL_OK'
+          CHECKREMINDER
+          test -f "$RUNNER_TEMP/sealed/SHA256SUMS"
+          test "$(wc -l < "$RUNNER_TEMP/sealed/SHA256SUMS")" = 4
+          (cd "$RUNNER_TEMP/sealed" && sha256sum --strict -c SHA256SUMS >/dev/null)
+          bash -n "$RUNNER_TEMP/reminder-check.sh"
+          bash "$RUNNER_TEMP/reminder-check.sh"
+          name="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -z "$(docker ps -aq --filter "name=^/${name}\$")"
+          echo 'PASS one-time reminder rehearsal container removed'
