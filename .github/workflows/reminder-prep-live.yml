@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   prep:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '3b0b7b2b0b5f4066d984d85fe697ba00c43d8cc3' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '484b824912c53c7e13b2ccfc7f1f0dedfc2ebb74' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder prep workflow stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "3b0b7b2b0b5f4066d984d85fe697ba00c43d8cc3"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "484b824912c53c7e13b2ccfc7f1f0dedfc2ebb74"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -232,6 +232,37 @@ jobs:
             replace(replace(pg_get_functiondef(to_regprocedure('public.get_available_slots(uuid,date,date,uuid)')),chr(10),' '),chr(13),' ') as src;
           select 'wf|basrc' as k,
             replace(replace(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')),chr(10),' '),chr(13),' ') as src;
+          select 'wf|bsvc' as k,b.service_id::text,coalesce(to_jsonb(s)->>'name','') as name,coalesce(to_jsonb(s)->>'active','') as active
+          from public.bookings b left join public.services s on s.id=b.service_id
+          where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675';
+          select 'wf|ctx' as k,public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)::text as ctx;
+          select 'wf|eds' as k,e.start_time::text,e.end_time::text,e.slot_interval_minutes::text,
+            coalesce(e.break_start::text,'') as break_start,coalesce(e.break_end::text,'') as break_end
+          from public.minuta_effective_day_schedule_v192(
+            'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',
+            (clock_timestamp() at time zone 'Europe/Samara')::date + 1,
+            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'organization')::uuid,
+            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'location')::uuid) e;
+          select 'wf|edoff' as k,f.off_date::text,f.all_day::text,coalesce(f.start_time::text,'') as st,coalesce(f.end_time::text,'') as en
+          from public.minuta_effective_days_off_v192(
+            'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',
+            (clock_timestamp() at time zone 'Europe/Samara')::date + 1,
+            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'organization')::uuid,
+            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'location')::uuid) f;
+          select 'wf|slotday2' as k,g.booking_date::text,count(*)::text
+          from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
+            (clock_timestamp() at time zone 'Europe/Samara')::date,
+            (clock_timestamp() at time zone 'Europe/Samara')::date + 7,null) g
+          group by g.booking_date order by g.booking_date;
+          select 'wf|slots2' as k,g.booking_date::text,g.booking_time::text
+          from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
+            (clock_timestamp() at time zone 'Europe/Samara')::date,
+            (clock_timestamp() at time zone 'Europe/Samara')::date + 2,null) g
+          where g.booking_date+g.booking_time > (clock_timestamp() at time zone 'Europe/Samara') + interval '30 minutes'
+            and g.booking_date+g.booking_time <= (clock_timestamp() at time zone 'Europe/Samara') + interval '23 hours'
+          order by g.booking_date,g.booking_time limit 20;
+          select 'wf|basrc2' as k,length(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')))::text as src_len,
+            replace(replace(substr(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')),6000,14000),chr(10),' '),chr(13),' ') as src_tail;
           rollback;
           REMINDER_PREP_GUARD_SQL
           if run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
