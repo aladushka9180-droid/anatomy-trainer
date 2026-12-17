@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Pin exact main state and scope
         env:
@@ -66,7 +66,7 @@ jobs:
             apply-production-v170) test "$CONFIRMATION" = BACKUP_RESTORE_ROLLBACK_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: node minuta-online-booking/booking-client-comment-v170-static-test.mjs
 
@@ -82,7 +82,7 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       PGOPTIONS: -c statement_timeout=120000 -c lock_timeout=10000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply twice, prove privileges, rollback and reapply
@@ -111,7 +111,7 @@ jobs:
             --arg rollback "$(sha256sum minuta-online-booking/supabase-migration-v170-rollback.sql|cut -d' ' -f1)" \
             '{status:"success",phase:"test-v170",commitSha:$sha,runId:$run,isolatedDatabase:true,applyTwice:true,rollbackVerified:true,reapplied:true,migrationSha256:$migration,rollbackSha256:$rollback,productionWritten:false}' \
             > "$RUNNER_TEMP/v170-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: v170-test-${{ github.run_id }}
           path: ${{ runner.temp }}/v170-test.json
@@ -129,7 +129,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate exact production prerequisites read-only
@@ -141,7 +141,7 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('v2',to_regprocedure('public.book_minuta_appointment_v2(uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer)') is not null,'bookings',to_regclass('public.bookings') is not null,'providerNote',exists(select 1 from information_schema.columns where table_schema='public' and table_name='bookings' and column_name='provider_note'),'v170AlreadyPresent',to_regprocedure('public.book_minuta_appointment_v3(uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer,text)') is not null)")"
           jq -e '.v2 and .bookings and .providerNote' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --argjson state "$state" '{status:"success",phase:"validate-production-v170",commitSha:$sha,readOnly:true,productionWritten:false,state:$state}' > "$RUNNER_TEMP/v170-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: v170-validation-${{ github.run_id }}
           path: ${{ runner.temp }}/v170-validation.json
@@ -159,7 +159,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Verify rollback proof, read-only validation, fresh backup and offline restore
         env:
@@ -205,7 +205,7 @@ jobs:
           test "$before" = "$after"
           trap - ERR
           jq -n --arg sha "${{ inputs.commit_sha }}" --argjson state "$state" --arg count "$after" '{status:"success",phase:"apply-production-v170",commitSha:$sha,state:$state,bookingCount:$count,productionWritten:true,businessRowsChanged:false,automaticRollbackArmed:true}' > "$RUNNER_TEMP/v170-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: v170-apply-${{ github.run_id }}
           path: ${{ runner.temp }}/v170-apply.json

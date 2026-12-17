@@ -30,7 +30,8 @@ function declaration(name) {
   return providerSource.slice(start, end);
 }
 const construction = between('const paymentController = ', 'paymentController.bind();', true);
-const sessionFunction = between('async function handleSession(session) {', 'async function providerAccessAllowed(');
+const history = providerSource.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+const sessionFunction = history + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
 const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController'].map(name => {
@@ -97,7 +98,7 @@ async function harness({ digestTicks = 0 } = {}) {
   const controllerStub = () => ({ reset() {}, setOrganization() {}, refreshAvailability: async () => {} });
   const ctx = {
     $, $$: () => [], Map, Set, Promise, Date, Intl,
-    currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
+    providerFourController:null,currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
     displayPreferencesSaveRevision: 0, displayPreferencesSaveTimer: null, synchronizationRetryTimer: null,
     notificationTimer: null, bookingsChannel: null, recoveryMode: false, bookingCreationReady: true,
     DEFAULT_DISPLAY_PREFERENCES: {}, DEFAULT_TELEGRAM_CLIENT_SETTINGS: {},
@@ -143,7 +144,7 @@ async function harness({ digestTicks = 0 } = {}) {
       ctx.bookingSessionItems = new Map([['current', { actor: ctx.currentUser.id }]]);
       ctx.writesAllowed = true;
     },
-    organizationFlowController: null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController: null,
     freeSlotsController: { invalidateScope() {} }, REPORT_DEMO_SLUG: 'fixture-demo',
   };
   ctx.localStorage = ctx.window.localStorage;
@@ -193,7 +194,7 @@ async function harness({ digestTicks = 0 } = {}) {
   ctx.window.MinutaPayments.createController = options => {
     optionsKeys = Object.keys(options).sort(); return actualCreate(options);
   };
-  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
+  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${declaration('syncProviderDisplayTimers')}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
   const controller = runInContext('paymentController', vm);
   async function switchOrg(organization, role = 'owner') {
     ctx.onOrgChange({ id: organization, current_role: role, public_slug: `fixture-${organization}` });

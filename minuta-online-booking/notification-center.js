@@ -141,6 +141,40 @@
     return { label:STATUS_LABELS[item.status] || item.status, detail:'', deliveryUnknown:false };
   }
 
+  function localDay(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return '';
+    return [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+  }
+
+  function deliveryRows(outbox, status, filters) {
+    return outbox.filter(item => {
+      if (filters.channel && item.channel !== filters.channel) return false;
+      if (filters.from || filters.to) {
+        const day = localDay(item.created_at);
+        if (!day || (filters.from && day < filters.from) || (filters.to && day > filters.to)) return false;
+      }
+      if (status === 'all') return true;
+      if (status === 'delivered') return Boolean(item.delivered_at);
+      if (status === 'transit') return !item.delivered_at && ['pending','sending','sent'].includes(item.status);
+      return item.status === 'failed' || item.status === 'cancelled' || item.last_error_code === 'telegram_delivery_unknown';
+    });
+  }
+
+  function deliveryFields(item) {
+    // Export fixed labels and formatted scalars only. Never copy payload, error text or recipient details.
+    const event = Object.hasOwn(EVENT_LABELS, item.kind) ? EVENT_LABELS[item.kind] : 'Уведомление';
+    return [formatMoment(item.created_at), CHANNEL_LABELS[item.channel], event, AUDIENCE_LABELS[item.audience],
+      deliveryStatus(item).label, item.attempts, formatMoment(item.sent_at), formatMoment(item.delivered_at)];
+  }
+
+  function deliveryCsv(rows) {
+    const headers = ['Создано', 'Канал', 'Событие', 'Аудитория', 'Статус', 'Попытки', 'Отправлено', 'Доставлено'];
+    const quote = value => '"' + String(value).replaceAll('"','""') + '"';
+    const csv = [headers, ...rows.map(deliveryFields)].map(row => row.map(quote).join(';')).join('\r\n');
+    return new Blob(['\ufeff', csv], { type:'text/csv;charset=utf-8' });
+  }
+
   function createController(options) {
     const { db, $, escapeHtml, notify, requireWrites } = options;
     let organization = null;
@@ -153,6 +187,8 @@
     let unavailableMessage = '';
     let activeTab = 'events';
     let deliveryFilter = 'attention';
+    let deliveryFilters = {};
+    let exportRequest = null;
     let draftMaster = false;
     let draftChannels = new Map();
     let dirty = false;
@@ -240,13 +276,20 @@
     }
     function setBusy(value) {
       busy = value;
-      $('#unifiedNotificationPanel')?.querySelectorAll('button,input').forEach((item) => {
+      $('#unifiedNotificationPanel')?.querySelectorAll('button,input,select').forEach((item) => {
         item.disabled = value || item.dataset.requiresEndpoint === 'true' || (item.dataset.managerOnly === 'true' && !manager());
       });
+      updateExportButton();
       setDirty(dirty);
+    }
+    function clearDeliveryFilters() {
+      deliveryFilters = {};
+      exportRequest = null;
+      $('#deliveryReportTools')?.remove?.();
     }
     function reset() {
       revision += 1;
+      clearDeliveryFilters();
       organization = null; payload = null; available = null; deliveryHealth = null; currentUserId = ''; busy = false; unavailableMessage = '';
       activeTab = 'events'; deliveryFilter = 'attention'; draftMaster = false; draftChannels = new Map(); dirty = false;
       if ($('#unifiedNotificationPanel')) $('#unifiedNotificationPanel').hidden = true;
@@ -327,12 +370,84 @@
     }
     async function setOrganization(next) {
       revision += 1;
+      clearDeliveryFilters();
       organization = next?.id ? next : null;
       payload = null; available = null; deliveryHealth = null; currentUserId = ''; busy = false; unavailableMessage = '';
       activeTab = 'events'; deliveryFilter = 'attention'; draftMaster = false; draftChannels = new Map(); dirty = false;
       if (!organization) { reset(); return; }
       render();
       await load();
+    }
+    function reportTools() {
+      const list = $('#unifiedNotificationDeliveries');
+      if (!list?.before || $('#deliveryReportTools')) return;
+      const tools = document.createElement('div');
+      tools.id = 'deliveryReportTools';
+      tools.innerHTML = `<div class="delivery-report-fields">
+        <label>Дата создания с<input type="date" id="deliveryReportFrom"></label>
+        <label>По<input type="date" id="deliveryReportTo" aria-label="Дата создания по"></label>
+        <label>Канал<select id="deliveryReportChannel"><option value="">Все каналы</option>${CHANNEL_CATALOG.map(key => `<option value="${key}">${CHANNEL_LABELS[key]}</option>`).join('')}</select></label>
+        <button type="button" class="secondary-button" id="deliveryReportCsv" aria-describedby="deliveryReportInfo">Скачать CSV</button>
+      </div>
+      <div class="delivery-report-footer"><small id="deliveryReportInfo" role="status"></small><button type="button" id="deliveryReportClear" hidden>Сбросить</button></div>`;
+      list.before(tools);
+    }
+    function updateExportButton() {
+      const button = $('#deliveryReportCsv');
+      if (!button || !payload) return;
+      const { from, to, channel } = deliveryFilters;
+      const invalid = from && to && from > to;
+      const count = deliveryRows(payload.outbox, deliveryFilter, deliveryFilters).length;
+      button.disabled = Boolean(busy || exportRequest || !currentUserId || !count || invalid);
+      $('#deliveryReportClear').hidden = !(from || to || channel);
+      $('#deliveryReportInfo').textContent = invalid ? 'Дата начала позже даты окончания.'
+        : `Выбрано ${count} из ${payload.outbox.length}. До 100 последних уведомлений. Время устройства. CSV без контактов.`;
+    }
+    async function exportDeliveries(button) {
+      if (busy || exportRequest || button.disabled || !payload || !currentUserId || !organization) return;
+      const snapshot = payload, user = currentUserId, org = organization.id, rev = revision;
+      if (typeof sessionGeneration === 'undefined' || typeof sessionIsCurrent !== 'function'
+        || typeof organizationController === 'undefined') { notify('Обновите страницу для проверки доступа.'); return; }
+      const filters = deliveryFilters, status = deliveryFilter, generation = sessionGeneration;
+      const request = {};
+      const activeScope = () => {
+        const active = organizationController?.getActiveOrganization?.();
+        return active?.id === org && active.current_role === snapshot.current_role;
+      };
+      const isCurrent = () => exportRequest === request && current(rev, org) && !busy && payload === snapshot
+        && user === currentUserId && sessionIsCurrent(user, generation) && activeScope()
+        && activeTab === 'deliveries' && status === deliveryFilter && filters === deliveryFilters
+        && button.isConnected && !button.closest('[hidden],[inert]')
+        && $('#deliveryReportFrom').value === (filters.from || '') && $('#deliveryReportTo').value === (filters.to || '')
+        && $('#deliveryReportChannel').value === (filters.channel || '');
+      const rows = deliveryRows(snapshot.outbox, status, filters);
+      if (!rows.length) return;
+      exportRequest = request;
+      updateExportButton();
+      try {
+        if (!isCurrent()) return;
+        const identity = await db.auth.getUser();
+        if (!isCurrent()) return;
+        if (identity.error || identity.data?.user?.id !== user) throw new Error('delivery_export_user');
+        const result = await db.rpc('get_minuta_notification_workspace', { p_organization:org });
+        if (!isCurrent()) return;
+        const fresh = !result.error && normalizeWorkspace(result.data, org, user);
+        if (!fresh || fresh.current_role !== snapshot.current_role) throw new Error('delivery_export_scope');
+        const selected = deliveryRows(fresh.outbox, status, filters);
+        // A server refresh can reorder entries created at the exact same time. Preserve screen order.
+        const byId = new Map(selected.map(item => [item.id, item]));
+        const signature = item => JSON.stringify([item.performer_id, item.created_at, item.status,
+          item.sent_at, item.delivered_at, ...deliveryFields(item)]);
+        if (selected.length !== rows.length || rows.some(item => !byId.has(item.id) || signature(byId.get(item.id)) !== signature(item))) {
+          notify('Журнал изменился. Обновите список перед выгрузкой.');
+          return;
+        }
+        reportExportDownload(deliveryCsv(rows), `eldion-deliveries-${localDay(new Date())}.csv`);
+      } catch {
+        if (isCurrent()) notify('Не удалось скачать журнал. Обновите данные и проверьте доступ.');
+      } finally {
+        if (exportRequest === request) { exportRequest = null; updateExportButton(); }
+      }
     }
     function render(error = null) {
       const panel = $('#unifiedNotificationPanel');
@@ -391,12 +506,9 @@
         button.classList.toggle('active', selected);
         button.setAttribute('aria-pressed', String(selected));
       });
-      const filteredOutbox = outbox.filter(item => {
-        if (deliveryFilter === 'all') return true;
-        if (deliveryFilter === 'delivered') return Boolean(item.delivered_at);
-        if (deliveryFilter === 'transit') return !item.delivered_at && ['pending','sending','sent'].includes(item.status);
-        return item.status === 'failed' || item.status === 'cancelled' || item.last_error_code === 'telegram_delivery_unknown';
-      });
+      if (activeTab === 'deliveries') reportTools();
+      const filteredOutbox = deliveryRows(outbox, deliveryFilter, deliveryFilters);
+      const narrowed = deliveryFilters.from || deliveryFilters.to || deliveryFilters.channel;
       $('#unifiedNotificationDeliveries').innerHTML = filteredOutbox.length ? filteredOutbox.map((item) => {
         const state = deliveryStatus(item);
         const context = item.context || {};
@@ -411,18 +523,24 @@
         const fallback = item.fallback_depth === 1 || item.fallback_of
           ? `Резервный канал${fallbackSource ? ` после ${CHANNEL_LABELS[fallbackSource.channel] || fallbackSource.channel}` : ''}`
           : '';
-        const details = [appointment || formatMoment(item.created_at), state.detail, fallback].filter(Boolean).join(' · ');
+        const details = [formatMoment(item.created_at), appointment, state.detail, fallback].filter(Boolean).join(' · ');
         const retry = item.status === 'failed' && !state.deliveryUnknown
           ? `<button class="secondary-button" style="min-height:44px" type="button" data-unified-retry="${escapeHtml(item.id)}">Повторить</button>`
           : '';
         return `<article class="organization-audit-data-row smart-delivery-row"><div><strong>${escapeHtml(CHANNEL_LABELS[item.channel] || item.channel)} · ${escapeHtml(EVENT_LABELS[item.kind] || item.kind)}</strong><small>${escapeHtml(details)}${escapeHtml(error)}</small></div><span><em>${escapeHtml(state.label)}</em>${retry}</span></article>`;
       }).join('')
-        : `<div class="provider-empty compact-empty"><strong>${deliveryFilter === 'attention' ? 'Ошибок, требующих внимания, нет' : 'В этой группе пока пусто'}</strong><small>Здесь показываются только подтверждённые сервером попытки доставки.</small></div>`;
+        : narrowed ? '<div class="provider-empty compact-empty"><strong>По этим фильтрам уведомлений нет</strong></div>'
+          : `<div class="provider-empty compact-empty"><strong>${deliveryFilter === 'attention' ? 'Ошибок, требующих внимания, нет' : 'В этой группе пока пусто'}</strong><small>Здесь показываются только подтверждённые сервером попытки доставки.</small></div>`;
       setBusy(busy);
       setDirty(dirty);
       global.refreshSectionNavigation?.();
     }
     function change(event) {
+      if (['deliveryReportFrom','deliveryReportTo','deliveryReportChannel'].includes(event.target.id) && payload && !busy) {
+        deliveryFilters = { from:$('#deliveryReportFrom').value, to:$('#deliveryReportTo').value, channel:$('#deliveryReportChannel').value };
+        render();
+        return;
+      }
       if (!organization || !manager() || busy) return;
       if (event.target.id === 'unifiedNotificationsEnabled') {
         draftMaster = event.target.checked;
@@ -455,6 +573,7 @@
             p_channel:item.channel,
             p_enabled:Boolean(draftChannels.get(channelKey(item.audience, item.channel)))
           });
+          if (!current(operationRevision, organizationId)) return;
           if (result?.error) throw result.error;
           normalized = normalizeWorkspace(result?.data, organizationId, currentUserId);
           if (!normalized) throw new Error('notification_channel_ack_invalid');
@@ -462,6 +581,7 @@
         }
         if (masterChanged) {
           const result = await db.rpc('set_minuta_notification_master', { p_organization:organizationId, p_enabled:draftMaster });
+          if (!current(operationRevision, organizationId)) return;
           if (result?.error) throw result.error;
           normalized = normalizeWorkspace(result?.data, organizationId, currentUserId);
           if (!normalized) throw new Error('notification_master_ack_invalid');
@@ -470,6 +590,7 @@
       } catch {
         if (!current(operationRevision, organizationId)) return;
         notify(saved ? 'Часть настроек не сохранена. Сверяем состояние.' : 'Не удалось сохранить настройки доставки');
+        setBusy(false);
         await load();
         return;
       } finally {
@@ -482,6 +603,14 @@
       notify(saved ? 'Настройки доставки сохранены' : 'Изменений нет');
     }
     async function click(event) {
+      if (event.target.closest('#deliveryReportClear')) {
+        for (const id of ['#deliveryReportFrom','#deliveryReportTo','#deliveryReportChannel']) $(id).value = '';
+        deliveryFilters = {};
+        render();
+        return;
+      }
+      const download = event.target.closest('#deliveryReportCsv');
+      if (download) { await exportDeliveries(download); return; }
       const tab = event.target.closest('[data-unified-tab]');
       if (tab) { activeTab = tab.dataset.unifiedTab; render(); return; }
       const filter = event.target.closest('[data-unified-delivery-filter]');

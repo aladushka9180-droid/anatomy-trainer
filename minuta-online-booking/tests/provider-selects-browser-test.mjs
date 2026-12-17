@@ -18,6 +18,32 @@ try {
   await page.goto(fixture.url,{waitUntil:'domcontentloaded'});
   await page.locator('body[data-provider-selects-ready]').waitFor();
   assert.equal(await page.locator('select.pro-select-native').count(),fixture.inventoryCount+3,'All published native fields and the dynamic session renderer are covered');
+  const visibility=await page.evaluate(async()=>{
+    const root=document.createElement('section');
+    root.hidden=true;
+    root.innerHTML='<div hidden><select style="display:none"><option>A</option><option>B</option></select></div>';
+    document.body.append(root);
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    await frame();
+    const field=root.querySelector('select'), trigger=field.nextElementSibling;
+    field.value='B';
+    const label=trigger.textContent.trim();
+    root.hidden=false;
+    await frame();
+    root.firstChild.hidden=false;
+    await frame();
+    const suppressed=trigger.hidden;
+    root.hidden=true;
+    field.style.display='';
+    field.selectedIndex=0;
+    await frame();
+    root.hidden=false;
+    await frame();
+    const shown=!trigger.hidden && trigger.getClientRects().length>0 && trigger.textContent.includes('A');
+    root.remove();
+    return {updated:label.includes('B'),suppressed,shown};
+  });
+  assert.deepEqual(visibility,{updated:true,suppressed:true,shown:true});
   const service=page.locator('[data-session-service]');
   const trigger=proxy(service);
   assert.match(await trigger.innerText(),/углублённый/);
@@ -113,6 +139,33 @@ try {
   await page.locator('#dynamicFields').evaluate(node=>node.remove());
   await dialog.waitFor({state:'hidden'});
   assert.equal(await page.getByRole('button',{name:/Группа:/}).count(),0);
+
+  // Deferred CSS in closed details must be synchronized before the fields become usable.
+  await page.evaluate(()=>{
+    const details=document.createElement('details');details.id='deferredFields';
+    details.innerHTML='<summary>Настройки<select id="summarySelect" aria-label="Краткий выбор"><option>A</option><option>B</option></select></summary><label>Скрытое поле<select id="deferredSelect" style="display:none"><option>A</option><option>B</option></select></label><details id="nestedFields"><summary>Вложенный выбор<select id="nestedSelect"><option>A</option><option>B</option></select></summary></details>';
+    document.querySelector('#bookingSheetContent').append(details);
+  });
+  await proxy(page.locator('#summarySelect')).click();
+  assert.equal(await dialog.isVisible(),true,'A select inside summary stays usable while details are closed');
+  await page.keyboard.press('Escape');
+  await page.locator('#deferredFields').evaluate(node=>{node.open=true});
+  await proxy(page.locator('#deferredSelect')).waitFor({state:'hidden'});
+  await page.locator('#deferredSelect').evaluate(node=>{node.style.display='';node.disabled=true});
+  assert.equal(await proxy(page.locator('#deferredSelect')).isDisabled(),true);
+  await page.locator('#deferredFields').evaluate(node=>{node.open=false});
+  await page.locator('#deferredSelect').evaluate(node=>{node.disabled=false;node.style.display='none'});
+  await page.locator('#deferredFields').evaluate(node=>{node.open=true});
+  await proxy(page.locator('#deferredSelect')).waitFor({state:'hidden'});
+  await page.locator('#deferredFields').evaluate(node=>{node.open=false});
+  await page.locator('#deferredSelect').evaluate(node=>{node.style.display=''});
+  await page.locator('#deferredFields').evaluate(node=>{node.open=true});
+  await proxy(page.locator('#deferredSelect')).click();
+  await dialog.getByRole('option',{name:'B',exact:true}).click();
+  assert.equal(await page.locator('#deferredSelect').inputValue(),'B','Reopening uses current native visibility and value');
+  await proxy(page.locator('#nestedSelect')).click();
+  await page.keyboard.press('Escape');
+  await page.locator('#deferredFields').evaluate(node=>node.remove());
 
   // Nested dialogs are used by imports, exports, widgets and other existing forms.
   await page.evaluate(()=>{

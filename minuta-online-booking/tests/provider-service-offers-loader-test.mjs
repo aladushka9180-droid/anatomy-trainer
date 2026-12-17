@@ -8,7 +8,9 @@ const worker = await readFile(new URL('sw.js', root), 'utf8');
 const updates = await readFile(new URL('site-update.js', root), 'utf8');
 const cacheVersion = worker.match(/CACHE = `\$\{CACHE_PREFIX\}v(\d+)`/)?.[1];
 assert.ok(cacheVersion);
-for (const asset of ['provider-ux.css', 'site-update.js', 'provider.js']) {
+const uxUrl = html.match(/href="(provider-ux\.css\?v=\d+)"/)?.[1];
+assert.ok(uxUrl && worker.includes("'./" + uxUrl + "'"), 'The independently versioned provider stylesheet must match the precache');
+for (const asset of ['site-update.js', 'provider.js']) {
   assert.ok(html.includes(`${asset}?v=${cacheVersion}`));
   assert.ok(worker.includes(`${asset}?v=${cacheVersion}`));
 }

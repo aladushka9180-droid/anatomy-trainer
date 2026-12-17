@@ -43,6 +43,8 @@ function boxWithRpc(rpc) {
     createOfflineBookingId:() => webcrypto.randomUUID(), db:{ rpc }
   });
   vm.runInContext(`let providerBookingWritePromise = null;\n${functions.map(actual).join('\n')}`, box);
+  vm.runInContext('window=globalThis;',box);
+  vm.runInContext(readFileSync(new URL('../client-guests.js',import.meta.url),'utf8'),box);
   return { box, sessionStorage };
 }
 
@@ -50,6 +52,29 @@ const successFor = params => ({ data:{
   booking_id:'33333333-3333-4333-8333-333333333333',
   booking_code:'MIN-ABCDEF1234', request_id:params.p_request_id
 }, error:null });
+
+for(const[flow,extra]of Object.entries({standard:{},repeat:{repeatSourceId:'source',repeatSourceSignature:'snapshot',repeatTotalPrice:100},visit:{visitTerms:{organizationId:'org',locationId:'location',minuteRateRub:5,durationMinutes:60,primaryAmountRub:300}}})){
+ test(`guest ${flow} keeps contact, original writer terms and exact retry`,async()=>{
+  const calls=[],guest={id:'60000000-0000-4000-8000-000000000001',name:'Гость',organizationId:'org'},draft={...payload,...extra,guest};
+  const{box}=boxWithRpc(async(name,params)=>{
+   calls.push({name,params});if(calls.length===1)throw Error('response lost');
+   return{data:{...successFor(params).data,guest_id:guest.id,guest_name:guest.name,organization_id:'org',location_id:'location',minute_rate_rub:5,duration_minutes:60,total_price_rub:300},error:null};
+  });
+  assert.equal((await box.submitProviderBookingAttempt(draft)).uncertain,true);
+  assert.equal((await box.submitProviderBookingAttempt({...draft,guest:{...guest,name:'Другой'}})).conflict,true);
+  assert.equal(calls.length,1);
+  assert.equal((await box.submitProviderBookingAttempt(draft)).ok,true);
+  assert.equal(calls[0].name,'book_minuta_guest_v207');assert.equal(calls[0].params.p_flow,flow);
+  assert.equal(calls[0].params.p_request_id,calls[1].params.p_request_id);
+  assert.equal(calls[0].params.p_params.p_client_name,payload.name);
+  assert.equal(calls[0].params.p_params.p_client_phone,payload.phone);
+ });
+}
+test('guest missing RPC never falls back to a contact-only booking',async()=>{
+ const calls=[];const{box}=boxWithRpc(async(name,params)=>{calls.push(name);return{error:{code:'PGRST202',message:'could not find provider_book_appointment p_request_id'},data:null};});
+ const result=await box.submitProviderBookingAttempt({...payload,guest:{id:'g',name:'Гость',organizationId:'org'}});
+ assert.equal(result.uncertain,true);assert.deepEqual(calls,['book_minuta_guest_v207']);
+});
 
 test('lost response retries the same request id and recovers the exact acknowledgement', async () => {
   const calls = [];

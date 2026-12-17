@@ -31,13 +31,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - run: node --check minuta-online-booking/retention-management.js
       - run: node minuta-online-booking/retention-v83-static-test.mjs
       - run: node minuta-online-booking/tests/retention-context-recovery-test.mjs
+      - run: node minuta-online-booking/tests/statistics-retention-segments-test.mjs
       - name: Install isolated browser dependencies
         shell: bash
         run: |

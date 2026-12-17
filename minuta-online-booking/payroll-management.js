@@ -27,8 +27,13 @@
     const { db, escapeHtml, notify, requireWrites, getCurrentUser, getSessionGeneration, sessionIsCurrent, applyWriteAvailability } = options;
     const select = options.$;
     const confirmAction = typeof options.confirmAction === 'function' ? options.confirmAction : message => typeof window.confirm === 'function' && window.confirm(message);
+    const wholeMoneyFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    const fractionalMoneyFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const numberFormat = new Intl.NumberFormat('ru-RU');
+    const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
+    const dateTimeFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     function $(selector) { return select(selector); }
-    let organization = null, payload = null, availability = null, requestRevision = 0, writePending = false, pendingOrganization;
+    let organization = null, payload = null, availability = null, requestRevision = 0, writePending = false, pendingOrganization, restoredFinancialScope = null, activeFinancialWrite = null;
     const disclosureSelector = '#payrollPlanCreator, #payrollPeriodCreator, .payroll-action-card, .payroll-items, #payrollAuditPanel';
     let disclosureBaselines = new WeakMap();
     const adjustmentIntents = new Map();
@@ -54,6 +59,96 @@
       } catch {}
     }
     function adjustmentKey(userId = getCurrentUser()?.id, organizationId = organization?.id) { return JSON.stringify([userId || '', organizationId || '']); }
+    function financialIntent(userId, organizationId) {
+      try {
+        const state = window.history?.state;
+        const saved = state?.minutaPayrollFinancialIntents?.[adjustmentKey(userId, organizationId)]
+          || (state?.minutaPayrollLedgerIntent?.rpc !== RPC.adjustment ? state?.minutaPayrollLedgerIntent : null);
+        if (!saved || saved.userId !== userId || saved.organizationId !== organizationId) return null;
+        return validRequestId(saved.requestId) && [RPC.payment, RPC.advance, RPC.offset, RPC.accrue, RPC.reverse].includes(saved.rpc)
+          && saved.parameters && typeof saved.parameters === 'object' && !Array.isArray(saved.parameters)
+          && saved.parameters.p_request_id === saved.requestId && saved.parameters.p_organization === organizationId ? saved : { invalid:true };
+      } catch { return { invalid:true }; }
+    }
+    function saveFinancialIntent(value, userId, organizationId, requestId) {
+      try {
+        const history = window.history, state = history?.state && typeof history.state === 'object' ? history.state : {};
+        if (typeof history?.replaceState !== 'function') return false;
+        const next = { ...state }, intents = { ...state.minutaPayrollFinancialIntents }, key = adjustmentKey(userId, organizationId);
+        if (value) intents[key] = value;
+        else if (intents[key]?.requestId === requestId) delete intents[key];
+        if (Object.keys(intents).length) next.minutaPayrollFinancialIntents = intents; else delete next.minutaPayrollFinancialIntents;
+        const legacy = next.minutaPayrollLedgerIntent;
+        if (legacy?.rpc !== RPC.adjustment && legacy?.userId === userId && legacy?.organizationId === organizationId
+          && legacy?.requestId === requestId) delete next.minutaPayrollLedgerIntent;
+        history.replaceState(next, '');
+        return value ? financialIntent(userId, organizationId)?.requestId === requestId : !financialIntent(userId, organizationId);
+      } catch { return false; }
+    }
+    function sameFinancialRequest(rpc, previous, next) {
+      const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+      return [...keys].every(key => key === 'p_request_id' || rpc === RPC.accrue && key === 'p_occurred_at' || previous[key] === next[key]);
+    }
+    function restoreFinancialForm() {
+      const userId = getCurrentUser()?.id, organizationId = organization?.id, key = adjustmentKey(userId, organizationId);
+      if (restoredFinancialScope === key) return;
+      restoredFinancialScope = key;
+      const intent = financialIntent(userId, organizationId);
+      if (!intent || intent.invalid) return;
+      const p = intent.parameters;
+      const fields = intent.rpc === RPC.payment ? {
+        payrollPaymentDebt:`${p.p_accrual_source}|${p.p_performer}`, payrollPaymentAccount:p.p_cash_or_bank_account, payrollPaymentAmount:p.p_amount_minor / 100
+      } : intent.rpc === RPC.advance ? {
+        payrollAdvancePerformer:p.p_performer, payrollAdvanceAccount:p.p_cash_or_bank_account, payrollAdvanceAmount:p.p_amount_minor / 100,
+        payrollAdvancePaidAt:Number.isNaN(new Date(p.p_occurred_at).getTime()) ? '' : localDateTime(new Date(p.p_occurred_at))
+      } : intent.rpc === RPC.offset ? {
+        payrollOffsetAdvance:p.p_advance_source, payrollOffsetDebt:`${p.p_accrual_source}|${payload.advances.find(item => String(item.id) === String(p.p_advance_source))?.performer_id || ''}`,
+        payrollOffsetAmount:p.p_amount_minor / 100
+      } : {};
+      for (const [id, value] of Object.entries(fields)) if ($(`#${id}`)) $(`#${id}`).value = value;
+      const selector = intent.rpc === RPC.payment ? '#payrollPaymentError' : intent.rpc === RPC.advance ? '#payrollAdvanceError' : intent.rpc === RPC.offset ? '#payrollOffsetError' : null;
+      if (selector) showError(selector, 'Результат операции не подтверждён. Восстановлены прежние данные; повтор проверит тот же запрос.');
+    }
+    function financialRecoveryDetails(intent) {
+      const p = intent.parameters, labels = { [RPC.payment]:'Выплата зарплаты', [RPC.advance]:'Аванс', [RPC.offset]:'Зачёт аванса', [RPC.accrue]:'Начисление зарплаты', [RPC.reverse]:'Отмена операции' };
+      return [labels[intent.rpc], p.p_performer && memberName(p.p_performer), p.p_period && periodName(p.p_period),
+        Number.isSafeInteger(p.p_amount_minor) && moneyMinor(p.p_amount_minor), p.p_reason].filter(Boolean).join(' · ');
+    }
+    function renderFinancialRecovery(canManage) {
+      const intent = financialIntent(getCurrentUser()?.id, organization?.id);
+      let holder = $('#payrollFinancialRecovery');
+      if (!intent || intent.invalid) { holder?.remove?.(); return; }
+      if (!holder) {
+        $('#payrollWorkspace').insertAdjacentHTML('afterbegin', '<div class="resource-inline-error" id="payrollFinancialRecovery" role="status"><div><strong>Результат операции не подтверждён</strong><small></small></div><button class="secondary-button" type="button" data-payroll-retry-financial data-payroll-write>Проверить и завершить</button></div>');
+        holder = $('#payrollFinancialRecovery');
+      }
+      holder.querySelector('small').textContent = financialRecoveryDetails(intent);
+      const button = holder.querySelector('[data-payroll-retry-financial]');
+      button.dataset.payrollRequestId = intent.requestId; button.disabled = !canManage;
+    }
+    function financialReplyMatches(rpc, parameters, result) {
+      const data = result?.data;
+      if (result?.error !== null || !data || Array.isArray(data) || !validRequestId(data.id)
+        || data.organization_id !== parameters.p_organization || data.request_id !== parameters.p_request_id) return false;
+      if (rpc === RPC.reverse) return data.reversal_of === parameters.p_transaction;
+      if (rpc === RPC.accrue) return validRequestId(data.transaction_id) && data.period_id === parameters.p_period
+        && Number.isSafeInteger(data.amount_minor) && data.amount_minor > 0;
+      if (!validRequestId(data.source_id) || data.amount_minor !== parameters.p_amount_minor) return false;
+      if (parameters.p_performer && data.performer_id !== parameters.p_performer) return false;
+      if (parameters.p_accrual_source && data.accrual_source_id !== parameters.p_accrual_source) return false;
+      if (parameters.p_advance_source && data.advance_source_id !== parameters.p_advance_source) return false;
+      return true;
+    }
+    function financialRefused(error) {
+      const refusals = {
+        '42501':['authentication_required','organization_access_denied','payroll_manager_role_required','owner_required'],
+        '22023':['invalid_payroll_payment','invalid_payroll_advance','invalid_payroll_advance_offset','invalid_payroll_accrual','invalid_payroll_reversal',
+          'payroll_payment_performer_mismatch','payroll_advance_performer_mismatch','payroll_payment_exceeds_debt','payroll_offset_exceeds_debt','payroll_offset_exceeds_advance','cash_or_bank_account_required'],
+        '23503':['payroll_performer_not_in_organization'],
+        '55000':['payroll_ledger_disabled','payroll_disabled','payroll_accrual_reversed','payroll_offset_source_reversed','payroll_settlements_must_be_reversed_first','payroll_advance_offsets_must_be_reversed_first']
+      };
+      return Boolean(refusals[String(error?.code || '')]?.includes(String(error?.message || '')));
+    }
     function syncAdjustmentLock() {
       const key = adjustmentKey(), intent = adjustmentIntents.get(key);
       if (adjustmentErrorKey && adjustmentErrorKey !== key) clearError('#payrollAdjustmentError');
@@ -74,6 +169,7 @@
     function unsupported(error) { return /PGRST202|42883|get_minuta_payroll_ledger_workspace_v136|function .* does not exist/i.test(`${error?.code || ''} ${error?.message || ''} ${error?.details || ''}`); }
     function scopeMatches(data, organizationId) { return Boolean(data && typeof data === 'object' && String(data.organization_id || '') === String(organizationId)); }
     function responseScopeMismatch(data, organizationId) { return Boolean(data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, 'organization_id') && String(data.organization_id || '') !== String(organizationId)); }
+    function settingReplyMatches(result, organizationId, enabled) { return result?.error === null && scopeMatches(result.data, organizationId) && result.data.enabled === enabled; }
     function setBusy(value) {
       $('#payrollPanel')?.querySelectorAll('[data-payroll-write]').forEach(control => {
         if (value && !control.disabled) { control.disabled = true; control.dataset.payrollBusy = 'true'; }
@@ -102,8 +198,9 @@
       if (!disclosureBaselines.has(opened)) disclosureBaselines.set(opened, disclosureState(opened));
     }
     function reset() {
-      requestRevision += 1; organization = null; payload = null; availability = null; writePending = false; pendingOrganization = undefined; activeAdjustmentWrite = null;
-      disclosureBaselines = new WeakMap();
+      requestRevision += 1; organization = null; payload = null; availability = null; writePending = false; pendingOrganization = undefined; activeAdjustmentWrite = null; activeFinancialWrite = null;
+      disclosureBaselines = new WeakMap(); restoredFinancialScope = null;
+      clearError('#payrollEnabledError');
       $('#payrollPanel').hidden = true; $('#payrollLoading').hidden = true; $('#payrollUnavailable').hidden = true; $('#payrollWorkspace').hidden = true;
     }
     async function setOrganization(next) {
@@ -114,7 +211,7 @@
         return { ok: false, optional: true, pending: true };
       }
       if (!normalized) { reset(); return { ok: false, optional: true }; }
-      if (organization?.id !== normalized.id) disclosureBaselines = new WeakMap();
+      if (organization?.id !== normalized.id) { disclosureBaselines = new WeakMap(); clearError('#payrollEnabledError'); }
       organization = normalized; pendingOrganization = undefined;
       const bounds = monthBounds();
       if (!$('#payrollStartDate').value) $('#payrollStartDate').value = bounds.start;
@@ -166,7 +263,7 @@
       if (!payload?.transactions.some(item => transactionRequestId(item) === intent.requestId)) return false;
       rememberIntent(null); clearError('#payrollAdjustmentError'); notify('Корректировка подтверждена по журналу зарплат'); return true;
     }
-    async function load({ reconcile = true } = {}) {
+    async function load({ reconcile = true, preserveWorkspace = false } = {}) {
       if (writePending) return { ok: false, optional: true, pending: true };
       const userId = getCurrentUser()?.id, generation = getSessionGeneration(), organizationId = organization?.id, range = validRange(), revision = ++requestRevision;
       if (!userId || !organizationId) { reset(); return { ok: false, optional: true }; }
@@ -174,20 +271,30 @@
         availability = 'error'; $('#payrollPanel').hidden = false; $('#payrollWorkspace').hidden = true; $('#payrollUnavailable').hidden = false;
         $('#payrollUnavailableText').textContent = 'Выберите период не более 366 дней.'; return { ok: false, optional: true, validation: true };
       }
-      availability = 'loading'; payload = null; $('#payrollPanel').hidden = false; $('#payrollLoading').hidden = false; $('#payrollUnavailable').hidden = true; $('#payrollWorkspace').hidden = true;
-      const { data, error } = await db.rpc(RPC.workspace, { p_organization: organizationId, p_start: range.start, p_end: range.end });
+      const keepWorkspace = preserveWorkspace && availability === 'ready' && scopeMatches(payload, organizationId);
+      const planPerformer = keepWorkspace ? $('#payrollPlanPerformer').value : null;
+      availability = 'loading'; payload = null; $('#payrollPanel').hidden = false; $('#payrollLoading').hidden = keepWorkspace; $('#payrollUnavailable').hidden = true; $('#payrollWorkspace').hidden = !keepWorkspace;
+      if (keepWorkspace) setBusy(true);
+      let result;
+      try { result = await db.rpc(RPC.workspace, { p_organization: organizationId, p_start: range.start, p_end: range.end }); }
+      catch (error) { result = { data:null, error }; }
+      const { data, error } = result || {};
       if (!sessionIsCurrent(userId, generation) || revision !== requestRevision || organization?.id !== organizationId) return { ok: false, optional: true, stale: true };
       $('#payrollLoading').hidden = true;
       if (error) {
+        $('#payrollWorkspace').hidden = true;
         availability = unsupported(error) ? 'unsupported' : 'error';
         if (availability === 'unsupported') { $('#payrollPanel').hidden = true; return { ok: false, optional: true, unsupported: true }; }
         $('#payrollUnavailable').hidden = false; $('#payrollUnavailableText').textContent = 'Команда и записи продолжают работать. Не удалось загрузить только зарплаты.'; return { ok: false, optional: true };
       }
       if (!scopeMatches(data, organizationId)) {
+        $('#payrollWorkspace').hidden = true;
         availability = 'error'; $('#payrollUnavailable').hidden = false; $('#payrollUnavailableText').textContent = 'Сервер вернул расчёты другой организации. Изменения заблокированы.';
         return { ok: false, optional: true, scopeMismatch: true };
       }
-      payload = normalize(data); availability = 'ready'; render(reconcile); return { ok: true, optional: true };
+      payload = normalize(data); availability = 'ready'; render(reconcile);
+      if (planPerformer !== null && payload.members.some(member => String(member.id) === planPerformer)) $('#payrollPlanPerformer').value = planPerformer;
+      return { ok: true, optional: true };
     }
 
     function memberName(id) { return payload.members.find(item => String(item.id) === String(id))?.display_name || 'Специалист'; }
@@ -200,11 +307,11 @@
       return [...ids].map(memberName).join(', ');
     }
     function minor(item, ...keys) { for (const key of keys) { const value = Number(item?.[key]); if (Number.isFinite(value)) return Math.round(value); } return 0; }
-    function moneyMinor(value) { const amount = Number(value || 0) / 100; return `${new Intl.NumberFormat('ru-RU', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 }).format(amount)} ₽`; }
-    function rubles(value) { return `${new Intl.NumberFormat('ru-RU').format(Number(value || 0))} ₽`; }
-    function percent(bps) { return `${(Number(bps || 0) / 100).toLocaleString('ru-RU')}%`; }
-    function dateLabel(value) { const date = new Date(value?.includes?.('T') ? value : `${value}T12:00:00`); return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }); }
-    function dateTimeLabel(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+    function moneyMinor(value) { const amount = Number(value || 0) / 100; return `${(Number.isInteger(amount) ? wholeMoneyFormat : fractionalMoneyFormat).format(amount)} ₽`; }
+    function rubles(value) { return `${numberFormat.format(Number(value || 0))} ₽`; }
+    function percent(bps) { return `${numberFormat.format(Number(bps || 0) / 100)}%`; }
+    function dateLabel(value) { const date = new Date(value?.includes?.('T') ? value : `${value}T12:00:00`); return Number.isNaN(date.getTime()) ? String(value || '') : dateFormat.format(date); }
+    function dateTimeLabel(value) { const date = new Date(value); return Number.isNaN(date.getTime()) ? '' : dateTimeFormat.format(date); }
     function optionList(items, selected, label) { return items.map(item => `<option value="${escapeHtml(item.id)}" ${String(item.id) === String(selected) ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join(''); }
     function empty(title, text) { return `<div class="provider-empty compact-empty"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(text)}</small></div>`; }
     function periodAmounts(period) {
@@ -277,7 +384,7 @@
       const emptyPeriodHint = !enabled
         ? payload.plans.length
           ? 'Учёт зарплаты выключен. Включите его выше, затем подготовьте расчёт.'
-          : 'Учёт зарплаты выключен. Добавьте правило начисления для сотрудника, затем включите учёт.'
+          : 'Учёт зарплаты выключен. Сначала включите его выше, затем добавьте правило начисления для сотрудника и подготовьте расчёт.'
         : 'Выберите даты выше и подготовьте расчёт. Начисление и выплата — отдельные действия.';
       $('#payrollPeriodsList').innerHTML = payload.periods.length ? payload.periods.map(item => periodCard(item, canManage, enabled)).join('') : empty('Расчётов пока нет', emptyPeriodHint);
       $('#payrollItemsList').innerHTML = payload.items.length ? payload.items.map(itemCard).join('') : empty('Начислений по визитам нет', 'Детализация появится после подготовки расчёта.');
@@ -293,11 +400,14 @@
       $('#payrollAdvancePanel').hidden = !payload.payment_accounts.length; $('#payrollPaymentPanel').hidden = !debtRows.length || !payload.payment_accounts.length; $('#payrollOffsetPanel').hidden = !debtRows.length || !openAdvances.length; $('#payrollAuditPanel').hidden = !canManage;
       $('#payrollAuditCount').textContent = String(payload.transactions.length); $('#payrollAuditList').innerHTML = payload.transactions.length ? payload.transactions.map(item => transactionCard(item, canManage)).join('') : empty('Операций пока нет', 'Начисления, выплаты, авансы и отмены появятся здесь.');
       if (reconcile) reconcileIntent();
-      setBusy(false); syncAdjustmentLock(); applyWriteAvailability(); syncAdjustmentLock();
+      restoreFinancialForm(); setBusy(false); renderFinancialRecovery(canManage); syncAdjustmentLock(); applyWriteAvailability(); syncAdjustmentLock();
     }
 
     function userError(error) {
       const source = `${error?.message || ''} ${error?.details || ''}`;
+      if (source.includes('finance_disabled')) return 'Сначала включите единый финансовый учёт в разделе «Продажи», затем повторите включение зарплат.';
+      if (source.includes('payroll_ledger_historical_reconciliation_required')) return 'Для включения нужна сверка ранее утверждённых расчётов. Обратитесь к владельцу организации.';
+      if (source.includes('payroll_setting_unconfirmed')) return 'Результат изменения настройки не подтверждён. Обновите данные и проверьте положение переключателя.';
       const messages = [['payroll_ledger_disabled','Сначала включите учёт зарплаты.'],['payroll_disabled','Сначала включите учёт зарплаты.'],['payroll_period_not_accrued','Сначала зафиксируйте начисление этого периода.'],['payroll_period_already_accrued','Этот период уже начислен. Повторная запись не создана.'],['payroll_debt_exceeded','Сумма выплаты больше текущего долга.'],['payroll_advance_exceeded','Сумма зачёта больше остатка аванса или долга.'],['payroll_adjustment_kind_invalid','Выберите премию или удержание.'],['payroll_amount_invalid','Введите положительную сумму в целых рублях.'],['payroll_transaction_not_reversible','Эту запись нельзя отменить. История не изменена.'],['payroll_period_overlap','Для этого филиала уже есть пересекающийся расчёт.'],['payroll_plan_overlap','У сотрудника уже действует правило начисления на этот период.'],['payroll_plan_missing_for_completed_booking','Для завершённого визита не найдено правило начисления.'],['payroll_requires_completed_bookings','В периоде нет завершённых записей для расчёта.'],['owner_required','Это действие доступно только владельцу.'],['organization_access_denied','Недостаточно прав для этой организации.']];
       return messages.find(([key]) => source.includes(key))?.[1] || 'Операция не записана. Проверьте данные и повторите.';
     }
@@ -372,29 +482,70 @@
     async function mutate(rpc, parameters, button, success, errorSelector, withRequestId = false) {
       if (rpc === RPC.adjustment) return mutateAdjustment(parameters, button, errorSelector);
       if (!requireWrites() || writePending || availability !== 'ready' || !payload || !organization?.id || String(payload.organization_id) !== String(organization.id)) return false;
+      if (rpc === RPC.enabled && payload.current_role !== 'owner') return false;
       const userId = getCurrentUser()?.id, generation = getSessionGeneration(), organizationId = organization.id;
       if (!userId) return false;
+      const recovered = financialIntent(userId, organizationId);
+      if (recovered && (!withRequestId || recovered.invalid || recovered.rpc !== rpc || !sameFinancialRequest(rpc, recovered.parameters, parameters))) {
+        const message = 'Есть операция с неподтверждённым результатом. Сначала проверьте её повтором с прежними данными; новая операция пока заблокирована.';
+        if (errorSelector) showError(errorSelector, message); else notify(message); return false;
+      }
       if (withRequestId) {
-        const recovered = rememberedIntent();
-        if (recovered?.rpc === rpc && recovered.organizationId === organizationId && recovered.userId === userId) parameters = { ...recovered.parameters };
+        if (recovered) parameters = { ...recovered.parameters };
         else {
           let requestId; try { requestId = createRequestId(); } catch { showError(errorSelector, 'Безопасный идентификатор запроса недоступен. Обновите браузер и повторите.'); return false; }
-          parameters = { ...parameters, p_request_id: requestId }; rememberIntent({ rpc, requestId, organizationId, userId, parameters });
+          parameters = { ...parameters, p_request_id: requestId };
+          if (!saveFinancialIntent({ rpc, requestId, organizationId, userId, parameters }, userId, organizationId, requestId)) {
+            const message = 'Не удалось безопасно сохранить запрос. Операция не отправлена. Обновите браузер и повторите.';
+            if (errorSelector) showError(errorSelector, message); else notify(message); return false;
+          }
         }
       }
       const revision = ++requestRevision; writePending = true; setBusy(true); clearError(errorSelector);
+      const refresh = () => load({ preserveWorkspace: rpc === RPC.enabled || rpc === 'upsert_minuta_payroll_plan' });
       const oldText = button?.textContent; if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
-      let result; try { result = await db.rpc(rpc, parameters); } catch (error) { result = { data: null, error, transport: true }; }
+      const write = {}; activeFinancialWrite = write;
+      let result;
+      try {
+        result = await db.rpc(rpc, parameters);
+        // v136 checks finance readiness before the separate v72 payroll setting.
+        // Complete only this owner's requested enable, never enable finance implicitly.
+        if (rpc === RPC.enabled && parameters.p_enabled === true && result?.error?.code === '55000' && result.error.message === 'payroll_disabled'
+          && activeFinancialWrite === write && sessionIsCurrent(userId, generation) && organization?.id === organizationId && revision === requestRevision && requireWrites()) {
+          result = await db.rpc('set_minuta_payroll_enabled', parameters);
+          if (!result?.error) {
+            if (!settingReplyMatches(result, organizationId, true)) result = { data:null, error:{ message:'payroll_setting_unconfirmed' } };
+            else if (activeFinancialWrite === write && sessionIsCurrent(userId, generation) && organization?.id === organizationId && revision === requestRevision && requireWrites()) result = await db.rpc(rpc, parameters);
+            else result = { data:null, error:{ message:'payroll_setting_unconfirmed' } };
+          }
+        }
+      } catch (error) { result = { data: null, error, transport: true }; }
+      if (activeFinancialWrite !== write) return false;
+      activeFinancialWrite = null;
       if (button) button.textContent = oldText;
       const stale = !sessionIsCurrent(userId, generation) || organization?.id !== organizationId || revision !== requestRevision; writePending = false;
       if (stale) { const next = pendingOrganization; pendingOrganization = undefined; if (next !== undefined) await setOrganization(next); return false; }
       if (result?.error) {
-        if (!result.transport && withRequestId) rememberIntent(null);
-        const message = result.transport ? 'Ответ сервера не получен. Не повторяйте операцию: сначала обновите журнал для сверки.' : userError(result.error);
-        if (errorSelector) showError(errorSelector, message); else notify(message); await load(); return false;
+        if (!withRequestId) {
+          const message = rpc === RPC.enabled && (result.transport || result.status === 0)
+            ? userError({ message:'payroll_setting_unconfirmed' })
+            : result.transport ? 'Ответ сервера не получен. Не повторяйте операцию: сначала обновите журнал для сверки.' : userError(result.error);
+          if (errorSelector) showError(errorSelector, message); else notify(message); await refresh(); return false;
+        }
+        const refused = !result.transport && financialRefused(result.error);
+        if (withRequestId && refused && !recovered) saveFinancialIntent(null, userId, organizationId, parameters.p_request_id);
+        const message = refused && !recovered ? userError(result.error)
+          : 'Результат операции не подтверждён. Повтор с прежними данными проверит тот же запрос и не создаст новую операцию.';
+        if (errorSelector) showError(errorSelector, message); else notify(message); await refresh(); return false;
       }
-      if (responseScopeMismatch(result?.data, organizationId)) { notify('Ответ сервера относится к другой организации. Новая операция заблокирована.'); await load(); return false; }
-      if (withRequestId) rememberIntent(null); notify(success); await load();
+      if (withRequestId && !financialReplyMatches(rpc, parameters, result)) {
+        const message = 'Результат операции не подтверждён. Повтор с прежними данными проверит тот же запрос и не создаст новую операцию.';
+        if (errorSelector) showError(errorSelector, message); else notify(message); await refresh(); return false;
+      }
+      if (rpc === RPC.enabled && !settingReplyMatches(result, organizationId, parameters.p_enabled)) { showError(errorSelector, userError({ message:'payroll_setting_unconfirmed' })); await refresh(); return false; }
+      if (responseScopeMismatch(result?.data, organizationId)) { notify('Ответ сервера относится к другой организации. Новая операция заблокирована.'); await refresh(); return false; }
+      if (withRequestId) saveFinancialIntent(null, userId, organizationId, parameters.p_request_id); notify(success); const refreshed = await refresh();
+      if (!sessionIsCurrent(userId, generation) || organization?.id !== organizationId || refreshed?.stale) return false;
       const next = pendingOrganization; pendingOrganization = undefined; if (next !== undefined) await setOrganization(next); return true;
     }
     function rublesToMinor(input, errorSelector) {
@@ -452,6 +603,17 @@
       }
     }
     async function handleClick(event) {
+      const retry = event.target.closest('[data-payroll-retry-financial]');
+      if (retry) {
+        const userId = getCurrentUser()?.id, organizationId = organization?.id, generation = getSessionGeneration(), intent = financialIntent(userId, organizationId);
+        if (!intent || intent.invalid || retry.dataset.payrollRequestId !== intent.requestId || !payload?.can_manage || !['owner','admin'].includes(payload.current_role)) return;
+        const review = `Проверить и завершить исходную операцию?\n\n${financialRecoveryDetails(intent)}\n\nЕсли запись уже сохранена, она будет подтверждена. Если запись не была сохранена, будет выполнена исходная операция с прежними данными.`;
+        if (!confirmAction(review) || !sessionIsCurrent(userId, generation) || organization?.id !== organizationId
+          || financialIntent(userId, organizationId)?.requestId !== intent.requestId) return;
+        const success = { [RPC.payment]:'Выплата записана, долг обновлён', [RPC.advance]:'Аванс записан', [RPC.offset]:'Аванс зачтён, долг обновлён',
+          [RPC.accrue]:'Начисление записано. Теперь доступны частичные выплаты.', [RPC.reverse]:'Обратная операция добавлена в журнал' };
+        await mutate(intent.rpc, { ...intent.parameters }, retry, success[intent.rpc], null, true); return;
+      }
       if (event.target.closest('#reloadPayroll')) { await load(); return; }
       const edit = event.target.closest('[data-edit-payroll-plan]');
       if (edit) {
@@ -477,7 +639,14 @@
     }
     async function handleChange(event) {
       if (event.target.id === 'payrollStartDate' || event.target.id === 'payrollEndDate') await load();
-      if (event.target.id === 'payrollEnabled') { const desired = event.target.checked, ok = await mutate(RPC.enabled, { p_organization: organization.id, p_enabled: desired }, event.target, desired ? 'Учёт зарплаты включён' : 'Учёт зарплаты выключен'); if (!ok && payload) event.target.checked = Boolean(payload.enabled); }
+      if (event.target.id === 'payrollEnabled') {
+        if (!$('#payrollEnabledError')) {
+          const error = document.createElement('small'); error.id = 'payrollEnabledError'; error.className = 'form-error'; error.hidden = true; error.setAttribute('role', 'status');
+          $('#payrollEnabledField').querySelector('span').append(error);
+        }
+        const desired = event.target.checked, ok = await mutate(RPC.enabled, { p_organization: organization?.id, p_enabled: desired }, event.target, desired ? 'Учёт зарплаты включён' : 'Учёт зарплаты выключен', '#payrollEnabledError');
+        if (!ok && payload) event.target.checked = Boolean(payload.enabled);
+      }
     }
     function bind() { document.addEventListener('submit', handleSubmit); document.addEventListener('click', handleClick); document.addEventListener('change', handleChange); document.addEventListener('toggle', handleDisclosureToggle, true); }
     return { bind, load, reset, setOrganization, get availability() { return availability; }, get payload() { return payload; } };

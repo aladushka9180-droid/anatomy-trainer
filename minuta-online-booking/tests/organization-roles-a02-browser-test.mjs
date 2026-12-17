@@ -45,9 +45,20 @@ try {
   // Exact v1048 total: closed-day rendering adds 825 bytes; no spare allowance.
   // Keep this measured offline-shell cap aligned with the startup test.
   // v1049 adds 417 measured CSS bytes for visible desktop closed-day labels; no reserve.
-  // Same measured cap as the startup test: the optional add-on form adds no assets
-  // to this shell; its entry/loader adds 1,419 bytes (3,798,946 -> 3,800,365), no reserve.
-  assert.ok(precacheBytes <= 3_800_365, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1116 certificate entry points. Same exact cap as provider-startup-performance-v565-test.mjs.
+  // v1118 adds 482 bytes for the statistics shell. No change to core asset count.
+  // v1122 adds 2,209 measured bytes for Telegram settings. Match the startup budget exactly.
+  assert.ok(!assets.some(asset => asset.split('?')[0] === './telegram-account-qr.js'), 'QR pairing must load on demand');
+  // Four approved additions: 13 formatter-export bytes + 3,449 shell-hook bytes.
+  // Match the exact measured startup cap; no new core assets or spare allowance.
+  // v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
+// v1131 archive navigation and recent contacts add 10235 measured bytes without adding a core file.
+  // v1132 calendar title reuse adds 402 measured bytes without adding a core file.
+  // v1133 owner report history adds 5872 measured bytes without adding a core file.
+  // v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
+  // v1135 on-demand history panels add 5303 measured bytes without adding a core file.
+  // Lazy service offers add 1,419 measured bytes to the shell. No new core assets.
+  assert.ok(precacheBytes <= 3_858_982, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');

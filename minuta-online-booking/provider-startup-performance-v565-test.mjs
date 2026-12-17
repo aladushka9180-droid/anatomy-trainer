@@ -49,7 +49,7 @@ assert.match(provider, /organizationFeatureDefinitions/,
   'Heavy organization workspaces must have an on-demand registry');
 
 const lazyScripts = [
-  'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
+  'telegram-account-qr.js', 'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
   'resource-management.js', 'shift-management.js', 'payroll-management.js', 'benefit-management.js',
   'loyalty-management.js', 'loyalty-program-v166.js', 'inventory-management.js', 'retention-management.js'
 ];
@@ -90,9 +90,21 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1048 X01 adds 825 measured bytes (0.022%) for closed-day rendering and late-load refresh.
 // These schedule rules must also work offline; no assets or unmeasured reserve are added.
 // v1049 adds 417 measured CSS bytes for visible desktop closed-day labels; no reserve.
-// Add-on offers keep their form/assets optional. The entry and lazy controller
-// add 1,419 measured shell bytes on v1080 (3,798,946 -> 3,800,365); no reserve.
-assert.ok(precacheBytes <= 3_800_365, `Core precache is too large: ${precacheBytes} bytes`);
+// Individual visit rates keep validation and retry handling in the booking controller.
+// Cap the measured integrated shell size. The core asset list is unchanged.
+// Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
+// v1118 adds 482 bytes for the statistics shell. No change to core asset count.
+// v1122 adds 2,209 bytes to v1119 for the account button and session checks. The QR module stays lazy.
+// Reusing the existing price formatter adds exactly 13 bytes to its core export.
+// Four approved functions add 3,449 measured shell bytes; their controllers stay lazy.
+// v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
+// v1131 archive navigation and recent contacts add 10235 measured bytes without adding a core file.
+// v1132 calendar title reuse adds 402 measured bytes without adding a core file.
+// v1133 owner report history adds 5872 measured bytes without adding a core file.
+// v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
+// v1135 on-demand history panels add 5303 measured bytes without adding a core file.
+// Lazy service offers add 1,419 measured bytes to the shell. No new core assets.
+assert.ok(precacheBytes <= 3_858_982, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
