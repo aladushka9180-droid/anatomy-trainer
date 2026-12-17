@@ -18,7 +18,9 @@ begin
     left join public.bookings b on b.id=r.booking_id
     left join public.services s on s.id=r.service_id
     left join public.organizations o on o.id=b.organization_id
-    where o.id is null or b.client_account_id is distinct from r.client_account_id
+    where o.id is null
+      or (b.client_account_id is distinct from r.client_account_id
+        and not (b.client_account_id is null and r.client_account_id is not null))
       or b.performer_id is distinct from r.performer_id or s.performer_id is distinct from r.performer_id
       or b.service_id is distinct from r.service_id)
     then raise exception 'review_binding_preflight_failed'; end if;

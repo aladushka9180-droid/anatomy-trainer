@@ -4242,12 +4242,12 @@ jobs:
           jq -r '.[] | select((.slug // .name) == "yookassa-create-payment" or (.slug // .name) == "payment-webhook") | "evidence-functions untouched \(.slug // .name) version=\(.version) updated_at=\(.updated_at)"' "$work/functions-after.json" 2>/dev/null || true
           echo "PAYMENT_RELEASE_OK commit=$GITHUB_SHA migration_sha256=e4fb08b9fa84ffb2e8c7f68ad1dc2d6a5df2e8e196e8988f887f98a16e877916 handler_sha256=f2929b6592a3d8d043d0432d6f9c43550ccce181f5133530a9e3cd2c5cb47dca"
       - name: Prepare pinned offline visit changes from the reviewed candidate
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5e839a93556bddcdf110374462569a1953c300ef"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "1bb3da06536436040b8411ebea2065f31e20306a"
           mkdir -m 700 "$RUNNER_TEMP/visit-source"
           while read -r out src; do
             git show "HEAD:$src" > "$RUNNER_TEMP/visit-source/$out"
@@ -4273,7 +4273,7 @@ jobs:
           VISIT_SOURCES
           test "$(ls -1 "$RUNNER_TEMP/visit-source/"*.sql | wc -l)" -eq 18
       - name: Prepare pinned offline acl.sql
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4326,7 +4326,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline catalog.sql
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4379,7 +4379,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline legacy.sql
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4391,7 +4391,7 @@ jobs:
           rollback;
           END_VISIT_SQL
       - name: Prepare pinned offline cases.sql
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           umask 077
@@ -4578,14 +4578,14 @@ jobs:
           select 'VISIT_REHEARSAL_OK';
           END_VISIT_SQL
       - name: Rehearse pinned visit changes on a fresh isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == '5e839a93556bddcdf110374462569a1953c300ef' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1bb3da06536436040b8411ebea2065f31e20306a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5e839a93556bddcdf110374462569a1953c300ef"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "1bb3da06536436040b8411ebea2065f31e20306a"
           source_path=.github/workflows/eldion-verify-archive-access.yml
           test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
           python3 - "$source_path" <<'PY'
@@ -4675,8 +4675,8 @@ jobs:
           d590afae3e844f6cfecf2bb2bb9b9b37bb5dde0618f221a3b43f3ac6d2a38dc5  reminder-down.sql
           964ae026d106e4773b534ea5fba949d65337ba30f93b8415010ec209999181b2  archive-up.sql
           f92fef0cfe661c567eb32230c78fbeb48f61efa2eac1cb88b03a15456c1e6f65  archive-down.sql
-          c0c3bb47ac8eedee1030cb95d1966277ed001f7752a323a961b1733c1fcdaba1  portfolio-reviews-up.sql
-          5a0241e9ca2365646db356bb0616ea8b2853dab518b8c31f391d024ba8c72600  portfolio-reviews-down.sql
+          d436665e9bf42621e490828361b83072f262058a251177e9c0cd1ebb36432fa4  portfolio-reviews-up.sql
+          4844f75993db9db241f43fb4919485b3700e9378f2bfd06c5b1a5ec02d2e8140  portfolio-reviews-down.sql
           32d2f0f06c5d224cd7106de72274ddc00be66e816307a7ec14472f1152951c54  named-roles-up.sql
           00f6ee0e64e5b182b7f8d01f8d53ed91021865b313420d5cbb1ba03b00ff60a5  named-roles-down.sql
           99608aa5de966075cc33ec1c4f8d5155aeea22f5839f0dc796990e5404ec887f  acl.sql
