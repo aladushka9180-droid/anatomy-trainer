@@ -229,7 +229,7 @@ const OPTIONAL_ASSETS = [
 ];
 let optionalWarmup = null;
 let clientFlexibleWarmup = null;
-const CLIENT_FLEXIBLE_ASSETS = ['./index.html', './app.js?v=946', './client-offline-flexible.js?v=946', './client-rose-surfaces.css?v=20261007-rose'];
+const CLIENT_FLEXIBLE_ASSETS = ['./index.html', './app.js?v=946', './client-offline-flexible.js?v=946', './client-rose-surfaces.css?v=20261218-rose'];
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'site-update-version') {
