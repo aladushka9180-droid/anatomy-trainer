@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '793e19550a843a244e9fc1ec3853678ae6490c34' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '482cd99a51d96e5b7da1c3d6d9464fabb8ce3d9a' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder catch-up production release stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "793e19550a843a244e9fc1ec3853678ae6490c34"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "482cd99a51d96e5b7da1c3d6d9464fabb8ce3d9a"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -247,7 +247,7 @@ jobs:
                  or has_function_privilege('authenticated',p.oid,'EXECUTE')::text is distinct from v.pb
                  or has_function_privilege('service_role',p.oid,'EXECUTE')::text is distinct from v.pc
             ) then raise exception 'reminder_postcheck_function_state'; end if;
-            if (select count(*) from pg_temp.reminder_release_base_oid b where b.oid <> coalesce(to_regprocedure(b.sig),0::oid))<>0 then raise exception 'reminder_postcheck_wrapper_oid_changed'; end if;
+            if (select count(*) from pg_temp.reminder_release_base_oid b where b.oid <> coalesce(to_regprocedure('public.'||b.sig),0::oid))<>0 then raise exception 'reminder_postcheck_wrapper_oid_changed'; end if;
             if to_regprocedure('public.claim_minuta_notification_outbox_before_catchup_once(text[],integer)') is distinct from (select oid from pg_temp.reminder_release_base_oid where sig='claim_minuta_notification_outbox(text[],integer)')
                or to_regprocedure('public.claim_minuta_notification_test_outbox_v128_before_catchup_once(uuid,text,text)') is distinct from (select oid from pg_temp.reminder_release_base_oid where sig='claim_minuta_notification_test_outbox_v128(uuid,text,text)')
             then raise exception 'reminder_postcheck_rename_oid_conflict'; end if;
