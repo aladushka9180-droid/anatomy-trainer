@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   accept:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'e0d9ca87fb5c4a97bf89495604c021788e3a0ee2' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == '79b329aaa346bc5f5507b2a76340f4f501b7d060' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -23,11 +23,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = e0d9ca87fb5c4a97bf89495604c021788e3a0ee2
+          test "$(git rev-parse HEAD^)" = 79b329aaa346bc5f5507b2a76340f4f501b7d060
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b02-training.yml minuta-online-booking/scripts/benefit-b02-training.cjs)"
           test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
-          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b02-training.cjs)" = af176f47877795a12492c018926402f3a29b25f7
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b02-training.cjs)" = 811ba95708029b26e59a368c859f7893ab0f01ab
           command -v psql >/dev/null
       - name: Run the one-pass B02 training acceptance and seal the evidence
         shell: bash

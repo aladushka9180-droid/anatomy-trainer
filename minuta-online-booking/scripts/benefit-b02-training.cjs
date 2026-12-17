@@ -98,7 +98,7 @@ function preflightSql() {
 }
 
 function seedSql(ids) {
-  for (const v of [ids.owner, ids.org, ids.loc, ids.svc, ids.client, ids.oldBooking, ids.freshBooking]) if (!isUuid(v)) throw new Error('bad uuid');
+  for (const v of [ids.owner, ids.svc, ids.client, ids.oldBooking, ids.freshBooking]) if (!isUuid(v)) throw new Error('bad uuid');
   if (!/^[0-9a-f]{16}$/.test(ids.runHex)) throw new Error('bad run hex');
   if (!/^B02T-[0-9A-F]{10}$/.test(ids.bookingCodeOld) || !/^B02T-[0-9A-F]{10}$/.test(ids.bookingCodeFresh)) throw new Error('bad booking code');
   const slug = SYNTHETIC_SLUG_PREFIX + ids.runHex;
@@ -109,38 +109,49 @@ set local search_path=public,extensions,pg_catalog;
 do $b02t$
 declare
   v_owner uuid:=${sqlLit(ids.owner)};
-  v_org uuid:=${sqlLit(ids.org)};
-  v_loc uuid:=${sqlLit(ids.loc)};
   v_svc uuid:=${sqlLit(ids.svc)};
   v_client uuid:=${sqlLit(ids.client)};
   v_b_old uuid:=${sqlLit(ids.oldBooking)};
   v_b_fresh uuid:=${sqlLit(ids.freshBooking)};
+  v_org uuid;
+  v_loc uuid;
   v_today date;
   v_n integer;
+  v_name text:='УЧЕБНАЯ ПРИЁМКА B02 (не клиент)';
 begin
   if not exists(select 1 from auth.users where id=v_owner) then raise exception using errcode='55000',message='b02t_owner_missing'; end if;
   if exists(select 1 from public.client_accounts where normalized_phone='${SYNTHETIC_PHONE}') then raise exception using errcode='55000',message='b02t_phone_taken'; end if;
   if exists(select 1 from public.organizations where public_slug=${sqlLit(slug)}) then raise exception using errcode='55000',message='b02t_slug_taken'; end if;
-  insert into public.performer_profiles(id,display_name) values(v_owner,'УЧЕБНАЯ ПРИЁМКА B02 (не клиент)');
-  insert into public.organizations(id,name,public_slug,status,public_booking_enabled,created_by) values(v_org,'УЧЕБНАЯ ПРИЁМКА B02 (не клиент)',${sqlLit(slug)},'active',false,v_owner);
-  insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active,created_by) values(v_org,v_owner,'owner',true,true,v_owner);
-  insert into public.locations(id,organization_id,name,timezone,address,active,is_primary) values(v_loc,v_org,'Учебная точка B02','${SYNTHETIC_TIMEZONE}','Учебный адрес B02',true,true);
+  if (select count(*) from public.performer_profiles where id=v_owner)<>1 then raise exception using errcode='55000',message='b02t_profile_missing'; end if;
+  update public.performer_profiles set display_name=v_name where id=v_owner;
+  select count(*) into v_n from public.organizations where legacy_performer_id=v_owner;
+  if v_n<>1 then raise exception using errcode='55000',message='b02t_foundation_org'; end if;
+  select id into v_org from public.organizations where legacy_performer_id=v_owner;
+  if (select count(*) from public.organization_memberships where organization_id=v_org and user_id=v_owner and role='owner' and active and is_bookable)<>1 then raise exception using errcode='55000',message='b02t_foundation_membership'; end if;
+  update public.organizations set name=v_name, public_slug=${sqlLit(slug)}, public_booking_enabled=false, status='active' where id=v_org;
+  select count(*) into v_n from public.locations where organization_id=v_org;
+  select id into v_loc from public.locations where organization_id=v_org and is_primary;
+  if v_n<>1 or v_loc is null then raise exception using errcode='55000',message='b02t_foundation_location'; end if;
+  update public.locations set name='Учебная точка B02', address='Учебный адрес B02', timezone='${SYNTHETIC_TIMEZONE}', active=true where id=v_loc;
   insert into public.services(id,performer_id,name,duration_minutes,price_rub,active) values(v_svc,v_owner,'Учебная услуга B02',60,1000,true);
   insert into public.client_accounts(id,normalized_phone,access_code_hash) values(v_client,'${SYNTHETIC_PHONE}',repeat('0',64));
   v_today:=pg_catalog.timezone('${SYNTHETIC_TIMEZONE}',clock_timestamp())::date;
   perform set_config('minuta.booking_organization',v_org::text,true);
   perform set_config('minuta.booking_location',v_loc::text,true);
-  insert into public.bookings(id,booking_code,manage_token,performer_id,service_id,client_name,client_phone,client_account_id,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,deposit_amount_rub,payment_status,payment_url,provider_note,booking_policy_snapshot) values
-    (v_b_old,${sqlLit(ids.bookingCodeOld)},gen_random_uuid(),v_owner,v_svc,'УЧЕБНЫЙ КЛИЕНТ B02','${SYNTHETIC_PHONE}',v_client,v_today,time '09:00',60,1000,1000,'confirmed',0,'not_required','','УЧЕБНАЯ ПРИЁМКА B02','{}'),
-    (v_b_fresh,${sqlLit(ids.bookingCodeFresh)},gen_random_uuid(),v_owner,v_svc,'УЧЕБНЫЙ КЛИЕНТ B02','${SYNTHETIC_PHONE}',v_client,v_today,time '10:00',60,1000,1000,'confirmed',0,'not_required','','УЧЕБНАЯ ПРИЁМКА B02','{}');
+  insert into public.bookings(id,booking_code,manage_token,performer_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,deposit_amount_rub,payment_status,payment_url,provider_note,booking_policy_snapshot) values
+    (v_b_old,${sqlLit(ids.bookingCodeOld)},gen_random_uuid(),v_owner,v_svc,'УЧЕБНЫЙ КЛИЕНТ B02','0000000000',v_today,time '09:00',60,1000,1000,'confirmed',0,'not_required','','УЧЕБНАЯ ПРИЁМКА B02','{}'),
+    (v_b_fresh,${sqlLit(ids.bookingCodeFresh)},gen_random_uuid(),v_owner,v_svc,'УЧЕБНЫЙ КЛИЕНТ B02','0000000000',v_today,time '10:00',60,1000,1000,'confirmed',0,'not_required','','УЧЕБНАЯ ПРИЁМКА B02','{}');
   perform set_config('minuta.booking_organization','',true);
   perform set_config('minuta.booking_location','',true);
+  update public.bookings set client_account_id=v_client where id in (v_b_old,v_b_fresh) and organization_id=v_org;
   select count(*) into v_n from public.bookings where organization_id=v_org and client_account_id=v_client;
   if v_n<>2 then raise exception using errcode='55000',message='b02t_seed_bookings'; end if;
   if (select count(*) from public.organization_memberships where organization_id=v_org and user_id=v_owner and role='owner' and active)<>1 then raise exception using errcode='55000',message='b02t_seed_owner'; end if;
   if (select timezone from public.locations where id=v_loc)<>'${SYNTHETIC_TIMEZONE}' then raise exception using errcode='55000',message='b02t_seed_timezone'; end if;
 end $b02t$;
-select jsonb_build_object('seeded',true,'bookings',(select count(*) from public.bookings where organization_id=${sqlLit(ids.org)}::uuid),'timezone',(select timezone from public.locations where id=${sqlLit(ids.loc)}::uuid),'owner_role',(select role from public.organization_memberships where organization_id=${sqlLit(ids.org)}::uuid and user_id=${sqlLit(ids.owner)}::uuid),'business_date',pg_catalog.timezone('${SYNTHETIC_TIMEZONE}',clock_timestamp())::date::text)::text;
+select jsonb_build_object('seeded',true,'organization',org.id::text,'location',loc.id::text,'bookings',(select count(*) from public.bookings where organization_id=org.id),'timezone',loc.timezone,'owner_role',(select role from public.organization_memberships where organization_id=org.id and user_id=${sqlLit(ids.owner)}::uuid),'business_date',pg_catalog.timezone('${SYNTHETIC_TIMEZONE}',clock_timestamp())::date::text)::text
+from public.organizations org join public.locations loc on loc.organization_id=org.id and loc.is_primary
+where org.legacy_performer_id=${sqlLit(ids.owner)}::uuid and org.public_slug=${sqlLit(slug)};
 commit;`;
 }
 
@@ -373,16 +384,18 @@ async function main(deps) {
 
     state.stage = 'seed';
     const ids = {
-      owner: userId, org: randomUUID(), loc: randomUUID(), svc: randomUUID(), client: randomUUID(),
+      owner: userId, svc: randomUUID(), client: randomUUID(),
       oldBooking: randomUUID(), freshBooking: randomUUID(), runHex
     };
     ids.bookingCodeOld = 'B02T-' + ids.oldBooking.replace(/-/g, '').slice(0, 10).toUpperCase();
     ids.bookingCodeFresh = 'B02T-' + ids.freshBooking.replace(/-/g, '').slice(0, 10).toUpperCase();
     state.ids = ids;
     const seedOut = lastJson(psql('seed', seedSql(ids), state.dbEnv.write));
-    requireCheck(seedOut && seedOut.seeded === true && seedOut.bookings === 2 && seedOut.timezone === SYNTHETIC_TIMEZONE && seedOut.owner_role === 'owner' && DATE_RE.test(String(seedOut.business_date)), 'seed_verification');
+    requireCheck(seedOut && seedOut.seeded === true && isUuid(seedOut.organization) && isUuid(seedOut.location) && seedOut.bookings === 2 && seedOut.timezone === SYNTHETIC_TIMEZONE && seedOut.owner_role === 'owner' && DATE_RE.test(String(seedOut.business_date)), 'seed_verification');
+    ids.org = seedOut.organization;
+    ids.loc = seedOut.location;
     state.seedCommitted = true;
-    ev.seed = { method: 'one SQL transaction as postgres: training organization, owner membership, location ' + SYNTHETIC_TIMEZONE + ', service, client account with synthetic phone, two synthetic bookings', businessDate: seedOut.business_date, note: 'synthetic prehistory is fixture setup built in the same isolated training organization; it is not evidence of real client operations' };
+    ev.seed = { method: 'one SQL transaction as postgres: adopts the foundation provisioned by the production auth trigger for the new owner account (performer profile, personal organization renamed to the training organization with slug ' + SYNTHETIC_SLUG_PREFIX + '<hex>, primary location ' + SYNTHETIC_TIMEZONE + ', owner membership), then adds training service, client account with synthetic phone and two synthetic bookings on the organization business date', businessDate: seedOut.business_date, note: 'synthetic prehistory is fixture setup built in the same isolated training organization; it is not evidence of real client operations' };
     log('B02T_STAGE seed ok bookings=2 timezone=' + SYNTHETIC_TIMEZONE + ' business_date=' + seedOut.business_date);
 
     state.stage = 'enable';
