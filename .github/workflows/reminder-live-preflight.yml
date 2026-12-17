@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'e42659251b8251527d47f467f8c4ed034982593d' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '554632ca15a0eb04af1e0bac2e4c05b2ca03e768' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder live preflight stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "e42659251b8251527d47f467f8c4ed034982593d"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "554632ca15a0eb04af1e0bac2e4c05b2ca03e768"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -255,6 +255,73 @@ jobs:
           having count(*) filter (where audience='provider')>0 and count(*) filter (where audience='client')>0
           order by booking_date, booking_time, organization_id
           limit 40;
+          select 'pf|org2' as k, s.organization_id::text as organization_id, o.public_slug,
+            s.enabled::text as enabled, s.booking_reminder_enabled::text as reminder_enabled,
+            s.reminder_minutes_before::text as reminder_minutes_before,
+            s.booking_confirmation_request_enabled::text as confirmation_request_enabled,
+            s.quiet_hours_enabled::text as quiet_hours_enabled, s.quiet_hours_start::text as quiet_start,
+            s.quiet_hours_end::text as quiet_end, s.quiet_hours_timezone as quiet_timezone,
+            to_char(public.minuta_notification_next_allowed_at_v126(s.organization_id, now()) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as next_allowed_utc,
+            (select count(*) from public.notification_v114_organization_cutovers cut where cut.organization_id=s.organization_id)::text as cutover_rows
+          from public.organization_notification_settings s
+          left join public.organizations o on o.id=s.organization_id
+          where s.enabled and s.booking_reminder_enabled
+          order by s.organization_id;
+          select 'pf|chan' as k, c.organization_id::text as organization_id, c.audience, c.channel, c.enabled::text as enabled
+          from public.organization_notification_channels c
+          join public.organization_notification_settings s on s.organization_id=c.organization_id
+          where s.enabled and s.booking_reminder_enabled
+          order by c.organization_id, c.audience, c.channel;
+          select 'pf|ep' as k, e.organization_id::text as organization_id, e.audience, e.channel, e.active::text as active,
+            e.consent_source, to_char(e.updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as updated_utc
+          from public.notification_recipient_endpoints e
+          join public.organization_notification_settings s on s.organization_id=e.organization_id
+          where s.enabled and s.booking_reminder_enabled
+          order by e.organization_id, e.audience, e.channel, e.updated_at desc
+          limit 40;
+          select 'pf|fb' as k, f.organization_id::text as organization_id, f.audience, f.primary_channel, f.fallback_channel,
+            f.enabled::text as enabled, f.delay_seconds::text as delay_seconds
+          from public.organization_notification_fallbacks f
+          join public.organization_notification_settings s on s.organization_id=f.organization_id
+          where s.enabled and s.booking_reminder_enabled
+          order by f.organization_id, f.audience, f.primary_channel;
+          select 'pf|perf_future' as k, b.performer_id::text as performer_id, b.organization_id::text as organization_id,
+            count(*)::text as future_confirmed_bookings
+          from public.bookings b
+          join public.organization_notification_settings s on s.organization_id=b.organization_id
+          where s.enabled and s.booking_reminder_enabled and b.status='confirmed'
+            and b.booking_date+b.booking_time > (now() at time zone 'Europe/Samara')
+          group by b.performer_id, b.organization_id
+          order by b.performer_id;
+          select 'pf|perf_sent' as k, q.performer_id::text as performer_id, q.organization_id::text as organization_id,
+            count(*)::text as sent_provider_reminders
+          from public.notification_outbox q
+          where q.dispatcher='unified' and q.kind='booking_reminder' and q.channel='telegram'
+            and q.audience='provider' and q.status in ('sent','delivered')
+            and q.created_at > now() - interval '30 days'
+          group by q.performer_id, q.organization_id
+          order by q.performer_id;
+          select 'pf|booking' as k, b.id::text as booking_id, b.organization_id::text as organization_id, b.performer_id::text as performer_id,
+            b.booking_date::text as booking_date, b.booking_time::text as booking_time,
+            to_char((b.booking_date+b.booking_time) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as starts_utc,
+            round(extract(epoch from ((b.booking_date+b.booking_time) - (now() at time zone 'Europe/Samara')))/60)::text as minutes_until,
+            ((b.booking_date+b.booking_time) <= (now() at time zone 'Europe/Samara') + make_interval(mins=>s.reminder_minutes_before+30))::text as in_enqueue_window,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id and q.kind='booking_reminder')::text as reminder_rows_any_status,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id and q.kind='booking_reminder' and q.status='pending')::text as reminder_rows_pending
+          from public.bookings b
+          join public.organization_notification_settings s on s.organization_id=b.organization_id
+          where s.enabled and s.booking_reminder_enabled and b.status='confirmed'
+            and b.booking_date+b.booking_time > (now() at time zone 'Europe/Samara')
+          order by b.booking_date, b.booking_time, b.id
+          limit 30;
+          select 'pf|outbox2' as k, q.organization_id::text as organization_id, q.kind, q.audience, q.channel, q.status, q.dispatcher,
+            count(*)::text as rows, count(*) filter (where q.attempts=0)::text as attempts_zero,
+            to_char(max(q.updated_at) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as last_update_utc
+          from public.notification_outbox q
+          join public.organization_notification_settings s on s.organization_id=q.organization_id
+          where s.enabled and s.booking_reminder_enabled and q.created_at > now() - interval '14 days'
+          group by q.organization_id, q.kind, q.audience, q.channel, q.status, q.dispatcher
+          order by q.kind, q.audience, q.channel, q.status, q.dispatcher;
           rollback;
           REMINDER_PREFLIGHT_SQL
 
@@ -275,4 +342,15 @@ jobs:
           test "$(grep -c '^pf|' "$work/preflight.out")" = "$(wc -l < "$work/preflight.out")"
           grep -q '^pf|guard|postgres|' "$work/preflight.out"
           cat "$work/preflight.out"
+          stage=fallback-probe
+          perf_ids="$(grep -E '^pf\|perf_(future|sent)\|' "$work/preflight.out" | cut -d'|' -f3 | LC_ALL=C sort -u | head -5 || true)"
+          if [ -n "$perf_ids" ]; then
+            for pid in $perf_ids; do
+              case "$pid" in
+                *[!0-9a-f-]*|'') printf 'pf|fallback|%s|unexpected-performer-id\n' "$pid"; continue;;
+              esac
+              curl -fsS --max-time 15 "https://cawexmmrqjvothcbgjxr.supabase.co/functions/v1/notification-dispatcher?performer_id=$pid" > "$work/probe.json"
+              printf 'pf|fallback|%s|%s\n' "$pid" "$(cat "$work/probe.json")"
+            done
+          fi
           echo "REMINDER_LIVE_PREFLIGHT_OK commit=$GITHUB_SHA"
