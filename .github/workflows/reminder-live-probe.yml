@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   probe:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b3bba0ec81b04a598b63de05f9df00e446fe3eef' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '5f37c024f8c77864c51ccf2ca94c80428b51121e' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder probe workflow stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "b3bba0ec81b04a598b63de05f9df00e446fe3eef"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5f37c024f8c77864c51ccf2ca94c80428b51121e"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -85,16 +85,16 @@ jobs:
           from information_schema.columns
           where table_schema='public' and table_name='notification_recipient_endpoints';
           select 'wf|sub_cons' as k,
-            string_agg(conname||':'||contype||':'||pg_get_constraintdef(oid),' ; ' order by conname)
+            string_agg(conname||':'||contype::text||':'||pg_get_constraintdef(oid),' ; ' order by conname)
           from pg_constraint where conrelid='public.client_telegram_subscriptions'::regclass;
           select 'wf|ep_cons' as k,
-            string_agg(conname||':'||contype||':'||pg_get_constraintdef(oid),' ; ' order by conname)
+            string_agg(conname||':'||contype::text||':'||pg_get_constraintdef(oid),' ; ' order by conname)
           from pg_constraint where conrelid='public.notification_recipient_endpoints'::regclass;
           select 'wf|sub_trg' as k,
-            string_agg(t.tgname||':'||t.tgenabled||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
+            string_agg(t.tgname||':'||t.tgenabled::text||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
           from pg_trigger t where t.tgrelid='public.client_telegram_subscriptions'::regclass and not t.tgisinternal;
           select 'wf|ep_trg' as k,
-            string_agg(t.tgname||':'||t.tgenabled||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
+            string_agg(t.tgname||':'||t.tgenabled::text||':'||pg_get_triggerdef(t.oid),' ; ' order by t.tgname)
           from pg_trigger t where t.tgrelid='public.notification_recipient_endpoints'::regclass and not t.tgisinternal;
           select 'wf|rls' as k,
             (select relrowsecurity::text||'|'||relforcerowsecurity::text from pg_class where oid='public.client_telegram_subscriptions'::regclass) as sub_rls,
