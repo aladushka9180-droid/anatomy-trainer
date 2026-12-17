@@ -1,0 +1,231 @@
+name: Loyalty183 audit hardening production release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/loyalty183-production-release.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: loyalty183-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '763ea4488f4ee2e569b2a56466b0d5d2f9bcd98b'
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Apply pinned loyalty audit hardening migration to production
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=release-setup
+          trap 'printf "Loyalty183 production release stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "763ea4488f4ee2e569b2a56466b0d5d2f9bcd98b"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/loyalty183-release"
+          mkdir -m 700 "$work"
+          echo 'PASS production target guard verified the exact Supabase project and session endpoint'
+
+          stage=extract-migration
+          git show "HEAD:supabase/migrations/20261217120000_loyalty_audit_hardening.sql" > "$work/migration.sql"
+          test -s "$work/migration.sql"
+          test "$(sha256sum "$work/migration.sql" | cut -d' ' -f1)" = c8d6df59678071a01d31426e38cb2934547b10bb026ba2cdbbece08dc0d353ee
+          echo 'PASS PR 183 loyalty audit migration extracted from main with exact pinned SHA256'
+
+          cat > "$work/pins-baseline.txt" <<'PINS_BASE'
+          get_minuta_loyalty_program_role_v166 42b48830369886c68603cc55be240eeb
+          set_minuta_loyalty_program_v166 162844b1e10afece68d91ee9dae219a8
+          reconcile_minuta_loyalty_outcome_v166 2de8023f9a116523d7a1c6170d013515
+          reconcile_minuta_loyalty_booking_status_v166 bc27ca579aba43630656c8d897f32a3f
+          get_minuta_loyalty_program_workspace_v166 b27e6b19ee8f10e986349570bd9c9e3a
+          adjust_minuta_loyalty_progress_v166 3641ce496216aa863daa83362b39e6de
+          redeem_minuta_loyalty_reward_v166 d8d11b4ad3d10caf03a0d2ffad9ae1d4
+          get_client_loyalty_program_v166 bf217a5c8eb26b13b72e523406e2ac2b
+          reconcile_minuta_loyalty_booking_v166 7de6d25a7abef7d2a27cb7e18c9e16e7
+          expire_minuta_loyalty_rewards_v166 1c5f13232aa50c7f922a7f9f257232c6
+          apply_minuta_loyalty_progress_v208 8090f303a8591869fa547efd4185e0d3
+          reverse_minuta_loyalty_unit_v208 94548b5c7c76181f779740f7af74c362
+          PINS_BASE
+          cat > "$work/pins-installed.txt" <<'PINS_INST'
+          get_minuta_loyalty_program_role_v166 c11941f09afc6c10793c7c01c0c5d700
+          set_minuta_loyalty_program_v166 199d79c41afee0e95f6c8bcfaf34124b
+          reconcile_minuta_loyalty_outcome_v166 fbf9780aa91b2cdc018123cece767cc5
+          reconcile_minuta_loyalty_booking_status_v166 e1c97a0d263fe6900e34040212056848
+          get_minuta_loyalty_program_workspace_v166 47eabf7e073997a097c2ce5cd690e124
+          adjust_minuta_loyalty_progress_v166 3641ce496216aa863daa83362b39e6de
+          redeem_minuta_loyalty_reward_v166 d8d11b4ad3d10caf03a0d2ffad9ae1d4
+          get_client_loyalty_program_v166 bf217a5c8eb26b13b72e523406e2ac2b
+          reconcile_minuta_loyalty_booking_v166 7de6d25a7abef7d2a27cb7e18c9e16e7
+          expire_minuta_loyalty_rewards_v166 1c5f13232aa50c7f922a7f9f257232c6
+          apply_minuta_loyalty_progress_v208 8090f303a8591869fa547efd4185e0d3
+          reverse_minuta_loyalty_unit_v208 94548b5c7c76181f779740f7af74c362
+          PINS_INST
+          cat > "$work/privs-expected.txt" <<'PRIVS'
+          get_minuta_loyalty_program_role_v166 f|f|f
+          set_minuta_loyalty_program_v166 f|t|f
+          reconcile_minuta_loyalty_outcome_v166 f|f|f
+          reconcile_minuta_loyalty_booking_status_v166 f|f|f
+          get_minuta_loyalty_program_workspace_v166 f|t|f
+          adjust_minuta_loyalty_progress_v166 f|t|f
+          redeem_minuta_loyalty_reward_v166 f|t|f
+          get_client_loyalty_program_v166 t|t|f
+          set_minuta_referrals_v208 f|t|f
+          get_minuta_referral_code_v208 f|t|f
+          bind_minuta_referral_v208 f|t|f
+          get_minuta_referrals_v208 f|t|f
+          PRIVS
+
+          cat > "$work/state.sql" <<'STATE183_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $guard$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+          end $guard$;
+          select :'tag','guard',current_database(),current_user,current_setting('server_version');
+          select :'tag','fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(regexp_replace(p.prosrc,'[[:space:]]','','g'))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ '(loyalty|referral)' order by 3;
+          select :'tag','trg',c.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled::text
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid
+           where not t.tgisinternal and c.relnamespace='public'::regnamespace and c.relname in ('bookings','booking_outcomes') order by 3,4;
+          select :'tag','rel',c.oid::regclass::text,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity::text,c.relforcerowsecurity::text
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relkind in ('r','p') and c.relname in ('loyalty_program_settings_v166','loyalty_program_rules_v166','loyalty_program_accounts_v166','loyalty_program_visits_v166','loyalty_program_rewards_v166','loyalty_program_history_v166','referral_settings_v208','referral_codes_v208','referrals_v208','referral_credits_v208','referral_source_v208','referral_compat_source_v208') order by 3;
+          select :'tag','rows','loyalty_program_settings_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_settings_v166 r;
+          select :'tag','rows','loyalty_program_rules_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_rules_v166 r;
+          select :'tag','rows','loyalty_program_accounts_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_accounts_v166 r;
+          select :'tag','rows','loyalty_program_visits_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_visits_v166 r;
+          select :'tag','rows','loyalty_program_rewards_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_rewards_v166 r;
+          select :'tag','rows','loyalty_program_history_v166',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.loyalty_program_history_v166 r;
+          select :'tag','rows','referral_settings_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_settings_v208 r;
+          select :'tag','rows','referral_codes_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_codes_v208 r;
+          select :'tag','rows','referrals_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referrals_v208 r;
+          select :'tag','rows','referral_credits_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_credits_v208 r;
+          select :'tag','rows','referral_source_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_source_v208 r;
+          select :'tag','rows','referral_compat_source_v208',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.referral_compat_source_v208 r;
+          select :'tag','priv',p.oid::regprocedure::text,has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_loyalty_program_role_v166','set_minuta_loyalty_program_v166','reconcile_minuta_loyalty_outcome_v166','reconcile_minuta_loyalty_booking_status_v166','get_minuta_loyalty_program_workspace_v166','adjust_minuta_loyalty_progress_v166','redeem_minuta_loyalty_reward_v166','get_client_loyalty_program_v166','set_minuta_referrals_v208','get_minuta_referral_code_v208','bind_minuta_referral_v208','get_minuta_referrals_v208') order by 3;
+          rollback;
+          STATE183_SQL
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e LOYALTY_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$LOYALTY_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Production phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -2 >&2 || true
+            exit 1
+          }
+          checkpins() {
+            local file="$1" list="$2" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="fn" && index($2,"public." n "(")==1 {print $NF}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Pin check failed for %s.\n' "$name" >&2; return 1; fi
+            done < "$list"
+          }
+          checkpriv() {
+            local file="$1" name want got
+            while read -r name want; do
+              got="$(awk -F'|' -v n="$name" '$1=="priv" && index($2,"public." n "(")==1 {print $3"|"$4"|"$5}' "$file")"
+              if [ "$got" != "$want" ]; then printf 'Privilege check failed for %s.\n' "$name" >&2; return 1; fi
+            done < "$work/privs-expected.txt"
+          }
+          trig() {
+            awk -F'|' -v n="$2" '$1=="trg" && $2=="bookings" && $3==n {print $4}' "$1"
+          }
+          trgcount() {
+            awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {c++} END{print c+0}' "$1"
+          }
+          trgen() {
+            awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {print $5}' "$1"
+          }
+          require_eq() {
+            local name="$1" got="$2" want="$3"
+            if [ "$got" != "$want" ]; then printf 'Production check failed: %s got=%s want=%s\n' "$name" "$got" "$want" >&2; return 1; fi
+          }
+          require_ge() {
+            local name="$1" got="$2" min="$3"
+            if ! [ "$got" -ge "$min" ] 2>/dev/null; then printf 'Production check failed: %s got=%s min=%s\n' "$name" "$got" "$min" >&2; return 1; fi
+          }
+
+          stage=production-precheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -v tag=pre -f - < "$work/state.sql" > "$work/pre.out" || fail_prod
+          test -s "$work/pre.out"
+          grep '^pre|' "$work/pre.out" | cut -d'|' -f2- > "$work/pre.state"
+          test "$(wc -l < "$work/pre.state")" = "$(wc -l < "$work/pre.out")"
+          require_eq guard "$(grep -c '^guard|postgres|' "$work/pre.state")" 1
+          require_ge fn-count "$(grep -c '^fn|' "$work/pre.state")" 20
+          require_ge trg-count "$(grep -c '^trg|' "$work/pre.state")" 7
+          require_eq trg-enabled-all "$(grep -c '^trg|.*|O$' "$work/pre.state")" "$(grep -c '^trg|' "$work/pre.state")"
+          require_eq rel-count "$(grep -c '^rel|' "$work/pre.state")" 12
+          require_eq rows-count "$(grep -c '^rows|' "$work/pre.state")" 12
+          require_eq priv-count "$(grep -c '^priv|' "$work/pre.state")" 12
+          for pair in booking_outcomes:a_referral_scope_v208 booking_outcomes:booking_outcomes_loyalty_program_v166 booking_outcomes:booking_outcomes_loyalty_reconcile booking_outcomes:referral_sync_v208 bookings:a_referral_scope_v208 bookings:bookings_loyalty_program_v166 bookings:referral_sync_v208; do
+            require_eq "trigger-${pair}" "$(trgcount "$work/pre.state" "${pair%%:*}" "${pair##*:}")" 1
+            require_eq "trigger-enabled-${pair}" "$(trgen "$work/pre.state" "${pair%%:*}" "${pair##*:}")" O
+          done
+          checkpins "$work/pre.state" "$work/pins-baseline.txt"
+          checkpriv "$work/pre.state"
+          require_eq booking-trigger-baseline "$(trig "$work/pre.state" bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status ON public.bookings FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" 1
+          require_eq booking-trigger-no-date "$(trig "$work/pre.state" bookings_loyalty_program_v166 | grep -c 'booking_date')" 0
+          echo 'PASS production precheck: pinned v166 + v208-referrals baseline, 7 enabled triggers, 12 tables and grants match the rehearsed copy'
+
+          stage=production-apply
+          run_prod '-c statement_timeout=600000 -c lock_timeout=5000' \
+            psql -X -q -v ON_ERROR_STOP=1 -f - < "$work/migration.sql" > "$work/apply.out" || fail_prod
+          echo 'PASS pinned loyalty audit hardening migration applied to production in one transaction'
+
+          stage=production-postcheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -v tag=post -f - < "$work/state.sql" > "$work/post.out" || fail_prod
+          test -s "$work/post.out"
+          grep '^post|' "$work/post.out" | cut -d'|' -f2- > "$work/post.state"
+          test "$(wc -l < "$work/post.state")" = "$(wc -l < "$work/post.out")"
+          require_eq guard "$(grep -c '^guard|postgres|' "$work/post.state")" 1
+          require_eq fn-count-stable "$(grep -c '^fn|' "$work/post.state")" "$(grep -c '^fn|' "$work/pre.state")"
+          cmp -s <(grep '^fn|' "$work/pre.state" | cut -d'|' -f1,2) <(grep '^fn|' "$work/post.state" | cut -d'|' -f1,2)
+          require_eq trg-count-stable "$(grep -c '^trg|' "$work/post.state")" "$(grep -c '^trg|' "$work/pre.state")"
+          require_eq trg-enabled-stable "$(grep -c '^trg|.*|O$' "$work/post.state")" "$(grep -c '^trg|.*|O$' "$work/pre.state")"
+          require_eq rel-count-stable "$(grep -c '^rel|' "$work/post.state")" "$(grep -c '^rel|' "$work/pre.state")"
+          require_eq rows-count-stable "$(grep -c '^rows|' "$work/post.state")" "$(grep -c '^rows|' "$work/pre.state")"
+          require_eq priv-count-stable "$(grep -c '^priv|' "$work/post.state")" "$(grep -c '^priv|' "$work/pre.state")"
+          checkpins "$work/post.state" "$work/pins-installed.txt"
+          checkpriv "$work/post.state"
+          cmp -s <(grep '^trg|' "$work/pre.state" | grep -v '|bookings_loyalty_program_v166|') <(grep '^trg|' "$work/post.state" | grep -v '|bookings_loyalty_program_v166|')
+          test "$(trig "$work/post.state" bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status, booking_date, booking_time ON public.bookings FOR EACH ROW WHEN ')" = 1
+          test "$(trig "$work/post.state" bookings_loyalty_program_v166 | grep -c 'old.status IS DISTINCT FROM new.status')" = 1
+          test "$(trig "$work/post.state" bookings_loyalty_program_v166 | grep -c 'old.booking_date IS DISTINCT FROM new.booking_date')" = 1
+          test "$(trig "$work/post.state" bookings_loyalty_program_v166 | grep -c 'old.booking_time IS DISTINCT FROM new.booking_time')" = 1
+          test "$(trig "$work/post.state" bookings_loyalty_program_v166 | grep -c 'EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" = 1
+          require_eq booking-trigger-enabled "$(trgen "$work/post.state" bookings bookings_loyalty_program_v166)" O
+          cmp -s <(grep '^rows|' "$work/pre.state") <(grep '^rows|' "$work/post.state")
+          cmp -s <(grep '^rel|' "$work/pre.state") <(grep '^rel|' "$work/post.state")
+          cmp -s <(grep '^priv|' "$work/pre.state") <(grep '^priv|' "$work/post.state")
+          test "$(diff <(grep '^fn|' "$work/pre.state") <(grep '^fn|' "$work/post.state") | grep -c '^<' || true)" = 5
+          grep -E '^(rows|trg)[|]' "$work/post.state" | sed 's/^/evidence-loyalty183 /' || true
+          echo "LOYALTY_RELEASE_OK commit=$GITHUB_SHA migration_sha256=c8d6df59678071a01d31426e38cb2934547b10bb026ba2cdbbece08dc0d353ee"
