@@ -1,0 +1,304 @@
+name: Addon offers production SQL release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/addon-offers-production-release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: addon-offers-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && github.event.before == '5c278de2d7ffe8e40706d9e356b7e76ddde2b05c') || github.event_name == 'workflow_dispatch')
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Apply three pinned addon offers migrations to production in one verified transaction
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=release-setup
+          trap 'printf "Addon offers production release stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5c278de2d7ffe8e40706d9e356b7e76ddde2b05c"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/addon-offers-release"
+          mkdir -m 700 "$work"
+          echo 'PASS production target guard verified the exact Supabase project and session endpoint'
+
+          stage=extract-migrations
+          cat > "$work/pins.txt" <<'PINS'
+          595aea1cec377ceda15addc9d494d79a9112c08d08ac458dc303e36ad88b466f supabase/migrations/20261007095040_service_booking_offers.sql
+          575093fbdb132d84f43c8684a66d496e2f2470ad3c7c03841ab3e0b3b75cc3f3 supabase/migrations/20261007104000_service_offer_resource_lifecycle.sql
+          6f7452d5a4b645c2f577a2f702883c153f99bd065a9d79a77e33c10625c49d3a supabase/migrations/20261007170217_service_offer_minute_pricing.sql
+          PINS
+          : > "$work/bodies.sql"
+          while read -r want path; do
+            git show "HEAD:$path" > "$work/one.sql"
+            test -s "$work/one.sql"
+            test "$(sha256sum "$work/one.sql" | cut -d' ' -f1)" = "$want"
+            test "$(grep -c '^begin;$' "$work/one.sql")" = 1
+            test "$(grep -c '^commit;$' "$work/one.sql")" = 1
+            sed -e '/^begin;$/d' -e '/^commit;$/d' "$work/one.sql" >> "$work/bodies.sql"
+            printf '\n' >> "$work/bodies.sql"
+          done < "$work/pins.txt"
+          echo 'PASS three addon offers migrations extracted from main with exact pinned SHA256 and one authored transaction each'
+
+          cat > "$work/state.sql" <<'STATE_ADDON_SQL'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          set local row_security=off;
+          do $guard$ begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+          end $guard$;
+          select :'tag' as tag,'guard' as k,current_database() as db,current_user as usr,current_setting('server_version') as ver;
+          select :'tag' as tag,'digest' as k,case when to_regprocedure('extensions.digest(bytea,text)') is not null then 't' else 'f' end as ok;
+          select :'tag' as tag,'absent' as k,v.x as obj,case when v.ok then 't' else 'f' end as ok from (values
+            ('schema minuta_offer_private', to_regnamespace('minuta_offer_private') is null),
+            ('table public.service_booking_offers', to_regclass('public.service_booking_offers') is null),
+            ('fn public.get_minuta_service_offers(uuid)', to_regprocedure('public.get_minuta_service_offers(uuid)') is null),
+            ('fn public.save_minuta_service_offer(uuid,jsonb)', to_regprocedure('public.save_minuta_service_offer(uuid,jsonb)') is null),
+            ('fn public.get_public_minuta_service_offers(text,uuid,uuid)', to_regprocedure('public.get_public_minuta_service_offers(text,uuid,uuid)') is null),
+            ('fn public.get_public_minuta_offer_slots(text,uuid,uuid,date,date,jsonb)', to_regprocedure('public.get_public_minuta_offer_slots(text,uuid,uuid,date,date,jsonb)') is null),
+            ('fn public.book_minuta_service_offers(uuid,text,uuid,uuid,date,time,text,text,integer,integer,text,jsonb)', to_regprocedure('public.book_minuta_service_offers(uuid,text,uuid,uuid,date,time,text,text,integer,integer,text,jsonb)') is null),
+            ('trigger bookings.zz_bookings_service_offer_resources', not exists(select 1 from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and c.relname='bookings' and t.tgname='zz_bookings_service_offer_resources')),
+            ('trigger service_resource_requirements.service_offer_requirements_recheck', not exists(select 1 from pg_trigger t join pg_class c on c.oid=t.tgrelid where c.relnamespace='public'::regnamespace and c.relname='service_resource_requirements' and t.tgname='service_offer_requirements_recheck'))
+          ) v(x,ok) order by 2;
+          select :'tag' as tag,'alloc' as k,
+            encode(sha256(convert_to(replace(p.prosrc,E'\r',''),'UTF8')),'hex') as sha,
+            p.prosecdef::text as sd,p.provolatile::text as vol,(p.proconfig is not distinct from array['search_path=""'])::text as cfg,pg_get_userbyid(p.proowner)::text as own,
+            (select lanname from pg_language l where l.oid=p.prolang)::text as lang,
+            coalesce(pg_catalog.obj_description(p.oid,'pg_proc'),'') as marker,
+            has_function_privilege('anon',p.oid,'EXECUTE')::text as pa,has_function_privilege('authenticated',p.oid,'EXECUTE')::text as pb,has_function_privilege('service_role',p.oid,'EXECUTE')::text as pc
+          from pg_proc p where p.oid='public.allocate_minuta_booking_resources(uuid)'::regprocedure;
+          select :'tag' as tag,'helper' as k,
+            encode(sha256(convert_to(replace(p.prosrc,E'\r',''),'UTF8')),'hex') as sha,
+            p.prosecdef::text as sd,p.provolatile::text as vol,(p.proconfig is not distinct from array['search_path=""'])::text as cfg,pg_get_userbyid(p.proowner)::text as own,
+            has_function_privilege('anon',p.oid,'EXECUTE')::text as pa,has_function_privilege('authenticated',p.oid,'EXECUTE')::text as pb,has_function_privilege('service_role',p.oid,'EXECUTE')::text as pc
+          from pg_proc p where p.oid=to_regprocedure('minuta_offer_private.allocate_original_resources(uuid)');
+          select :'tag' as tag,'priv' as k,p.oid::regprocedure::text as sig,has_function_privilege('anon',p.oid,'EXECUTE')::text as pa,has_function_privilege('authenticated',p.oid,'EXECUTE')::text as pb,has_function_privilege('service_role',p.oid,'EXECUTE')::text as pc
+            from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('get_minuta_service_offers','save_minuta_service_offer','get_public_minuta_service_offers','get_public_minuta_offer_slots','book_minuta_service_offers','allocate_minuta_booking_resources') order by 3;
+          select :'tag' as tag,'privpriv' as k,p.oid::regprocedure::text as sig,has_function_privilege('anon',p.oid,'EXECUTE')::text as pa,has_function_privilege('authenticated',p.oid,'EXECUTE')::text as pb,has_function_privilege('service_role',p.oid,'EXECUTE')::text as pc
+            from pg_proc p where p.pronamespace=to_regnamespace('minuta_offer_private') order by 3;
+          rollback;
+          STATE_ADDON_SQL
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e ADDON_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$ADDON_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Production phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -2 >&2 || true
+            exit 1
+          }
+          require_eq() {
+            local name="$1" got="$2" want="$3"
+            if [ "$got" != "$want" ]; then printf 'Production check failed: %s got=%s want=%s\n' "$name" "$got" "$want" >&2; return 1; fi
+          }
+
+          stage=production-precheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -v tag=pre -f - < "$work/state.sql" > "$work/pre.out" || fail_prod
+          test -s "$work/pre.out"
+          grep '^pre|' "$work/pre.out" | cut -d'|' -f2- > "$work/pre.state"
+          test "$(wc -l < "$work/pre.state")" = "$(wc -l < "$work/pre.out")"
+          require_eq guard "$(grep -c '^guard|postgres|' "$work/pre.state")" 1
+          require_eq digest "$(grep -c '^digest|t$' "$work/pre.state")" 1
+          require_eq absent-count "$(grep -c '^absent|' "$work/pre.state")" 9
+          require_eq absent-all-null "$(grep -c '^absent|.*|t$' "$work/pre.state")" 9
+          require_eq alloc-count "$(grep -c '^alloc|' "$work/pre.state")" 1
+          alloc="$(grep '^alloc|' "$work/pre.state")"
+          require_eq alloc-props "$(echo "$alloc" | cut -d'|' -f3-7)" 'true|v|true|postgres|plpgsql'
+          require_eq alloc-priv "$(echo "$alloc" | cut -d'|' -f9-11)" 'false|false|false'
+          pre_sha="$(echo "$alloc" | cut -d'|' -f2)"
+          pre_marker="$(echo "$alloc" | cut -d'|' -f8)"
+          if [ "$pre_sha" = 'fdbce567cd83210edc9d8c000b30e4e2ae4f647a780744500d0886f99af43313' ]; then
+            require_eq alloc-original-marker "$pre_marker" ''
+            require_eq helper-absent "$(grep -c '^helper|' "$work/pre.state")" 0
+          elif [ "$pre_sha" = '259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab' ]; then
+            require_eq alloc-wrapper-marker "$pre_marker" 'minuta_offer_allocator_v1:source_sha256=259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab'
+            require_eq helper-count "$(grep -c '^helper|' "$work/pre.state")" 1
+            helper="$(grep '^helper|' "$work/pre.state")"
+            require_eq helper-sha "$(echo "$helper" | cut -d'|' -f2)" 'fdbce567cd83210edc9d8c000b30e4e2ae4f647a780744500d0886f99af43313'
+            require_eq helper-props "$(echo "$helper" | cut -d'|' -f3-9)" 'true|v|true|postgres|false|false|false'
+          else
+            printf 'Unexpected allocator source pin at production precheck.\n' >&2; exit 1
+          fi
+          echo 'PASS production precheck: offer objects absent, allocator provenance and privileges match one of the two rehearsed sources'
+
+          stage=production-apply
+          {
+            cat <<'APPLY_HEAD'
+          begin isolation level repeatable read;
+          set local row_security=off;
+          set local lock_timeout='5s';
+          set local statement_timeout='4min';
+          do $guard$ begin if current_database()<>'postgres' then raise exception 'wrong_database'; end if; if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if; end $guard$;
+          create temp table addon_release_base_rows on commit drop as
+           select 'bookings'::text t, count(*) n, encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') h from public.bookings r
+           union all select 'booking_session_items'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_session_items r
+           union all select 'booking_session_revisions'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_session_revisions r
+           union all select 'services'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.services r
+           union all select 'service_resource_requirements'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.service_resource_requirements r
+           union all select 'booking_resource_allocations'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_resource_allocations r
+           union all select 'resources'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.resources r
+           union all select 'resource_groups'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.resource_groups r
+           union all select 'performer_profiles'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.performer_profiles r;
+          create temp table addon_release_base_fn on commit drop as
+           select p.oid::regprocedure::text sig, p.proname::text proname, md5(p.prosrc) body_md5, p.prosecdef::text secdef, p.provolatile::text vol, pg_get_userbyid(p.proowner)::text owner, coalesce(p.proacl::text,'') acl, coalesce(pg_catalog.obj_description(p.oid,'pg_proc'),'') cmt
+           from pg_proc p where p.pronamespace='public'::regnamespace;
+          create temp table addon_release_base_trg on commit drop as
+           select (c.relname||'.'||t.tgname)::text name, md5(pg_get_triggerdef(t.oid)) def_md5, t.tgenabled::text en
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid where not t.tgisinternal and c.relnamespace='public'::regnamespace;
+          APPLY_HEAD
+            cat "$work/bodies.sql"
+            cat <<'APPLY_TAIL'
+          set local statement_timeout='4min';
+          create temp table addon_release_new_fn on commit drop as
+           select p.oid::regprocedure::text sig, p.proname::text proname, md5(p.prosrc) body_md5, p.prosecdef::text secdef, p.provolatile::text vol, pg_get_userbyid(p.proowner)::text owner, coalesce(p.proacl::text,'') acl, coalesce(pg_catalog.obj_description(p.oid,'pg_proc'),'') cmt
+           from pg_proc p where p.pronamespace='public'::regnamespace;
+          create temp table addon_release_new_trg on commit drop as
+           select (c.relname||'.'||t.tgname)::text name, md5(pg_get_triggerdef(t.oid)) def_md5, t.tgenabled::text en
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid where not t.tgisinternal and c.relnamespace='public'::regnamespace;
+          create temp table addon_release_new_rows on commit drop as
+           select 'bookings'::text t, count(*) n, encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') h from public.bookings r
+           union all select 'booking_session_items'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_session_items r
+           union all select 'booking_session_revisions'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_session_revisions r
+           union all select 'services'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.services r
+           union all select 'service_resource_requirements'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.service_resource_requirements r
+           union all select 'booking_resource_allocations'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.booking_resource_allocations r
+           union all select 'resources'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.resources r
+           union all select 'resource_groups'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.resource_groups r
+           union all select 'performer_profiles'::text, count(*), encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.performer_profiles r;
+          do $verify$
+          declare
+            n integer;
+            r record;
+            sig text;
+          begin
+            if to_regnamespace('minuta_offer_private') is null then raise exception 'offer_postcheck_schema_missing'; end if;
+            if to_regclass('public.service_booking_offers') is null or to_regclass('minuta_offer_private.booking_requests') is null then raise exception 'offer_postcheck_table_missing'; end if;
+            if not exists(select 1 from pg_attribute where attrelid='public.service_booking_offers'::regclass and attname='addon_price_rub' and atttypid='integer'::regtype and not attisdropped) then raise exception 'offer_postcheck_column_missing'; end if;
+            if not exists(select 1 from pg_constraint where conrelid='public.service_booking_offers'::regclass and conname='service_offer_addon_price_bound') then raise exception 'offer_postcheck_price_bound_missing'; end if;
+            if not (select relrowsecurity from pg_class where oid='public.service_booking_offers'::regclass) then raise exception 'offer_postcheck_offers_rls'; end if;
+            if not (select relrowsecurity from pg_class where oid='minuta_offer_private.booking_requests'::regclass) then raise exception 'offer_postcheck_requests_rls'; end if;
+            if not exists(select 1 from pg_policy where polrelid='public.service_booking_offers'::regclass and polname='service_offers_owner_read') then raise exception 'offer_postcheck_policy_missing'; end if;
+            if has_table_privilege('anon','public.service_booking_offers','SELECT') or has_table_privilege('service_role','public.service_booking_offers','SELECT') or not has_table_privilege('authenticated','public.service_booking_offers','SELECT') then raise exception 'offer_postcheck_offers_table_priv'; end if;
+            if has_table_privilege('anon','minuta_offer_private.booking_requests','SELECT') or has_table_privilege('authenticated','minuta_offer_private.booking_requests','SELECT') or has_table_privilege('service_role','minuta_offer_private.booking_requests','SELECT') then raise exception 'offer_postcheck_requests_table_priv'; end if;
+            if (select count(*) from public.service_booking_offers)<>0 or (select count(*) from minuta_offer_private.booking_requests)<>0 then raise exception 'offer_postcheck_new_rows'; end if;
+            if has_schema_privilege('anon','minuta_offer_private','USAGE') or has_schema_privilege('authenticated','minuta_offer_private','USAGE') or has_schema_privilege('service_role','minuta_offer_private','USAGE') then raise exception 'offer_postcheck_schema_priv'; end if;
+            for r in select * from (values
+              ('public.allocate_minuta_booking_resources(uuid)','f','f','f'),
+              ('public.get_minuta_service_offers(uuid)','f','t','f'),
+              ('public.save_minuta_service_offer(uuid,jsonb)','f','t','f'),
+              ('public.get_public_minuta_service_offers(text,uuid,uuid)','t','t','f'),
+              ('public.get_public_minuta_offer_slots(text,uuid,uuid,date,date,jsonb)','t','t','f'),
+              ('public.book_minuta_service_offers(uuid,text,uuid,uuid,date,time,text,text,integer,integer,text,jsonb)','t','t','f')
+            ) v(sig,a,b,c) loop
+              if to_regprocedure(r.sig) is null then raise exception 'offer_postcheck_fn_missing %', r.sig; end if;
+              if has_function_privilege('anon',to_regprocedure(r.sig),'EXECUTE') <> (r.a='t') or has_function_privilege('authenticated',to_regprocedure(r.sig),'EXECUTE') <> (r.b='t') or has_function_privilege('service_role',to_regprocedure(r.sig),'EXECUTE') <> (r.c='t') then
+                raise exception 'offer_postcheck_fn_priv %', r.sig; end if;
+            end loop;
+            select count(*) into n from pg_proc p where p.pronamespace='minuta_offer_private'::regnamespace;
+            if n<>7 then raise exception 'offer_postcheck_private_count %', n; end if;
+            if exists(select 1 from pg_proc p where p.pronamespace='minuta_offer_private'::regnamespace and (has_function_privilege('anon',p.oid,'EXECUTE') or has_function_privilege('authenticated',p.oid,'EXECUTE') or has_function_privilege('service_role',p.oid,'EXECUTE') or exists(select 1 from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where a.grantee=0 and a.privilege_type='EXECUTE'))) then raise exception 'offer_postcheck_private_priv'; end if;
+            foreach sig in array array['minuta_offer_private.context(text,uuid,uuid)','minuta_offer_private.terms(text,uuid,uuid,jsonb)','minuta_offer_private.interval_allowed(text,uuid,uuid,date,time,integer,uuid[])','minuta_offer_private.sync_resources()','minuta_offer_private.allocate_addon_resources(uuid)','minuta_offer_private.allocate_original_resources(uuid)','minuta_offer_private.refresh_requirement_visits()'] loop
+              if to_regprocedure(sig) is null then raise exception 'offer_postcheck_private_missing %', sig; end if;
+            end loop;
+            select encode(sha256(convert_to(replace(p.prosrc,E'\r',''),'UTF8')),'hex') as sha, coalesce(pg_catalog.obj_description(p.oid,'pg_proc'),'') as marker, p.prosecdef as sd, p.provolatile::text as vol, (p.proconfig is not distinct from array['search_path=""']) as cfg, pg_get_userbyid(p.proowner)::text as own, (select lanname from pg_language l where l.oid=p.prolang)::text as lang, has_function_privilege('anon',p.oid,'EXECUTE') as ea, has_function_privilege('authenticated',p.oid,'EXECUTE') as eb, has_function_privilege('service_role',p.oid,'EXECUTE') as ec
+              into r from pg_proc p where p.oid='public.allocate_minuta_booking_resources(uuid)'::regprocedure;
+            if r.sha is distinct from '259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab' then raise exception 'offer_postcheck_allocator_sha'; end if;
+            if r.marker is distinct from 'minuta_offer_allocator_v1:source_sha256=259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab' then raise exception 'offer_postcheck_allocator_marker'; end if;
+            if r.sd is distinct from true or r.vol is distinct from 'v' or r.cfg is distinct from true or r.own is distinct from 'postgres' or r.lang is distinct from 'plpgsql' or r.ea or r.eb or r.ec then raise exception 'offer_postcheck_allocator_props'; end if;
+            select encode(sha256(convert_to(replace(p.prosrc,E'\r',''),'UTF8')),'hex') as sha, p.prosecdef as sd, p.provolatile::text as vol, (p.proconfig is not distinct from array['search_path=""']) as cfg, pg_get_userbyid(p.proowner)::text as own, has_function_privilege('anon',p.oid,'EXECUTE') as ea, has_function_privilege('authenticated',p.oid,'EXECUTE') as eb, has_function_privilege('service_role',p.oid,'EXECUTE') as ec
+              into r from pg_proc p where p.oid=to_regprocedure('minuta_offer_private.allocate_original_resources(uuid)');
+            if r.sha is distinct from 'fdbce567cd83210edc9d8c000b30e4e2ae4f647a780744500d0886f99af43313' or r.sd is distinct from true or r.vol is distinct from 'v' or r.cfg is distinct from true or r.own is distinct from 'postgres' or r.ea or r.eb or r.ec then raise exception 'offer_postcheck_helper_state'; end if;
+            if (select count(*) from pg_trigger t where t.tgname in ('zz_bookings_service_offer_resources','service_offer_requirements_recheck') and not t.tgisinternal and t.tgenabled='O')<>2 then raise exception 'offer_postcheck_trigger_state'; end if;
+            select count(*) into n from (select * from pg_temp.addon_release_new_fn except all select * from pg_temp.addon_release_base_fn) d;
+            if n<>6 then raise exception 'offer_postcheck_fn_added %', n; end if;
+            select count(*) into n from (select * from pg_temp.addon_release_base_fn except all select * from pg_temp.addon_release_new_fn) d;
+            if n<>1 then raise exception 'offer_postcheck_fn_removed %', n; end if;
+            if (select count(*) from (select * from pg_temp.addon_release_new_fn except all select * from pg_temp.addon_release_base_fn) d where d.proname in ('get_minuta_service_offers','save_minuta_service_offer','get_public_minuta_service_offers','get_public_minuta_offer_slots','book_minuta_service_offers'))<>5 then raise exception 'offer_postcheck_new_fn_names'; end if;
+            select count(*) into n from (select * from pg_temp.addon_release_new_trg except all select * from pg_temp.addon_release_base_trg) d;
+            if n<>2 then raise exception 'offer_postcheck_trg_added %', n; end if;
+            select count(*) into n from (select * from pg_temp.addon_release_base_trg except all select * from pg_temp.addon_release_new_trg) d;
+            if n<>0 then raise exception 'offer_postcheck_trg_removed %', n; end if;
+            if (select count(*) from (select * from pg_temp.addon_release_new_trg except all select * from pg_temp.addon_release_base_trg) d where d.name in ('bookings.zz_bookings_service_offer_resources','service_resource_requirements.service_offer_requirements_recheck') and d.en='O')<>2 then raise exception 'offer_postcheck_new_trg_names'; end if;
+            if exists((select * from pg_temp.addon_release_base_rows except all select * from pg_temp.addon_release_new_rows) union all (select * from pg_temp.addon_release_new_rows except all select * from pg_temp.addon_release_base_rows)) then raise exception 'offer_postcheck_data_rows_changed'; end if;
+          end
+          $verify$;
+          commit;
+          select 'ADDON_PRODUCTION_APPLY_OK';
+          APPLY_TAIL
+          } > "$work/apply.sql"
+          run_prod '-c statement_timeout=600000 -c lock_timeout=5000' psql -X -q -v ON_ERROR_STOP=1 -f - < "$work/apply.sql" > "$work/apply.out" || fail_prod
+          grep -q '^ADDON_PRODUCTION_APPLY_OK$' "$work/apply.out"
+          echo 'PASS three pinned offer migrations applied to production in one verified transaction'
+
+          stage=production-postcheck
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -v tag=post -f - < "$work/state.sql" > "$work/post.out" || fail_prod
+          test -s "$work/post.out"
+          grep '^post|' "$work/post.out" | cut -d'|' -f2- > "$work/post.state"
+          test "$(wc -l < "$work/post.state")" = "$(wc -l < "$work/post.out")"
+          require_eq guard "$(grep -c '^guard|postgres|' "$work/post.state")" 1
+          require_eq digest "$(grep -c '^digest|t$' "$work/post.state")" 1
+          require_eq absent-count "$(grep -c '^absent|' "$work/post.state")" 9
+          require_eq absent-none "$(grep -c '^absent|.*|f$' "$work/post.state")" 9
+          require_eq alloc-count "$(grep -c '^alloc|' "$work/post.state")" 1
+          alloc="$(grep '^alloc|' "$work/post.state")"
+          require_eq alloc-final-sha "$(echo "$alloc" | cut -d'|' -f2)" '259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab'
+          require_eq alloc-final-props "$(echo "$alloc" | cut -d'|' -f3-7)" 'true|v|true|postgres|plpgsql'
+          require_eq alloc-final-marker "$(echo "$alloc" | cut -d'|' -f8)" 'minuta_offer_allocator_v1:source_sha256=259760f77e889786210a9cea6d0fa92fa9d7bb61acf982e22a7f4c8665782dab'
+          require_eq alloc-final-priv "$(echo "$alloc" | cut -d'|' -f9-11)" 'false|false|false'
+          require_eq helper-count "$(grep -c '^helper|' "$work/post.state")" 1
+          helper="$(grep '^helper|' "$work/post.state")"
+          require_eq helper-final-sha "$(echo "$helper" | cut -d'|' -f2)" 'fdbce567cd83210edc9d8c000b30e4e2ae4f647a780744500d0886f99af43313'
+          require_eq helper-final-props "$(echo "$helper" | cut -d'|' -f3-9)" 'true|v|true|postgres|false|false|false'
+          cat > "$work/priv-expected.txt" <<'PRIV_EXPECTED'
+          priv|public.allocate_minuta_booking_resources(uuid)|false|false|false
+          priv|public.book_minuta_service_offers(uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer,text,jsonb)|true|true|false
+          priv|public.get_minuta_service_offers(uuid)|false|true|false
+          priv|public.get_public_minuta_offer_slots(text,uuid,uuid,date,date,jsonb)|true|true|false
+          priv|public.get_public_minuta_service_offers(text,uuid,uuid)|true|true|false
+          priv|public.save_minuta_service_offer(uuid,jsonb)|false|true|false
+          PRIV_EXPECTED
+          cmp -s <(grep '^priv|' "$work/post.state" | LC_ALL=C sort) <(LC_ALL=C sort "$work/priv-expected.txt")
+          cat > "$work/privpriv-expected.txt" <<'PRIVPRIV_EXPECTED'
+          privpriv|minuta_offer_private.allocate_addon_resources(uuid)|false|false|false
+          privpriv|minuta_offer_private.allocate_original_resources(uuid)|false|false|false
+          privpriv|minuta_offer_private.context(text,uuid,uuid)|false|false|false
+          privpriv|minuta_offer_private.interval_allowed(text,uuid,uuid,date,time without time zone,integer,uuid[])|false|false|false
+          privpriv|minuta_offer_private.refresh_requirement_visits()|false|false|false
+          privpriv|minuta_offer_private.sync_resources()|false|false|false
+          privpriv|minuta_offer_private.terms(text,uuid,uuid,jsonb)|false|false|false
+          PRIVPRIV_EXPECTED
+          cmp -s <(grep '^privpriv|' "$work/post.state" | LC_ALL=C sort) <(LC_ALL=C sort "$work/privpriv-expected.txt")
+          echo 'PASS production postcheck: offer schema, seven private functions, five public RPCs and allocator match rehearsed post-state'
+          echo "ADDON_PRODUCTION_RELEASE_OK commit=$GITHUB_SHA migrations=595aea1cec377ceda15addc9d494d79a9112c08d08ac458dc303e36ad88b466f,575093fbdb132d84f43c8684a66d496e2f2470ad3c7c03841ab3e0b3b75cc3f3,6f7452d5a4b645c2f577a2f702883c153f99bd065a9d79a77e33c10625c49d3a"
