@@ -1,0 +1,437 @@
+name: Reminder live window provider
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reminder-window-provider-live.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: reminder-window-provider-live
+  cancel-in-progress: false
+
+jobs:
+  window:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '4472c6020d5b2741cc62aed6957b16dd27e6695f' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Controlled provider reminder delivery for the synthetic booking
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=window-setup
+          trap 'printf "Reminder window provider workflow stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4472c6020d5b2741cc62aed6957b16dd27e6695f"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/reminder-window-provider"
+          mkdir -m 700 "$work"
+          echo 'PASS window target guard verified the exact Supabase project and session endpoint'
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Window phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -4 >&2 || true
+            exit 1
+          }
+          resume_cron() {
+            cat > "$work/resume.sql" <<'REMINDER_RESUME_SQL'
+          \set ON_ERROR_STOP on
+          set statement_timeout='60000';
+          set lock_timeout='5000';
+          set search_path=pg_catalog;
+          set timezone='UTC';
+          do $resume$
+          declare v_jobid bigint;
+          begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            select j.jobid into v_jobid from cron.job j where j.jobname='minuta-notification-dispatcher';
+            if v_jobid is null then raise exception 'dispatcher_cron_missing_on_resume'; end if;
+            if not exists(select 1 from cron.job j where j.jobid=v_jobid and j.active) then
+              if to_regprocedure('cron.alter_job(bigint,text,text,text,text,boolean)') is not null then
+                perform cron.alter_job(job_id:=v_jobid,active:=true);
+              else
+                update cron.job j set active=true where j.jobid=v_jobid;
+              end if;
+            end if;
+            if not exists(select 1 from cron.job j where j.jobid=v_jobid and j.active and j.schedule='* * * * *'
+                and j.command ilike '%/functions/v1/notification-dispatcher%') then
+              raise exception 'dispatcher_cron_resume_failed';
+            end if;
+          end $resume$;
+          select 'wf|cron_resumed' as k,j.jobid::text,j.jobname,j.schedule,j.active::text
+          from cron.job j where j.jobname='minuta-notification-dispatcher';
+          REMINDER_RESUME_SQL
+            run_prod '-c statement_timeout=60000 -c lock_timeout=5000' \
+              psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/resume.sql" > "$work/resume.out" || return 1
+            cat "$work/resume.out"
+          }
+          hold=0
+          on_exit() {
+            rc=$?
+            trap - EXIT
+            if [ "$hold" != 1 ]; then
+              echo 'wf|scheduler_resume_on_exit'
+              resume_cron || echo 'wf|resume_cron_failed_on_exit'
+            fi
+            exit "$rc"
+          }
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          trap on_exit EXIT
+
+          stage=window-sql
+          cat > "$work/window.sql" <<'REMINDER_WINDOW_SQL'
+          \set ON_ERROR_STOP on
+          set statement_timeout='1800000';
+          set lock_timeout='5000';
+          set search_path=pg_catalog;
+          set timezone='UTC';
+          set row_security=off;
+          do $guard$
+          begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regclass('cron.job') is null or to_regclass('cron.job_run_details') is null
+               or to_regclass('net.http_request_queue') is null or to_regclass('vault.decrypted_secrets') is null
+               or to_regprocedure('public.enqueue_due_minuta_booking_reminders(integer)') is null
+               or to_regprocedure('public.claim_minuta_notification_test_outbox_v128(uuid,text,text)') is null then
+              raise exception 'window_dependencies_missing';
+            end if;
+            if not exists(select 1 from public.organization_notification_settings s
+                where s.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and s.enabled and s.booking_reminder_enabled and not s.quiet_hours_enabled) then
+              raise exception 'window_settings_not_ready';
+            end if;
+            if not exists(select 1 from public.organization_notification_channels c
+                where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and c.audience='provider' and c.channel='telegram' and c.enabled) then
+              raise exception 'window_provider_channel_disabled';
+            end if;
+            if not exists(select 1 from public.notification_v114_organization_cutovers c
+                where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6') then
+              raise exception 'window_cutover_missing';
+            end if;
+            if not exists(select 1 from public.organization_notification_channels c
+                where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and c.audience='client' and c.channel='telegram' and c.enabled) then
+              raise exception 'window_client_channel_disabled';
+            end if;
+            if not exists(select 1 from public.notification_recipient_endpoints e
+                where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and e.audience='client' and e.channel='telegram' and e.active
+                  and e.subject_key='79990000001') then
+              raise exception 'window_client_endpoint_missing';
+            end if;
+            if (select count(*) from public.bookings b
+                where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001'
+                  and b.status='confirmed'
+                  and btrim(coalesce(b.client_name,''))='Тестовый клиент')<>1 then
+              raise exception 'window_synthetic_booking_missing';
+            end if;
+          end $guard$;
+          select 'wf|now' as k,to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as utc,
+            to_char(clock_timestamp() at time zone 'Europe/Samara','YYYY-MM-DD HH24:MI:SS') as samara;
+          do $pause$
+          declare v_jobid bigint;
+          begin
+            select j.jobid into v_jobid from cron.job j
+            where j.jobname='minuta-notification-dispatcher' and j.schedule='* * * * *'
+              and j.command ilike '%/functions/v1/notification-dispatcher%';
+            if v_jobid is null then raise exception 'dispatcher_cron_missing'; end if;
+            if exists(select 1 from cron.job j where j.jobid=v_jobid and j.active) then
+              if to_regprocedure('cron.alter_job(bigint,text,text,text,text,boolean)') is not null then
+                perform cron.alter_job(job_id:=v_jobid,active:=false);
+              else
+                update cron.job j set active=false where j.jobid=v_jobid;
+              end if;
+            end if;
+            if exists(select 1 from cron.job j where j.jobid=v_jobid and j.active) then
+              raise exception 'dispatcher_cron_pause_failed';
+            end if;
+            perform set_config('wf.jobid',v_jobid::text,false);
+            perform set_config('wf.pause_ts',clock_timestamp()::text,false);
+          end $pause$;
+          select 'wf|paused' as k,current_setting('wf.jobid') as jobid,
+            to_char(current_setting('wf.pause_ts')::timestamptz at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as paused_utc,
+            (select j.active::text from cron.job j where j.jobid=current_setting('wf.jobid')::bigint) as active,
+            (select coalesce(to_char(max(d.start_time) at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'')
+               from cron.job_run_details d where d.jobid=current_setting('wf.jobid')::bigint) as last_run_before_pause_utc;
+          select pg_sleep(70);
+          do $pause_check$
+          begin
+            if exists(select 1 from cron.job_run_details d
+                where d.jobid=current_setting('wf.jobid')::bigint
+                  and d.start_time>current_setting('wf.pause_ts')::timestamptz) then
+              raise exception 'cron_run_observed_after_pause';
+            end if;
+            if exists(select 1 from cron.job j where j.jobid=current_setting('wf.jobid')::bigint and j.active) then
+              raise exception 'cron_still_active_after_pause';
+            end if;
+          end $pause_check$;
+          select 'wf|pause_check' as k,
+            (select j.active::text from cron.job j where j.jobid=current_setting('wf.jobid')::bigint) as active,
+            (select count(*) from cron.job_run_details d where d.jobid=current_setting('wf.jobid')::bigint
+               and d.start_time>current_setting('wf.pause_ts')::timestamptz)::text as runs_since_pause;
+          do $resched$
+          declare
+            v_uid uuid:='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f';
+            v_booking uuid; v_phone text; v_name text; v_status text; v_date date; v_time time without time zone;
+            v_now timestamp:=(clock_timestamp() at time zone 'Europe/Samara');
+            v_slot record; v_res jsonb; v_n integer; v_old text;
+          begin
+            select count(*),(array_agg(b.id))[1] into v_n,v_booking
+            from public.bookings b
+            where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001';
+            if v_n<>1 then raise exception 'resched_synthetic_booking_unexpected %',v_n; end if;
+            select b.status,b.booking_date,b.booking_time,b.client_phone,b.client_name
+              into v_status,v_date,v_time,v_phone,v_name
+            from public.bookings b where b.id=v_booking;
+            if v_status<>'confirmed' or btrim(coalesce(v_name,''))<>'Тестовый клиент' then
+              raise exception 'resched_synthetic_booking_state %',v_status;
+            end if;
+            v_old:=to_char(v_date+v_time,'YYYY-MM-DD HH24:MI');
+            if v_date+v_time>v_now and v_date+v_time<=v_now+interval '23 hours' then
+              perform set_config('wf.resched_action','already_in_window',false);
+            else
+              select g.booking_date,g.booking_time into v_slot
+              from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',v_now::date,(v_now+interval '2 days')::date,v_booking) g
+              where g.booking_date+g.booking_time>v_now+interval '45 minutes'
+                and g.booking_date+g.booking_time<=v_now+interval '23 hours'
+              order by g.booking_date,g.booking_time limit 1;
+              if v_slot.booking_date is null then raise exception 'resched_no_in_window_slot'; end if;
+              perform set_config('request.jwt.claim.sub',v_uid::text,true);
+              perform set_config('request.jwt.claims',jsonb_build_object('sub',v_uid::text,'role','authenticated')::text,true);
+              begin
+                v_res:=public.reschedule_minuta_provider_booking_v143(v_booking,v_slot.booking_date,v_slot.booking_time,v_date,v_time);
+              exception when others then
+                raise exception 'resched_rpc_failed %',sqlerrm;
+              end;
+              if v_res is null then raise exception 'resched_rpc_null'; end if;
+              if coalesce(v_res->>'booking_id','')<>v_booking::text then raise exception 'resched_result_booking_mismatch'; end if;
+              if coalesce(v_res->>'status','')<>'confirmed' then raise exception 'resched_result_status %',coalesce(v_res->>'status',''); end if;
+              if coalesce(v_res->>'booking_date','')<>v_slot.booking_date::text then raise exception 'resched_result_date_mismatch'; end if;
+              if left(coalesce(v_res->>'booking_time',''),8)<>left(v_slot.booking_time::text,8) then raise exception 'resched_result_time_mismatch'; end if;
+              if coalesce((v_res->>'notifications_suppressed')::boolean,true) then raise exception 'resched_notifications_suppressed'; end if;
+              perform set_config('wf.resched_action','rescheduled',false);
+            end if;
+            perform set_config('wf.rescheduled',v_booking::text,false);
+            perform set_config('wf.resched_old',v_old,false);
+          end $resched$;
+          select 'wf|resched' as k,current_setting('wf.rescheduled') as booking_id,
+            current_setting('wf.resched_action') as action,current_setting('wf.resched_old') as was_at,
+            to_char(b.booking_date+b.booking_time,'YYYY-MM-DD HH24:MI') as now_at,
+            round(extract(epoch from ((b.booking_date+b.booking_time)-(clock_timestamp() at time zone 'Europe/Samara')))/60)::text as minutes_until,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id and q.kind='booking_rescheduled')::text as resched_rows,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id and q.kind='booking_reminder')::text as reminder_rows
+          from public.bookings b where b.id=current_setting('wf.rescheduled')::uuid;
+          do $poll$
+          declare v_deadline timestamptz:=clock_timestamp()+interval '15 minutes';
+            v_count integer; v_id uuid; v_near integer; v_unconfirmed integer;
+          begin
+            loop
+              select count(*),(array_agg(b.id))[1] into v_count,v_id
+              from public.bookings b
+              join public.organization_notification_settings s on s.organization_id=b.organization_id
+              where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and b.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+                and b.status='confirmed'
+                and b.booking_date+b.booking_time>(clock_timestamp() at time zone 'Europe/Samara')
+                and b.booking_date+b.booking_time<=(clock_timestamp() at time zone 'Europe/Samara')
+                  +make_interval(mins=>s.reminder_minutes_before+30)
+                and exists(select 1 from public.notification_recipient_endpoints e
+                  where e.organization_id=b.organization_id and e.audience='client' and e.channel='telegram' and e.active
+                    and e.subject_key=regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g'))
+                and not exists(select 1 from public.notification_outbox q
+                  where q.booking_id=b.id and q.kind='booking_reminder');
+              if v_count=1 then
+                perform set_config('wf.candidate',v_id::text,false);
+                perform set_config('wf.found_ts',clock_timestamp()::text,false);
+                exit;
+              end if;
+              if v_count>1 then raise exception 'ambiguous_window_candidates count=%',v_count; end if;
+              if clock_timestamp()>v_deadline then
+                select count(*) into v_near from public.bookings b
+                join public.organization_notification_settings s on s.organization_id=b.organization_id
+                where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6' and b.status='confirmed'
+                  and b.booking_date+b.booking_time>(clock_timestamp() at time zone 'Europe/Samara')
+                  and b.booking_date+b.booking_time<=(clock_timestamp() at time zone 'Europe/Samara')
+                    +make_interval(mins=>s.reminder_minutes_before+30)
+                  and exists(select 1 from public.notification_recipient_endpoints e
+                    where e.organization_id=b.organization_id and e.audience='client' and e.channel='telegram' and e.active
+                      and e.subject_key=regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g'));
+                select count(*) into v_unconfirmed from public.bookings b
+                join public.organization_notification_settings s on s.organization_id=b.organization_id
+                where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6' and b.status<>'confirmed'
+                  and b.booking_date+b.booking_time>(clock_timestamp() at time zone 'Europe/Samara')
+                  and b.booking_date+b.booking_time<=(clock_timestamp() at time zone 'Europe/Samara')
+                    +make_interval(mins=>s.reminder_minutes_before+30);
+                raise exception 'window_candidate_timeout near_in_window_owner=% unconfirmed_in_window=%',v_near,v_unconfirmed;
+              end if;
+              perform pg_sleep(10);
+            end loop;
+          end $poll$;
+          select 'wf|candidate' as k,current_setting('wf.candidate') as booking_id,
+            b.status,b.booking_date::text,b.booking_time::text,
+            round(extract(epoch from ((b.booking_date+b.booking_time)-(clock_timestamp() at time zone 'Europe/Samara')))/60)::text as minutes_until,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id)::text as outbox_rows_any
+          from public.bookings b where b.id=current_setting('wf.candidate')::uuid;
+          begin;
+          set local "request.jwt.claim.role"='service_role';
+          set local "request.jwt.claims"='{"role":"service_role"}';
+          select 'wf|enqueue' as k,public.enqueue_due_minuta_booking_reminders(500)::text as queued;
+          commit;
+          select 'wf|pending' as k,q.id::text,q.event_key,q.audience,q.channel,q.status,q.attempts::text,
+            (q.next_attempt_at<=clock_timestamp())::text as due
+          from public.notification_outbox q
+          where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder'
+          order by q.audience,q.channel,q.event_key;
+          do $keys$
+          declare v_n integer; v_bad integer; v_pk text; v_ck text;
+          begin
+            select count(*),count(*) filter (where q.status<>'pending' or q.attempts<>0
+                or q.next_attempt_at>clock_timestamp() or q.dispatcher<>'unified' or q.channel<>'telegram'
+                or q.performer_id<>'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+                or coalesce(q.payload->>'booking_date','')<>b.booking_date::text
+                or left(coalesce(q.payload->>'booking_time',''),8)<>left(b.booking_time::text,8))
+              into v_n,v_bad
+            from public.notification_outbox q join public.bookings b on b.id=q.booking_id
+            where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder';
+            if v_n<>2 or v_bad<>0 then raise exception 'window_reminder_rows_unexpected total=% bad=%',v_n,v_bad; end if;
+            select q.event_key into v_pk from public.notification_outbox q
+              where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder'
+                and q.audience='provider' and q.channel='telegram';
+            select q.event_key into v_ck from public.notification_outbox q
+              where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder'
+                and q.audience='client' and q.channel='telegram';
+            if v_pk is null or v_ck is null then raise exception 'window_reminder_keys_missing'; end if;
+            perform set_config('wf.pk',v_pk,false);
+            perform set_config('wf.ck',v_ck,false);
+          end $keys$;
+          select 'wf|keys' as k,current_setting('wf.pk') as provider_key,current_setting('wf.ck') as client_key;
+          select pg_sleep(70);
+          do $quiet$
+          begin
+            if exists(select 1 from public.notification_outbox q
+                where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder'
+                  and (q.status<>'pending' or q.attempts<>0 or q.lock_token is not null)) then
+              raise exception 'scheduler_not_paused_rows_changed';
+            end if;
+            if exists(select 1 from cron.job_run_details d
+                where d.jobid=current_setting('wf.jobid')::bigint
+                  and d.start_time>current_setting('wf.pause_ts')::timestamptz) then
+              raise exception 'cron_run_observed_after_pause_second_check';
+            end if;
+          end $quiet$;
+          select 'wf|quiet_check' as k,
+            (select count(*) from public.notification_outbox q where q.booking_id=current_setting('wf.candidate')::uuid
+               and q.kind='booking_reminder' and q.status='pending' and q.attempts=0)::text as pending_untouched,
+            (select count(*) from cron.job_run_details d where d.jobid=current_setting('wf.jobid')::bigint
+               and d.start_time>current_setting('wf.pause_ts')::timestamptz)::text as runs_since_pause;
+          select net.http_post(
+            url := (select decrypted_secret from vault.decrypted_secrets where name='minuta_project_url') || '/functions/v1/notification-dispatcher',
+            headers := jsonb_build_object(
+              'content-type','application/json',
+              'apikey',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key'),
+              'x-worker-secret',(select decrypted_secret from vault.decrypted_secrets where name='minuta_notification_dispatcher_secret')),
+            body := jsonb_build_object(
+              'limit',1,
+              'channels',jsonb_build_array('telegram'),
+              'skip_schedulers',true,
+              'test_scope',jsonb_build_object('organization_id','d03a8d1f-59e5-41e3-804a-ce64818c7ae6',
+                'event_key',current_setting('wf.pk'))),
+            timeout_milliseconds := 30000
+          ) as provider_request_id \gset
+          select 'wf|provider_request' as k,:'provider_request_id' as request_id,current_setting('wf.pk') as event_key;
+          do $wait_result$
+          declare v_deadline timestamptz:=clock_timestamp()+interval '90 seconds'; v_status text;
+          begin
+            loop
+              select q.status into v_status from public.notification_outbox q where q.event_key=current_setting('wf.pk');
+              if v_status is null then raise exception 'provider_row_missing'; end if;
+              if v_status in ('sent','failed') then exit; end if;
+              if clock_timestamp()>v_deadline then raise exception 'provider_result_timeout status=%',v_status; end if;
+              perform pg_sleep(2);
+            end loop;
+          end $wait_result$;
+          select 'wf|provider_outbox' as k,q.id::text,q.event_key,q.kind,q.audience,q.channel,q.status,q.attempts::text,
+            coalesce(q.provider_message_id,'') as provider_message_id,
+            coalesce(to_char(q.sent_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as sent_utc,
+            coalesce(to_char(q.delivered_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as delivered_utc,
+            coalesce(q.delivery_receipt_source,'') as receipt_source,
+            (q.lock_token is null)::text as lock_released,
+            coalesce(q.last_error_code,'') as error_code
+          from public.notification_outbox q where q.event_key=current_setting('wf.pk');
+          select 'wf|provider_attempt' as k,a.attempt_no::text,a.outcome,coalesce(a.provider_message_id,'') as provider_message_id,
+            coalesce(a.error_code,'') as error_code,
+            coalesce(to_char(a.started_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as started_utc,
+            coalesce(to_char(a.finished_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as finished_utc
+          from public.notification_delivery_attempts a join public.notification_outbox q on q.id=a.outbox_id
+          where q.event_key=current_setting('wf.pk') order by a.attempt_no;
+          select 'wf|client_row' as k,q.id::text,q.event_key,q.status,q.attempts::text,(q.lock_token is null)::text as unlocked
+          from public.notification_outbox q where q.event_key=current_setting('wf.ck');
+          do $final$
+          declare v_status text; v_attempts integer; v_mid text; v_deliv timestamptz; v_err text;
+          begin
+            select q.status,q.attempts,q.provider_message_id,q.delivered_at,q.last_error_code
+              into v_status,v_attempts,v_mid,v_deliv,v_err
+            from public.notification_outbox q where q.event_key=current_setting('wf.pk');
+            if v_status<>'sent' then raise exception 'provider_not_sent status=% error=%',v_status,coalesce(v_err,''); end if;
+            if v_attempts<>1 then raise exception 'provider_attempts_unexpected %',v_attempts; end if;
+            if coalesce(v_mid,'')='' then raise exception 'provider_message_id_missing'; end if;
+            if v_deliv is not null then raise exception 'provider_unexpected_delivery_claim'; end if;
+            if not exists(select 1 from public.notification_delivery_attempts a join public.notification_outbox q on q.id=a.outbox_id
+                where q.event_key=current_setting('wf.pk') and a.attempt_no=1 and a.outcome='sent'
+                  and a.provider_message_id=q.provider_message_id) then
+              raise exception 'provider_attempt_evidence_missing';
+            end if;
+            if exists(select 1 from public.notification_outbox q where q.event_key=current_setting('wf.ck')
+                and (q.status<>'pending' or q.attempts<>0 or q.lock_token is not null)) then
+              raise exception 'client_row_touched_unexpectedly';
+            end if;
+          end $final$;
+          select 'wf|provider_marker' as k,current_setting('wf.jobid') as cron_jobid,
+            current_setting('wf.candidate') as booking_id,current_setting('wf.pk') as provider_event_key,
+            current_setting('wf.ck') as client_event_key,
+            (select q.provider_message_id from public.notification_outbox q where q.event_key=current_setting('wf.pk')) as provider_message_id;
+          REMINDER_WINDOW_SQL
+          if run_prod '-c statement_timeout=1800000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/window.sql" > "$work/window.out"; then
+            cat "$work/window.out"
+          else
+            cat "$work/window.out" || true
+            fail_prod
+          fi
+          if grep -q '^wf|provider_marker|' "$work/window.out"; then
+            hold=1
+            echo "REMINDER_WINDOW_PROVIDER_OK_HOLDING_CRON_PAUSED commit=$GITHUB_SHA"
+          else
+            echo 'Window provider failed: provider_marker missing' >&2
+            exit 1
+          fi
