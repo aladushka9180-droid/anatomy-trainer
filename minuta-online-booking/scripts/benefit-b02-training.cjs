@@ -297,8 +297,8 @@ async function main(deps) {
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new StageError('env', 'bad_commit_sha');
     const ref = String(env.MINUTA_PRODUCTION_PROJECT_REF || '').trim().toLowerCase();
     if (ref !== EXPECTED_REF) throw new StageError('env', 'bad_project_ref');
-    const srk = String(env.SUPABASE_SERVICE_ROLE_KEY || '');
-    if (!/^(eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_-]{10,})$/.test(srk)) throw new StageError('env', 'bad_service_role_key');
+    const srk = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    if (!/^(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|sb_secret_[A-Za-z0-9_-]{10,})$/.test(srk)) throw new StageError('env', 'bad_service_role_key');
     let cfgText = '';
     try { cfgText = String(readFileSync(cwd + '/minuta-online-booking/config.js', 'utf8')); } catch { throw new StageError('env', 'config_unreadable'); }
     const cfgUrl = (cfgText.match(/supabaseUrl:\s*'([^']+)'/) || [])[1] || '';
