@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && github.event.before == '5c278de2d7ffe8e40706d9e356b7e76ddde2b05c') || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && github.event.before == 'd09467f0821a79e64c729e8a768924d61a993fc7') || github.event_name == 'workflow_dispatch')
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -38,7 +38,7 @@ jobs:
           trap 'printf "Addon offers production release stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5c278de2d7ffe8e40706d9e356b7e76ddde2b05c"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "d09467f0821a79e64c729e8a768924d61a993fc7"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -60,10 +60,11 @@ jobs:
             test "$(sha256sum "$work/one.sql" | cut -d' ' -f1)" = "$want"
             test "$(grep -c '^begin;$' "$work/one.sql")" = 1
             test "$(grep -c '^commit;$' "$work/one.sql")" = 1
-            sed -e '/^begin;$/d' -e '/^commit;$/d' "$work/one.sql" >> "$work/bodies.sql"
+            sed -e '/^begin;$/d' -e '/^commit;$/d' -e "s/^set local lock_timeout='5s';$/set local lock_timeout='30s';/" -e "s/^set local statement_timeout='2min';$/set local statement_timeout='110s';/" "$work/one.sql" >> "$work/bodies.sql"
             printf '\n' >> "$work/bodies.sql"
           done < "$work/pins.txt"
-          echo 'PASS three addon offers migrations extracted from main with exact pinned SHA256 and one authored transaction each'
+          test "$(grep -c '^set local lock_timeout=.30s.;$' "$work/bodies.sql")" = 3
+          echo 'PASS three addon offers migrations extracted from main with exact pinned SHA256; only the per-transaction lock/statement timeouts were raised for the shared transaction (no schema or body text changed)'
 
           cat > "$work/state.sql" <<'STATE_ADDON_SQL'
           begin read only;
@@ -157,7 +158,7 @@ jobs:
             cat <<'APPLY_HEAD'
           begin isolation level repeatable read;
           set local row_security=off;
-          set local lock_timeout='5s';
+          set local lock_timeout='30s';
           set local statement_timeout='4min';
           do $guard$ begin if current_database()<>'postgres' then raise exception 'wrong_database'; end if; if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if; end $guard$;
           create temp table addon_release_base_rows on commit drop as
