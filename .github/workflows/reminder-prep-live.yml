@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   prep:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '484b824912c53c7e13b2ccfc7f1f0dedfc2ebb74' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'ed382707684887f1eb6aee762ddac9ba050f3885' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder prep workflow stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "484b824912c53c7e13b2ccfc7f1f0dedfc2ebb74"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "ed382707684887f1eb6aee762ddac9ba050f3885"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -81,6 +81,7 @@ jobs:
                or to_regclass('net._http_response') is null
                or to_regclass('vault.decrypted_secrets') is null
                or to_regprocedure('public.get_available_slots_v101(uuid,date,date,uuid)') is null
+               or to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)') is null
                or to_regprocedure('public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)') is null then
               raise exception 'prep_dependencies_missing';
             end if;
@@ -125,144 +126,35 @@ jobs:
             else exists(select 1 from pg_trigger t
               where t.tgrelid='public.client_telegram_subscriptions'::regclass
                 and t.tgname='client_telegram_subscription_sync_v114' and not t.tgisinternal) end)::text;
-          select 'wf|booking' as k,b.id::text as booking_id,b.status,b.booking_date::text as booking_date,
-            b.booking_time::text as booking_time,coalesce(to_jsonb(b)->>'booking_source','') as booking_source,
-            coalesce(to_jsonb(b)->>'created_by_role','') as created_by_role,
-            (regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001')::text as synthetic_phone,
-            (b.client_name='Тестовый клиент')::text as synthetic_name,
-            round(extract(epoch from ((b.booking_date+b.booking_time)-(now() at time zone 'Europe/Samara')))/60)::text as minutes_until,
-            ((b.booking_date+b.booking_time) > (now() at time zone 'Europe/Samara')
-               + make_interval(mins=>s.reminder_minutes_before+30))::text as beyond_window,
-            (select count(*) from public.notification_outbox q where q.booking_id=b.id)::text as outbox_rows,
-            (select count(*) from public.notification_outbox q where q.booking_id=b.id and q.kind='booking_reminder')::text as reminder_rows,
-            (b.manage_token is not null)::text as has_manage_token
+          select 'wf|svc_ok' as k,
+            (select coalesce(bool_and((to_jsonb(s)->>'active')::boolean
+                and s.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'),false)
+             from public.services s where s.id='72867245-cdd8-42bb-851d-5550ba5ff778')::text,
+            coalesce((select to_jsonb(s)->>'name' from public.services s where s.id='72867245-cdd8-42bb-851d-5550ba5ff778'),'');
+          select 'wf|slot_probe' as k,
+            (select count(*) from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
+               (clock_timestamp() at time zone 'Europe/Samara')::date + 14,
+               (clock_timestamp() at time zone 'Europe/Samara')::date + 21, null))::text as far_slots,
+            (select count(*) from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
+               (clock_timestamp() at time zone 'Europe/Samara')::date,
+               (clock_timestamp() at time zone 'Europe/Samara')::date + 2, null) g
+             where g.booking_date+g.booking_time > (clock_timestamp() at time zone 'Europe/Samara') + interval '30 minutes'
+               and g.booking_date+g.booking_time <= (clock_timestamp() at time zone 'Europe/Samara') + interval '23 hours')::text as window_slots;
+          select 'wf|synth_probe' as k,count(*)::text
           from public.bookings b
-          join public.organization_notification_settings s on s.organization_id=b.organization_id
-          where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675';
-          select 'wf|slot_list' as k,g.booking_date::text,g.booking_time::text
-          from public.get_available_slots_v101(
-            (select b.service_id from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),
-            (clock_timestamp() at time zone 'Europe/Samara')::date,
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 2,
-            '06c2c411-7f1a-4bb6-905e-27044de6c675') g
-          where g.booking_date+g.booking_time > (clock_timestamp() at time zone 'Europe/Samara') + interval '30 minutes'
-            and g.booking_date+g.booking_time <= (clock_timestamp() at time zone 'Europe/Samara') + interval '23 hours'
-          order by g.booking_date,g.booking_time
-          limit 12;
+          where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+            and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001';
+          select 'wf|synth_row' as k,b.id::text,b.status,b.booking_date::text,b.booking_time::text,
+            (btrim(coalesce(b.client_name,''))='Тестовый клиент')::text as name_ok,
+            (b.manage_token is not null)::text as manage_ok,
+            (b.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f')::text as performer_ok,
+            ((b.booking_date+b.booking_time) > (clock_timestamp() at time zone 'Europe/Samara'))::text as future_ok
+          from public.bookings b
+          where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+            and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001';
           select 'wf|cron' as k,j.jobid::text,j.jobname,j.schedule,j.active::text
           from cron.job j where j.jobname in ('minuta-notification-dispatcher','telegram-client-reminders-hourly')
           order by j.jobname;
-          select 'wf|booking2' as k,b.id::text,
-            (coalesce(to_jsonb(b)->>'booking_code','') ~* 'test')::text as code_has_test,
-            length(p.d)::text as phone_len,
-            (p.d ~ '^[78]999000000[0-9]$')::text as phone_synthetic_range,
-            (case when length(p.d)=11 and left(p.d,1)='8' then '7'||substr(p.d,2) else p.d end='79990000001')::text as phone_norm_target,
-            (p.d='0000000000')::text as phone_all_zero,
-            (btrim(coalesce(b.client_name,''))='Тестовый клиент')::text as name_exact,
-            (coalesce(b.client_name,'') ~* 'тест')::text as name_has_test,
-            length(coalesce(b.client_name,''))::text as name_len,
-            (coalesce(to_jsonb(b)->>'created_by_user_id','')=b.performer_id::text)::text as created_by_performer,
-            coalesce(to_char((to_jsonb(b)->>'created_at')::timestamptz at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as created_utc,
-            (select count(*) from public.bookings x where x.id<>b.id
-               and regexp_replace(coalesce(x.client_phone,''),'[^0-9]','','g')=p.d)::text as same_phone_other_bookings,
-            (select count(*) from public.bookings x where x.organization_id=b.organization_id
-               and x.client_name=b.client_name)::text as same_name_in_org
-          from public.bookings b
-          cross join lateral (select regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g') as d) p
-          where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675';
-          select 'wf|ob' as k,q.kind,q.audience,q.channel,q.status,q.attempts::text,q.dispatcher,
-            coalesce(q.last_error_code,'') as error_code,
-            (q.provider_message_id is not null)::text as has_message_id,
-            to_char(q.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') as created_utc
-          from public.notification_outbox q
-          where q.booking_id='06c2c411-7f1a-4bb6-905e-27044de6c675'
-          order by q.created_at;
-          select 'wf|slotday' as k,g.booking_date::text,count(*)::text
-          from public.get_available_slots_v101(
-            (select b.service_id from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),
-            (clock_timestamp() at time zone 'Europe/Samara')::date,
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 21,
-            '06c2c411-7f1a-4bb6-905e-27044de6c675') g
-          group by g.booking_date order by g.booking_date;
-          select 'wf|slotday_raw' as k,g.booking_date::text,count(*)::text
-          from public.get_available_slots(
-            (select b.service_id from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),
-            (clock_timestamp() at time zone 'Europe/Samara')::date,
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 21,
-            '06c2c411-7f1a-4bb6-905e-27044de6c675') g
-          group by g.booking_date order by g.booking_date;
-          select 'wf|occ' as k,b.booking_date::text,count(*)::text as total,
-            count(*) filter (where b.status='confirmed')::text as confirmed
-          from public.bookings b
-          where b.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
-            and b.booking_date between (clock_timestamp() at time zone 'Europe/Samara')::date
-              and (clock_timestamp() at time zone 'Europe/Samara')::date + 2
-          group by b.booking_date order by b.booking_date;
-          select 'wf|sched' as k,ps.weekday::text,ps.enabled::text,ps.start_time::text,ps.end_time::text,
-            coalesce(ps.break_start::text,'') as break_start,coalesce(ps.break_end::text,'') as break_end
-          from public.provider_schedule ps
-          where ps.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
-          order by ps.weekday;
-          select 'wf|daysoff' as k,d.off_date::text,d.all_day::text
-          from public.provider_days_off d
-          where d.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
-            and d.off_date between (clock_timestamp() at time zone 'Europe/Samara')::date
-              and (clock_timestamp() at time zone 'Europe/Samara')::date + 21
-          order by d.off_date;
-          select 'wf|svc' as k,s.id::text,coalesce(to_jsonb(s)->>'name','') as name,
-            coalesce(to_jsonb(s)->>'duration_minutes','') as duration_minutes,
-            coalesce(to_jsonb(s)->>'is_active',coalesce(to_jsonb(s)->>'active','')) as active_flag,
-            coalesce(to_jsonb(s)->>'online_booking_enabled','') as online_flag
-          from public.services s
-          where s.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
-          order by s.id;
-          select 'wf|bcol' as k,c.column_name,c.data_type,c.is_nullable,coalesce(c.column_default,'') as column_default
-          from information_schema.columns c
-          where c.table_schema='public' and c.table_name='bookings'
-          order by c.ordinal_position;
-          select 'wf|btrg' as k,t.tgname,t.tgtype::text,p.proname
-          from pg_trigger t join pg_proc p on p.oid=t.tgfoid
-          where t.tgrelid='public.bookings'::regclass and not t.tgisinternal
-          order by t.tgname;
-          select 'wf|bcons' as k,con.conname,pg_get_constraintdef(con.oid) as def
-          from pg_constraint con
-          where con.conrelid='public.bookings'::regclass and con.contype='c'
-          order by con.conname;
-          select 'wf|gsrc' as k,
-            replace(replace(pg_get_functiondef(to_regprocedure('public.get_available_slots(uuid,date,date,uuid)')),chr(10),' '),chr(13),' ') as src;
-          select 'wf|basrc' as k,
-            replace(replace(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')),chr(10),' '),chr(13),' ') as src;
-          select 'wf|bsvc' as k,b.service_id::text,coalesce(to_jsonb(s)->>'name','') as name,coalesce(to_jsonb(s)->>'active','') as active
-          from public.bookings b left join public.services s on s.id=b.service_id
-          where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675';
-          select 'wf|ctx' as k,public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)::text as ctx;
-          select 'wf|eds' as k,e.start_time::text,e.end_time::text,e.slot_interval_minutes::text,
-            coalesce(e.break_start::text,'') as break_start,coalesce(e.break_end::text,'') as break_end
-          from public.minuta_effective_day_schedule_v192(
-            'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 1,
-            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'organization')::uuid,
-            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'location')::uuid) e;
-          select 'wf|edoff' as k,f.off_date::text,f.all_day::text,coalesce(f.start_time::text,'') as st,coalesce(f.end_time::text,'') as en
-          from public.minuta_effective_days_off_v192(
-            'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 1,
-            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'organization')::uuid,
-            (public.minuta_slot_day_context_v192('abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f',null)->>'location')::uuid) f;
-          select 'wf|slotday2' as k,g.booking_date::text,count(*)::text
-          from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
-            (clock_timestamp() at time zone 'Europe/Samara')::date,
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 7,null) g
-          group by g.booking_date order by g.booking_date;
-          select 'wf|slots2' as k,g.booking_date::text,g.booking_time::text
-          from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',
-            (clock_timestamp() at time zone 'Europe/Samara')::date,
-            (clock_timestamp() at time zone 'Europe/Samara')::date + 2,null) g
-          where g.booking_date+g.booking_time > (clock_timestamp() at time zone 'Europe/Samara') + interval '30 minutes'
-            and g.booking_date+g.booking_time <= (clock_timestamp() at time zone 'Europe/Samara') + interval '23 hours'
-          order by g.booking_date,g.booking_time limit 20;
-          select 'wf|basrc2' as k,length(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')))::text as src_len,
-            replace(replace(substr(pg_get_functiondef(to_regprocedure('public.book_appointment(uuid,uuid,date,time without time zone,text,text)')),6000,14000),chr(10),' '),chr(13),' ') as src_tail;
           rollback;
           REMINDER_PREP_GUARD_SQL
           if run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
@@ -294,8 +186,20 @@ jobs:
             exit 1
           fi
           need '^wf|sync_trigger|true$' endpoint_sync_trigger
-          awk -F'|' '$1=="wf" && $2=="booking" && $4=="confirmed" && $9=="true" && $12=="true" && $15=="true" {ok=1} END{exit !ok}' "$work/guard.out" \
-            || { echo 'Prep guard failed: synthetic_booking_probe' >&2; exit 1; }
+          need '^wf|svc_ok|true|' active_service
+          awk -F'|' '$1=="wf" && $2=="slot_probe" && $3+0>=1 && $4+0>=1 {ok=1} END{exit !ok}' "$work/guard.out" \
+            || { echo 'Prep guard failed: slot_availability' >&2; exit 1; }
+          synth_n="$(awk -F'|' '$1=="wf" && $2=="synth_probe"{print $3}' "$work/guard.out")"
+          if [ "$synth_n" = "0" ]; then
+            echo 'PASS prep guard sees no existing synthetic booking for 79990000001'
+          elif [ "$synth_n" = "1" ]; then
+            awk -F'|' '$1=="wf" && $2=="synth_row" && $4=="confirmed" && $7=="true" && $8=="true" && $9=="true" && $10=="true" {ok=1} END{exit !ok}' "$work/guard.out" \
+              || { echo 'Prep guard failed: existing_synthetic_row_unexpected' >&2; exit 1; }
+            echo 'PASS prep guard sees one consistent existing synthetic booking for 79990000001'
+          else
+            echo "Prep guard failed: synthetic_probe=$synth_n" >&2
+            exit 1
+          fi
 
           stage=prep-apply
           cat > "$work/apply.sql" <<'REMINDER_PREP_APPLY_SQL'
@@ -313,22 +217,63 @@ jobs:
           do $pre$
           declare v_n integer;
           begin
-            select count(*) into v_n from public.bookings b
-            join public.organization_notification_settings s on s.organization_id=b.organization_id
-            where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'
-              and b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
-              and b.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
-              and b.status='confirmed'
-              and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001'
-              and b.manage_token is not null
-              and b.booking_date+b.booking_time > (clock_timestamp() at time zone 'Europe/Samara')
-                + make_interval(mins=>s.reminder_minutes_before+30);
-            if v_n<>1 then raise exception 'prep_booking_guard_failed'; end if;
+            select count(*) into v_n from public.organization_notification_settings s
+            where s.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and s.enabled and s.booking_reminder_enabled and not s.quiet_hours_enabled
+              and s.reminder_minutes_before>0;
+            if v_n<>1 then raise exception 'prep_settings_guard_failed'; end if;
             if exists(select 1 from public.notification_v114_organization_cutovers c
                 where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6') then
               raise exception 'prep_cutover_already_present';
             end if;
           end $pre$;
+          do $create$
+          declare
+            v_n integer;
+            v_code text;
+            v_tok uuid;
+            v_date date;
+            v_time time without time zone;
+            v_today date:=(clock_timestamp() at time zone 'Europe/Samara')::date;
+            v_row public.bookings%rowtype;
+          begin
+            select count(*) into v_n from public.bookings b
+            where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001';
+            if v_n>1 then raise exception 'synthetic_booking_ambiguous %',v_n; end if;
+            if v_n=0 then
+              select g.booking_date,g.booking_time into v_date,v_time
+              from public.get_available_slots_v101('72867245-cdd8-42bb-851d-5550ba5ff778',v_today+14,v_today+21,null) g
+              order by g.booking_date,g.booking_time limit 1;
+              if v_date is null then raise exception 'no_far_slot_for_synthetic_booking'; end if;
+              select x.booking_code,x.manage_token into v_code,v_tok
+              from public.book_appointment(gen_random_uuid(),'72867245-cdd8-42bb-851d-5550ba5ff778',v_date,v_time,
+                'Тестовый клиент','+7 999 000-00-01') x;
+              if coalesce(v_code,'')='' or v_tok is null then raise exception 'book_appointment_no_result'; end if;
+            end if;
+            select b.* into v_row from public.bookings b
+            where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001';
+            if not found then raise exception 'synthetic_booking_not_found_after_create'; end if;
+            if v_row.status<>'confirmed' then raise exception 'synthetic_booking_not_confirmed %',v_row.status; end if;
+            if v_row.performer_id<>'abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f' then raise exception 'synthetic_booking_performer_mismatch'; end if;
+            if btrim(coalesce(v_row.client_name,''))<>'Тестовый клиент' then raise exception 'synthetic_booking_name_mismatch'; end if;
+            if v_row.manage_token is null then raise exception 'synthetic_booking_manage_token_missing'; end if;
+            if not (v_row.booking_date+v_row.booking_time>(clock_timestamp() at time zone 'Europe/Samara')) then
+              raise exception 'synthetic_booking_not_future';
+            end if;
+            perform set_config('wf.synth',v_row.id::text,false);
+            perform set_config('wf.synth_created',(case when v_n=0 then '1' else '0' end),false);
+          end $create$;
+          select 'wf|synth' as k,current_setting('wf.synth') as booking_id,current_setting('wf.synth_created') as created_now,
+            b.status,b.booking_date::text,b.booking_time::text,
+            coalesce(to_jsonb(b)->>'booking_source','') as booking_source,
+            coalesce(to_jsonb(b)->>'created_by_role','') as created_by_role,
+            (select count(*) from public.notification_outbox q where q.booking_id=b.id)::text as outbox_rows,
+            coalesce((select string_agg(q.kind||'/'||q.audience||'/'||q.channel||'/'||q.status,',' order by q.created_at)
+              from public.notification_outbox q where q.booking_id=b.id),'') as outbox_kinds,
+            (b.manage_token is not null)::text as manage_present
+          from public.bookings b where b.id=current_setting('wf.synth')::uuid;
           do $enable$
           declare v_n integer;
           begin
@@ -352,7 +297,7 @@ jobs:
           select net.http_get(
             url := (select decrypted_secret from vault.decrypted_secrets where name='minuta_project_url')
               || '/functions/v1/telegram-client-notify/auth-config?token='
-              || (select b.manage_token::text from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),
+              || (select b.manage_token::text from public.bookings b where b.id=current_setting('wf.synth')::uuid),
             headers := jsonb_build_object(
               'apikey',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key')),
             timeout_milliseconds := 20000
@@ -389,11 +334,11 @@ jobs:
           select 'wf|bot' as k,current_setting('wf.bot_username') as bot_username;
           select 'wf|connect_link' as k,
             'https://t.me/'||current_setting('wf.bot_username')||'?start=b'||replace(
-              (select b.manage_token::text from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),'-','') as link;
+              (select b.manage_token::text from public.bookings b where b.id=current_setting('wf.synth')::uuid),'-','') as link;
           select net.http_get(
             url := (select decrypted_secret from vault.decrypted_secrets where name='minuta_project_url')
               || '/functions/v1/telegram-client-notify/connect?token='
-              || (select b.manage_token::text from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675'),
+              || (select b.manage_token::text from public.bookings b where b.id=current_setting('wf.synth')::uuid),
             headers := jsonb_build_object(
               'apikey',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key')),
             timeout_milliseconds := 20000
@@ -429,7 +374,8 @@ jobs:
               where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6')::text as cutover_rows,
             (select count(*) from cron.job j where j.jobname='minuta-notification-dispatcher' and j.active)::text as dispatcher_cron_active;
           select 'wf|connect_marker' as k,current_setting('wf.bot_username') as bot_username,
-            (select (b.manage_token is not null)::text from public.bookings b where b.id='06c2c411-7f1a-4bb6-905e-27044de6c675') as manage_token_present;
+            current_setting('wf.synth') as booking_id,
+            (select (b.manage_token is not null)::text from public.bookings b where b.id=current_setting('wf.synth')::uuid) as manage_token_present;
           REMINDER_PREP_APPLY_SQL
           if run_prod '-c statement_timeout=120000 -c lock_timeout=5000' \
             psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/apply.sql" > "$work/apply.out"; then
@@ -438,6 +384,7 @@ jobs:
             cat "$work/apply.out" || true
             fail_prod
           fi
+          grep -q '^wf|synth|' "$work/apply.out" || { echo 'Prep failed: synth booking missing' >&2; exit 1; }
           grep -q '^wf|channel_enabled|' "$work/apply.out" || { echo 'Prep failed: channel_enabled missing' >&2; exit 1; }
           grep -q '^wf|connect_link|https://t.me/' "$work/apply.out" || { echo 'Prep failed: connect_link missing' >&2; exit 1; }
           grep -Eq '^wf\|connect_http\|[23][0-9][0-9]$' "$work/apply.out" || { echo 'Prep failed: connect_http unexpected' >&2; exit 1; }
