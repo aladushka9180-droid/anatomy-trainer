@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   window:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '4472c6020d5b2741cc62aed6957b16dd27e6695f' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '9ecf68d60b887435b9c05399f1a5dccbf858624f' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder window provider workflow stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "4472c6020d5b2741cc62aed6957b16dd27e6695f"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "9ecf68d60b887435b9c05399f1a5dccbf858624f"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -302,11 +302,28 @@ jobs:
             round(extract(epoch from ((b.booking_date+b.booking_time)-(clock_timestamp() at time zone 'Europe/Samara')))/60)::text as minutes_until,
             (select count(*) from public.notification_outbox q where q.booking_id=b.id)::text as outbox_rows_any
           from public.bookings b where b.id=current_setting('wf.candidate')::uuid;
-          begin;
-          set local "request.jwt.claim.role"='service_role';
-          set local "request.jwt.claims"='{"role":"service_role"}';
-          select 'wf|enqueue' as k,public.enqueue_due_minuta_booking_reminders(500)::text as queued;
-          commit;
+          select 'wf|booking_state' as k,q.id::text,q.event_key,q.kind,q.audience,q.channel,q.status,q.attempts::text,
+            coalesce(q.provider_message_id,'') as mid,
+            coalesce(to_char(q.sent_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'') as sent_utc,
+            coalesce(q.last_error_code,'') as err
+          from public.notification_outbox q
+          where q.booking_id=current_setting('wf.rescheduled')::uuid
+          order by q.created_at,q.kind,q.audience,q.channel;
+          do $pre_enq$
+          begin
+            if exists(select 1 from public.notification_outbox q
+                where q.booking_id=current_setting('wf.candidate')::uuid and q.kind='booking_reminder') then
+              raise exception 'window_reminder_rows_pre_exist';
+            end if;
+          end $pre_enq$;
+          do $enq$
+          declare v_n integer;
+          begin
+            v_n:=public.enqueue_minuta_booking_notification(current_setting('wf.candidate')::uuid,'booking_reminder');
+            if v_n<>2 then raise exception 'window_enqueue_unexpected %',v_n; end if;
+            perform set_config('wf.enqueued',v_n::text,false);
+          end $enq$;
+          select 'wf|enqueue' as k,current_setting('wf.enqueued') as queued;
           select 'wf|pending' as k,q.id::text,q.event_key,q.audience,q.channel,q.status,q.attempts::text,
             (q.next_attempt_at<=clock_timestamp())::text as due
           from public.notification_outbox q
