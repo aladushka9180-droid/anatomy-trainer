@@ -4745,14 +4745,14 @@ jobs:
           bash -n "$RUNNER_TEMP/visit-check.sh"
           bash "$RUNNER_TEMP/visit-check.sh"
       - name: Rehearse pinned loyalty audit hardening on a fresh isolated ACL clone
-        if: github.event_name == 'push' && github.event.before == 'e240e1840b383440754462a601c920a7fdbb82f9' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '7ee261ea0a8e51a9e47b054d4e4bca3fd8237993' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
         run: |
           set -euo pipefail
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "e240e1840b383440754462a601c920a7fdbb82f9"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "7ee261ea0a8e51a9e47b054d4e4bca3fd8237993"
           source_path=.github/workflows/eldion-verify-archive-access.yml
           test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
           python3 - "$source_path" <<'PY'
@@ -4768,13 +4768,21 @@ jobs:
           cat >> "$RUNNER_TEMP/loyalty-check.sh" <<'CHECKLOYALTY'
 
           stage=loyalty-isolation
+          t183() {
+            local name="$1" op="$2" got="$3" want="$4"
+            case "$op" in
+              eq) [ "$got" = "$want" ] || { printf 'CHECK183 failed: %s got=%s want=%s\n' "$name" "$got" "$want" >&2; return 1; } ;;
+              ge) [ "$got" -ge "$want" ] 2>/dev/null || { printf 'CHECK183 failed: %s got=%s min=%s\n' "$name" "$got" "$want" >&2; return 1; } ;;
+              *) echo 'CHECK183 internal error' >&2; return 1 ;;
+            esac
+          }
           check183() {
-            [[ "$db" == "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
-            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
-            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
-            test -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}"
-            test "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
-              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" = t
+            t183 db-name eq "$db" "eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            t183 network eq "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" none
+            t183 ports eq "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" 0
+            [ -z "${BACKUP_ENCRYPTION_PASSWORD+x}${password+x}${SUPABASE_DB_URL+x}${SUPABASE_SERVICE_ROLE_KEY+x}" ] || { echo 'CHECK183 failed: env-secret-flags' >&2; return 1; }
+            t183 sql-guard eq "$(sql -c "select current_database()='eldion_rehearsal' and current_setting('cron.launch_active_jobs')='off'
+              and current_setting('max_worker_processes')='0' and inet_client_addr() is null" </dev/null)" t
           }
           check183
           test "$(sql -c "select count(*)=0 from pg_stat_activity where datname='eldion_rehearsal'
@@ -4875,6 +4883,7 @@ jobs:
             docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$1" -d eldion_rehearsal -f - <"$2" >"$3" 2>diagnostics183 || {
               printf 'Offline loyalty phase %s stopped.\n' "$stage" >&2
               grep -Eo '^psql:(<stdin>|-):[0-9]+:' diagnostics183 | tail -1 || true
+              sed -n 's/^psql:[^ ]* //p' diagnostics183 | cut -c1-200 | tail -2 >&2 || true
               exit 1
             }
           }
@@ -4895,20 +4904,31 @@ jobs:
           trig183() {
             awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {print $4}' "$1"
           }
+          trgcount183() {
+            awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {c++} END{print c+0}' "$1"
+          }
+          trgen183() {
+            awk -F'|' -v r="$2" -v n="$3" '$1=="trg" && $2==r && $3==n {print $5}' "$1"
+          }
 
           stage=loyalty-before
           check183
           run183 supabase_admin state183.sql before183
-          test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before183)" = 1
-          test "$(grep -c '^fn|' before183)" -ge 20
-          test "$(grep -c '^trg|' before183)" = 7
-          test "$(grep -c '^trg|.*|O$' before183)" = 7
-          test "$(grep -c '^rel|' before183)" = 12
-          test "$(grep -c '^rows|' before183)" = 12
+          printf 'DIAG183 before fn=%s trg=%s trgO=%s rel=%s rows=%s\n' "$(grep -c '^fn|' before183)" "$(grep -c '^trg|' before183)" "$(grep -c '^trg|.*|O$' before183)" "$(grep -c '^rel|' before183)" "$(grep -c '^rows|' before183)"
+          t183 guard eq "$(grep -c '^guard|eldion_rehearsal|off|0|t$' before183)" 1
+          t183 fn-count ge "$(grep -c '^fn|' before183)" 20
+          t183 trg-count ge "$(grep -c '^trg|' before183)" 7
+          t183 trg-enabled eq "$(grep -c '^trg|.*|O$' before183)" "$(grep -c '^trg|' before183)"
+          t183 rel-count eq "$(grep -c '^rel|' before183)" 12
+          t183 rows-count eq "$(grep -c '^rows|' before183)" 12
+          for pair in booking_outcomes:a_referral_scope_v208 booking_outcomes:booking_outcomes_loyalty_program_v166 booking_outcomes:booking_outcomes_loyalty_reconcile booking_outcomes:referral_sync_v208 bookings:a_referral_scope_v208 bookings:bookings_loyalty_program_v166 bookings:referral_sync_v208; do
+            t183 "trigger-${pair}" eq "$(trgcount183 before183 "${pair%%:*}" "${pair##*:}")" 1
+            t183 "trigger-enabled-${pair}" eq "$(trgen183 before183 "${pair%%:*}" "${pair##*:}")" O
+          done
           checkpins183 before183 pins-baseline.txt
-          test "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status ON public.bookings FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" = 1
-          test "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'booking_date')" = 0
-          echo 'PASS fresh isolated clone matches v166 + v208-referrals baseline: 12 pins, 7 triggers, 12 tables'
+          t183 booking-trigger-baseline eq "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'AFTER UPDATE OF status ON public.bookings FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" 1
+          t183 booking-trigger-no-date eq "$(trig183 before183 bookings bookings_loyalty_program_v166 | grep -c 'booking_date')" 0
+          echo 'PASS fresh isolated clone matches v166 + v208-referrals baseline: 12 pins, 7 known triggers enabled, 12 tables'
 
           stage=loyalty-install
           check183
@@ -4920,8 +4940,8 @@ jobs:
           test "$(grep -c '^guard|eldion_rehearsal|off|0|t$' installed183)" = 1
           test "$(grep -c '^fn|' installed183)" = "$(grep -c '^fn|' before183)"
           cmp -s <(grep '^fn|' before183 | cut -d'|' -f1,2) <(grep '^fn|' installed183 | cut -d'|' -f1,2)
-          test "$(grep -c '^trg|' installed183)" = 7
-          test "$(grep -c '^trg|.*|O$' installed183)" = 7
+          t183 trg-count-stable eq "$(grep -c '^trg|' installed183)" "$(grep -c '^trg|' before183)"
+          t183 trg-enabled-stable eq "$(grep -c '^trg|.*|O$' installed183)" "$(grep -c '^trg|.*|O$' before183)"
           test "$(grep -c '^rel|' installed183)" = 12
           test "$(grep -c '^rows|' installed183)" = 12
           checkpins183 installed183 pins-installed.txt
@@ -4931,6 +4951,7 @@ jobs:
           test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'old.booking_date IS DISTINCT FROM new.booking_date')" = 1
           test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'old.booking_time IS DISTINCT FROM new.booking_time')" = 1
           test "$(trig183 installed183 bookings bookings_loyalty_program_v166 | grep -c 'EXECUTE FUNCTION public.reconcile_minuta_loyalty_booking_status_v166()$')" = 1
+          t183 booking-trigger-enabled eq "$(trgen183 installed183 bookings bookings_loyalty_program_v166)" O
           cmp -s <(grep '^rows|' before183) <(grep '^rows|' installed183)
           cmp -s <(grep '^rel|' before183) <(grep '^rel|' installed183)
           run183 supabase_admin acl183.sql priv-installed183
