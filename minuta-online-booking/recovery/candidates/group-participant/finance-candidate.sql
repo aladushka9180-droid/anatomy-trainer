@@ -294,7 +294,7 @@ do $projection$ declare target regprocedure;body text;ddl text;begin
  target:='public.minuta_finance_event_rows_v163(uuid,timestamptz,timestamptz,uuid)'::regprocedure;
  select replace(prosrc,chr(13),''),replace(pg_get_functiondef(oid),chr(13),'') into strict body,ddl from pg_proc
   where oid=target and prosecdef and proconfig=array['search_path=""']::text[] and pg_get_userbyid(proowner)='postgres';
- if md5(body) not in('f3a1722dab47096327201a2d25986beb','eb94d6b0217f318dd6afdd00e1c6417f') then raise exception 'group_finance_unknown_projection';end if;
+ if md5(body) not in('f3a1722dab47096327201a2d25986beb','eb94d6b0217f318dd6afdd00e1c6417f','bdd4f0d7ecb01d143e6f9d0a8775953f') then raise exception 'group_finance_unknown_projection';end if;
  insert into public.group_finance_original_functions_candidate values(target::text,pg_get_functiondef(target),null);
  execute replace(ddl,body,body||E'\n union all select * from public.group_finance_cash_rows_candidate(p_organization,p_period_start,p_period_end,p_performer)\n');
  target:=to_regprocedure('public.minuta_branch_finance_v201(uuid,date,date,uuid,integer,timestamptz,text,uuid)');
