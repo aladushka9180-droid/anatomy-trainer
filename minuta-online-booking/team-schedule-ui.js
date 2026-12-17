@@ -24,7 +24,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const $ = id => document.getElementById(id);
   const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
-  const plusDays = (iso, n) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const plusDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const dateText = (iso, options = { day: 'numeric', month: 'short' }) => new Date(`${iso}T12:00:00`).toLocaleDateString('ru-RU', options);
   const time = value => String(value || '').slice(0, 5);
   const hours = minutes => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(Number(minutes || 0) / 60);
@@ -170,6 +170,96 @@
     root.querySelector('.ts-substitution').hidden = $('shiftSubstitutionPanel').hidden;
     renderCalendar();
   }
+  function scheduleRows(payload, { start, end, person, location }) {
+    const people = new Map(payload.performers.filter(p => !person || p.id === person)
+      .map(p => [p.id, p.display_name || p.name || 'Специалист']));
+    const branches = new Map(payload.locations.map(l => [l.id, l.name]));
+    const rows = [];
+    for (const shift of payload.shifts) {
+      if (!shift.active || !people.has(shift.performer_id) || (location && shift.location_id !== location)
+        || shift.shift_date < start || shift.shift_date > end) continue;
+      rows.push({
+        date: shift.shift_date, name: people.get(shift.performer_id),
+        branch: branches.get(shift.location_id) || 'Филиал',
+        duty: `${time(shift.start_time)}–${time(shift.end_time)}`,
+        pause: shift.break_start ? `${time(shift.break_start)}–${time(shift.break_end)}` : '—'
+      });
+    }
+    // As in the calendar, an absence applies to the person across all branches.
+    for (const absence of payload.absences) {
+      if (!absence.active || !people.has(absence.performer_id) || absence.starts_on > end || absence.ends_on < start) continue;
+      rows.push({
+        date: absence.starts_on < start ? start : absence.starts_on,
+        until: absence.ends_on > end ? end : absence.ends_on,
+        name: people.get(absence.performer_id), branch: 'Все филиалы',
+        duty: labels[absence.kind] || 'Отсутствие', pause: '—'
+      });
+    }
+    return rows.sort((a, b) => a.date.localeCompare(b.date) || a.duty.localeCompare(b.duty) || a.name.localeCompare(b.name, 'ru'));
+  }
+
+  function schedulePdf(payload, scope) {
+    const rows = scheduleRows(payload, scope);
+    if (!rows.length) return null;
+    const branch = scope.location ? payload.locations.find(l => l.id === scope.location).name : 'Все филиалы';
+    const date = iso => iso.split('-').reverse().join('.');
+    const period = `${date(scope.start)} — ${date(scope.end)}`;
+    const images = [];
+    const columns = [['Дата', 210], ['Специалист', 420], ['Филиал', 400], ['Смена / отсутствие', 255], ['Перерыв', 205]];
+    let canvas, ctx, y;
+    // Measure instead of using reportPdfText, which shortens long names with an ellipsis.
+    function lines(text, width) {
+      const result = [];
+      let line = '';
+      for (const word of text.trim().split(/\s+/)) {
+        if (line && ctx.measureText(line + ' ' + word).width > width) { result.push(line); line = ''; }
+        if (line) line += ' ';
+        for (const ch of word) {
+          if (line && ctx.measureText(line + ch).width > width) { result.push(line); line = ''; }
+          line += ch;
+        }
+      }
+      return [...result, line];
+    }
+    function finishPage() {
+      const image = reportPdfImageBytes(canvas);
+      canvas.width = 0;
+      if (!image.length) throw new Error('schedule_pdf_image');
+      images.push(image);
+    }
+    function newPage() {
+      if (canvas) finishPage();
+      ({ canvas, ctx } = reportPdfPage('График команды', `${period}   ·   Стр. ${images.length + 1}`));
+      ctx.fillStyle = '#332923';
+      ctx.font = '700 21px Arial';
+      y = 188;
+      for (const line of lines(branch, 1460)) { ctx.fillText(line, 70, y); y += 28; }
+      let x = 70;
+      ctx.fillStyle = '#78695f';
+      for (const [label, width] of columns) { ctx.fillText(label, x, y + 14); x += width; }
+      y += 30;
+      ctx.font = '21px Arial';
+    }
+    newPage();
+    rows.forEach((row, index) => {
+      const dates = row.until && row.until !== row.date ? [date(row.date), 'по ' + date(row.until)] : [date(row.date)];
+      const cells = [dates, ...[row.name, row.branch, row.duty, row.pause].map((s, i) => lines(s, columns[i+1][1] - 30))];
+      const height = 12 + Math.max(...cells.map(cell => cell.length)) * 25;
+      if (y + height > 1080) newPage();
+      if (y + height > 1080) throw new Error('schedule_pdf_row');
+      ctx.fillStyle = row.until ? '#f5e1d6' : index % 2 ? '#f0e9e1' : '#fffdfa';
+      ctx.fillRect(55, y, 1490, height);
+      ctx.fillStyle = '#332923';
+      let x = 70;
+      cells.forEach((cell, i) => {
+        cell.forEach((line, n) => ctx.fillText(line, x, y + 25 + n * 25));
+        x += columns[i][1];
+      });
+      y += height;
+    });
+    finishPage();
+    return reportPdfBlob(images);
+  }
   function renderCalendar() {
     if (!data) return;
     const start = $('shiftStartDate').value || today();
@@ -200,7 +290,8 @@
     };
     const shown = shifts.filter(row => days.includes(row.shift_date) && people.some(p => p.id === row.performer_id));
     const period = Number($('shiftPeriod').value);
-    const header = `<div class="ts-calendar-head"><h4>${icon('calendar')}Расписание</h4><small>${shown.length} ${shiftWord(shown.length)} · занятость за ${period === 7 ? 'неделю' : `${period} дн.`}</small></div>`;
+    const download = people.length ? `<button type="button" class="ts-secondary" data-shift-pdf aria-label="Скачать PDF графика за ${period} дн.">Скачать PDF</button>` : '';
+    const header = `<div class="ts-calendar-head"><div class="ts-calendar-caption"><h4>${icon('calendar')}Расписание</h4><small>${shown.length} ${shiftWord(shown.length)} · занятость за ${period === 7 ? 'неделю' : `${period} дн.`}</small></div>${download}</div>`;
     const empty = !people.length ? `<div class="ts-no-people"><strong>Специалистов пока нет</strong><p>Добавьте специалиста, чтобы составить расписание.</p><button type="button" class="ts-secondary" data-section-target="organizationPeopleSection">Люди и филиалы</button></div>` : '';
     const dateHeader = days.map(date => `<th scope="col"${date === today() ? ' class="ts-current"' : ''}><span>${escape(dateText(date, { weekday: 'short' }))}</span><strong>${escape(dateText(date, { day: 'numeric' }))}${date === today() ? ' ·' : ''}</strong></th>`).join('');
     const desktop = `<div class="ts-desktop"><table><thead><tr><th scope="col">Специалист</th>${dateHeader}</tr></thead><tbody>${people.map(person => `<tr><th scope="row">${personCell(person)}</th>${days.map(date => `<td>${cell(person, date)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -212,6 +303,6 @@
     const source = $('teamScheduleActions').querySelector('[data-shift-new]');
     if (source.disabled) $('teamScheduleCalendar').querySelectorAll('[data-shift-write]').forEach(button => { button.disabled = true; });
   }
-  window.MinutaTeamSchedule = { setContext, reset, beforeLoad, render };
+  window.MinutaTeamSchedule = { setContext, reset, beforeLoad, render, schedulePdf };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true }); else mount();
 })();

@@ -38,7 +38,7 @@ async function nativeLoad(f, range, options) {
 // shared:true. Keep this shape tied to their actual source, not an invented API.
 assert.match(provider,/financeController\?\.load\(reportRange\(\)\)/);
 assert.match(provider,/financeController\.load\(reportRange\(\), \{ force:true \}\)/);
-assert.match(read('finance-center.js'),/find\('\[data-finance-detail-scope\]'\)\.textContent = `\$\{data\?\.periodLabel/,'Received detail must use the normalized dashboard period label');
+assert.match(read('finance-center.js'),/find\('\[data-finance-detail-scope\]'\)\.textContent = \[data\?\.periodLabel \|\| 'Выбранный период', detailLocation,/,'Received detail must use the normalized dashboard period label');
 const cases=[];
 const test=(name,run)=>cases.push([name,run]);
 test('native Money first mount respects custom report interval',async()=>{

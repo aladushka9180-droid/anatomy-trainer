@@ -1,9 +1,11 @@
+import {statisticsProviderSource} from './statistics-provider-source.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { reportTestCrypto, reportTestReceipt } from './report-file-test-fixture.mjs';
 
-const source = readFileSync(fileURLToPath(new URL('../provider.js', import.meta.url)), 'utf8').replace('function notificationTaskKey(',readFileSync(new URL('../report-export-provider.js',import.meta.url),'utf8')+'\nfunction notificationTaskKey(');
+const source = statisticsProviderSource().replace('function notificationTaskKey(',readFileSync(new URL('../report-export-provider.js',import.meta.url),'utf8')+'\nfunction notificationTaskKey(');
 const start = source.indexOf('function reportExportFilename(');
 const end = source.indexOf('function reportPdfText', start);
 assert.ok(start >= 0 && end > start);
@@ -14,7 +16,7 @@ const state = { user:'user-a', auth:'user-a', org:'org-a', active:'org-a', role:
   workspaceReads:0, afterWorkspace:null };
 const downloads = [], notifications = [], payloads = [];
 const context = {
-  Blob, state, downloads, notifications, payloads,
+  Blob, state, downloads, notifications, payloads, TextEncoder, crypto:reportTestCrypto,
   get currentUser() { return { id:state.user }; },
   get sessionGeneration() { return 1; },
   get reportDataSource() { return state.source; },
@@ -35,7 +37,8 @@ const context = {
     : state.consent ? { checked:true } : null },
   db:{
     auth:{ getUser:async () => ({ data:{ user:{ id:state.auth } }, error:null }) },
-    async rpc(name) {
+    async rpc(name,params) {
+      if(name==='record_minuta_report_file')return reportTestReceipt(params,state.auth);
       assert.equal(name, 'get_minuta_workspace');
       state.workspaceReads += 1;
       const role = state.role;
@@ -118,7 +121,7 @@ context.Worker = class {
 };
 reset();
 const inFlight = vm.runInContext("exportBookingsXlsxInBackground('full')", context);
-for (let turn = 0; turn < 24 && !pendingWorker; turn += 1) await Promise.resolve();
+await new Promise(resolve=>setImmediate(resolve)); // Drain authorization, request receipt and preparation.
 assert.ok(pendingWorker, 'background worker must start after owner check');
 state.role = 'admin';
 pendingWorker.onmessage({ data:{ blob:new Blob(['xlsx']) } });
@@ -126,7 +129,7 @@ await inFlight;
 assert.equal(downloads.length, 0, 'role change while worker runs must prevent delivery');
 reset(); state.role = 'owner'; pendingWorker = null;
 const failedWorker = vm.runInContext("exportBookingsXlsxInBackground('full')", context);
-for (let turn = 0; turn < 24 && !pendingWorker; turn += 1) await Promise.resolve();
+await new Promise(resolve=>setImmediate(resolve));
 assert.ok(pendingWorker);
 state.auth = 'user-b';
 pendingWorker.onerror({ error:new Error('synthetic worker failure') });

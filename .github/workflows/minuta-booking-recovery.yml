@@ -12,15 +12,32 @@ on:
       - 'minuta-online-booking/tests/benefit-issue-recovery-test.mjs'
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
+      - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
+      - 'minuta-online-booking/supabase-migration-v210-report-access.sql'
+      - 'minuta-online-booking/recovery/rollback-report-access-v210.sql'
+      - 'minuta-online-booking/tests/report-file-journal-test.cjs'
+      - 'minuta-online-booking/tests/report-file-tab-cases.cjs'
+      - 'minuta-online-booking/report-export-provider.js'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
+      - 'minuta-online-booking/provider-notifications-soft.js'
+      - 'minuta-online-booking/provider-notifications-soft.css'
       - 'minuta-online-booking/tests/provider-offline-cold-start-browser-test.mjs'
       - 'minuta-online-booking/client-results.js'
       - 'minuta-online-booking/tests/client-results-browser-test.mjs'
       - 'minuta-online-booking/provider-feature-assets.js'
       - 'minuta-online-booking/provider.js'
       - 'minuta-online-booking/styles.css'
+      - 'minuta-online-booking/provider-ux.css'
+      - 'minuta-online-booking/provider-reference-screens.css'
+      - 'minuta-online-booking/provider-mobile-targets-static-test.mjs'
       - 'minuta-online-booking/tests/historical-booking-context-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-deferred-submit-test.mjs'
+      - 'minuta-online-booking/tests/provider-offline-flexible-test.mjs'
+      - 'minuta-online-booking/tests/provider-journal-refresh-test.mjs'
+      - 'minuta-online-booking/tests/provider-render-work-test.mjs'
+      - 'minuta-online-booking/tests/provider-report-retry-test.mjs'
       - 'minuta-online-booking/sw.js'
       - 'minuta-online-booking/provider.html'
       - 'minuta-online-booking/index.html'
@@ -36,15 +53,32 @@ on:
       - 'minuta-online-booking/tests/benefit-issue-recovery-test.mjs'
       - 'minuta-online-booking/benefit-management-controller-test.mjs'
       - 'minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs'
+      - 'minuta-online-booking/tests/free-slots-publication-browser-test.mjs'
+      - 'minuta-online-booking/supabase-migration-v210-report-access.sql'
+      - 'minuta-online-booking/recovery/rollback-report-access-v210.sql'
+      - 'minuta-online-booking/tests/report-file-journal-test.cjs'
+      - 'minuta-online-booking/tests/report-file-tab-cases.cjs'
+      - 'minuta-online-booking/report-export-provider.js'
       - 'minuta-online-booking/tests/pwa-resource-update-browser-test.mjs'
       - 'minuta-online-booking/tests/provider-feature-assets-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs'
+      - 'minuta-online-booking/provider-notifications-soft.js'
+      - 'minuta-online-booking/provider-notifications-soft.css'
       - 'minuta-online-booking/tests/provider-offline-cold-start-browser-test.mjs'
       - 'minuta-online-booking/client-results.js'
       - 'minuta-online-booking/tests/client-results-browser-test.mjs'
       - 'minuta-online-booking/provider-feature-assets.js'
       - 'minuta-online-booking/provider.js'
       - 'minuta-online-booking/styles.css'
+      - 'minuta-online-booking/provider-ux.css'
+      - 'minuta-online-booking/provider-reference-screens.css'
+      - 'minuta-online-booking/provider-mobile-targets-static-test.mjs'
       - 'minuta-online-booking/tests/historical-booking-context-browser-test.mjs'
+      - 'minuta-online-booking/tests/provider-deferred-submit-test.mjs'
+      - 'minuta-online-booking/tests/provider-offline-flexible-test.mjs'
+      - 'minuta-online-booking/tests/provider-journal-refresh-test.mjs'
+      - 'minuta-online-booking/tests/provider-render-work-test.mjs'
+      - 'minuta-online-booking/tests/provider-report-retry-test.mjs'
       - 'minuta-online-booking/sw.js'
       - 'minuta-online-booking/provider.html'
       - 'minuta-online-booking/index.html'
@@ -66,17 +100,27 @@ jobs:
       - run: node --check minuta-online-booking/group-bookings.js
       - run: node --check minuta-online-booking/benefit-management.js
       - run: node minuta-online-booking/tests/group-bookings-recovery-test.mjs
+      - run: node minuta-online-booking/tests/recent-client-test.mjs
+      - run: node minuta-online-booking/tests/four-booking-startup-test.mjs
       - run: node minuta-online-booking/tests/benefit-expiry-boundary-test.mjs
       - run: node minuta-online-booking/tests/benefit-client-connection-test.mjs
       - run: node minuta-online-booking/tests/benefit-issue-recovery-test.mjs
       - run: node minuta-online-booking/benefit-management-controller-test.mjs
       - run: node minuta-online-booking/client-url-redirect-test.mjs
+      - run: node minuta-online-booking/provider-mobile-targets-static-test.mjs
+      - name: Verify provider rendering, retries and deferred submissions
+        run: |
+          node minuta-online-booking/tests/provider-deferred-submit-test.mjs
+          node minuta-online-booking/tests/provider-offline-flexible-test.mjs
+          node minuta-online-booking/tests/provider-journal-refresh-test.mjs
+          node minuta-online-booking/tests/provider-render-work-test.mjs
+          node minuta-online-booking/tests/provider-report-retry-test.mjs
 
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      MINUTA_BASELINE_REF: 022f6e065b0bf113e7a2d655c8e177741e51b47a
+      MINUTA_BASELINE_REF: 7972fe03c5a69488ff7e98276729f9f2de9a4d81
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -85,11 +129,18 @@ jobs:
       - name: Install isolated browser dependencies
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/group-browser" --no-save --ignore-scripts playwright@1.62.1
+          npm install --prefix "$RUNNER_TEMP/group-browser" --no-save --ignore-scripts playwright@1.62.1 @electric-sql/pglite@0.3.10
           node "$RUNNER_TEMP/group-browser/node_modules/playwright/cli.js" install --with-deps chromium
           echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/group-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check report requests and rollback in an empty in-memory database
+        run: NODE_PATH="$RUNNER_TEMP/group-browser/node_modules" node minuta-online-booking/tests/report-file-journal-test.cjs
       - run: node minuta-online-booking/tests/group-bookings-recovery-browser-test.mjs
+      - name: Verify the organization callback before release
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        run: node minuta-online-booking/tests/free-slots-publication-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-feature-assets-browser-test.mjs
+      - run: node minuta-online-booking/tests/statistics-zoom-controls-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-notifications-soft-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-offline-cold-start-browser-test.mjs
       - run: node minuta-online-booking/tests/client-results-browser-test.mjs
       - run: node minuta-online-booking/tests/historical-booking-context-browser-test.mjs

@@ -1,6 +1,7 @@
 (function () {
   'use strict';
 
+  const scriptUrl = document.currentScript?.src;
   const absenceLabels = { vacation: 'Отпуск', sick: 'Больничный', unavailable: 'Недоступен' };
   const auditLabels = {
     shift_created: 'Создана смена', shift_updated: 'Изменена смена', shift_cancelled: 'Смена отменена',
@@ -16,14 +17,15 @@
   }
 
   function addDays(iso, count) {
-    const date = new Date(`${iso}T12:00:00`);
-    date.setDate(date.getDate() + count);
+    const date = new Date(`${iso}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + count);
     return date.toISOString().slice(0, 10);
   }
 
   function createController(options) {
     const { db, escapeHtml, notify, requireWrites, applyWriteAvailability } = options;
     const loadTimeoutMs = Number.isFinite(options.loadTimeoutMs) ? Math.max(1, options.loadTimeoutMs) : 15000;
+    const mutationTimeoutMs = Number.isFinite(options.mutationTimeoutMs) ? Math.max(1, options.mutationTimeoutMs) : 15000;
     const getCurrentUser = typeof options.getCurrentUser === 'function' ? options.getCurrentUser : () => null;
     const getSessionGeneration = typeof options.getSessionGeneration === 'function' ? options.getSessionGeneration : () => 0;
     const sessionIsCurrent = typeof options.sessionIsCurrent === 'function' ? options.sessionIsCurrent : () => false;
@@ -33,6 +35,8 @@
     let payload = null;
     let revision = 0;
     let pending = false;
+    let loadedContext = '';
+    let exporting = false;
     let pendingOrganization;
     let editingShiftId = null;
     const presentation = () => window.MinutaTeamSchedule;
@@ -53,7 +57,12 @@
       revision += 1;
       organization = null;
       payload = null;
+      loadedContext = '';
+      pending?.abort?.();
+      pending?.restore?.();
       pending = false;
+      setBusy(false);
+      $('#shiftsPanel').inert = false;
       pendingOrganization = undefined;
       editingShiftId = null;
       $('#shiftsPanel').hidden = true;
@@ -88,13 +97,17 @@
       const generation = getSessionGeneration();
       const organizationId = organization.id;
       const currentRevision = ++revision;
+      const currentContext = `${userId}:${generation}:${organizationId}`;
+      const keepWorkspace = loadedContext === currentContext && !$('#shiftWorkspace').hidden;
       presentation()?.beforeLoad();
       const start = $('#shiftStartDate').value || isoToday();
       const days = Math.max(1, Math.min(62, Number($('#shiftPeriod').value || 14)));
       $('#shiftsPanel').hidden = false;
-      $('#shiftsLoading').hidden = false;
+      $('#shiftsLoading').hidden = keepWorkspace;
       $('#shiftsUnavailable').hidden = true;
-      $('#shiftWorkspace').hidden = true;
+      $('#shiftWorkspace').hidden = !keepWorkspace;
+      payload = null;
+      $('#shiftsPanel').inert = true;
       let timeoutId;
       let response;
       try {
@@ -112,6 +125,10 @@
       $('#shiftsLoading').hidden = true;
       if (error) {
         payload = null;
+        $('#shiftWorkspace').hidden = true;
+        $('#shiftsPanel').inert = false;
+        setBusy(false);
+        applyWriteAvailability?.();
         if (unsupported(error)) { $('#shiftsPanel').hidden = true; return { ok: false, optional: true, unsupported: true }; }
         $('#shiftsUnavailable').hidden = false;
         $('#shiftsUnavailableText').textContent = error.code === 'SHIFT_LOAD_TIMEOUT'
@@ -121,11 +138,16 @@
       }
       if (String(data?.organization_id || '') !== String(organizationId)) {
         payload = null;
+        $('#shiftWorkspace').hidden = true;
+        $('#shiftsPanel').inert = false;
+        setBusy(false);
+        applyWriteAvailability?.();
         $('#shiftsUnavailable').hidden = false;
         $('#shiftsUnavailableText').textContent = 'Сервер вернул расписание другой организации. Изменения заблокированы.';
         return { ok: false, optional: true, scopeMismatch: true };
       }
       payload = data || {};
+      loadedContext = currentContext;
       for (const key of ['locations', 'performers', 'services', 'shifts', 'absences', 'bookings', 'utilization', 'audit']) if (!Array.isArray(payload[key])) payload[key] = [];
       render();
       return { ok: true, optional: true };
@@ -219,6 +241,8 @@
 
     function render() {
       if (!payload) return;
+      $('#shiftsPanel').inert = false;
+      setBusy(false);
       const canManage = Boolean(payload.can_manage_team);
       const isOwner = payload.current_role === 'owner';
       $('#shiftsPanel').hidden = false;
@@ -258,35 +282,70 @@
       $('#shiftAuditCount').textContent = String(payload.audit.length);
       $('#shiftAuditList').innerHTML = payload.audit.length ? payload.audit.map(auditCard).join('') : empty('Изменений пока нет', 'Здесь появится история смен, отсутствий и замен.');
       presentation()?.render(payload);
-      setBusy(false);
       applyWriteAvailability();
     }
 
     function showError(selector, message) { const holder = $(selector); holder.textContent = message; holder.hidden = false; }
     function clearError(selector) { const holder = $(selector); holder.textContent = ''; holder.hidden = true; }
 
-    async function mutate(rpc, parameters, button, success, errorSelector) {
+    async function mutate(rpc, parameters, button, success, errorSelector, onConfirmed) {
       if (!requireWrites() || pending || !organization?.id || !payload) return false;
       const userId = getCurrentUser()?.id;
       const generation = getSessionGeneration();
       const organizationId = organization.id;
       const currentRevision = ++revision;
-      pending = true;
+      const abort = typeof AbortController === 'function' ? new AbortController() : null;
+      const oldDisabled = button?.disabled;
+      const oldText = button?.textContent;
+      const operation = {
+        abort: () => abort?.abort(),
+        restore: () => { if (button) { button.textContent = oldText; button.disabled = oldDisabled; } }
+      };
+      pending = operation;
       setBusy(true);
       if (errorSelector) clearError(errorSelector);
-      const oldText = button?.textContent;
       if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
-      const { error } = await db.rpc(rpc, parameters);
-      if (button) button.textContent = oldText;
-      const stale = !sessionIsCurrent(userId, generation) || organization?.id !== organizationId || currentRevision !== revision;
-      pending = false;
-      if (stale) { const next = pendingOrganization; pendingOrganization = undefined; if (next !== undefined) await setOrganization(next); return false; }
+      let response, timeoutId, ownsPending;
+      try {
+        let request = db.rpc(rpc, parameters);
+        if (abort && typeof request?.abortSignal === 'function') request = request.abortSignal(abort.signal);
+        response = await Promise.race([
+          request,
+          new Promise(resolve => { timeoutId = setTimeout(() => {
+            resolve({ error: { code: 'SHIFT_MUTATION_TIMEOUT' } });
+            operation.abort();
+          }, mutationTimeoutMs); })
+        ]);
+      } catch (error) {
+        response = { error };
+      } finally {
+        clearTimeout(timeoutId);
+        ownsPending = pending === operation;
+        if (ownsPending) {
+          pending = false;
+          operation.restore();
+          setBusy(false);
+          applyWriteAvailability();
+        }
+      }
+      const stale = !ownsPending || !sessionIsCurrent(userId, generation) || organization?.id !== organizationId || currentRevision !== revision;
+      let { data, error } = response || {};
+      if (!error && data == null) error = { code: 'SHIFT_MUTATION_RESULT_UNKNOWN' };
+      if (!error && ['cancel_minuta_staff_shift', 'cancel_minuta_staff_absence'].includes(rpc) && data === false) {
+        error = { code: 'SHIFT_NOT_CHANGED', message: 'shift_not_changed' };
+      }
+      if (stale) {
+        if (ownsPending) { const next = pendingOrganization; pendingOrganization = undefined; if (next !== undefined) await setOrganization(next); }
+        return false;
+      }
       if (error) {
         const source = `${error.message || ''} ${error.details || ''}`;
         const messages = [
           ['staff_location_shifts_no_performer_overlap', 'У специалиста уже есть пересекающаяся смена, возможно в другом филиале.'],
           ['shift_overlaps_absence', 'Смена пересекается с отпуском или больничным.'],
           ['shift_has_bookings', 'Нельзя отменить смену с действующими записями. Сначала переназначьте клиентов.'],
+          ['shift_change_conflicts_with_booking', 'Изменение смены оставит действующую запись вне рабочего времени или на перерыве. Сначала переназначьте запись либо сохраните подходящие часы смены.'],
+          ['shift_not_changed', 'Элемент графика уже отсутствует. Отмена не выполнена.'],
           ['absence_has_bookings', 'На этот период уже есть записи. Сначала замените специалиста.'],
           ['existing_bookings_outside_shifts', 'Не все будущие записи попадают в подготовленные смены. Строгий режим не включён.'],
           ['booking_outside_active_shift', 'Новый специалист не работает в этом филиале и в это время.'],
@@ -295,11 +354,16 @@
           ['foreign_service_denied', 'У другого специалиста нет активной услуги той же длительности.'],
           ['owner_required', 'Включить строгий режим может только владелец.']
         ];
-        const message = messages.find(([key]) => source.includes(key))?.[1] || 'Изменение не сохранено. Данные записей не затронуты.';
+        const message = messages.find(([key]) => source.includes(key))?.[1]
+          || (/^(?:[0-9A-Z]{5}|PGRST\d+)$/.test(error.code || '')
+            ? 'Сервер отклонил изменение. Проверьте данные и повторите сохранение.'
+            : 'Не удалось подтвердить результат. Проверьте обновлённый график перед повторным сохранением.');
         if (errorSelector) showError(errorSelector, message); else notify(message);
         await load();
         return false;
       }
+      // Finish this form before the refresh yields to another context or a new draft.
+      onConfirmed?.();
       notify(success);
       await load();
       const next = pendingOrganization;
@@ -312,13 +376,16 @@
       if (event.target.id === 'shiftForm') {
         event.preventDefault();
         const hasBreak = $('#shiftHasBreak').checked;
-        const saved = await mutate('upsert_minuta_staff_shift', { p_organization: organization.id, p_shift: editingShiftId, p_location: $('#shiftLocation').value, p_performer: $('#shiftPerformer').value, p_date: $('#shiftDate').value, p_start: $('#shiftStart').value, p_end: $('#shiftEnd').value, p_break_start: hasBreak ? $('#shiftBreakStart').value : null, p_break_end: hasBreak ? $('#shiftBreakEnd').value : null, p_note: $('#shiftNote').value.trim() }, event.submitter, editingShiftId ? 'Смена изменена' : 'Смена добавлена', '#shiftError');
-        if (saved) { editingShiftId = null; $('#shiftNote').value = ''; $('#shiftCreator').open = false; event.submitter.textContent = 'Создать смену'; }
+        await mutate('upsert_minuta_staff_shift', { p_organization: organization.id, p_shift: editingShiftId, p_location: $('#shiftLocation').value, p_performer: $('#shiftPerformer').value, p_date: $('#shiftDate').value, p_start: $('#shiftStart').value, p_end: $('#shiftEnd').value, p_break_start: hasBreak ? $('#shiftBreakStart').value : null, p_break_end: hasBreak ? $('#shiftBreakEnd').value : null, p_note: $('#shiftNote').value.trim() }, event.submitter, editingShiftId ? 'Смена изменена' : 'Смена добавлена', '#shiftError', () => {
+          editingShiftId = null; $('#shiftNote').value = ''; $('#shiftCreator').open = false;
+          if (event.submitter) event.submitter.textContent = 'Создать смену';
+        });
       }
       if (event.target.id === 'absenceForm') {
         event.preventDefault();
-        const saved = await mutate('create_minuta_staff_absence', { p_organization: organization.id, p_performer: $('#absencePerformer').value, p_start: $('#absenceStart').value, p_end: $('#absenceEnd').value, p_kind: $('#absenceKind').value, p_note: $('#absenceNote').value.trim() }, event.submitter, 'Отсутствие добавлено', '#absenceError');
-        if (saved) { $('#absenceNote').value = ''; $('#absenceCreator').open = false; }
+        await mutate('create_minuta_staff_absence', { p_organization: organization.id, p_performer: $('#absencePerformer').value, p_start: $('#absenceStart').value, p_end: $('#absenceEnd').value, p_kind: $('#absenceKind').value, p_note: $('#absenceNote').value.trim() }, event.submitter, 'Отсутствие добавлено', '#absenceError', () => {
+          $('#absenceNote').value = ''; $('#absenceCreator').open = false;
+        });
       }
       if (event.target.id === 'substitutionForm') {
         event.preventDefault();
@@ -326,7 +393,56 @@
       }
     }
 
+    async function downloadSchedule(button) {
+      if (exporting || pending || !payload || !organization?.id || button.disabled) return;
+      const user = getCurrentUser()?.id, generation = getSessionGeneration(), rev = revision;
+      const org = organization.id, role = payload.current_role;
+      const start = $('#shiftStartDate').value, days = Number($('#shiftPeriod').value);
+      const person = $('#teamSchedulePerson').value, location = $('#teamScheduleLocation').value;
+      const current = () => user && sessionIsCurrent(user, generation) && rev === revision && !pending
+        && loadedContext === `${user}:${generation}:${org}` && organization?.id === org
+        && organizationController?.getActiveOrganization?.()?.id === org
+        && button.isConnected && !button.closest('[hidden],[inert]') && payload?.current_role === role
+        && $('#shiftStartDate').value === start && Number($('#shiftPeriod').value) === days
+        && $('#teamSchedulePerson').value === person && $('#teamScheduleLocation').value === location;
+      if (!current() || !['owner', 'admin', 'specialist'].includes(role)) return;
+      if (!start || ![7, 14, 31, 62].includes(days)) { notify('Укажите дату начала и период графика.'); return; }
+      const end = addDays(start, days - 1);
+      exporting = true;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await window.MinutaProviderFeatureAssets.ensure('statistics');
+        if (!current()) return;
+        const identity = await db.auth.getUser();
+        if (!current()) return;
+        if (identity.error || identity.data?.user?.id !== user) throw new Error('schedule_identity');
+        // Re-read through v71 so changed permissions or cancelled shifts cannot leak a stale snapshot.
+        const { data, error } = await db.rpc('get_minuta_shift_workspace', {
+          p_organization: org, p_start: start, p_end: end
+        });
+        if (!current()) return;
+        if (error || data?.organization_id !== org || data.current_role !== role
+          || !['locations','performers','shifts','absences'].every(key => Array.isArray(data[key]))
+          || (role === 'specialist' && data.performers.some(row => row.id !== user))
+          || (location && !data.locations.some(row => row.id === location && row.active))
+          || (person && !data.performers.some(row => row.id === person))) throw new Error('schedule_scope');
+        const blob = presentation().schedulePdf(data, { start, end, person, location });
+        if (!current()) return;
+        if (!blob) { notify('За выбранный период нет смен и отсутствий.'); return; }
+        reportExportDownload(blob, `eldion-schedule-${start}-${end}.pdf`);
+      } catch {
+        if (current()) notify('Не удалось скачать график. Обновите расписание и проверьте доступ.');
+      } finally {
+        exporting = false;
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+      }
+    }
+
     async function handleClick(event) {
+      const pdf = event.target.closest('[data-shift-pdf]');
+      if (pdf) return downloadSchedule(pdf);
       const create = event.target.closest('[data-shift-new]');
       if (create) {
         if (!payload || pending || !organization?.id || !requireWrites() || $('#shiftCreator').hidden) return;
@@ -391,6 +507,18 @@
       if (event.target.id === 'substitutionBooking') renderSubstitution(Boolean(payload?.can_manage_team));
       if (event.target.id === 'shiftSchedulingEnabled') {
         const desired = event.target.checked;
+        if (desired) {
+          event.target.checked = false;
+          if (pending || !payload || payload.current_role !== 'owner' || !requireWrites()) return;
+          const rev = revision, id = organization.id, user = getCurrentUser()?.id, gen = getSessionGeneration();
+          const current = () => revision === rev && organization?.id === id && sessionIsCurrent(user, gen);
+          event.target.disabled = true;
+          try {
+            const { review } = await import(new URL('shift-enable-review.js'+new URL(scriptUrl || location.href).search,scriptUrl || location.href).href);
+            if (!current() || !await review({ db, organizationId:id, current, timeoutMs:loadTimeoutMs }) || !current()) return;
+          } catch { if (current()) notify('Не удалось проверить покрытие сменами. Обновите график и повторите проверку.'); return; }
+          finally { if (current()) event.target.disabled = false; }
+        }
         const ok = await mutate('set_minuta_branch_shifts_enabled', { p_organization: organization.id, p_enabled: desired }, event.target, desired ? 'Смены учитываются при онлайн-записи' : 'Учёт смен при онлайн-записи выключен');
         if (!ok && payload) event.target.checked = Boolean(payload.enabled);
       }

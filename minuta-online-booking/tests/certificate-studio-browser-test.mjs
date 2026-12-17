@@ -1,0 +1,221 @@
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startServer } from './certificate-designer-fixture-server.mjs';
+const { chromium } = await import(
+  process.env.MINUTA_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href : 'playwright'
+);
+const output = process.env.MINUTA_CERTIFICATE_OUTPUT;
+if (output) mkdirSync(output, { recursive: true });
+const browser = await chromium.launch();
+const { server, url } = await startServer();
+let errors = [];
+try {
+  for (const [width, height] of [
+    [390, 844],
+    [760, 920],
+    [1440, 940],
+    [360, 740],
+    [412, 915],
+    [844, 390],
+    [320, 640],
+    [1280, 720],
+  ]) {
+    const mobile = width <= 844;
+    const page = await browser.newPage({
+      viewport: { width, height },
+      hasTouch: mobile,
+      isMobile: mobile,
+      acceptDownloads: true,
+    });
+    const press = async (sel) => {
+      const target = page.locator(sel);
+      if (mobile) await target.tap();
+      else await target.click();
+    };
+    const shot = async (label) => {
+      if (output) await page.screenshot({ path: resolve(output, 'pro-studio-' + width + label + '.png') });
+    };
+    const studio = '[data-certificate-studio]';
+    const open = async () => {
+      await press('[data-studio]');
+      await page.locator(studio + ' #apply').waitFor({ state: 'visible' });
+    };
+    const settle = () =>
+      page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', (e) => errors.push([width, e.message.slice(0, 160)]));
+    await page.route('**/*', (r) =>
+      r
+        .request()
+        .url()
+        .startsWith(url + '/') || r.request().url().startsWith('blob:')
+        ? r.continue()
+        : r.abort(),
+    );
+    try {
+      await page.goto(url + '/fixture.html?automatic&store=test-studio-' + width);
+      await page.locator('[data-canvas]').waitFor({ state: 'visible' });
+      const before = await page.locator('[data-canvas]').evaluate((c) => c.toDataURL());
+      await open();
+      await settle();
+      await shot('');
+      assert.ok(await page.locator('#download').isHidden());
+      assert.ok(await page.locator('#number').evaluate((i) => i.readOnly));
+      assert.ok(
+        (await page.locator(studio + ' canvas').evaluate((c) => c.toDataURL())) === before,
+        'opening must not change existing artwork',
+      );
+      assert.ok(
+        await page
+          .locator(studio)
+          .evaluate(
+            (el) =>
+              el.clientWidth === innerWidth &&
+              el.firstChild.shadowRoot.querySelector('.panel').scrollWidth <=
+                el.firstChild.shadowRoot.querySelector('.panel').clientWidth + 1,
+          ),
+      );
+      await press('#fields button:nth-child(2)');
+      await settle();
+      if (width <= 740) {
+        await press('#positionTab');
+        await press('#yMore');
+        await settle();
+        await shot('-position');
+        await press('#undo');
+        await press('#typeTab');
+      }
+      await press('#fields button:first-child');
+      await settle();
+      await shot('-field');
+      const y = await page.inputValue('#y'),
+        r = await page.locator('.hit.sel').boundingBox();
+      const x0 = r.x + r.width / 2,
+        y0 = r.y + r.height / 2;
+      if (mobile) {
+        const c = await page.context().newCDPSession(page);
+        const touch = (type, n) =>
+          c.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x: x0, y: y0 - n, id: 1 }],
+          });
+        await touch('touchStart', 0);
+        for (const n of [4, 8, 12, 16]) await touch('touchMove', n);
+        await touch('touchEnd', 16);
+        await c.detach();
+      } else {
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        await page.mouse.move(x0, y0 - 16, { steps: 4 });
+        await page.mouse.up();
+      }
+      await settle();
+      assert.ok(+(await page.inputValue('#y')) < +y, 'drag');
+      await press('#undo');
+      await settle();
+      assert.equal(await page.inputValue('#y'), y, 'undo');
+      await press('#redo');
+      assert.ok(+(await page.inputValue('#y')) < +y, 'redo');
+      await press('#bold');
+      await page.selectOption('#font', 'Georgia');
+      await press('#larger');
+      await page.locator('#color').fill('#543111');
+      await press('#fill');
+      await page.fill('#service', 'Массаж спины · 60 минут');
+      await page.locator('#service').blur();
+      await press('#preview');
+      await settle();
+      await shot('-preview');
+      const result = await page.locator(studio + ' canvas').evaluate((c) => c.toDataURL());
+      await press('#apply');
+      await page.locator(studio).waitFor({ state: 'detached' });
+      assert.equal(await page.inputValue('[data-content-mode]'), 'custom');
+      assert.equal(await page.inputValue('[data-custom-text]'), 'Массаж спины · 60 минут');
+      assert.ok(await page.locator('[data-issue]').isDisabled());
+      const same = async () => {
+        await page.locator('[data-canvas]').waitFor({ state: 'visible' });
+        assert.ok(
+          await page.locator('[data-canvas]').evaluate((c, img) => c.toDataURL() === img, result),
+          'canvas changed',
+        );
+      };
+      await same();
+      await open();
+      await press('#italic');
+      await press('#cancel');
+      await press('#drop');
+      await same();
+      await press('[data-save-draft]');
+      await page.locator('[data-message]').filter({ hasText: 'Черновик сохранён' }).waitFor();
+      await page.reload();
+      await press('[data-tab="drafts"]');
+      await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+      await same();
+      await press('[data-studio-save]');
+      await page.locator('[data-message]').filter({ hasText: 'Макет сохранён' }).waitFor();
+      assert.equal(await page.locator('[data-issue]').isDisabled(), false);
+      await open();
+      await page.evaluate(() => window.certificateFixture.controller.setOrganization(null));
+      assert.equal(await page.locator(studio).count(), 0);
+      if (width === 390 || width === 1440) {
+        await page.goto(url + '/fixture.html?store=manual-' + width);
+        await page.locator('[data-canvas]').waitFor({ state: 'visible' });
+        await open();
+        await page.fill('#value', 'Подарочная процедура');
+        const beforeArrow = await page.inputValue('#x');
+        await page.locator('#value').press('ArrowLeft');
+        assert.equal(await page.inputValue('#x'), beforeArrow);
+        await press('#bold');
+        const cache = await page.evaluate(() =>
+          Object.keys(sessionStorage)
+            .filter((k) => k.startsWith('eldion:certificate:layout:'))
+            .map((k) => sessionStorage.getItem(k)),
+        );
+        assert.equal(cache.length, 1);
+        assert.ok(!cache[0].includes('Подарочная процедура') && !cache[0].includes('data:image'));
+        await page.reload();
+        await page.locator('[data-canvas]').waitFor({ state: 'visible' });
+        await open();
+        assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'true');
+        await press('#undo');
+        assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'false');
+        await page.fill('#value', 'Подарочная процедура');
+        await page.locator('#value').blur();
+        const pending = page.waitForEvent('download');
+        await press('#download');
+        assert.match((await pending).suggestedFilename(), /\.png$/);
+        await press('#apply');
+        await press('[data-issue]');
+        await page.locator('[data-new]').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('[data-studio]').isVisible(), false);
+      }
+      console.log(width, 'PASS');
+    } catch (e) {
+      errors.push([
+        width,
+        e.message.slice(0, 240),
+        e.stack
+          ?.split('\n')
+          .filter((l) => l.includes('.mjs:'))
+          .at(0)
+          ?.slice(-65),
+        await page
+          .locator('[data-error]')
+          .textContent()
+          .catch(() => null),
+      ]);
+      await shot('-error');
+    } finally {
+      await page.close();
+    }
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+if (errors.length) {
+  console.error(JSON.stringify(errors));
+  process.exitCode = 1;
+}
