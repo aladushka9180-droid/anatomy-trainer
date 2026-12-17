@@ -16,11 +16,7 @@ applyStoredClientTheme();
 function applyStoredClientTheme() {
   const catalog = window.MinutaThemeCatalog;
   if (!catalog) return;
-  let settings = catalog.settingsFromSearch(location.search);
-  try {
-    const saved = JSON.parse(localStorage.getItem('minuta-client-active-presentation-v1') || 'null');
-    if (!new URLSearchParams(location.search).has('theme') && saved?.theme && Date.now() - Number(saved.savedAt || 0) < 30 * 24 * 60 * 60 * 1000) settings = catalog.normalizeSettings({ theme_key:saved.theme, porcelain:saved.porcelain });
-  } catch {}
+  const settings = catalog.readPersonalSettings();
   catalog.applyClientTheme(document.body, settings.theme_key, settings);
 }
 

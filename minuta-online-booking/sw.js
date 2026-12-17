@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1140`;
-const CACHE_READY = './.precache-ready-v1140';
+const CACHE = `${CACHE_PREFIX}v1141`;
+const CACHE_READY = './.precache-ready-v1141';
 
 const ASSETS = [
   './provider.html',
@@ -36,7 +36,7 @@ const ASSETS = [
   './vendor/supabase-2.112.4.min.js',
   './config.js?v=1112',
   './pwa-install.js?v=811',
-  './site-update.js?v=1140',
+  './site-update.js?v=1141',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
@@ -56,14 +56,14 @@ const ASSETS = [
   './provider-read-fetch.js?v=1004',
   './data-governance.js?v=1140',
   './report-reconciliation.js?v=811',
-  './theme-catalog.js?v=885',
+  './theme-catalog.js?v=886',
   './provider-color-mode.js?v=811',
   './client-directory.js?v=1140',
   './client-results.js?v=876',
   './provider-service-actions.js?v=1113',
   './provider-price-list.js?v=1140',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1140',
+  './provider.js?v=1141',
   './provider-feature-assets.js?v=1085',
 ];
 
@@ -179,9 +179,9 @@ const OPTIONAL_ASSETS = [
   './porcelain-character-pearl-v2.webp',
   './porcelain-character-petal-v2.webp',
   './porcelain-character-silk-v2.webp',
-  './client-themes.css?v=885',
+  './client-themes.css?v=886',
   './client-themes.css?v=1112',
-  './client-rose-surfaces.css?v=20261007-rose',
+  './client-rose-surfaces.css?v=20261218-rose',
   './report-demo-live.js?v=811',
   './loyalty-program-v166.js?v=1140',
   './provider-schedule-desktop-reference.css?v=1023',
