@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '308e17f154e53629be6a8f5a315f7c56150ea4a9' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'ca2634600a783bc3d37fe0794beacf597df46b6d' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -37,7 +37,7 @@ jobs:
           trap 'printf "Reminder catch-up production release stopped at %s.\n" "$stage" >&2' ERR
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "308e17f154e53629be6a8f5a315f7c56150ea4a9"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "ca2634600a783bc3d37fe0794beacf597df46b6d"
           test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
           test -n "${SUPABASE_DB_URL:-}"
           db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
@@ -112,11 +112,11 @@ jobs:
               'claim_minuta_notification_outbox','claim_minuta_notification_test_outbox_v128',
               'claim_minuta_notification_outbox_before_catchup_once','claim_minuta_notification_test_outbox_v128_before_catchup_once',
               'minuta_allow_catchup_reminder_claim','minuta_cancel_catchup_reminder_claim'));
-          select :'tag' as tag,'manifest' as k,
-            case when to_regclass('public.minuta_catchup_install_state') is null then 'absent'
-              else coalesce((select installed::text from public.minuta_catchup_install_state limit 1),'empty') end,
-            case when to_regclass('public.minuta_catchup_install_state') is null then ''
-              else (select count(*)::text from public.minuta_catchup_install_state s, lateral jsonb_object_keys(s.fingerprint) k) end;
+          select format('select %L as tag,''manifest'' as k,coalesce((select installed::text from public.minuta_catchup_install_state limit 1),''empty'') as state,(select count(*)::text from public.minuta_catchup_install_state s, lateral jsonb_object_keys(s.fingerprint) k) as keys', :'tag')
+            where to_regclass('public.minuta_catchup_install_state') is not null
+          \gexec
+          select :'tag' as tag,'manifest' as k,'absent' as state,'' as keys
+            where to_regclass('public.minuta_catchup_install_state') is null;
           select :'tag' as tag,'rel' as k,pg_get_userbyid(c.relowner)::text,
             coalesce((select string_agg(a::text,',' order by a::text) from unnest(c.relacl) a),''),
             c.relrowsecurity::text,c.relforcerowsecurity::text
