@@ -1,0 +1,189 @@
+name: Reminder live cleanup
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reminder-cleanup-live.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: reminder-cleanup-live
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '5471b50aa084a1ac9f20a35e35469d271790a38e' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Remove synthetic reminder test records and verify no leftovers
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=cleanup-setup
+          trap 'printf "Reminder cleanup workflow stopped at %s.\n" "$stage" >&2' ERR
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "5471b50aa084a1ac9f20a35e35469d271790a38e"
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/reminder-cleanup"
+          mkdir -m 700 "$work"
+          echo 'PASS cleanup target guard verified the exact Supabase project and session endpoint'
+
+          run_prod() {
+            local opts="$1"
+            shift
+            docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require -e PGOPTIONS="$opts" postgres:17 \
+              bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- "$@" 2>"$work/diagnostics"
+          }
+          fail_prod() {
+            printf 'Cleanup phase %s failed: ' "$stage" >&2
+            grep -E 'ERROR:|FATAL:|psql:' "$work/diagnostics" | tail -4 >&2 || true
+            exit 1
+          }
+
+          stage=cleanup-sql
+          cat > "$work/cleanup.sql" <<'REMINDER_CLEANUP_SQL'
+          \set ON_ERROR_STOP on
+          set statement_timeout='60000';
+          set lock_timeout='5000';
+          set search_path=pg_catalog;
+          set timezone='UTC';
+          set row_security=off;
+          do $guard$
+          begin
+            if current_database() <> 'postgres' then raise exception 'wrong_database'; end if;
+            if current_user not in ('postgres','postgres.cawexmmrqjvothcbgjxr') then raise exception 'wrong_role'; end if;
+            if to_regclass('public.bookings') is null or to_regclass('public.notification_outbox') is null
+               or to_regclass('public.notification_delivery_attempts') is null
+               or to_regclass('public.client_telegram_subscriptions') is null
+               or to_regclass('public.notification_recipient_endpoints') is null
+               or to_regclass('public.telegram_notification_log') is null then
+              raise exception 'cleanup_tables_missing';
+            end if;
+            if (select count(*) from public.bookings b
+                where b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001')<>1 then
+              raise exception 'cleanup_synthetic_set_unexpected';
+            end if;
+            if not exists(select 1 from public.bookings b
+                where b.id='f162978e-6325-4d1d-8d01-387a243e1a55'
+                  and b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and b.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+                  and regexp_replace(coalesce(b.client_phone,''),'[^0-9]','','g')='79990000001'
+                  and btrim(coalesce(b.client_name,''))='Тестовый клиент'
+                  and b.booking_date=date '2026-12-18'
+                  and b.booking_time=time '10:00:00') then
+              raise exception 'cleanup_synthetic_booking_mismatch';
+            end if;
+            if exists(select 1 from public.notification_outbox q
+                where q.fallback_of is not null
+                  and q.fallback_of in (select id from public.notification_outbox where booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')) then
+              raise exception 'cleanup_fallback_children_present';
+            end if;
+            if (select count(*) from public.client_telegram_subscriptions s
+                where s.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f' and s.client_phone='79990000001')>1 then
+              raise exception 'cleanup_subscriptions_unexpected';
+            end if;
+            if (select count(*) from public.notification_recipient_endpoints e
+                where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                  and e.audience='client' and e.channel='telegram' and e.subject_key='79990000001')>1 then
+              raise exception 'cleanup_endpoints_unexpected';
+            end if;
+          end $guard$;
+          select 'wf|pre_outbox' as k,q.kind,q.audience,q.channel,q.status,q.attempts::text,
+            coalesce(q.provider_message_id,'') as mid,q.event_key
+          from public.notification_outbox q
+          where q.booking_id='f162978e-6325-4d1d-8d01-387a243e1a55'
+          order by q.created_at,q.kind,q.audience;
+          select 'wf|pre_counts' as k,
+            (select count(*) from public.notification_outbox where booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as outbox_rows,
+            (select count(*) from public.notification_delivery_attempts a
+               join public.notification_outbox q on q.id=a.outbox_id
+               where q.booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as attempt_rows,
+            (select count(*) from public.telegram_notification_log l where l.booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as tg_log_rows,
+            (select count(*) from public.client_telegram_subscriptions where client_phone='79990000001')::text as sub_rows,
+            (select count(*) from public.notification_recipient_endpoints
+               where organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                 and audience='client' and channel='telegram' and subject_key='79990000001')::text as ep_rows;
+          begin;
+          do $del$
+          declare v_b integer; v_s integer; v_e integer;
+          begin
+            delete from public.bookings b
+            where b.id='f162978e-6325-4d1d-8d01-387a243e1a55'
+              and b.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6';
+            get diagnostics v_b = row_count;
+            if v_b<>1 then raise exception 'cleanup_booking_delete_rows %',v_b; end if;
+            delete from public.client_telegram_subscriptions s
+            where s.performer_id='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f' and s.client_phone='79990000001';
+            get diagnostics v_s = row_count;
+            if v_s not in (0,1) then raise exception 'cleanup_subscription_delete_rows %',v_s; end if;
+            delete from public.notification_recipient_endpoints e
+            where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and e.audience='client' and e.channel='telegram' and e.subject_key='79990000001';
+            get diagnostics v_e = row_count;
+            if v_e not in (0,1) then raise exception 'cleanup_endpoint_delete_rows %',v_e; end if;
+            perform set_config('wf.del_booking',v_b::text,false);
+            perform set_config('wf.del_sub',v_s::text,false);
+            perform set_config('wf.del_ep',v_e::text,false);
+          end $del$;
+          commit;
+          select 'wf|deleted' as k,current_setting('wf.del_booking') as bookings,
+            current_setting('wf.del_sub') as subscriptions,current_setting('wf.del_ep') as endpoints;
+          select 'wf|post' as k,
+            (select count(*) from public.bookings where id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as booking_rows,
+            (select count(*) from public.notification_outbox where booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as outbox_rows,
+            (select count(*) from public.telegram_notification_log where booking_id='f162978e-6325-4d1d-8d01-387a243e1a55')::text as tg_log_rows,
+            (select count(*) from public.client_telegram_subscriptions where client_phone='79990000001')::text as sub_rows,
+            (select count(*) from public.notification_recipient_endpoints
+               where organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                 and audience='client' and channel='telegram' and subject_key='79990000001')::text as ep_rows,
+            (select count(*) from public.notification_outbox q where q.recipient_key='79990000001')::text as outbox_phone_rows,
+            (select count(*) from public.notification_delivery_attempts a
+               join public.notification_outbox q on q.id=a.outbox_id
+               where q.recipient_key='79990000001')::text as attempts_phone_rows;
+          select 'wf|keep' as k,
+            (select count(*) from public.notification_v114_organization_cutovers c
+               where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6')::text as cutover_rows,
+            (select count(*) from public.organization_notification_channels c
+               where c.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                 and c.channel='telegram' and c.audience in ('provider','client') and c.enabled)::text as channels_enabled,
+            (select count(*) from cron.job j where j.jobname='minuta-notification-dispatcher' and j.active and j.schedule='* * * * *')::text as dispatcher_active,
+            (select count(*) from cron.job j where j.jobname='telegram-client-reminders-hourly' and j.active)::text as legacy_active,
+            (select count(*) from public.notification_recipient_endpoints e
+               where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                 and e.audience='client' and e.channel='telegram' and e.active)::text as ep_active_remaining;
+          select 'wf|cleanup_marker' as k,'cleanup-done' as m;
+          REMINDER_CLEANUP_SQL
+          if run_prod '-c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/cleanup.sql" > "$work/cleanup.out"; then
+            cat "$work/cleanup.out"
+          else
+            cat "$work/cleanup.out" || true
+            fail_prod
+          fi
+          grep -q '^wf|cleanup_marker|' "$work/cleanup.out" || { echo 'Cleanup failed: marker missing' >&2; exit 1; }
+          awk -F'|' '$1=="wf" && $2=="deleted" && $3=="1" && $4=="1" && $5=="1" {ok=1} END{exit !ok}' "$work/cleanup.out" \
+            || { echo 'Cleanup failed: delete counts unexpected' >&2; exit 1; }
+          awk -F'|' '$1=="wf" && $2=="post" && $3=="0" && $4=="0" && $5=="0" && $6=="0" && $7=="0" && $8=="0" && $9=="0" {ok=1} END{exit !ok}' "$work/cleanup.out" \
+            || { echo 'Cleanup failed: leftovers remain' >&2; exit 1; }
+          awk -F'|' '$1=="wf" && $2=="keep" && $3=="1" && $4=="2" && $5=="1" && $6=="0" {ok=1} END{exit !ok}' "$work/cleanup.out" \
+            || { echo 'Cleanup failed: production config state unexpected' >&2; exit 1; }
+          echo "REMINDER_CLEANUP_OK commit=$GITHUB_SHA"
