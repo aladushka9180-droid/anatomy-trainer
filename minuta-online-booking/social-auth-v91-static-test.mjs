@@ -27,7 +27,7 @@ assert.match(providerHtml, /data-social-auth-provider="yandex"/i);
 assert.match(clientHtml, /id="clientSocialLinkForm"/i);
 assert.match(provider, /auth\.isLinked\(currentUser/i);
 assert.match(client, /bootstrap_client_identity_session/i);
-assert.match(config, /telegram:false, vk:false, yandex:false/i);
+assert.match(config, /telegram:true, vk:false, yandex:false/i);
 
 const storage = new Map();
 const sandbox = {
