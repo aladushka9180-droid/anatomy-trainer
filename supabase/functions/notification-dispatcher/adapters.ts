@@ -168,14 +168,28 @@ export function reminderPostcard(job: NotificationJob): PostcardModel {
     rows.push({ label: "Мастер", value: clippedTelegramText(payload.performer_name, 60) || "Специалист" });
     rows.push({ label: "Адрес", value: reminderAddress(payload) });
   }
+  let date = clippedTelegramText(dateText(payload.booking_date), 24);
+  let time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
+  if (!provider) {
+    const rawTime = String(payload.booking_time || "").slice(0, 5);
+    const day = reminderDay(payload.booking_date);
+    const clientZone = reminderClientTimeZone(payload);
+    const visitInstant = day && /^\d{2}:\d{2}$/.test(rawTime)
+      ? zonedWallInstant(day.stamp, rawTime, REMINDER_TIME_ZONE) : null;
+    if (visitInstant && clientZone && clientZone !== REMINDER_TIME_ZONE) {
+      const clientClock = zoneClock(visitInstant, clientZone);
+      const [year, month, dayOfMonth] = clientClock.stamp.split("-");
+      date = `${dayOfMonth}.${month}.${year}`;
+      time = clientClock.time;
+    }
+  }
   return {
     badge: provider ? "Скоро визит" : "Ждём вас",
     title: "Напоминание о записи",
     service: clippedTelegramText(payload.service_name, 120) || "Услуга",
     rows,
-    date: clippedTelegramText(dateText(payload.booking_date), 24),
-    time: clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12),
-    ...(provider ? {} : { timeNote: `по Ижевску (UTC+4)` }),
+    date,
+    time,
   };
 }
 
@@ -262,7 +276,7 @@ function reminderWhenText(job: NotificationJob, now: Date): string {
   const day = reminderDay(payload.booking_date);
   const label = day ? day.label : reminderShortDate(payload.booking_date);
   const relative = day ? reminderRelativeDay(day.stamp, zoneClock(now, REMINDER_TIME_ZONE).stamp) : "";
-  return [relative, label, time ? `в ${time} по Ижевску` : ""].filter(Boolean).join(", ");
+  return [relative, label, time ? `в ${time}` : ""].filter(Boolean).join(", ");
 }
 
 function reminderClientWhenText(job: NotificationJob, now: Date): string {

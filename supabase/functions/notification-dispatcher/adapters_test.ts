@@ -45,7 +45,7 @@ const manageUrl = "https://aladushka9180-droid.github.io/anatomy-trainer/minuta-
 const providerCabinetUrl = "https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/provider.html";
 const beforeVisit = new Date("2026-12-17T09:00:00Z");
 const clientCaption = [
-  "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.",
+  "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.",
   "Если планы изменились, перенести запись можно кнопкой ниже.",
 ].join("\n");
 
@@ -140,7 +140,7 @@ Deno.test("Client booking reminder sends the pink photo postcard with caption an
     assertEquals(Array.from(bytes.slice(0, 8)), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     assertEquals(view.getUint32(16), 1080);
-    assertEquals(view.getUint32(20), 948);
+    assertEquals(view.getUint32(20), 885);
   } finally { mock.restore(); }
 });
 
@@ -169,10 +169,14 @@ Deno.test("Reminder address prefers the payload address over the default", () =>
   };
   const model = reminderPostcard(customJob);
   assertEquals(model.rows.find(row => row.label === "Адрес")?.value, "Воткинск, ул. Ленина, 1");
-  assertEquals(model.timeNote, "по Ижевску (UTC+4)");
-  assertEquals(reminderPostcard({ ...reminderJob, audience: "provider" }).timeNote, undefined);
+  assertEquals(model.date, "18.12.2026");
+  assertEquals(model.time, "10:00");
+  assert(!JSON.stringify(model).includes("Ижевску"));
+  const providerModel = reminderPostcard({ ...reminderJob, audience: "provider" });
+  assertEquals(providerModel.date, "18.12.2026");
+  assertEquals(providerModel.time, "10:00");
   assertEquals(reminderCaption(customJob, { now: beforeVisit }), [
-    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.",
+    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.",
   ].join("\n"));
 });
 
@@ -188,13 +192,13 @@ Deno.test("Client reminder caption leaves master, address and service to the pos
 Deno.test("Client reminder caption uses the explicit date when the visit is not tomorrow", () => {
   const caption = reminderCaption(reminderJob, { now: new Date("2026-12-16T09:00:00Z") });
   assertEquals(caption.split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас 18 декабря (пятница), в 10:00 по Ижевску.");
+    "Тестовый клиент, добрый день! Будем ждать вас 18 декабря (пятница), в 10:00.");
 });
 
 Deno.test("Client reminder caption says сегодня on the visit day in Samara time", () => {
   const caption = reminderCaption(reminderJob, { now: new Date("2026-12-17T21:30:00Z") });
   assertEquals(caption.split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 18 декабря (пятница), в 10:00 по Ижевску.");
+    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 18 декабря (пятница), в 10:00.");
 });
 
 Deno.test("Client reminder caption greets politely without a name or performer", () => {
@@ -207,7 +211,7 @@ Deno.test("Client reminder caption greets politely without a name or performer",
     },
   };
   assertEquals(reminderCaption(bareJob, { now: beforeVisit }),
-    "Здравствуйте! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.");
+    "Здравствуйте! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.");
 });
 
 Deno.test("Client reminder caption shows only the client's local time in another time zone", () => {
@@ -256,13 +260,50 @@ Deno.test("Client reminder caption follows the client's calendar for сегод�
 });
 
 Deno.test("Client reminder caption ignores missing, local or invalid time zones", () => {
-  const expected = "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.";
+  const expected = "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.";
   for (const zone of ["Europe/Samara", "Not/A_Zone", "Europe/Samara;", "", "x".repeat(80)]) {
     const zoned: NotificationJob = {
       ...reminderJob,
       message_payload: { ...reminderJob.message_payload, client_timezone: zone },
     };
     assertEquals(reminderCaption(zoned, { now: beforeVisit }).split("\n")[0], expected, zone);
+  }
+});
+
+Deno.test("Client postcard shows the client's local date and time without zone labels", () => {
+  const vladivostok = reminderPostcard({
+    ...reminderJob,
+    message_payload: { ...reminderJob.message_payload, client_timezone: "Asia/Vladivostok" },
+  });
+  assertEquals(vladivostok.date, "18.12.2026");
+  assertEquals(vladivostok.time, "16:00");
+  assert(!JSON.stringify(vladivostok).includes("UTC"));
+  assert(!JSON.stringify(vladivostok).includes("по Ижевску"));
+
+  const losAngeles = reminderPostcard({
+    ...reminderJob,
+    message_payload: { ...reminderJob.message_payload, client_timezone: "America/Los_Angeles" },
+  });
+  assertEquals(losAngeles.date, "17.12.2026");
+  assertEquals(losAngeles.time, "22:00");
+
+  const provider = reminderPostcard({
+    ...reminderJob,
+    audience: "provider",
+    message_payload: { ...reminderJob.message_payload, client_timezone: "Asia/Vladivostok" },
+  });
+  assertEquals(provider.date, "18.12.2026");
+  assertEquals(provider.time, "10:00");
+});
+
+Deno.test("Client postcard keeps the salon time for missing, local or invalid time zones", () => {
+  for (const zone of ["Europe/Samara", "Not/A_Zone", "Europe/Samara;", "", "x".repeat(80)]) {
+    const model = reminderPostcard({
+      ...reminderJob,
+      message_payload: { ...reminderJob.message_payload, client_timezone: zone },
+    });
+    assertEquals(model.date, "18.12.2026", zone);
+    assertEquals(model.time, "10:00", zone);
   }
 });
 
@@ -282,7 +323,7 @@ Deno.test("Reminder falls back to text when Telegram rejects the photo", async (
     const textBody = JSON.parse(String(mock.calls[1].init?.body));
     assertEquals(textBody.chat_id, "12345");
     assertEquals(textBody.text, `<b>Напоминание о записи</b>\n\n${[
-      "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.",
+      "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.",
     ].join("\n")}`);
     assertEquals(textBody.reply_markup, undefined);
   } finally { mock.restore(); }
