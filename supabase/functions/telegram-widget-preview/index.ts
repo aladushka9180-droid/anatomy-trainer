@@ -59,8 +59,9 @@ function restHeaders(secretKey: string): Record<string, string> {
 async function rest<T>(path: string, secretKey: string): Promise<T> {
   const baseUrl = requiredEnv("SUPABASE_URL").replace(/\/$/, "");
   const response = await fetch(`${baseUrl}/rest/v1/${path}`, { headers: restHeaders(secretKey) });
-  if (!response.ok) throw new Error(`rest_${response.status}`);
-  return await response.json() as T;
+  const text = await response.text();
+  if (!response.ok) throw new Error(`rest_${response.status}:${text.slice(0, 180)}`);
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 async function rpc<T>(name: string, body: Record<string, unknown>, secretKey: string): Promise<T> {
@@ -155,8 +156,8 @@ Deno.serve(async request => {
       `bookings?select=id&booking_code=eq.${encodeURIComponent(BOOKING_CODE)}&limit=1`, secretKey,
     );
     bookingId = String(rows?.[0]?.id || "");
-  } catch {
-    return json({ ok: false, error: "booking_lookup_failed" }, 502);
+  } catch (error) {
+    return json({ ok: false, error: "booking_lookup_failed", detail: String((error as Error)?.message || "").slice(0, 240) }, 502);
   }
   if (!bookingId) return json({ ok: false, error: "synthetic_booking_missing" }, 409);
 
@@ -164,8 +165,8 @@ Deno.serve(async request => {
   try {
     const rows = await rpc<BookingContext[]>("get_booking_telegram_context", { p_token: null, p_booking: bookingId }, secretKey);
     context = rows?.[0];
-  } catch {
-    return json({ ok: false, error: "booking_context_failed" }, 502);
+  } catch (error) {
+    return json({ ok: false, error: "booking_context_failed", detail: String((error as Error)?.message || "").slice(0, 240) }, 502);
   }
   if (!context?.manage_token || !context.performer_id) return json({ ok: false, error: "booking_context_missing" }, 409);
 
