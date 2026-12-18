@@ -1,0 +1,128 @@
+name: Telegram pink widget preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/telegram-widget-preview.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: telegram-widget-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '0d362d6ee78001065fc7af568ef60a3edfdf833e' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.5.1
+      - name: Check dispatcher, widget tests and temporary preview function
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "0d362d6ee78001065fc7af568ef60a3edfdf833e"
+          deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts
+          deno test supabase/functions/notification-dispatcher/adapters_test.ts
+          mkdir -p supabase/functions/telegram-widget-preview
+          cp supabase/functions/notification-dispatcher/adapters.ts supabase/functions/telegram-widget-preview/adapters.ts
+          deno check supabase/functions/telegram-widget-preview/index.ts
+          echo 'PASS deno checks and widget tests'
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v1
+        with:
+          version: 2.117.0
+      - name: Deploy temporary preview function and send one pink card pair
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=setup
+          trap 'printf "Pink widget preview workflow stopped at %s.\n" "$stage" >&2' ERR
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_ACCESS_TOKEN:-}" || { echo 'missing supabase access token' >&2; exit 1; }
+          test -n "${SUPABASE_DB_URL:-}" || { echo 'missing supabase db url' >&2; exit 1; }
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/widget-preview"
+          mkdir -m 700 "$work"
+          echo 'PASS widget preview target guard verified the exact Supabase project and session endpoint'
+
+          deployed=0
+          cleanup() {
+            rc=$?
+            trap - EXIT INT TERM
+            if [ "$deployed" = 1 ]; then
+              stage=cleanup
+              code="$(curl --silent --show-error --max-time 30 --output "$work/delete.json" --write-out '%{http_code}' \
+                --request DELETE \
+                --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+                "https://api.supabase.com/v1/projects/$PROJECT_REF/functions/telegram-widget-preview" || echo 000)"
+              echo "cleanup_delete_status=$code"
+              list_ok=0
+              list="$(curl --silent --show-error --max-time 30 --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+                "https://api.supabase.com/v1/projects/$PROJECT_REF/functions" || true)"
+              if jq -e '[.[] | select(.slug == "telegram-widget-preview")] | length == 0' <<<"$list" >/dev/null 2>&1; then
+                list_ok=1
+              fi
+              if [ "$list_ok" = 1 ]; then
+                echo 'PASS temporary telegram-widget-preview function removed'
+              else
+                echo 'FAIL temporary telegram-widget-preview function still present' >&2
+                rc=1
+              fi
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          stage=deploy
+          test -s supabase/functions/telegram-widget-preview/adapters.ts
+          supabase functions deploy telegram-widget-preview --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+          deployed=1
+
+          stage=secrets
+          cat > "$work/vault.sql" <<'VAULT_SQL'
+          select jsonb_build_object(
+            'publishable',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key'),
+            'worker',(select decrypted_secret from vault.decrypted_secrets where name='minuta_notification_dispatcher_secret')
+          );
+          VAULT_SQL
+          docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require postgres:17 \
+            bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/vault.sql" > "$work/vault.json" 2>"$work/diagnostics"
+          PUBLISHABLE="$(jq -er '.publishable | select(type=="string" and length>0)' "$work/vault.json")"
+          WORKER="$(jq -er '.worker | select(type=="string" and length>0)' "$work/vault.json")"
+          echo "::add-mask::$PUBLISHABLE"
+          echo "::add-mask::$WORKER"
+          rm -f "$work/vault.sql" "$work/vault.json"
+
+          stage=send
+          endpoint="https://$PROJECT_REF.supabase.co/functions/v1/telegram-widget-preview"
+          status="$(curl --silent --show-error --max-time 60 --output "$work/response.json" --write-out '%{http_code}' \
+            --request POST --header 'content-type: application/json' \
+            --header "apikey: $PUBLISHABLE" --header "x-worker-secret: $WORKER" \
+            --data '{}' "$endpoint")"
+          echo "preview_http_status=$status"
+          cat "$work/response.json"
+          echo
+          test "$status" = 200
+          jq -e '.ok == true and (.sent | length) == 2 and ([.sent[].ok] | all) and ([.sent[].audience] | sort == ["client","provider"])' "$work/response.json" >/dev/null
+          echo "TELEGRAM_WIDGET_PREVIEW_SENT commit=$GITHUB_SHA"

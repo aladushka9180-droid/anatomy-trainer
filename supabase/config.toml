@@ -13,6 +13,9 @@ verify_jwt = false
 [functions.notification-dispatcher]
 verify_jwt = false
 
+[functions.telegram-widget-preview]
+verify_jwt = false
+
 [functions.notification-receipt]
 verify_jwt = false
 
