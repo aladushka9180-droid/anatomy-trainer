@@ -12,7 +12,6 @@ const jsonHeaders = {
 };
 
 const ORGANIZATION_ID = "d03a8d1f-59e5-41e3-804a-ce64818c7ae6";
-const CLIENT_SUBJECT_KEY = "79990000001";
 const BOOKING_CODE = "MIN-2B78AB00";
 
 function json(body: unknown, status = 200): Response {
@@ -56,14 +55,6 @@ function restHeaders(secretKey: string): Record<string, string> {
   return headers;
 }
 
-async function rest<T>(path: string, secretKey: string): Promise<T> {
-  const baseUrl = requiredEnv("SUPABASE_URL").replace(/\/$/, "");
-  const response = await fetch(`${baseUrl}/rest/v1/${path}`, { headers: restHeaders(secretKey) });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`rest_${response.status}:${text.slice(0, 180)}`);
-  return (text ? JSON.parse(text) : null) as T;
-}
-
 async function rpc<T>(name: string, body: Record<string, unknown>, secretKey: string): Promise<T> {
   const baseUrl = requiredEnv("SUPABASE_URL").replace(/\/$/, "");
   const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
@@ -82,7 +73,6 @@ function telegramContactUsername(value: unknown): string {
   return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username) ? username : "";
 }
 
-type Endpoint = { audience: string; subject_key: string; destination: Record<string, unknown> | null };
 type BookingContext = {
   id: string;
   booking_code: string;
@@ -150,16 +140,15 @@ Deno.serve(async request => {
     return json({ ok: false, error: "not_configured", component: "delivery_channels" }, 503);
   }
 
-  let bookingId = "";
-  try {
-    const rows = await rest<Array<{ id?: string }>>(
-      `bookings?select=id&booking_code=eq.${encodeURIComponent(BOOKING_CODE)}&limit=1`, secretKey,
-    );
-    bookingId = String(rows?.[0]?.id || "");
-  } catch (error) {
-    return json({ ok: false, error: "booking_lookup_failed", detail: String((error as Error)?.message || "").slice(0, 240) }, 502);
+  let body: { booking_id?: unknown; client_chat_id?: unknown; provider_chat_id?: unknown } = {};
+  try { body = await request.json(); } catch { /* validated below */ }
+  const bookingId = typeof body.booking_id === "string" ? body.booking_id.trim() : "";
+  const clientChatId = typeof body.client_chat_id === "string" ? body.client_chat_id.trim() : "";
+  const providerChatId = typeof body.provider_chat_id === "string" ? body.provider_chat_id.trim() : "";
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidPattern.test(bookingId) || !/^-?[0-9]{1,20}$/.test(clientChatId) || !/^-?[0-9]{1,20}$/.test(providerChatId)) {
+    return json({ ok: false, error: "invalid_preview_targets" }, 400);
   }
-  if (!bookingId) return json({ ok: false, error: "synthetic_booking_missing" }, 409);
 
   let context: BookingContext;
   try {
@@ -169,28 +158,7 @@ Deno.serve(async request => {
     return json({ ok: false, error: "booking_context_failed", detail: String((error as Error)?.message || "").slice(0, 240) }, 502);
   }
   if (!context?.manage_token || !context.performer_id) return json({ ok: false, error: "booking_context_missing" }, 409);
-
-  let endpoints: Endpoint[];
-  try {
-    endpoints = await rest<Endpoint[]>(
-      `notification_recipient_endpoints?select=audience,subject_key,destination&organization_id=eq.${ORGANIZATION_ID}`
-      + `&channel=eq.telegram&active=eq.true&audience=in.(client,provider)`,
-      secretKey,
-    );
-  } catch {
-    return json({ ok: false, error: "endpoint_lookup_failed" }, 502);
-  }
-  const providerEndpoint = endpoints.filter(item => item.audience === "provider" && item.subject_key === context.performer_id);
-  const clientEndpoint = endpoints.filter(item => item.audience === "client" && item.subject_key === CLIENT_SUBJECT_KEY);
-  if (providerEndpoint.length !== 1 || clientEndpoint.length !== 1) {
-    return json({
-      ok: false, error: "preview_endpoint_scope_mismatch",
-      provider_count: providerEndpoint.length, client_count: clientEndpoint.length,
-    }, 409);
-  }
-  const providerChatId = String(providerEndpoint[0].destination?.chat_id ?? "").trim();
-  const clientChatId = String(clientEndpoint[0].destination?.chat_id ?? "").trim();
-  if (!providerChatId || !clientChatId) return json({ ok: false, error: "preview_chat_missing" }, 409);
+  if (String(context.booking_code || "") !== BOOKING_CODE) return json({ ok: false, error: "synthetic_booking_mismatch" }, 409);
 
   let contactUsername = "";
   try {

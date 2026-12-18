@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'e99892ca1d36b6e0162ac88ce47c6d0f614f5580' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '34396f38552a090ad5642631e30d5ed5a3fa6cea' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "e99892ca1d36b6e0162ac88ce47c6d0f614f5580"
+          test "$(git rev-parse HEAD^)" = "34396f38552a090ad5642631e30d5ed5a3fa6cea"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts
           deno test supabase/functions/notification-dispatcher/adapters_test.ts
           mkdir -p supabase/functions/telegram-widget-preview
@@ -101,10 +101,34 @@ jobs:
 
           stage=secrets
           cat > "$work/vault.sql" <<'VAULT_SQL'
+          begin read only;
+          with b as (
+            select id, performer_id from public.bookings
+            where booking_code='MIN-2B78AB00' and organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+            limit 1
+          )
           select jsonb_build_object(
             'publishable',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key'),
-            'worker',(select decrypted_secret from vault.decrypted_secrets where name='minuta_notification_dispatcher_secret')
+            'worker',(select decrypted_secret from vault.decrypted_secrets where name='minuta_notification_dispatcher_secret'),
+            'booking_id',(select id from b),
+            'provider_count',(select count(*) from public.notification_recipient_endpoints e, b
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and e.audience='provider' and e.channel='telegram' and e.active
+                and e.subject_key=b.performer_id::text),
+            'provider_chat_id',(select e.destination->>'chat_id' from public.notification_recipient_endpoints e, b
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and e.audience='provider' and e.channel='telegram' and e.active
+                and e.subject_key=b.performer_id::text limit 1),
+            'client_count',(select count(*) from public.notification_recipient_endpoints e
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and e.audience='client' and e.channel='telegram' and e.active
+                and e.subject_key='79990000001'),
+            'client_chat_id',(select e.destination->>'chat_id' from public.notification_recipient_endpoints e
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and e.audience='client' and e.channel='telegram' and e.active
+                and e.subject_key='79990000001' limit 1)
           );
+          commit;
           VAULT_SQL
           docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require postgres:17 \
             bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- \
@@ -113,6 +137,16 @@ jobs:
           WORKER="$(jq -er '.worker | select(type=="string" and length>0)' "$work/vault.json")"
           echo "::add-mask::$PUBLISHABLE"
           echo "::add-mask::$WORKER"
+          jq -e '(.booking_id | type=="string" and length>0) and .provider_count == 1 and .client_count == 1
+            and (.provider_chat_id | type=="string" and length>0) and (.client_chat_id | type=="string" and length>0)' \
+            "$work/vault.json" >/dev/null
+          BOOKING_ID="$(jq -er '.booking_id' "$work/vault.json")"
+          CLIENT_CHAT_ID="$(jq -er '.client_chat_id' "$work/vault.json")"
+          PROVIDER_CHAT_ID="$(jq -er '.provider_chat_id' "$work/vault.json")"
+          echo "::add-mask::$CLIENT_CHAT_ID"
+          echo "::add-mask::$PROVIDER_CHAT_ID"
+          PAYLOAD="$(jq -cn --arg booking "$BOOKING_ID" --arg client "$CLIENT_CHAT_ID" --arg provider "$PROVIDER_CHAT_ID" \
+            '{booking_id:$booking,client_chat_id:$client,provider_chat_id:$provider}')"
           rm -f "$work/vault.sql" "$work/vault.json"
 
           stage=send
@@ -120,7 +154,7 @@ jobs:
           status="$(curl --silent --show-error --max-time 60 --output "$work/response.json" --write-out '%{http_code}' \
             --request POST --header 'content-type: application/json' \
             --header "apikey: $PUBLISHABLE" --header "x-worker-secret: $WORKER" \
-            --data '{}' "$endpoint")"
+            --data "$PAYLOAD" "$endpoint")"
           echo "preview_http_status=$status"
           cat "$work/response.json"
           echo
