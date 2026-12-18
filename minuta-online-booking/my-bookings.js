@@ -230,6 +230,7 @@ async function openAccount() {
 
 function socialSessionError(error, result) {
   const raw = `${error?.message || ''} ${error?.code || ''}`;
+  if (navigator.onLine === false) return 'Нет соединения с интернетом. Повторите попытку.';
   if (/bootstrap_client_identity_session|PGRST202|42883/i.test(raw)) return 'Серверная часть внешнего входа ещё не активирована.';
   if (result?.error_code === 'booking_unavailable') return 'Ссылка на запись больше не действует. Откройте более свежую ссылку из сообщения.';
   if (result?.error_code === 'client_identity_conflict' || /client_identity_conflict|client_auth_already_linked/i.test(raw)) return 'Этот внешний аккаунт уже связан с другим клиентским профилем.';
@@ -321,27 +322,120 @@ async function bootstrapClientSocialSession(manageToken = '') {
   return { ok:true, error:null, result };
 }
 
-async function initializeSocialLogin() {
-  const auth = window.MinutaSocialAuth;
+const BOOKING_TOKEN_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+function bookingTokenFromLink(value) {
+  const text = String(value || '').trim();
+  const parameter = text.match(new RegExp(`[#?&](?:token|link)=(${BOOKING_TOKEN_PATTERN})(?![0-9a-f])`, 'i'));
+  if (parameter) return parameter[1].toLowerCase();
+  const raw = text.match(new RegExp(`^(${BOOKING_TOKEN_PATTERN})$`, 'i'));
+  return raw ? raw[1].toLowerCase() : '';
+}
+
+function renderSocialLoginMethods() {
   const methods = $('.client-social-auth-buttons');
+  const auth = window.MinutaSocialAuth;
   if (!auth) { methods.hidden = true; return; }
   auth.render(document, 'client');
   methods.querySelectorAll('button').forEach(button => { button.hidden = button.disabled; });
   methods.hidden = !methods.querySelector('button:not(:disabled)');
+}
+
+let linkingBooking = false;
+function setLinkFormBusy(busy) {
+  linkingBooking = busy;
+  const button = $('#clientLinkSubmit');
+  button.disabled = busy;
+  button.textContent = busy ? 'Связываем…' : 'Связать и открыть записи';
+}
+
+async function submitClientLink(event) {
+  event?.preventDefault();
+  if (linkingBooking) return;
+  const input = $('#clientLinkInput');
+  const errorBox = $('#clientLinkError');
+  errorBox.hidden = true;
+  const token = bookingTokenFromLink(input.value);
+  if (!token) {
+    showError(errorBox, 'Не похоже на ссылку на запись. Скопируйте ссылку из сообщения или письма целиком.');
+    input.focus();
+    return;
+  }
+  setLinkFormBusy(true);
+  try {
+    if (!navigator.onLine) { showError(errorBox, 'Нет соединения с интернетом. Повторите попытку.'); return; }
+    const { data } = await db.auth.getSession();
+    socialAuthUser = data?.session?.user || null;
+    if (!socialAuthUser) {
+      $('#clientSocialSwitch').hidden = true;
+      renderSocialLoginMethods();
+      showError(errorBox, 'Сначала войдите через Telegram или Gmail — потом вставьте ссылку.');
+      return;
+    }
+    $('#clientSocialAuthError').hidden = true;
+    const result = await bootstrapClientSocialSession(token);
+    if (result.ok) { input.value = ''; return; }
+    const notLinked = result.result?.error_code === 'client_identity_not_linked';
+    showError(errorBox, notLinked
+      ? 'Не получилось связать записи по этой ссылке. Попробуйте ещё раз или возьмите более свежую ссылку из сообщения.'
+      : socialSessionError(result.error, result.result));
+  } catch {
+    showError(errorBox, navigator.onLine ? 'Не удалось связать аккаунт. Повторите попытку.' : 'Нет соединения с интернетом. Повторите попытку.');
+  } finally {
+    setLinkFormBusy(false);
+  }
+}
+
+async function switchSocialAccount() {
+  const button = $('#clientSocialSwitch');
+  if (button.disabled) return;
+  button.disabled = true;
+  $('#clientSocialAuthError').hidden = true;
+  $('#clientLinkError').hidden = true;
+  try {
+    await logout({ localOnly:true });
+  } finally {
+    button.disabled = false;
+  }
+  $('#clientLinkHelp').hidden = true;
+  $('#clientLinkInput').value = '';
+  $('#clientSocialSwitch').hidden = true;
+  $('#clientLoginIntro').textContent = 'Войдите через Telegram или Gmail — покажем ваши записи.';
+  renderSocialLoginMethods();
+}
+
+async function initializeSocialLogin() {
+  const auth = window.MinutaSocialAuth;
+  const methods = $('.client-social-auth-buttons');
+  const switchButton = $('#clientSocialSwitch');
+  if (!auth) { methods.hidden = true; return; }
+  renderSocialLoginMethods();
   const { data } = await db.auth.getSession();
   socialAuthUser = data?.session?.user || null;
   if (!socialAuthUser) {
+    switchButton.hidden = true;
     if (linkToken) $('#clientLoginIntro').textContent = 'Войдите, чтобы привязать записи по ссылке.';
     return;
   }
   if (sessionToken || vkCallbackPending) return;
+  methods.hidden = true;
+  switchButton.hidden = false;
   const explicitClientFlow = auth.flow()?.mode === 'client-login';
   const result = await bootstrapClientSocialSession(linkToken);
   if (result.ok) return;
   const notLinked = result.result?.error_code === 'client_identity_not_linked';
-  $('#clientLinkHelp').hidden = !(explicitClientFlow && notLinked && !linkToken);
-  if (explicitClientFlow && !notLinked) showError($('#clientSocialAuthError'), socialSessionError(result.error, result.result));
-  if (notLinked && linkToken) showError($('#clientSocialAuthError'), socialSessionError(result.error, result.result));
+  const unavailable = result.result?.error_code === 'booking_unavailable';
+  if (notLinked || (linkToken && unavailable)) {
+    if (linkToken) {
+      clearLinkToken();
+      showError($('#clientLinkError'), unavailable
+        ? 'Ссылка на запись больше не действует. Вставьте более свежую ссылку из сообщения или письма.'
+        : socialSessionError(result.error, result.result));
+    }
+    $('#clientLoginIntro').textContent = 'Вы вошли. Осталось связать вход с записями — это делается один раз.';
+    $('#clientLinkHelp').hidden = false;
+    return;
+  }
+  showError($('#clientSocialAuthError'), socialSessionError(result.error, result.result));
 }
 
 async function startClientSocialLogin(button) {
@@ -369,6 +463,11 @@ async function logout(options = {}) {
 }
 
 document.querySelectorAll('[data-social-auth-login]').forEach(button => button.addEventListener('click', () => startClientSocialLogin(button)));
+$('#clientLinkForm').addEventListener('submit', submitClientLink);
+$('#clientLinkInput').addEventListener('input', () => {
+  if (bookingTokenFromLink($('#clientLinkInput').value)) void submitClientLink();
+});
+$('#clientSocialSwitch').addEventListener('click', switchSocialAccount);
 $('#clientRefresh').addEventListener('click', loadBookings);
 $('#clientRestoreRetry').addEventListener('click', openAccount);
 $('#clientLogout').addEventListener('click', logout);

@@ -77,6 +77,8 @@ function rpc(name, args, res) {
     performer_name:'Тестовый мастер', duration_minutes:60 }]);
   if (name === 'get_public_booking_reviews' || name === 'bootstrap_client_access') return json(res, []);
   if (name === 'restore_client_session') return json(res, scenario.sessionActive ? [{ normalized_phone:'+79990000000', session_expires_at:'2027-01-01T00:00:00Z' }] : []);
+  if (name === 'bootstrap_client_identity_session') return json(res, scenario.initialBootstrap || [{ session_token:null, session_expires_at:null, error_code:'client_identity_not_linked' }]);
+  if (name === 'bootstrap_client_identity_session_from_booking') return json(res, scenario.linkBootstrap || [{ session_token:'c'.repeat(64), session_expires_at:'2099-01-01T00:00:00Z', error_code:null }]);
   if (name === 'get_client_bookings_v3' || name === 'get_client_bookings_v2' || name === 'get_client_bookings') return json(res, []);
   if (name === 'get_yookassa_payment_capability') return json(res, { available:false });
   if (['track_public_booking_funnel_event', 'upsert_public_booking_presence', 'record_minuta_booking_legal_acceptance_v110', 'set_minuta_booking_client_timezone'].includes(name)) return json(res, true);
@@ -87,6 +89,11 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, origin);
     if (url.pathname === '/auth/v1/settings') return json(res,{external:{phone:false}});
+    if (req.method === 'POST' && url.pathname === '/auth/v1/logout') {
+      for await (const part of req) {}
+      scenario.logoutCalls++;
+      res.writeHead(204); res.end(); return;
+    }
     if (req.method === 'POST' && url.pathname.startsWith('/rest/v1/rpc/')) {
       const parts = []; for await (const part of req) parts.push(part);
       return rpc(url.pathname.split('/').at(-1), JSON.parse(Buffer.concat(parts).toString()), res);
@@ -123,7 +130,7 @@ origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 const failures = [];
 async function fixture({ busy = false } = {}) {
-  scenario = { busy, outage:true, calls:[], creates:[], ledger:new Map(), vkCalls:[], vkResponse:null, vkStatus:200, sessionActive:false };
+  scenario = { busy, outage:true, calls:[], creates:[], ledger:new Map(), vkCalls:[], vkResponse:null, vkStatus:200, sessionActive:false, initialBootstrap:null, linkBootstrap:null, logoutCalls:0 };
   const context = await browser.newContext({ serviceWorkers:'block', viewport:{ width:1100, height:900 }, reducedMotion:'reduce' });
   await context.route('**/*', route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
@@ -188,6 +195,19 @@ async function openVkCallback(page, { query, link = '' } = {}) {
     if (link) sessionStorage.setItem(linkKey, link);
   }, { flowKey:VK_FLOW_KEY, linkKey:VK_LINK_KEY, link, flow:{ provider:'vk', mode:'client-login', startedAt:Date.now(), verifier:VK_VERIFIER, state:VK_STATE } });
   await page.goto(`${origin}/minuta-online-booking/my-bookings.html${query}`);
+}
+const SOCIAL_LINK = '88888888-8888-4888-8888-888888888888';
+const STALE_SOCIAL_LINK = '99999999-9999-4999-8999-999999999999';
+async function seedSocialUser(page, identityProvider = 'custom:telegram') {
+  await page.evaluate(({ flowKey, identityProvider }) => {
+    const key = `sb-${location.hostname.split('.')[0]}-auth-token`;
+    localStorage.setItem(key, JSON.stringify({
+      access_token:'fixture-access-token', token_type:'bearer', expires_in:31536000,
+      expires_at:Math.floor(Date.now() / 1000) + 31536000, refresh_token:'fixture-refresh-token',
+      user:{ id:'fixture-social-user', aud:'authenticated', role:'authenticated', email:'client@example.test', identities:[{ provider:identityProvider, id:'fixture-identity' }] }
+    }));
+    sessionStorage.setItem(flowKey, JSON.stringify({ provider:'telegram', mode:'client-login', startedAt:Date.now() }));
+  }, { flowKey:VK_FLOW_KEY, identityProvider });
 }
 const cases = [
   ...[390,760,1440].map(width => [`past-hour visibility at ${width}px`, async ({page, model}) => {
@@ -357,6 +377,95 @@ const cases = [
     assert.equal(model.vkCalls.length, 1);
     assert.equal(await page.locator('#clientLoginCard').isVisible(), true);
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_SESSION_KEY), null);
+  }],
+  ['signed-in Telegram client links bookings inline without leaving the page', async ({ page, model }) => {
+    await seedSocialUser(page);
+    model.sessionActive = true;
+    await page.setViewportSize({ width:390, height:900 });
+    await page.goto(`${origin}/minuta-online-booking/my-bookings.html?social_auth=1`);
+    await page.locator('#clientLinkHelp').waitFor({ state:'visible' });
+    assert.match(await page.locator('#clientLinkHelp').innerText(), /ещё не связан с записями/);
+    assert.match(await page.locator('#clientLoginIntro').innerText(), /Вы вошли/);
+    assert.equal(await page.locator('.client-social-auth-buttons').isVisible(), false, 'Already signed-in client must not be sent through OAuth again');
+    assert.equal(await page.locator('#clientSocialSwitch').isVisible(), true);
+    assert.equal(await page.locator('#clientLinkInput').isVisible(), true);
+    assert.equal(model.calls.filter(call => call.name === 'bootstrap_client_identity_session').length, 1);
+    assert.equal(model.calls.filter(call => call.name === 'bootstrap_client_identity_session_from_booking').length, 0);
+    for (const width of [390, 760, 1440]) {
+      await page.setViewportSize({ width, height:900 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `inline link form must fit ${width}px`);
+    }
+    await page.setViewportSize({ width:390, height:900 });
+    if (process.env.MINUTA_AUDIT_SCREENSHOTS) await page.screenshot({ path:resolve(process.env.MINUTA_AUDIT_SCREENSHOTS, 'client-link-form-390.png'), fullPage:true });
+    await page.locator('#clientLinkInput').fill(`https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/booking.html#token=${SOCIAL_LINK.toUpperCase()}`);
+    await page.locator('#clientBookingsCard').waitFor({ state:'visible' });
+    const linkCalls = model.calls.filter(call => call.name === 'bootstrap_client_identity_session_from_booking');
+    assert.equal(linkCalls.length, 1, 'Pasting one valid link links once');
+    assert.equal(linkCalls[0].args.p_manage_token, SOCIAL_LINK);
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_SESSION_KEY), 'c'.repeat(64));
+    assert.equal(await page.locator('#clientLoginCard').isVisible(), false);
+    assert.equal(await page.locator('#clientLinkHelp').isVisible(), false);
+    assert.match(await page.locator('#clientAccountPhone').innerText(), /\+7 \(999\) 000-00-00/);
+    assert.equal(new URL(page.url()).pathname.endsWith('/my-bookings.html'), true, 'Link happens inline without navigation');
+    if (process.env.MINUTA_AUDIT_SCREENSHOTS) await page.screenshot({ path:resolve(process.env.MINUTA_AUDIT_SCREENSHOTS, 'client-link-form-linked-390.png'), fullPage:true });
+  }],
+  ['signed-in client gets inline guidance for invalid, conflicting and stale links', async ({ page, model }) => {
+    await seedSocialUser(page);
+    await page.goto(`${origin}/minuta-online-booking/my-bookings.html?social_auth=1`);
+    await page.locator('#clientLinkHelp').waitFor({ state:'visible' });
+    await page.locator('#clientLinkInput').fill('просто текст без ссылки');
+    await page.locator('#clientLinkSubmit').click();
+    await page.locator('#clientLinkError').waitFor({ state:'visible' });
+    assert.match(await page.locator('#clientLinkError').innerText(), /Не похоже на ссылку/);
+    assert.equal(await page.locator('#clientLinkInput').evaluate(el => el === document.activeElement), true);
+    assert.equal(model.calls.filter(call => call.name === 'bootstrap_client_identity_session_from_booking').length, 0);
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_SESSION_KEY), null);
+    model.linkBootstrap = [{ session_token:null, session_expires_at:null, error_code:'client_identity_conflict' }];
+    await page.locator('#clientLinkInput').fill(`https://example.test/booking.html#token=${SOCIAL_LINK}`);
+    await page.waitForFunction(() => /уже связан с другим/.test(document.querySelector('#clientLinkError').textContent));
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_SESSION_KEY), null);
+    assert.equal(await page.locator('#clientLinkHelp').isVisible(), true);
+    assert.equal(await page.locator('#clientSocialSwitch').isVisible(), true);
+  }],
+  ['stale personal link is replaced inline by a fresh pasted link', async ({ page, model }) => {
+    await seedSocialUser(page);
+    model.sessionActive = true;
+    model.linkBootstrap = [{ session_token:null, session_expires_at:null, error_code:'booking_unavailable' }];
+    await page.goto(`${origin}/minuta-online-booking/my-bookings.html?link=${STALE_SOCIAL_LINK}`);
+    await page.locator('#clientLinkHelp').waitFor({ state:'visible' });
+    await page.waitForFunction(() => /больше не действует/.test(document.querySelector('#clientLinkError').textContent));
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_LINK_KEY), null, 'Stale link must not stick in the tab');
+    assert.equal(await page.evaluate(() => new URLSearchParams(location.search).has('link')), false, 'Stale link must be removed from the address');
+    model.linkBootstrap = null;
+    await page.locator('#clientLinkInput').fill(`https://example.test/booking.html?token=${SOCIAL_LINK}`);
+    await page.locator('#clientBookingsCard').waitFor({ state:'visible' });
+    const linkCalls = model.calls.filter(call => call.name === 'bootstrap_client_identity_session_from_booking');
+    assert.equal(linkCalls.length, 2);
+    assert.equal(linkCalls[0].args.p_manage_token, STALE_SOCIAL_LINK);
+    assert.equal(linkCalls[1].args.p_manage_token, SOCIAL_LINK);
+  }],
+  ['valid personal link signs in a linked social client without extra clicks', async ({ page, model }) => {
+    await seedSocialUser(page);
+    model.sessionActive = true;
+    await page.goto(`${origin}/minuta-online-booking/my-bookings.html?link=${SOCIAL_LINK}`);
+    await page.locator('#clientBookingsCard').waitFor({ state:'visible' });
+    assert.equal(model.calls.filter(call => call.name === 'bootstrap_client_identity_session_from_booking').length, 1);
+    assert.equal(await page.evaluate(() => new URLSearchParams(location.search).has('link')), false);
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), VK_LINK_KEY), null);
+  }],
+  ['signed-in client can switch social account and return to login methods', async ({ page, model }) => {
+    await seedSocialUser(page);
+    await page.goto(`${origin}/minuta-online-booking/my-bookings.html?social_auth=1`);
+    await page.locator('#clientLinkHelp').waitFor({ state:'visible' });
+    await page.locator('#clientSocialSwitch').click();
+    await page.locator('.client-social-auth-buttons').waitFor({ state:'visible' });
+    assert.equal(await page.locator('#clientSocialSwitch').isVisible(), false);
+    assert.equal(await page.locator('#clientLinkHelp').isVisible(), false);
+    assert.equal(await page.locator('#clientLoginCard').isVisible(), true);
+    assert.match(await page.locator('#clientLoginIntro').innerText(), /Войдите через Telegram или Gmail/);
+    assert.equal(model.logoutCalls, 1);
+    assert.equal(await page.evaluate(() => localStorage.getItem(`sb-${location.hostname.split('.')[0]}-auth-token`)), null);
+    assert.equal(await page.locator('.client-social-auth-buttons [data-social-auth-provider="telegram"]').isVisible(), true);
   }]
 ];
 try {
