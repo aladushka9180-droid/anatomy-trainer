@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '0d362d6ee78001065fc7af568ef60a3edfdf833e' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'a3361c0c92f434b51155ea72dbe325029dd41394' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -24,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
@@ -33,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "0d362d6ee78001065fc7af568ef60a3edfdf833e"
+          test "$(git rev-parse HEAD^)" = "a3361c0c92f434b51155ea72dbe325029dd41394"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts
           deno test supabase/functions/notification-dispatcher/adapters_test.ts
           mkdir -p supabase/functions/telegram-widget-preview
