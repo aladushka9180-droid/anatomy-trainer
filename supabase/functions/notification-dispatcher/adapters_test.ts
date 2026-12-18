@@ -1,5 +1,12 @@
-import { assertEquals } from "jsr:@std/assert@1";
-import { deliverNotification, type AdapterConfiguration, type NotificationJob } from "./adapters.ts";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
+import {
+  DEFAULT_VISIT_ADDRESS,
+  deliverNotification,
+  reminderCaption,
+  reminderPostcard,
+  type AdapterConfiguration,
+  type NotificationJob,
+} from "./adapters.ts";
 
 const job: NotificationJob = {
   outbox_id: "00000000-0000-4000-8000-000000000001",
@@ -19,11 +26,45 @@ const job: NotificationJob = {
   },
 };
 
+const reminderJob: NotificationJob = {
+  ...job,
+  event_key: "booking:test:booking_reminder:client:telegram",
+  kind: "booking_reminder",
+  message_payload: {
+    client_name: "Тестовый клиент",
+    client_phone: "+7 999 000-00-01",
+    service_name: "Массаж спины, рук и головы",
+    booking_date: "2026-12-18",
+    booking_time: "10:00:00",
+    performer_name: "Рамиль",
+    booking_code: "MIN-2B78AB00",
+  },
+};
+
+const manageUrl = "https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/booking.html#token=00000000-0000-4000-8000-000000000003";
+const providerCabinetUrl = "https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/provider.html";
+
+function telegramFetchMock(handler: (url: string) => Response | Promise<Response>) {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith("https://api.telegram.org/")) {
+      calls.push({ url, init });
+      return await handler(url);
+    }
+    return await originalFetch(input, init);
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = originalFetch; } };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
 Deno.test("Telegram acceptance is sent, never delivered", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({ ok:true, result:{ message_id:42 } }), {
-    status:200, headers:{ "content-type":"application/json" },
-  }));
+  globalThis.fetch = () => Promise.resolve(jsonResponse({ ok:true, result:{ message_id:42 } }));
   try {
     const result = await deliverNotification(job, { telegram:{ token:"test-token" } });
     assertEquals(result, { ok:true, deliveryState:"sent", providerMessageId:"42" });
@@ -32,9 +73,9 @@ Deno.test("Telegram acceptance is sent, never delivered", async () => {
 
 Deno.test("Gateway marks delivered only with explicit receipt evidence", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({
+  globalThis.fetch = () => Promise.resolve(jsonResponse({
     id:"mail-42", delivery_status:"delivered", delivered_at:"2026-09-05T10:00:00Z", receipt_source:"gateway_webhook",
-  }), { status:200, headers:{ "content-type":"application/json" } }));
+  }));
   const emailJob = { ...job, channel:"email", destination:{ email:"test@example.invalid" } } as NotificationJob;
   const configuration: AdapterConfiguration = { email:{ url:"https://gateway.example.invalid/send", token:"test-token" } };
   try {
@@ -67,4 +108,104 @@ Deno.test("Ambiguous Telegram network result is never retried automatically", as
     assertEquals(result.errorCode,"telegram_delivery_unknown");
     assertEquals(result.retryable,false);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+Deno.test("Client booking reminder sends the pink photo postcard with caption and buttons", async () => {
+  const mock = telegramFetchMock(() => jsonResponse({ ok: true, result: { message_id: 501 } }));
+  try {
+    const result = await deliverNotification(reminderJob, { telegram: { token: "test-token" } }, {
+      manageUrl,
+      contactUrl: "https://t.me/master_example",
+    });
+    assertEquals(result, { ok: true, deliveryState: "sent", providerMessageId: "501", transport: "photo" });
+    assertEquals(mock.calls.length, 1);
+    assert(mock.calls[0].url.endsWith("/sendPhoto"));
+    const form = mock.calls[0].init?.body as FormData;
+    assertEquals(form.get("chat_id"), "12345");
+    assertEquals(form.get("caption"), `Напоминание: 18.12 в 10:00\nАдрес: ${DEFAULT_VISIT_ADDRESS}`);
+    assertEquals(JSON.parse(String(form.get("reply_markup"))), {
+      inline_keyboard: [
+        [{ text: "Управлять записью", url: manageUrl }],
+        [{ text: "Написать мастеру", url: "https://t.me/master_example" }],
+      ],
+    });
+    const photo = form.get("photo") as File;
+    assertEquals(photo.type, "image/png");
+    const bytes = new Uint8Array(await photo.arrayBuffer());
+    assertEquals(Array.from(bytes.slice(0, 8)), [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    assertEquals(view.getUint32(16), 1080);
+    assertEquals(view.getUint32(20), 885);
+  } finally { mock.restore(); }
+});
+
+Deno.test("Provider booking reminder uses the provider caption and cabinet button", async () => {
+  const mock = telegramFetchMock(() => jsonResponse({ ok: true, result: { message_id: 502 } }));
+  try {
+    const result = await deliverNotification(
+      { ...reminderJob, audience: "provider", event_key: "booking:test:booking_reminder:provider:telegram" },
+      { telegram: { token: "test-token" } },
+    );
+    assertEquals(result, { ok: true, deliveryState: "sent", providerMessageId: "502", transport: "photo" });
+    assertEquals(mock.calls.length, 1);
+    assert(mock.calls[0].url.endsWith("/sendPhoto"));
+    const form = mock.calls[0].init?.body as FormData;
+    assertEquals(form.get("caption"), "Напоминание: Тестовый клиент · 18.12, 10:00");
+    assertEquals(JSON.parse(String(form.get("reply_markup"))), {
+      inline_keyboard: [[{ text: "Управлять записью", url: providerCabinetUrl }]],
+    });
+  } finally { mock.restore(); }
+});
+
+Deno.test("Reminder address prefers the payload address over the default", () => {
+  const customJob: NotificationJob = {
+    ...reminderJob,
+    message_payload: { ...reminderJob.message_payload, address: "  Воткинск, ул. Ленина, 1  " },
+  };
+  const model = reminderPostcard(customJob);
+  assertEquals(model.rows.find(row => row.label === "Адрес")?.value, "Воткинск, ул. Ленина, 1");
+  assertEquals(reminderCaption(customJob), "Напоминание: 18.12 в 10:00\nАдрес: Воткинск, ул. Ленина, 1");
+});
+
+Deno.test("Reminder falls back to text when Telegram rejects the photo", async () => {
+  let call = 0;
+  const mock = telegramFetchMock(() => {
+    call += 1;
+    if (call === 1) return jsonResponse({ ok: false, error_code: 400, description: "Bad Request: wrong file identifier" }, 400);
+    return jsonResponse({ ok: true, result: { message_id: 503 } });
+  });
+  try {
+    const result = await deliverNotification(reminderJob, { telegram: { token: "test-token" } });
+    assertEquals(result, { ok: true, deliveryState: "sent", providerMessageId: "503", transport: "text" });
+    assertEquals(mock.calls.length, 2);
+    assert(mock.calls[0].url.endsWith("/sendPhoto"));
+    assert(mock.calls[1].url.endsWith("/sendMessage"));
+    const textBody = JSON.parse(String(mock.calls[1].init?.body));
+    assertEquals(textBody.chat_id, "12345");
+    assertStringIncludes(String(textBody.text), "<b>Напоминание о записи</b>");
+  } finally { mock.restore(); }
+});
+
+Deno.test("Ambiguous photo send is quarantined and never falls back to text", async () => {
+  const mock = telegramFetchMock(() => Promise.reject(new TypeError("connection reset after write")));
+  try {
+    const result = await deliverNotification(reminderJob, { telegram: { token: "test-token" } });
+    assertEquals(result.ok, false);
+    assertEquals(result.errorCode, "telegram_delivery_unknown");
+    assertEquals(result.retryable, false);
+    assertEquals(mock.calls.length, 1);
+    assert(mock.calls[0].url.endsWith("/sendPhoto"));
+  } finally { mock.restore(); }
+});
+
+Deno.test("Blocked recipient on a photo reminder reports telegram_403 without a text fallback", async () => {
+  const mock = telegramFetchMock(() =>
+    jsonResponse({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }, 403));
+  try {
+    const result = await deliverNotification(reminderJob, { telegram: { token: "test-token" } });
+    assertEquals(result.ok, false);
+    assertEquals(result.errorCode, "telegram_403");
+    assertEquals(mock.calls.length, 1);
+    assert(mock.calls[0].url.endsWith("/sendPhoto"));
+  } finally { mock.restore(); }
 });

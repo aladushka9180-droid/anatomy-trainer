@@ -1,3 +1,5 @@
+import { renderPostcardPng, type PostcardModel, type PostcardRow } from "./postcard.ts";
+
 export const notificationChannels = ["telegram", "email", "sms", "max", "push"] as const;
 export type NotificationChannel = typeof notificationChannels[number];
 
@@ -29,6 +31,7 @@ export type DeliveryResult = {
   errorMessage?: string;
   retryable?: boolean;
   retryAfterSeconds?: number;
+  transport?: "photo" | "text";
 };
 
 type GatewayConfiguration = { url: string; token: string; sender?: string };
@@ -126,6 +129,85 @@ function telegramMessage(job: NotificationJob): string {
   return [`<b>${escapeTelegramHtml(title)}</b>`, ...lines.map(escapeTelegramHtml)].join("\n");
 }
 
+export type TelegramLinks = { manageUrl?: string; contactUrl?: string };
+export type TelegramButton = { text: string; url: string };
+
+export const DEFAULT_VISIT_ADDRESS = "Ижевск, ул. Карла Маркса, 304б";
+const PROVIDER_CABINET_URL = "https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/provider.html";
+
+function clippedTelegramText(value: unknown, limit: number): string {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+function safeTelegramLink(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw || raw.length > 256) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.href.length > 256) return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+export function reminderAddress(payload: Record<string, unknown>): string {
+  return clippedTelegramText(payload.address, 140) || DEFAULT_VISIT_ADDRESS;
+}
+
+export function reminderPostcard(job: NotificationJob): PostcardModel {
+  const payload = job.message_payload || {};
+  const provider = job.audience === "provider";
+  const rows: PostcardRow[] = [];
+  if (provider) {
+    rows.push({ label: "Клиент", value: clippedTelegramText(payload.client_name, 60) || "Клиент" });
+    const phone = clippedTelegramText(payload.client_phone, 40);
+    if (phone) rows.push({ label: "Телефон", value: phone });
+  } else {
+    rows.push({ label: "Мастер", value: clippedTelegramText(payload.performer_name, 60) || "Специалист" });
+    rows.push({ label: "Адрес", value: reminderAddress(payload) });
+  }
+  return {
+    badge: provider ? "Скоро визит" : "Ждём вас",
+    title: "Напоминание о записи",
+    service: clippedTelegramText(payload.service_name, 120) || "Услуга",
+    rows,
+    date: clippedTelegramText(dateText(payload.booking_date), 24),
+    time: clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12),
+  };
+}
+
+function reminderShortDate(value: unknown): string {
+  const full = dateText(value);
+  const parts = full.split(".");
+  return parts.length === 3 ? `${parts[0]}.${parts[1]}` : clippedTelegramText(full, 24);
+}
+
+export function reminderCaption(job: NotificationJob): string {
+  const payload = job.message_payload || {};
+  const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
+  const when = reminderShortDate(payload.booking_date);
+  const caption = job.audience === "provider"
+    ? `Напоминание: ${clippedTelegramText(payload.client_name, 60) || "Клиент"} · ${when}, ${time}`
+    : `Напоминание: ${when} в ${time}\nАдрес: ${reminderAddress(payload)}`;
+  return caption.length > 1024 ? `${caption.slice(0, 1023)}…` : caption;
+}
+
+export function reminderKeyboard(job: NotificationJob, links?: TelegramLinks): { inline_keyboard: TelegramButton[][] } | undefined {
+  const rows: TelegramButton[][] = [];
+  if (job.audience === "provider") {
+    const cabinetUrl = safeTelegramLink(PROVIDER_CABINET_URL);
+    if (cabinetUrl) rows.push([{ text: "Управлять записью", url: cabinetUrl }]);
+  } else {
+    const manageUrl = safeTelegramLink(links?.manageUrl);
+    if (manageUrl) rows.push([{ text: "Управлять записью", url: manageUrl }]);
+    const contactUrl = safeTelegramLink(links?.contactUrl);
+    if (contactUrl) rows.push([{ text: "Написать мастеру", url: contactUrl }]);
+  }
+  return rows.length ? { inline_keyboard: rows } : undefined;
+}
+
 function retryableStatus(status: number): boolean {
   return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
 }
@@ -139,7 +221,99 @@ function destinationString(destination: Record<string, unknown> | null, key: str
   return String(destination?.[key] ?? "").trim();
 }
 
-async function telegram(job: NotificationJob, configuration: NonNullable<AdapterConfiguration["telegram"]>): Promise<DeliveryResult> {
+type TelegramMethodReply = {
+  ok: boolean;
+  status: number;
+  body: Record<string, unknown>;
+  retryAfterSeconds?: number;
+};
+
+async function parseTelegramReply(response: Response): Promise<TelegramMethodReply> {
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed = await response.json();
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed;
+  } catch { /* status is enough */ }
+  return { ok: response.ok, status: response.status, body, retryAfterSeconds: retryAfter(response) };
+}
+
+function telegramDeliveryUnknown(): DeliveryResult {
+  return {
+    ok:false,errorCode:"telegram_delivery_unknown",
+    errorMessage:"Результат отправки Telegram неизвестен; автоматический повтор заблокирован",
+    retryable:false,
+  };
+}
+
+function telegramDeliveryResult(job: NotificationJob, reply: TelegramMethodReply): DeliveryResult {
+  const { ok, status, body } = reply;
+  if (job.kind === "group_reminder") {
+    // A successful HTTP exchange alone is not a Bot API acknowledgment.
+    // Keep this stricter group contract out of the legacy booking path.
+    const object = body !== null && typeof body === "object" && !Array.isArray(body);
+    const result = object ? body.result as Record<string, unknown> | null | undefined : undefined;
+    const accepted = ok && object && body.ok === true
+      && result !== null && typeof result === "object" && !Array.isArray(result)
+      && typeof result.message_id === "number" && Number.isSafeInteger(result.message_id) && result.message_id > 0;
+    const rejected = !ok && object && body.ok === false
+      && Number.isInteger(body.error_code) && body.error_code === status
+      && status >= 400 && status < 500 && status !== 408;
+    if (!accepted && !rejected) return {
+      ok:false,errorCode:"telegram_delivery_unknown",
+      errorMessage:"Подтверждение Telegram неоднозначно; повтор заблокирован",retryable:false,
+    };
+  }
+  if (!ok || body.ok !== true) return {
+    ok: false,
+    errorCode: `telegram_${Number(body.error_code || status)}`,
+    errorMessage: `Telegram отклонил отправку (${status})`,
+    retryable: retryableStatus(Number(body.error_code || status)),
+    retryAfterSeconds: Number((body.parameters as Record<string, unknown> | undefined)?.retry_after || reply.retryAfterSeconds) || undefined,
+  };
+  const result = body.result as Record<string, unknown> | undefined;
+  // Telegram Bot API confirms that the message was accepted, not that the
+  // recipient opened or even received it. Keep the state explicitly "sent".
+  return {
+    ok: true,
+    deliveryState: "sent",
+    providerMessageId: result?.message_id == null ? undefined : String(result.message_id),
+  };
+}
+
+type PhotoAttempt =
+  | { state: "reply"; reply: TelegramMethodReply }
+  | { state: "local_error" }
+  | { state: "network_unknown" };
+
+async function sendReminderPhoto(
+  job: NotificationJob, token: string, chatId: string, links?: TelegramLinks,
+): Promise<PhotoAttempt> {
+  let photo: Uint8Array;
+  try {
+    photo = await renderPostcardPng(reminderPostcard(job));
+  } catch {
+    return { state: "local_error" };
+  }
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("caption", reminderCaption(job));
+  const keyboard = reminderKeyboard(job, links);
+  if (keyboard) form.append("reply_markup", JSON.stringify(keyboard));
+  form.append("photo", new File([photo as unknown as BlobPart], "postcard.png", { type: "image/png" }));
+  let response: Response;
+  try {
+    response = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      body: form,
+    });
+  } catch {
+    return { state: "network_unknown" };
+  }
+  return { state: "reply", reply: await parseTelegramReply(response) };
+}
+
+async function telegram(job: NotificationJob, configuration: NonNullable<AdapterConfiguration["telegram"]>, links?: TelegramLinks): Promise<DeliveryResult> {
   let chatId = destinationString(job.destination, "chat_id");
   if (!chatId && job.audience === "provider"
       && configuration.fallbackPerformerId === job.performer_id) {
@@ -149,6 +323,17 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
     ok: false, errorCode: "recipient_not_configured",
     errorMessage: "Получатель Telegram не подключён", retryable: false,
   };
+  if (job.kind === "booking_reminder") {
+    const attempt = await sendReminderPhoto(job, configuration.token, chatId, links);
+    if (attempt.state === "network_unknown") return telegramDeliveryUnknown();
+    if (attempt.state === "reply") {
+      const { reply } = attempt;
+      const rejectedForPhoto = !reply.ok && [400, 413, 415].includes(Number(reply.body.error_code || reply.status));
+      if (!rejectedForPhoto) return { ...telegramDeliveryResult(job, reply), transport: "photo" };
+    }
+    // A locally failed render or an explicit photo rejection falls back to the
+    // plain text reminder; an ambiguous network reply stays quarantined above.
+  }
   let response: Response;
   try {
     response = await fetch(`https://api.telegram.org/bot${configuration.token}/sendMessage`, {
@@ -166,45 +351,10 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
     // The request may have reached Telegram before the connection failed. A
     // blind retry can duplicate the message, so quarantine the event for
     // explicit review instead of scheduling an automatic retry.
-    return {
-      ok:false,errorCode:"telegram_delivery_unknown",
-      errorMessage:"Результат отправки Telegram неизвестен; автоматический повтор заблокирован",
-      retryable:false,
-    };
+    return telegramDeliveryUnknown();
   }
-  let body: Record<string, unknown> = {};
-  try { body = await response.json(); } catch { /* status is enough */ }
-  if (job.kind === "group_reminder") {
-    // A successful HTTP exchange alone is not a Bot API acknowledgment.
-    // Keep this stricter group contract out of the legacy booking path.
-    const object = body !== null && typeof body === "object" && !Array.isArray(body);
-    const result = object ? body.result as Record<string, unknown> | null | undefined : undefined;
-    const accepted = response.ok && object && body.ok === true
-      && result !== null && typeof result === "object" && !Array.isArray(result)
-      && typeof result.message_id === "number" && Number.isSafeInteger(result.message_id) && result.message_id > 0;
-    const rejected = !response.ok && object && body.ok === false
-      && Number.isInteger(body.error_code) && body.error_code === response.status
-      && response.status >= 400 && response.status < 500 && response.status !== 408;
-    if (!accepted && !rejected) return {
-      ok:false,errorCode:"telegram_delivery_unknown",
-      errorMessage:"Подтверждение Telegram неоднозначно; повтор заблокирован",retryable:false,
-    };
-  }
-  if (!response.ok || body.ok !== true) return {
-    ok: false,
-    errorCode: `telegram_${Number(body.error_code || response.status)}`,
-    errorMessage: `Telegram отклонил отправку (${response.status})`,
-    retryable: retryableStatus(Number(body.error_code || response.status)),
-    retryAfterSeconds: Number((body.parameters as Record<string, unknown> | undefined)?.retry_after || retryAfter(response)) || undefined,
-  };
-  const result = body.result as Record<string, unknown> | undefined;
-  // Telegram Bot API confirms that sendMessage was accepted, not that the
-  // recipient opened or even received it. Keep the state explicitly "sent".
-  return {
-    ok: true,
-    deliveryState: "sent",
-    providerMessageId: result?.message_id == null ? undefined : String(result.message_id),
-  };
+  const textResult = telegramDeliveryResult(job, await parseTelegramReply(response));
+  return job.kind === "booking_reminder" ? { ...textResult, transport: "text" } : textResult;
 }
 
 function confirmedDelivery(body: Record<string, unknown>): { deliveredAt: string; receiptSource: string } | null {
@@ -276,13 +426,13 @@ async function gatewayDelivery(job: NotificationJob, configuration: GatewayConfi
   };
 }
 
-export async function deliverNotification(job: NotificationJob, configuration: AdapterConfiguration): Promise<DeliveryResult> {
+export async function deliverNotification(job: NotificationJob, configuration: AdapterConfiguration, links?: TelegramLinks): Promise<DeliveryResult> {
   const adapter = configuration[job.channel];
   if (!adapter) return {
     ok: false, errorCode: `${job.channel}_not_configured`,
     errorMessage: `Канал ${job.channel} не настроен`, retryable: false,
   };
   return job.channel === "telegram"
-    ? telegram(job, adapter as NonNullable<AdapterConfiguration["telegram"]>)
+    ? telegram(job, adapter as NonNullable<AdapterConfiguration["telegram"]>, links)
     : gatewayDelivery(job, adapter as GatewayConfiguration);
 }
