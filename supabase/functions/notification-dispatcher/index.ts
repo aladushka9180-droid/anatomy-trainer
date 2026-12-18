@@ -6,7 +6,6 @@ import {
   notificationChannels,
   type NotificationChannel,
   type NotificationJob,
-  type TelegramLinks,
 } from "./adapters.ts";
 
 const jsonHeaders = {
@@ -66,44 +65,6 @@ async function rpc<T>(name: string, body: Record<string, unknown>, secretKey: st
   const text = await response.text();
   if (!response.ok) throw new Error(`rpc_${name}_${response.status}:${text.slice(0, 240)}`);
   return (text ? JSON.parse(text) : null) as T;
-}
-
-function telegramContactUsername(value: unknown): string {
-  const username = String(value || "").trim()
-    .replace(/^https?:\/\/(?:www\.)?t\.me\//i, "")
-    .replace(/^@/, "")
-    .split(/[/?#]/, 1)[0];
-  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username) ? username : "";
-}
-
-async function telegramClientLinks(job: NotificationJob, secretKey: string): Promise<TelegramLinks | undefined> {
-  if (job.channel !== "telegram" || job.audience !== "client" || !job.booking_id) return undefined;
-  const links: TelegramLinks = {};
-  try {
-    const rows = await rpc<Array<{ manage_token?: unknown }>>(
-      "get_booking_telegram_context", { p_token: null, p_booking: job.booking_id }, secretKey,
-    );
-    const token = String(rows?.[0]?.manage_token ?? "").trim();
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
-      links.manageUrl = `https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/booking.html#token=${encodeURIComponent(token)}`;
-    }
-  } catch { /* the card still renders without the management button */ }
-  if (job.performer_id) {
-    try {
-      const baseUrl = requiredEnv("SUPABASE_URL").replace(/\/$/, "");
-      const response = await fetch(`${baseUrl}/auth/v1/admin/users/${encodeURIComponent(job.performer_id)}`, {
-        headers: restHeaders(secretKey),
-      });
-      if (response.ok) {
-        const payload = await response.json() as { user?: { user_metadata?: Record<string, unknown> } };
-        const raw = payload?.user?.user_metadata?.telegram_client_settings;
-        const settings = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-        const username = telegramContactUsername(settings.contact_username ?? settings.contactUsername);
-        if (username) links.contactUrl = `https://t.me/${username}`;
-      }
-    } catch { /* the contact button is optional */ }
-  }
-  return links.manageUrl || links.contactUrl ? links : undefined;
 }
 
 function requestedChannels(value: unknown, available: NotificationChannel[]): NotificationChannel[] {
@@ -248,8 +209,7 @@ Deno.serve(async request => {
   let retried = 0;
   let failed = 0;
   for (const job of jobs) {
-    const links = await telegramClientLinks(job, secretKey);
-    const result = await deliverNotification(job, configuration, links);
+    const result = await deliverNotification(job, configuration);
     if (result.ok) {
       try {
         await rpc("ack_minuta_notification_outbox_v114", {
