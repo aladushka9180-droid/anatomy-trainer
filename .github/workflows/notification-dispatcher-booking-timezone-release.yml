@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '85e065fdef92cc1404a7e42390a4e7abc83b1ae5' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '6d7d4ecaefa945d5ed9cc87c631e25d36fba160f' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "85e065fdef92cc1404a7e42390a4e7abc83b1ae5"
+          test "$(git rev-parse HEAD^)" = "6d7d4ecaefa945d5ed9cc87c631e25d36fba160f"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts supabase/functions/notification-dispatcher/postcard.ts
           deno test -A supabase/functions/notification-dispatcher/postcard_test.ts supabase/functions/notification-dispatcher/adapters_test.ts
           test -s supabase/functions/notification-dispatcher/postcard_fonts.ts
@@ -129,11 +129,6 @@ jobs:
               else (select string_agg(column_name||':'||data_type||':'||is_nullable,',' order by ordinal_position)
                 from information_schema.columns where table_schema='public' and table_name='booking_client_timezones')
             end;
-          select :'tag' as tag,'probe' as k,
-            case when to_regprocedure('public.set_minuta_booking_client_timezone(uuid,text)') is null then 'absent'
-              else (public.set_minuta_booking_client_timezone('00000000-0000-4000-8000-000000000000'::uuid,'Europe/Moscow'))::text
-                ||','||(public.set_minuta_booking_client_timezone('00000000-0000-4000-8000-000000000000'::uuid,'Bad/Zone'))::text
-            end;
           rollback;
           TZ_STATE_SQL
 
@@ -165,7 +160,6 @@ jobs:
           require_eq rel-absent "$(grep -c '^rel|' "$work/pre.state")" 0
           require_eq tblpriv "$(grep '^tblpriv|' "$work/pre.state")" 'tblpriv|absent'
           require_eq columns "$(grep '^columns|' "$work/pre.state")" 'columns|absent'
-          require_eq probe "$(grep '^probe|' "$work/pre.state")" 'probe|absent'
           echo 'PASS production precheck: timezone table and RPC absent, baseline enqueue function matches v126 metadata and grants'
 
           stage=production-apply
@@ -242,7 +236,17 @@ jobs:
           require_eq rel "$(grep '^rel|' "$work/post.state")" 'rel|postgres|r|true|false|0'
           require_eq tblpriv "$(grep '^tblpriv|' "$work/post.state")" 'tblpriv|false,false,false,false,false,false,false,false,false,false,false,false'
           require_eq columns "$(grep '^columns|' "$work/post.state")" 'columns|booking_id:uuid:NO,timezone:text:NO,updated_at:timestamp with time zone:NO'
-          require_eq probe "$(grep '^probe|' "$work/post.state")" 'probe|false,false'
+          cat > "$work/probe.sql" <<'TZ_PROBE_SQL'
+          begin read only;
+          select 'probe|'
+            ||(public.set_minuta_booking_client_timezone('00000000-0000-4000-8000-000000000000'::uuid,'Europe/Moscow'))::text
+            ||','||(public.set_minuta_booking_client_timezone('00000000-0000-4000-8000-000000000000'::uuid,'Bad/Zone'))::text;
+          rollback;
+          TZ_PROBE_SQL
+          run_prod '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' \
+            psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/probe.sql" > "$work/probe.out" || fail_prod
+          rm -f "$work/probe.sql"
+          require_eq probe "$(cat "$work/probe.out")" 'probe|false,false'
           echo 'PASS production postcheck: timezone table, RPC, enqueue payload field and grants verified'
 
           stage=deploy
