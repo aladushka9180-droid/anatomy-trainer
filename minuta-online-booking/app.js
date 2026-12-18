@@ -1344,6 +1344,19 @@ async function validateCurrentSelection() {
 }
 function formatPhone(value) { let digits = value.replace(/\D/g, '').slice(0, 11); if (!digits) return ''; if (digits[0] === '8') digits = `7${digits.slice(1)}`; if (digits[0] !== '7') digits = `7${digits}`.slice(0, 11); const p = digits.slice(1); return `+7${p.length ? ` (${p.slice(0, 3)}` : ''}${p.length >= 3 ? ')' : ''}${p.length > 3 ? ` ${p.slice(3, 6)}` : ''}${p.length > 6 ? `-${p.slice(6, 8)}` : ''}${p.length > 8 ? `-${p.slice(8, 10)}` : ''}`; }
 function showError(message) { $('#formError').textContent = message; $('#formError').hidden = false; }
+function clientTimeZone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return /^[A-Za-z][A-Za-z0-9_+.-]*(\/[A-Za-z0-9_+.-]+)*$/.test(zone) && zone.length <= 64 ? zone : '';
+  } catch { return ''; }
+}
+function recordClientTimeZone(manageToken) {
+  const timeZone = clientTimeZone();
+  if (!manageToken || !timeZone) return;
+  db.rpc('set_minuta_booking_client_timezone', { p_token: manageToken, p_timezone: timeZone }).then(({ error }) => {
+    if (error) console.warn('Client timezone was not recorded:', error.message);
+  }).catch(() => {});
+}
 function prepareTelegramAuthorization(manageToken) {
   return window.MinutaTelegramAuth?.prepare({
     button: $('#telegramConnect'),
@@ -1478,6 +1491,7 @@ async function submitBooking(event) {
     || typeof current.booking_date !== 'string' || typeof current.booking_time !== 'string'
     || typeof current.service_name !== 'string') throw new Error('booking_status_unconfirmed');
   if (manageToken) void db.rpc('record_minuta_booking_legal_acceptance_v110', { p_token:manageToken, p_privacy_version:'2026-09-05', p_terms_version:'2026-09-05' }).then(({ error }) => { if (error) console.warn('Legal acceptance was not recorded:', error.message); }).catch(() => {});
+  recordClientTimeZone(manageToken);
   void trackBookingFunnelEvent('booking_created', { serviceId:service.id, manageToken });
   const bookedLocation = state.teamMode ? state.locations.find(item => item.id === state.locationId) : null;
   const currentDate = new Date(`${current.booking_date}T00:00:00`);

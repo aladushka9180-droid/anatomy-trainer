@@ -175,6 +175,7 @@ export function reminderPostcard(job: NotificationJob): PostcardModel {
     rows,
     date: clippedTelegramText(dateText(payload.booking_date), 24),
     time: clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12),
+    ...(provider ? {} : { timeNote: `по Ижевску (UTC+4)` }),
   };
 }
 
@@ -193,6 +194,7 @@ const REMINDER_WEEKDAYS = ["воскресенье", "понедельник", "
 
 export type ReminderTextOptions = { links?: TelegramLinks; now?: Date };
 type ReminderDay = { stamp: string; label: string };
+type ZoneClock = { stamp: string; time: string };
 
 function reminderDay(value: unknown): ReminderDay | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? "").trim());
@@ -207,20 +209,56 @@ function reminderDay(value: unknown): ReminderDay | null {
   };
 }
 
-function samaraDateStamp(date: Date): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: REMINDER_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(date);
-  const pick = (type: string) => parts.find(part => part.type === type)?.value || "";
-  return `${pick("year")}-${pick("month")}-${pick("day")}`;
+function reminderShortDayLabel(stamp: string): string {
+  const [, month, day] = stamp.split("-").map(Number);
+  return `${day} ${REMINDER_MONTHS[month - 1]}`;
 }
 
-function reminderRelativeDay(stamp: string, now: Date): string {
-  const today = samaraDateStamp(now);
+function shiftStamp(stamp: string, days: number): string {
+  const [year, month, day] = stamp.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function zoneClock(date: Date, timeZone: string): ZoneClock {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find(part => part.type === type)?.value || "";
+  return { stamp: `${pick("year")}-${pick("month")}-${pick("day")}`, time: `${pick("hour")}:${pick("minute")}` };
+}
+
+function reminderClientTimeZone(payload: Record<string, unknown>): string {
+  const raw = String(payload.client_timezone ?? "").trim();
+  if (!raw || raw.length > 64 || !/^[A-Za-z][A-Za-z0-9_+.-]*(\/[A-Za-z0-9_+.-]+)*$/.test(raw)) return "";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: raw });
+    return raw;
+  } catch {
+    return "";
+  }
+}
+
+function zoneOffsetMs(instant: number, timeZone: string): number {
+  const clock = zoneClock(new Date(instant), timeZone);
+  const wall = Date.parse(`${clock.stamp}T${clock.time}:00Z`);
+  return wall - Math.floor(instant / 60000) * 60000;
+}
+
+// Samara local wall time from the booking → the exact UTC instant of the visit.
+function zonedWallInstant(stamp: string, time: string, timeZone: string): Date | null {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(stamp);
+  const clock = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!day || !clock) return null;
+  const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]));
+  let instant = wall - zoneOffsetMs(wall, timeZone);
+  const refined = wall - zoneOffsetMs(instant, timeZone);
+  if (refined !== instant) instant = refined;
+  return new Date(instant);
+}
+
+function reminderRelativeDay(stamp: string, today: string): string {
   if (stamp === today) return "сегодня";
-  const tomorrow = new Date(`${today}T00:00:00Z`);
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  return stamp === tomorrow.toISOString().slice(0, 10) ? "завтра" : "";
+  return stamp === shiftStamp(today, 1) ? "завтра" : "";
 }
 
 function reminderWhenText(job: NotificationJob, now: Date): string {
@@ -228,8 +266,39 @@ function reminderWhenText(job: NotificationJob, now: Date): string {
   const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
   const day = reminderDay(payload.booking_date);
   const label = day ? day.label : reminderShortDate(payload.booking_date);
-  const relative = day ? reminderRelativeDay(day.stamp, now) : "";
-  return [relative, label, time ? `в ${time}` : ""].filter(Boolean).join(", ");
+  const relative = day ? reminderRelativeDay(day.stamp, zoneClock(now, REMINDER_TIME_ZONE).stamp) : "";
+  return [relative, label, time ? `в ${time} по Ижевску` : ""].filter(Boolean).join(", ");
+}
+
+function reminderClientWhenText(job: NotificationJob, now: Date): string {
+  const payload = job.message_payload || {};
+  const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
+  const day = reminderDay(payload.booking_date);
+  const salonToday = zoneClock(now, REMINDER_TIME_ZONE).stamp;
+  const clientZone = reminderClientTimeZone(payload);
+  const visitInstant = day && /^\d{2}:\d{2}$/.test(time) ? zonedWallInstant(day.stamp, time, REMINDER_TIME_ZONE) : null;
+  if (!day || !visitInstant || !clientZone || clientZone === REMINDER_TIME_ZONE) {
+    return reminderWhenText(job, now);
+  }
+  const salonClock = zoneClock(visitInstant, REMINDER_TIME_ZONE);
+  const clientClock = zoneClock(visitInstant, clientZone);
+  if (clientClock.stamp === salonClock.stamp && clientClock.time === salonClock.time) {
+    return reminderWhenText(job, now);
+  }
+  const relative = reminderRelativeDay(clientClock.stamp, zoneClock(now, clientZone).stamp);
+  if (clientClock.stamp === salonClock.stamp) {
+    return [relative, day.label, `в ${time} по Ижевску (по вашему времени — в ${clientClock.time})`].filter(Boolean).join(", ");
+  }
+  return [
+    relative,
+    reminderDayLabel(clientClock.stamp),
+    `в ${clientClock.time} по вашему времени (по Ижевску — ${reminderShortDayLabel(salonClock.stamp)}, в ${salonClock.time})`,
+  ].filter(Boolean).join(", ");
+}
+
+function reminderDayLabel(stamp: string): string {
+  const [year, month, day] = stamp.split("-").map(Number);
+  return `${day} ${REMINDER_MONTHS[month - 1]} (${REMINDER_WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]})`;
 }
 
 function reminderClientText(job: NotificationJob, options: ReminderTextOptions = {}): string {
@@ -240,7 +309,7 @@ function reminderClientText(job: NotificationJob, options: ReminderTextOptions =
   const greeting = name ? `${name}, добрый день!` : "Здравствуйте!";
   const master = performer ? ` Мастер — ${performer}.` : "";
   const lines = [
-    `${greeting} Будем ждать вас ${reminderWhenText(job, options.now || new Date())}.${master}`,
+    `${greeting} Будем ждать вас ${reminderClientWhenText(job, options.now || new Date())}.${master}`,
     `Адрес: ${address}${address.endsWith(".") ? "" : "."}`,
   ];
   if (safeTelegramLink(options.links?.manageUrl)) {

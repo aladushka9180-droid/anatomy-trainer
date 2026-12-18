@@ -14,6 +14,7 @@ export type PostcardModel = {
   rows: PostcardRow[];
   date: string;
   time: string;
+  timeNote?: string;
 };
 
 export const POSTCARD_WIDTH = 360;
@@ -410,6 +411,22 @@ export function buildPostcardSvg(model: PostcardModel): { svg: string; width: nu
   elements.push(`<circle cx="${round(heroDotX)}" cy="${round(heroTop + heroHeight / 2)}" r="3" fill="#cf7a9c"/>`);
   elements.push(textSvg({ x: PAD_X + dateWidth + 14 + 6 + 14, y: heroBaseline, text: time, style: timeStyle }));
   cursorY += heroHeight;
+
+  const timeNote = (model.timeNote || "").replace(/\s+/g, " ").trim();
+  if (timeNote) {
+    cursorY += 5;
+    const noteStyle = fontStyle(600, 12, "#a8255c");
+    const noteLineHeight = 16;
+    for (const line of layoutLines(splitWords(timeNote), CONTENT_WIDTH, text => textWidth(text, noteStyle), 1)) {
+      elements.push(textSvg({
+        x: PAD_X,
+        y: cursorY + baselineFromLineTop(noteStyle, noteLineHeight),
+        text: line,
+        style: noteStyle,
+      }));
+      cursorY += noteLineHeight;
+    }
+  }
 
   const height = Math.ceil(cursorY + PAD_BOTTOM);
   const width = POSTCARD_WIDTH;

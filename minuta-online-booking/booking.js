@@ -12,6 +12,21 @@ let mutationBusy = false;
 let rescheduleAttempt = null;
 let rescheduleStorageKey = '';
 let uncertainAction = '';
+let clientTimeZoneSent = false;
+
+function clientTimeZone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return /^[A-Za-z][A-Za-z0-9_+.-]*(\/[A-Za-z0-9_+.-]+)*$/.test(zone) && zone.length <= 64 ? zone : '';
+  } catch { return ''; }
+}
+function recordClientTimeZone() {
+  const timeZone = clientTimeZone();
+  if (!timeZone || !/^[0-9a-f-]{36}$/i.test(token)) return;
+  db.rpc('set_minuta_booking_client_timezone', { p_token: token, p_timezone: timeZone }).then(({ error }) => {
+    if (error) console.warn('Client timezone was not recorded:', error.message);
+  }).catch(() => {});
+}
 
 function mutationLocked() { return mutationBusy || Boolean(rescheduleAttempt) || Boolean(uncertainAction); }
 function applyMutationLock() {
@@ -302,6 +317,7 @@ async function loadBooking(options = {}) {
   state.paymentCapability = paymentCapability;
   $('#manageLoading').hidden = true;
   $('#manageContent').hidden = false;
+  if (!clientTimeZoneSent) { clientTimeZoneSent = true; recordClientTimeZone(); }
   void prepareTelegramAuthorization();
   renderBooking();
   return true;
