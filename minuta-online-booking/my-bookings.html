@@ -29,41 +29,14 @@
     <section class="client-login-card" id="clientLoginCard">
       <span class="client-login-mark"><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-lock"></use></svg></span>
       <small>Личный раздел</small><h1>Мои записи</h1>
-      <p id="clientLoginIntro">Введите номер телефона и личный код, который выдаётся после записи.</p>
+      <p id="clientLoginIntro">Войдите через Telegram или VK — покажем ваши записи.</p>
       <p class="form-error" id="clientSocialAuthError" role="alert" hidden></p>
-      <section class="client-social-link" id="clientSocialLink" hidden>
-        <strong>Найдём ваши записи</strong>
-        <p>При первом входе подтвердите свой профиль телефоном и ранее выданным личным кодом.</p>
-        <form id="clientSocialLinkForm" novalidate>
-          <label>Номер телефона<input id="clientSocialPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__" maxlength="18" required></label>
-          <label>Личный код<input id="clientSocialCode" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" required></label>
-          <p class="form-error" id="clientSocialLinkError" role="alert" hidden></p>
-          <button class="primary" id="clientSocialLinkSubmit" type="submit">Привязать и открыть</button>
-        </form>
+      <section class="client-social-link" id="clientLinkHelp" hidden>
+        <strong>Этот вход ещё не связан с записями</strong>
+        <p>Откройте ссылку на запись из сообщения или письма после записи и нажмите там «Мои записи» — свяжем автоматически.</p>
       </section>
-      <form id="clientSmsLoginForm" class="phone-auth-form" novalidate hidden>
-        <label>Номер телефона<input id="clientSmsPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__" maxlength="18" required></label>
-        <div id="clientSmsCodeStep" hidden>
-          <label>Код из SMS<input id="clientSmsCode" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="6 цифр" required></label>
-          <p class="phone-auth-note" id="clientSmsSentTo"></p>
-          <div class="phone-auth-actions"><button id="clientSmsResend" type="button">Отправить ещё раз</button><button id="clientSmsChangePhone" type="button">Изменить номер</button></div>
-        </div>
-        <p class="form-error" id="clientSmsError" role="alert" hidden></p>
-        <button class="primary" id="clientSmsButton" type="submit" disabled>Получить код</button>
-      </form>
-      <p class="client-login-note" id="clientSmsStatus" hidden></p>
-      <details class="legacy-client-login" id="legacyClientLogin" open>
-        <summary>У меня есть личный код</summary>
-        <form id="clientLoginForm" novalidate>
-          <label>Номер телефона<input id="clientLoginPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__" maxlength="18" required></label>
-          <label>Личный код<input id="clientLoginCode" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" required></label>
-          <p class="form-error" id="clientLoginError" role="alert" hidden></p>
-          <button class="primary" id="clientLoginButton" type="submit">Открыть мои записи</button>
-        </form>
-        <p class="client-login-note">Личный код выдаётся после записи и сохраняется в файл. Не передавайте его посторонним.</p>
-      </details>
-      <details class="client-access-help"><summary>Не получается войти?</summary><p>Личная ссылка из подтверждения открывает конкретную запись без кода.</p><p>Если ссылка и код потеряны, свяжитесь с исполнителем. Не создавайте повторную запись для восстановления.</p><a href="help/index.html">Помощь со входом</a></details>
-      <div class="social-auth-buttons client-social-auth-buttons" aria-label="Другие способы входа">
+      <details class="client-access-help"><summary>Не получается войти?</summary><p>Ссылка из подтверждения открывает конкретную запись без входа.</p><p>Если ссылка потеряна, свяжитесь с исполнителем. Не создавайте повторную запись для восстановления.</p><a href="help/index.html">Помощь со входом</a></details>
+      <div class="social-auth-buttons client-social-auth-buttons" aria-label="Способы входа">
         <button class="social-auth-button social-auth-telegram" type="button" data-social-auth-login data-social-auth-provider="telegram" disabled><span class="social-auth-mark">➤</span><strong>Telegram</strong><small data-social-auth-state>Не подключён</small></button>
         <button class="social-auth-button social-auth-vk" type="button" data-social-auth-login data-social-auth-provider="vk" disabled><span class="social-auth-mark">VK</span><strong>VK ID</strong><small data-social-auth-state>Не подключён</small></button>
         <button class="social-auth-button social-auth-yandex" type="button" data-social-auth-login data-social-auth-provider="yandex" disabled><span class="social-auth-mark">Я</span><strong>Яндекс ID</strong><small data-social-auth-state>Не подключён</small></button>
@@ -71,8 +44,7 @@
     </section>
     <section class="client-bookings-card" id="clientBookingsCard" hidden>
       <div class="client-bookings-head"><div><small>Личный раздел</small><h1>Мои записи</h1><p id="clientAccountPhone"></p></div><button class="manage-secondary" id="clientLogout" type="button">Выйти</button></div>
-      <div class="client-account-tools"><a class="manage-secondary" href="messages.html">Сообщения</a><button class="manage-secondary" id="clientRefresh" type="button">Обновить</button><button class="manage-secondary" id="clientRotateCode" type="button">Новый личный код</button></div>
-      <section class="client-code-result" id="clientCodeResult" hidden><small>Новый личный код</small><strong id="clientNewCode"></strong><p>Сохраните его: прежний код больше не действует.</p><div class="client-access-share"><a id="clientCodeWhatsapp" href="#" target="_blank" rel="noopener noreferrer">Отправить в WhatsApp</a><a id="clientCodeTelegram" href="#" target="_blank" rel="noopener noreferrer">Отправить в Telegram</a></div></section>
+      <div class="client-account-tools"><a class="manage-secondary" href="messages.html">Сообщения</a><button class="manage-secondary" id="clientRefresh" type="button">Обновить</button></div>
       <div class="loading-state client-bookings-loading" id="clientBookingsLoading"><i></i><span>Загружаем записи…</span></div>
       <div class="client-bookings-list" id="clientBookingsList"></div>
       <div class="client-bookings-empty" id="clientBookingsEmpty" hidden><span><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-calendar"></use></svg></span><h2>Записей пока нет</h2><p>Создайте новую запись, и она появится здесь.</p><a class="primary" href="index.html">Записаться</a></div>
@@ -93,6 +65,6 @@
   <dialog class="client-theme-dialog" id="personalThemeDialog" aria-labelledby="personalThemeTitle"><form class="client-theme-dialog-form" method="dialog"><div class="client-theme-dialog-head"><div><small>Личный раздел</small><h2 id="personalThemeTitle">Моё оформление</h2></div><button class="client-theme-dialog-close" type="submit" value="close" aria-label="Закрыть">×</button></div><p>Тема меняет «Мои записи» и сообщения, но не страницу записи организации.</p><div class="client-theme-options" id="personalThemeOptions"></div><div class="porcelain-customization" id="personalPorcelainCustomization" hidden><fieldset class="porcelain-picker"><legend>Характер</legend><div class="porcelain-option-list porcelain-character-list" id="personalPorcelainCharacterOptions"></div></fieldset><fieldset class="porcelain-picker"><legend>Оттенок</legend><div class="porcelain-shade-list" id="personalPorcelainShadeOptions"></div></fieldset></div><div class="client-theme-dialog-foot"><small id="personalThemePersistence">Выбор сохраняется на этом устройстве.</small><button class="primary" type="submit" value="close">Готово</button></div></form></dialog>
   <div class="toast" id="toast" hidden></div>
   <script src="vendor/supabase-2.112.4.min.js" integrity="sha384-yiVMs0R/Jyz7OhoXa/DsEMUSBLjEhr/QJta2ONO+zB6I8/GmNg/7AUFrZmAJV7KV"></script>
-  <script src="config.js?v=812"></script><script src="site-update.js?v=1083" defer></script><script src="reliability.js?v=811"></script><script src="theme-catalog.js?v=886"></script><script src="phone-auth.js?v=811"></script><script src="social-auth.js?v=1113"></script><script src="my-bookings.js?v=886" defer></script>
+  <script src="config.js?v=813"></script><script src="site-update.js?v=1083" defer></script><script src="reliability.js?v=811"></script><script src="theme-catalog.js?v=886"></script><script src="social-auth.js?v=1144"></script><script src="my-bookings.js?v=888" defer></script>
 </body>
 </html>

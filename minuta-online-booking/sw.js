@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1142`;
-const CACHE_READY = './.precache-ready-v1142';
+const CACHE = `${CACHE_PREFIX}v1144`;
+const CACHE_READY = './.precache-ready-v1144';
 
 const ASSETS = [
   './provider.html',
@@ -34,13 +34,13 @@ const ASSETS = [
   './provider-theme-families.css?v=885',
   './provider-theme-backgrounds-tema1.css?v=865',
   './vendor/supabase-2.112.4.min.js',
-  './config.js?v=1113',
+  './config.js?v=1114',
   './pwa-install.js?v=811',
-  './site-update.js?v=1142',
+  './site-update.js?v=1144',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
-  './social-auth.js?v=1113',
+  './social-auth.js?v=1144',
   './organization.js?v=1140',
   './payment-management.js?v=1140',
   './commerce-management.js?v=1140',
@@ -63,7 +63,7 @@ const ASSETS = [
   './provider-service-actions.js?v=1113',
   './provider-price-list.js?v=1140',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1142',
+  './provider.js?v=1144',
   './provider-feature-assets.js?v=1085',
 ];
 
@@ -212,7 +212,7 @@ const OPTIONAL_ASSETS = [
   './portfolio-soft-ui.css?v=1085',
   './portfolio-soft-ui.js?v=1085',
   './service-presets-catalog.js?v=1044',
-  './app.js?v=946',
+  './app.js?v=947',
   './client-offline-flexible.js?v=946',
   './service-presets.css?v=1044',
   './service-presets.js?v=1044',
@@ -229,7 +229,7 @@ const OPTIONAL_ASSETS = [
 ];
 let optionalWarmup = null;
 let clientFlexibleWarmup = null;
-const CLIENT_FLEXIBLE_ASSETS = ['./index.html', './app.js?v=946', './client-offline-flexible.js?v=946', './client-rose-surfaces.css?v=20261218-rose'];
+const CLIENT_FLEXIBLE_ASSETS = ['./index.html', './app.js?v=947', './client-offline-flexible.js?v=946', './client-rose-surfaces.css?v=20261218-rose'];
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'site-update-version') {

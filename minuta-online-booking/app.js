@@ -1380,37 +1380,15 @@ function saveClientSession(token) {
     localStorage.removeItem(CLIENT_SESSION_KEY);
   } catch {}
 }
-function clientAccessShareMessage(code, phone) { return `Мои записи на массаж: ${new URL('my-bookings.html', location.href).href}\nТелефон: ${phone}\nЛичный код: ${code}\nНе пересылайте код посторонним.`; }
-function downloadClientAccessFile(code, phone) {
-  const file = new Blob([`${clientAccessShareMessage(code, phone)}\n`], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'lichnyy-kod-moi-zapisi.txt';
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-function renderClientAccess(result, phone) {
+function renderClientAccess(result) {
   if (!result?.session_token) return;
   saveClientSession(result.session_token);
   $('#myBookingsSuccess').hidden = false;
-  if (!result.access_code) return;
-  $('#clientAccessCode').textContent = result.access_code;
-  $('#clientAccessNote').textContent = 'Вход сохранён только до закрытия этой вкладки. Код сохранится в файл; если загрузка не началась, нажмите кнопку ниже.';
-  $('#clientAccessDownload').onclick = () => downloadClientAccessFile(result.access_code, phone);
-  const text = clientAccessShareMessage(result.access_code, phone);
-  $('#clientAccessWhatsapp').href = `https://wa.me/?text=${encodeURIComponent(text)}`;
-  $('#clientAccessTelegram').href = `https://t.me/share/url?url=${encodeURIComponent(new URL('my-bookings.html', location.href).href)}&text=${encodeURIComponent(text)}`;
-  $('#clientAccessShare').hidden = false;
-  $('#clientAccessResult').hidden = false;
-  downloadClientAccessFile(result.access_code, phone);
 }
-async function bootstrapClientAccess(manageToken, phone, isCurrent = () => true) {
+async function bootstrapClientAccess(manageToken, isCurrent = () => true) {
   if (!manageToken) return;
   const { data } = await db.rpc('bootstrap_client_access', { p_manage_token: manageToken, p_device_name: navigator.userAgent.slice(0, 120) });
-  if (isCurrent()) renderClientAccess(data?.[0], phone);
+  if (isCurrent()) renderClientAccess(data?.[0]);
 }
 
 async function submitBooking(event) {
@@ -1515,7 +1493,7 @@ async function submitBooking(event) {
     $('#manageBooking').hidden = false;
     $('#telegramConnect').hidden = false;
     void Promise.resolve(prepareTelegramAuthorization(manageToken)).catch(() => {});
-    await bootstrapClientAccess(manageToken, phone, isCurrent);
+    await bootstrapClientAccess(manageToken, isCurrent);
     if (!isCurrent()) return;
     const paymentCapability = await getPaymentCapability(manageToken);
     if (!isCurrent()) return;
@@ -1552,7 +1530,7 @@ function resetFlow() {
     delete replacement.dataset.telegramAuthBound;
     telegramButton.replaceWith(replacement);
   }
-  $('#success').hidden = true; $('#successPayment').hidden = true; $('#clientAccessResult').hidden = true; $('#clientAccessShare').hidden = true; $('#bookingFlow').hidden = false; $('#manageBooking').hidden = true; $('#myBookingsSuccess').hidden = true; $('#telegramConnect').hidden = true; $('#bookingForm').reset(); if ($('.booking-benefit')) $('.booking-benefit').open = false; restoreClientContact(); $('#formError').hidden = true; currentSuccessCalendarEvent = null; state.time = ''; state.moreDates = false; setSelectionValidationState('ready'); updateSubmitAvailability(); showStep(1);
+  $('#success').hidden = true; $('#successPayment').hidden = true; $('#bookingFlow').hidden = false; $('#manageBooking').hidden = true; $('#myBookingsSuccess').hidden = true; $('#telegramConnect').hidden = true; $('#bookingForm').reset(); if ($('.booking-benefit')) $('.booking-benefit').open = false; restoreClientContact(); $('#formError').hidden = true; currentSuccessCalendarEvent = null; state.time = ''; state.moreDates = false; setSelectionValidationState('ready'); updateSubmitAvailability(); showStep(1);
 }
 document.addEventListener('click', event => {
   if ((bookingSubmissionPending || (bookingAttempt?.request && !bookingAttempt.detached)) && event.target.closest('[data-performer], [data-service], [data-choose-service-details], [data-date], [data-time], [data-suggested-date], [data-time-period], [data-back], [data-next], #moreDates')) {

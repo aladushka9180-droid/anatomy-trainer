@@ -1,0 +1,200 @@
+name: Minuta VK ID client login release
+run-name: VK ID client login ${{ inputs.stage }} - ${{ inputs.commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Exact 40-character current main commit SHA
+        required: true
+        type: string
+      stage:
+        description: Release stage to run
+        required: true
+        type: choice
+        options:
+          - migrate
+          - deploy
+      confirmation:
+        description: Enter RELEASE_VK_CLIENT_LOGIN
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  migrate:
+    if: inputs.stage == 'migrate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: minuta-production
+    concurrency:
+      group: minuta-production-database
+      cancel-in-progress: false
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      SHA: ${{ inputs.commit_sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: 24 }
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Pin exact current main and authorized project
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          test "$CONFIRMATION" = RELEASE_VK_CLIENT_LOGIN
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          node minuta-online-booking/scripts/production-db-target-guard.mjs
+      - name: Verify client login static contracts without side effects
+        run: |
+          set -euo pipefail
+          node minuta-online-booking/social-auth-v91-static-test.mjs
+          node minuta-online-booking/phone-auth-v90-static-test.mjs
+      - name: Apply v231 and v232 client identity migrations
+        run: |
+          set -euo pipefail
+          umask 077
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/vk-login-migrate"
+          mkdir -m 700 "$work"
+          trap 'echo "VK login migration stopped; verify remote state before any retry." >&2' ERR
+
+          cat > "$work/precheck.sql" <<'SQL'
+          select concat_ws('|',
+            'pre',
+            (to_regprocedure('public.bootstrap_client_identity_session(text,text,text)') is not null)::text,
+            (to_regclass('public.client_accounts') is not null)::text,
+            (to_regclass('public.client_device_sessions') is not null)::text,
+            (to_regprocedure('public.bootstrap_client_identity_session_from_booking(uuid,text)') is not null)::text,
+            (to_regprocedure('public.bootstrap_client_vk_session(text,uuid,text)') is not null)::text,
+            (select count(*) from information_schema.columns where table_schema='public' and table_name='client_accounts' and column_name='vk_user_id')::text
+          );
+          SQL
+          PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$work/precheck.sql" > "$work/pre.out"
+          cat "$work/pre.out"
+          test "$(grep -c '^pre|' "$work/pre.out")" = 1
+          test "$(cut -d'|' -f1-4 "$work/pre.out")" = 'pre|true|true|true'
+
+          PGOPTIONS='-c lock_timeout=10000 -c statement_timeout=120000' \
+            psql "$db" -X -q -v ON_ERROR_STOP=1 -f minuta-online-booking/supabase-migration-v231.sql
+          PGOPTIONS='-c lock_timeout=10000 -c statement_timeout=120000' \
+            psql "$db" -X -q -v ON_ERROR_STOP=1 -f minuta-online-booking/supabase-migration-v232.sql
+
+          cat > "$work/postcheck.sql" <<'SQL'
+          select concat_ws('|',
+            'post',
+            (to_regprocedure('public.bootstrap_client_identity_session_from_booking(uuid,text)') is not null)::text,
+            (to_regprocedure('public.bootstrap_client_vk_session(text,uuid,text)') is not null)::text,
+            (select count(*) from information_schema.columns where table_schema='public' and table_name='client_accounts' and column_name='vk_user_id')::text,
+            (to_regclass('public.client_accounts_vk_user_id_uidx') is not null)::text,
+            (select count(*) from pg_constraint where conname='client_accounts_vk_user_id_check' and conrelid='public.client_accounts'::regclass)::text,
+            has_function_privilege('anon','public.bootstrap_client_vk_session(text,uuid,text)','execute')::text,
+            has_function_privilege('authenticated','public.bootstrap_client_vk_session(text,uuid,text)','execute')::text,
+            has_function_privilege('service_role','public.bootstrap_client_vk_session(text,uuid,text)','execute')::text,
+            (select (p.proacl is not null and not exists (select 1 from aclexplode(p.proacl) a where a.grantee=0))::text from pg_proc p where p.oid='public.bootstrap_client_vk_session(text,uuid,text)'::regprocedure),
+            has_function_privilege('anon','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            has_function_privilege('authenticated','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            has_function_privilege('service_role','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            (select (p.proacl is not null and not exists (select 1 from aclexplode(p.proacl) a where a.grantee=0))::text from pg_proc p where p.oid='public.bootstrap_client_identity_session_from_booking(uuid,text)'::regprocedure),
+            (select (p.prosecdef and coalesce(array_to_string(p.proconfig,','),'') like 'search_path=%')::text from pg_proc p where p.oid='public.bootstrap_client_vk_session(text,uuid,text)'::regprocedure),
+            (select (p.prosecdef and coalesce(array_to_string(p.proconfig,','),'') like 'search_path=%')::text from pg_proc p where p.oid='public.bootstrap_client_identity_session_from_booking(uuid,text)'::regprocedure)
+          );
+          SQL
+          PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$work/postcheck.sql" > "$work/post.out"
+          cat "$work/post.out"
+          test "$(grep -c '^post|' "$work/post.out")" = 1
+          test "$(cut -d'|' -f1-16 "$work/post.out")" = 'post|true|true|1|true|1|false|false|true|true|false|true|false|true|true|true'
+          echo 'PASS v231 and v232 applied; VK bootstrap is service_role only and booking-link bootstrap is authenticated only'
+
+  deploy:
+    if: inputs.stage == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: minuta-production
+    concurrency:
+      group: minuta-production-edge-functions
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      SHA: ${{ inputs.commit_sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin exact current main and authorized project
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          test "$CONFIRMATION" = RELEASE_VK_CLIENT_LOGIN
+          test -n "${SUPABASE_ACCESS_TOKEN:-}"
+          test "$PROJECT_REF" = cawexmmrqjvothcbgjxr
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: 24 }
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with: { deno-version: v2.x }
+      - name: Verify VK login contracts without external side effects
+        run: |
+          set -euo pipefail
+          node minuta-online-booking/social-auth-v91-static-test.mjs
+          node minuta-online-booking/phone-auth-v90-static-test.mjs
+          deno check minuta-online-booking/supabase/functions/vk-client-session/index.ts
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v1
+        with: { version: 2.117.0 }
+      - name: Record functions before deployment
+        run: |
+          set -euo pipefail
+          supabase functions list --project-ref "$PROJECT_REF" --output json > "$RUNNER_TEMP/vk-functions-before.json"
+          jq -e 'any(.[]; .slug == "telegram-client-notify" and .verify_jwt == false)' "$RUNNER_TEMP/vk-functions-before.json"
+      - name: Deploy only the VK client session function
+        working-directory: minuta-online-booking
+        run: |
+          set -euo pipefail
+          supabase functions deploy vk-client-session --project-ref "$PROJECT_REF" --use-api
+      - name: Verify published function, CORS and anonymous contract
+        run: |
+          set -euo pipefail
+          supabase functions list --project-ref "$PROJECT_REF" --output json > "$RUNNER_TEMP/vk-functions-after.json"
+          jq -e 'any(.[]; .slug == "vk-client-session" and .verify_jwt == false)' "$RUNNER_TEMP/vk-functions-after.json"
+          jq -e 'any(.[]; .slug == "telegram-client-notify" and .verify_jwt == false)' "$RUNNER_TEMP/vk-functions-after.json"
+          url="https://$PROJECT_REF.supabase.co/functions/v1/vk-client-session"
+          options_status="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' --request OPTIONS --header 'Origin: https://aladushka9180-droid.github.io' "$url")"
+          test "$options_status" = 200 -o "$options_status" = 204
+          invalid_status="$(curl --silent --show-error --max-time 30 --output "$RUNNER_TEMP/vk-invalid.json" --write-out '%{http_code}' --request POST --header 'Origin: https://aladushka9180-droid.github.io' --header 'apikey: sb_publishable_l2tauYr43AlqS2mAfEvg6Q_gDL5yBN1' --header 'Content-Type: application/json' --data '{}' "$url")"
+          test "$invalid_status" = 400
+          jq -e '.error_code == "invalid_request"' "$RUNNER_TEMP/vk-invalid.json"
+          bogus_status="$(curl --silent --show-error --max-time 30 --output "$RUNNER_TEMP/vk-bogus.json" --write-out '%{http_code}' --request POST --header 'Origin: https://aladushka9180-droid.github.io' --header 'apikey: sb_publishable_l2tauYr43AlqS2mAfEvg6Q_gDL5yBN1' --header 'Content-Type: application/json' --data '{"code":"bogus-release-check","device_id":"0","code_verifier":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}' "$url")"
+          test "$bogus_status" = 401
+          jq -e '.error_code == "vk_auth_failed"' "$RUNNER_TEMP/vk-bogus.json"
+          echo 'PASS vk-client-session deployed with verify_jwt=false; CORS, invalid-request and rejected-code contracts hold'

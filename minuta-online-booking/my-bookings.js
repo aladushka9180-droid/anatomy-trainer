@@ -1,15 +1,16 @@
 const db = window.supabase.createClient(window.MINUTA_CONFIG.supabaseUrl, window.MINUTA_CONFIG.supabaseKey);
 const SESSION_KEY = 'minuta-client-session-v1';
+const LINK_KEY = 'minuta-client-link-token-v1';
 const $ = selector => document.querySelector(selector);
 let sessionToken = loadSessionToken();
+let linkToken = loadLinkToken();
 let bookingsByToken = new Map();
 let currentReviewToken = '';
 let currentReviewRating = 0;
 let currentReviewEditing = false;
-let smsPhone = '';
-let smsCodeRequested = false;
 let socialAuthUser = null;
 let accountRestoreAttempt = null;
+let vkCallbackPending = false;
 
 function applyStoredClientTheme() {
   const catalog = window.MinutaThemeCatalog;
@@ -63,16 +64,30 @@ function clearSessionToken() {
     localStorage.removeItem(SESSION_KEY);
   } catch {}
 }
+function loadLinkToken() {
+  let fromUrl = '';
+  try { fromUrl = new URLSearchParams(location.search).get('link') || ''; } catch {}
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fromUrl)) fromUrl = '';
+  try {
+    if (fromUrl) sessionStorage.setItem(LINK_KEY, fromUrl);
+    return fromUrl || sessionStorage.getItem(LINK_KEY) || '';
+  } catch { return fromUrl; }
+}
+function clearLinkToken() {
+  linkToken = '';
+  try { sessionStorage.removeItem(LINK_KEY); } catch {}
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has('link')) { url.searchParams.delete('link'); history.replaceState({}, '', url); }
+  } catch {}
+}
 function escapeHtml(value) { return String(value || '').replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char])); }
 function money(value) { return `${new Intl.NumberFormat('ru-RU').format(Number(value || 0))} ₽`; }
 function formatPhone(value) { let digits = value.replace(/\D/g, '').slice(0, 11); if (!digits) return ''; if (digits[0] === '8') digits = `7${digits.slice(1)}`; if (digits[0] !== '7') digits = `7${digits}`.slice(0, 11); const part = digits.slice(1); return `+7${part.length ? ` (${part.slice(0, 3)}` : ''}${part.length >= 3 ? ')' : ''}${part.length > 3 ? ` ${part.slice(3, 6)}` : ''}${part.length > 6 ? `-${part.slice(6, 8)}` : ''}${part.length > 8 ? `-${part.slice(8, 10)}` : ''}`; }
 function displayPhone(value) { return formatPhone(String(value || '')); }
-function formatCode(value) { const raw = value.replace(/[^0-9a-f]/gi, '').toUpperCase().slice(0, 16); return raw.match(/.{1,4}/g)?.join('-') || ''; }
 function serviceName(value) { return value === 'Общий массаж задней поверхности' ? 'Массаж задней поверхности тела' : value; }
 function showError(element, text) { element.textContent = text; element.hidden = false; }
 function notify(message) { const toast = $('#toast'); toast.textContent = message; toast.hidden = false; clearTimeout(notify.timer); notify.timer = setTimeout(() => { toast.hidden = true; }, 2800); }
-function shareMessage(code) { return `Мои записи на массаж: ${new URL('my-bookings.html', location.href).href}\nТелефон: ${$('#clientAccountPhone').textContent || $('#clientLoginPhone').value}\nЛичный код: ${code}\nНе пересылайте код посторонним.`; }
-function setShareLinks(code, whatsapp, telegram) { const text = shareMessage(code); whatsapp.href = `https://wa.me/?text=${encodeURIComponent(text)}`; telegram.href = `https://t.me/share/url?url=${encodeURIComponent(new URL('my-bookings.html', location.href).href)}&text=${encodeURIComponent(text)}`; }
 function statusLabel(status) { return ({ new: 'Новая', confirmed: 'Подтверждена', completed: 'Завершена', no_show: 'Не пришли', cancelled: 'Отменена' })[status] || status; }
 function paymentStatusLabel(status) { return ({ pending: 'ожидается', paid: 'оплачена', refunded: 'возвращена', not_required: 'не требуется' })[status] || status; }
 function paymentSummary(item) {
@@ -190,7 +205,8 @@ async function openAccount() {
     const account = Array.isArray(data) && data.length === 1 ? data[0] : null;
     if (!account?.normalized_phone || !Number.isFinite(Date.parse(account.session_expires_at))) throw new Error('restore_unconfirmed');
     $('#clientAccountPhone').textContent = displayPhone(account.normalized_phone);
-    $('#clientSocialLink').hidden = true;
+    const linkHelp = $('#clientLinkHelp');
+    if (linkHelp) linkHelp.hidden = true;
     $('#clientRestoreCard').hidden = true;
     $('#clientBookingsCard').hidden = false;
     await loadBookings();
@@ -215,21 +231,92 @@ async function openAccount() {
 function socialSessionError(error, result) {
   const raw = `${error?.message || ''} ${error?.code || ''}`;
   if (/bootstrap_client_identity_session|PGRST202|42883/i.test(raw)) return 'Серверная часть внешнего входа ещё не активирована.';
-  if (result?.error_code === 'invalid_access') return 'Телефон или личный код не совпадают.';
+  if (result?.error_code === 'booking_unavailable') return 'Ссылка на запись больше не действует. Откройте более свежую ссылку из сообщения.';
   if (result?.error_code === 'client_identity_conflict' || /client_identity_conflict|client_auth_already_linked/i.test(raw)) return 'Этот внешний аккаунт уже связан с другим клиентским профилем.';
   return 'Не удалось связать аккаунт с вашими записями.';
 }
 
-async function bootstrapClientSocialSession(phone = null, code = null) {
-  const { data, error } = await db.rpc('bootstrap_client_identity_session', {
-    p_phone:phone,
-    p_access_code:code,
-    p_device_name:navigator.userAgent.slice(0, 120)
-  });
+function stripVkCallbackParams() {
+  try {
+    const url = new URL(location.href);
+    let changed = false;
+    ['payload', 'code', 'state', 'device_id', 'type'].forEach(name => {
+      if (url.searchParams.has(name)) { url.searchParams.delete(name); changed = true; }
+    });
+    if (changed) history.replaceState({}, '', url);
+  } catch {}
+}
+
+async function handleVkCallbackIfAny() {
+  const auth = window.MinutaSocialAuth;
+  const payload = auth?.vkCallbackPayload?.();
+  if (!payload) return false;
+  vkCallbackPending = true;
+  const flow = auth?.flow?.();
+  stripVkCallbackParams();
+  auth?.clearFlow?.();
+  const intro = $('#clientLoginIntro');
+  const defaultIntro = 'Войдите через Telegram или VK — покажем ваши записи.';
+  const errorBox = $('#clientSocialAuthError');
+  const fail = text => {
+    vkCallbackPending = false;
+    intro.textContent = defaultIntro;
+    $('#clientLoginCard').hidden = false;
+    showError(errorBox, text);
+    return true;
+  };
+  if (!flow || flow.provider !== 'vk' || flow.mode !== 'client-login' || flow.state !== payload.state) {
+    return fail('Не удалось войти через VK. Попробуйте ещё раз.');
+  }
+  $('#clientLoginCard').hidden = false;
+  errorBox.hidden = true;
+  intro.textContent = 'Завершаем вход через VK…';
+  let response = null;
+  let result = null;
+  try {
+    response = await fetch(`${window.MINUTA_CONFIG.supabaseUrl}/functions/v1/vk-client-session`, {
+      method:'POST',
+      headers:{ 'content-type':'application/json', apikey:window.MINUTA_CONFIG.supabaseKey },
+      body:JSON.stringify({
+        code:payload.code,
+        device_id:payload.device_id,
+        code_verifier:flow.verifier,
+        manage_token:linkToken || null,
+        device_name:navigator.userAgent.slice(0, 120)
+      })
+    });
+    result = await response.json().catch(() => null);
+  } catch { response = null; }
+  vkCallbackPending = false;
+  intro.textContent = defaultIntro;
+  if (result?.session_token) {
+    saveSessionToken(result.session_token);
+    clearLinkToken();
+    return openAccount();
+  }
+  if (result?.error_code === 'client_identity_not_linked') {
+    if (linkToken) return fail('Не удалось связать аккаунт с вашими записями. Откройте более свежую ссылку из сообщения.');
+    $('#clientLoginCard').hidden = false;
+    $('#clientLinkHelp').hidden = false;
+    return true;
+  }
+  if (result?.error_code === 'booking_unavailable' || result?.error_code === 'client_identity_conflict') {
+    return fail(socialSessionError(null, result));
+  }
+  if (response?.status === 404) return fail('Серверная часть внешнего входа ещё не активирована.');
+  return fail('Не удалось войти через VK. Попробуйте ещё раз.');
+}
+
+async function bootstrapClientSocialSession(manageToken = '') {
+  const deviceName = navigator.userAgent.slice(0, 120);
+  const { data, error } = manageToken
+    ? await db.rpc('bootstrap_client_identity_session_from_booking', { p_manage_token: manageToken, p_device_name: deviceName })
+    : await db.rpc('bootstrap_client_identity_session', { p_phone: null, p_access_code: null, p_device_name: deviceName });
   const result = data?.[0];
   if (error || !result?.session_token) return { ok:false, error, result };
   saveSessionToken(result.session_token);
   window.MinutaSocialAuth?.clearFlow();
+  clearLinkToken();
   await openAccount();
   return { ok:true, error:null, result };
 }
@@ -238,18 +325,23 @@ async function initializeSocialLogin() {
   const auth = window.MinutaSocialAuth;
   const methods = $('.client-social-auth-buttons');
   if (!auth) { methods.hidden = true; return; }
-  auth.render(document);
+  auth.render(document, 'client');
   methods.querySelectorAll('button').forEach(button => { button.hidden = button.disabled; });
   methods.hidden = !methods.querySelector('button:not(:disabled)');
   const { data } = await db.auth.getSession();
   socialAuthUser = data?.session?.user || null;
-  if (!socialAuthUser || sessionToken) return;
+  if (!socialAuthUser) {
+    if (linkToken) $('#clientLoginIntro').textContent = 'Войдите, чтобы привязать записи по ссылке.';
+    return;
+  }
+  if (sessionToken || vkCallbackPending) return;
   const explicitClientFlow = auth.flow()?.mode === 'client-login';
-  const result = await bootstrapClientSocialSession();
+  const result = await bootstrapClientSocialSession(linkToken);
   if (result.ok) return;
   const notLinked = result.result?.error_code === 'client_identity_not_linked';
-  $('#clientSocialLink').hidden = !(explicitClientFlow && notLinked);
+  $('#clientLinkHelp').hidden = !(explicitClientFlow && notLinked && !linkToken);
   if (explicitClientFlow && !notLinked) showError($('#clientSocialAuthError'), socialSessionError(result.error, result.result));
+  if (notLinked && linkToken) showError($('#clientSocialAuthError'), socialSessionError(result.error, result.result));
 }
 
 async function startClientSocialLogin(button) {
@@ -259,150 +351,8 @@ async function startClientSocialLogin(button) {
     await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'client-login', 'my-bookings.html');
   } catch (error) {
     showError($('#clientSocialAuthError'), window.MinutaSocialAuth?.message(error) || 'Не удалось выполнить вход.');
-    window.MinutaSocialAuth?.render(document);
+    window.MinutaSocialAuth?.render(document, 'client');
   }
-}
-
-async function linkClientSocialProfile(event) {
-  event.preventDefault();
-  const phone = $('#clientSocialPhone').value;
-  const code = $('#clientSocialCode').value;
-  const button = $('#clientSocialLinkSubmit');
-  $('#clientSocialLinkError').hidden = true;
-  if (phone.replace(/\D/g, '').length !== 11 || code.replace(/[^0-9a-f]/gi, '').length !== 16) {
-    showError($('#clientSocialLinkError'), 'Введите полный номер телефона и личный код.');
-    return;
-  }
-  button.disabled = true;
-  button.textContent = 'Проверяем…';
-  const result = await bootstrapClientSocialSession(phone, code);
-  button.disabled = false;
-  button.textContent = 'Привязать и открыть';
-  if (!result.ok) showError($('#clientSocialLinkError'), socialSessionError(result.error, result.result));
-}
-
-async function login(event) {
-  event.preventDefault();
-  const phone = $('#clientLoginPhone').value;
-  const code = $('#clientLoginCode').value;
-  const button = $('#clientLoginButton');
-  $('#clientLoginError').hidden = true;
-  if (phone.replace(/\D/g, '').length !== 11 || code.replace(/[^0-9a-f]/gi, '').length !== 16) { showError($('#clientLoginError'), 'Введите полный номер телефона и личный код.'); return; }
-  button.disabled = true; button.textContent = 'Проверяем…';
-  const { data, error } = await db.rpc('login_client_access', { p_phone: phone, p_code: code, p_device_name: navigator.userAgent.slice(0, 120) });
-  button.disabled = false; button.textContent = 'Открыть мои записи';
-  const result = data?.[0];
-  if (error || !result || result.error_code) {
-    showError($('#clientLoginError'), result?.error_code === 'login_rate_limited' ? 'Слишком много попыток. Повторите вход через 15 минут.' : 'Телефон или личный код не совпадают.');
-    return;
-  }
-  saveSessionToken(result.session_token);
-  await openAccount();
-}
-
-function setSmsCodeStep(active) {
-  smsCodeRequested = active;
-  $('#clientSmsCodeStep').hidden = !active;
-  $('#clientSmsPhone').readOnly = active;
-  $('#clientSmsButton').textContent = active ? 'Подтвердить код' : 'Получить код';
-  if (active) setTimeout(() => $('#clientSmsCode').focus(), 0);
-}
-
-function changeClientSmsPhone() {
-  smsPhone = '';
-  $('#clientSmsCode').value = '';
-  $('#clientSmsError').hidden = true;
-  setSmsCodeStep(false);
-  $('#clientSmsPhone').focus();
-}
-
-async function resendClientSmsCode() {
-  const button = $('#clientSmsResend');
-  button.disabled = true;
-  $('#clientSmsError').hidden = true;
-  try {
-    await window.MinutaPhoneAuth.request(db, smsPhone, { shouldCreateUser:true, data:{ account_type:'client' } });
-    notify('Новый код отправлен');
-  } catch (error) {
-    showError($('#clientSmsError'), window.MinutaPhoneAuth.message(error, 'request'));
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function clientSmsLogin(event) {
-  event.preventDefault();
-  const auth = window.MinutaPhoneAuth;
-  const button = $('#clientSmsButton');
-  $('#clientSmsError').hidden = true;
-  if (!auth) { showError($('#clientSmsError'), 'Модуль входа не загрузился. Обновите страницу.'); return; }
-  button.disabled = true;
-  try {
-    if (!smsCodeRequested) {
-      button.textContent = 'Отправляем…';
-      smsPhone = await auth.request(db, $('#clientSmsPhone').value, { shouldCreateUser:true, data:{ account_type:'client' } });
-      $('#clientSmsSentTo').textContent = `Код отправлен на ${auth.formatPhone(smsPhone)}`;
-      setSmsCodeStep(true);
-      notify('Код отправлен по SMS');
-      return;
-    }
-    button.textContent = 'Проверяем…';
-    await auth.verify(db, smsPhone, $('#clientSmsCode').value, 'sms');
-    const { data, error } = await db.rpc('bootstrap_client_sms_session', { p_device_name:navigator.userAgent.slice(0, 120) });
-    const result = data?.[0];
-    if (error || !result?.session_token) throw new Error(error?.message || 'client_sms_session_unavailable');
-    saveSessionToken(result.session_token);
-    await openAccount();
-  } catch (error) {
-    const migrationMissing = /bootstrap_client_sms_session|PGRST202|42883/i.test(`${error?.message || ''} ${error?.code || ''}`);
-    showError($('#clientSmsError'), migrationMissing ? 'Вход по SMS ещё не активирован на сервере. Используйте личный код.' : auth.message(error, smsCodeRequested ? 'verify' : 'request'));
-  } finally {
-    button.disabled = false;
-    button.textContent = smsCodeRequested ? 'Подтвердить код' : 'Получить код';
-  }
-}
-
-function applySmsLoginCapability(enabled) {
-  const form = $('#clientSmsLoginForm');
-  const button = $('#clientSmsButton');
-  const status = $('#clientSmsStatus');
-  const intro = $('#clientLoginIntro');
-  const codeLogin = $('#legacyClientLogin');
-  document.body.dataset.clientSms = enabled ? 'enabled' : 'disabled';
-  form.hidden = !enabled;
-  button.disabled = !enabled;
-  button.textContent = 'Получить код';
-  status.hidden = !enabled;
-  if (enabled) {
-    intro.textContent = 'Введите номер телефона — пришлём короткий код подтверждения.';
-    status.textContent = 'Код действует ограниченное время. Никому его не сообщайте.';
-    codeLogin?.removeAttribute('open');
-  } else {
-    intro.textContent = 'Введите номер телефона и личный код, который выдаётся после записи.';
-    status.textContent = '';
-    codeLogin?.setAttribute('open', '');
-  }
-}
-
-async function initializeSmsLogin() {
-  if (!window.MinutaPhoneAuth) {
-    applySmsLoginCapability(false);
-    return;
-  }
-  const capability = await window.MinutaPhoneAuth.capability();
-  applySmsLoginCapability(capability.enabled === true);
-}
-
-async function rotateCode() {
-  if (!confirm('Создать новый личный код? Прежний код перестанет действовать.')) return;
-  const button = $('#clientRotateCode'); button.disabled = true; button.textContent = 'Создаём…';
-  const { data, error } = await db.rpc('rotate_client_access_code', { p_session_token: sessionToken });
-  button.disabled = false; button.textContent = 'Новый личный код';
-  if (error || !data) { notify('Не удалось создать новый код'); return; }
-  $('#clientNewCode').textContent = data;
-  setShareLinks(data, $('#clientCodeWhatsapp'), $('#clientCodeTelegram'));
-  $('#clientCodeResult').hidden = false;
-  $('#clientCodeResult').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 async function logout(options = {}) {
@@ -412,9 +362,6 @@ async function logout(options = {}) {
   if (current && !options.localOnly) db.rpc('revoke_client_session', { p_session_token: current });
   $('#clientBookingsCard').hidden = true;
   $('#clientLoginCard').hidden = false;
-  $('#clientLoginCode').value = '';
-  $('#clientSmsCode').value = '';
-  setSmsCodeStep(false);
   const { data } = await db.auth.getSession();
   if (data?.session) await db.auth.signOut();
   socialAuthUser = null;
@@ -422,20 +369,8 @@ async function logout(options = {}) {
 }
 
 document.querySelectorAll('[data-social-auth-login]').forEach(button => button.addEventListener('click', () => startClientSocialLogin(button)));
-$('#clientSocialLinkForm').addEventListener('submit', linkClientSocialProfile);
-$('#clientSocialPhone').addEventListener('input', event => { event.target.value = formatPhone(event.target.value); });
-$('#clientSocialCode').addEventListener('input', event => { event.target.value = formatCode(event.target.value); });
-$('#clientSmsPhone').addEventListener('input', event => { event.target.value = window.MinutaPhoneAuth?.formatPhone(event.target.value) || formatPhone(event.target.value); });
-$('#clientSmsCode').addEventListener('input', event => { event.target.value = window.MinutaPhoneAuth?.formatCode(event.target.value) || event.target.value.replace(/\D/g, '').slice(0, 6); });
-$('#clientSmsLoginForm').addEventListener('submit', clientSmsLogin);
-$('#clientSmsResend').addEventListener('click', resendClientSmsCode);
-$('#clientSmsChangePhone').addEventListener('click', changeClientSmsPhone);
-$('#clientLoginPhone').addEventListener('input', event => { event.target.value = formatPhone(event.target.value); });
-$('#clientLoginCode').addEventListener('input', event => { event.target.value = formatCode(event.target.value); });
-$('#clientLoginForm').addEventListener('submit', login);
 $('#clientRefresh').addEventListener('click', loadBookings);
 $('#clientRestoreRetry').addEventListener('click', openAccount);
-$('#clientRotateCode').addEventListener('click', rotateCode);
 $('#clientLogout').addEventListener('click', logout);
 $('#openPersonalTheme').addEventListener('click', () => { renderPersonalThemePicker(window.MinutaThemeCatalog.readPersonalSettings()); $('#personalThemeDialog').showModal(); });
 $('#personalThemeDialog').addEventListener('change', event => { if (event.target.matches('input[name^="personal"]')) savePersonalThemeFromPicker(); });
@@ -447,5 +382,5 @@ $('#closeReview').addEventListener('click', () => $('#reviewDialog').close());
 window.addEventListener('online', () => { if (sessionToken) openAccount(); });
 applyStoredClientTheme();
 openAccount();
-initializeSmsLogin();
+handleVkCallbackIfAny();
 initializeSocialLogin();

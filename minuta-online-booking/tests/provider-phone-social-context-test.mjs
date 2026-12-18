@@ -41,7 +41,9 @@ function environment() {
     return nodes.get(id);
   }
   const social=node('socialTelegram'); social.dataset.socialAuthProvider='telegram';
-  const socialAlt=node('socialVk');socialAlt.dataset.socialAuthProvider='vk';
+  // VK ID is client-only (browser PKCE flow), so the provider-page fixture uses
+  // a second generic enabled provider to exercise concurrent link isolation.
+  const socialAlt=node('socialYandex');socialAlt.dataset.socialAuthProvider='yandex';
   const socialState=node('socialState');social.querySelector=()=>socialState;
   node('providerPhoneLinkInput').value='+79000000001';
   node('providerPhoneLinkCode').value='123456';
@@ -53,7 +55,7 @@ function environment() {
   };
   const all=selector=>selector==='[data-social-auth-link]' || selector==='[data-social-auth-provider]' ? [social,socialAlt] : [];
   const context=vm.createContext({
-    window:{MINUTA_CONFIG:{socialAuthProviders:{telegram:true,vk:true,yandex:false}}},
+    window:{MINUTA_CONFIG:{socialAuthProviders:{telegram:true,vk:false,yandex:true}}},
     document:{querySelectorAll:all}, navigator:{onLine:true}, location:{href:'https://fixture.invalid/provider.html'},URL,
     sessionStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,String(v)),removeItem:k=>storage.delete(k)},
     $:s=>node(s.replace(/^#/,'')), $$:all,
@@ -146,7 +148,7 @@ const cases=[
   ['SOCIAL_SAME_SCOPE_OTHER_PENDING_PRESERVED',async()=>{
     const e=environment(),a=deferred(),b=deferred();let n=0;e.controls.link=()=>++n===1?a.promise:b.promise;
     const first=e.api.social(e.social),second=e.api.social(e.socialAlt);a.resolve({error:{message:'synthetic refusal'}});await first;
-    const preserved=e.socialAlt.disabled && Boolean(e.flow()) && e.flow().provider==='vk';b.resolve({data:{},error:null});await second;
+    const preserved=e.socialAlt.disabled && Boolean(e.flow()) && e.flow().provider==='yandex';b.resolve({data:{},error:null});await second;
     requireCase(preserved,'RENDER_OR_CLEAR_RELEASED_OTHER_PENDING_PROVIDER');
   }],
   ['SOCIAL_CURRENT_SUCCESS_REQUEST_UNCHANGED',async()=>{
@@ -157,7 +159,7 @@ const cases=[
     requireCase(e.calls.length===1 && !e.social.disabled && !e.node('providerSocialLinkError').hidden,'SOCIAL_THROW_RECOVERY_CHANGED');
   }],
   ['SOCIAL_DISABLED_PROVIDER_NO_AUTH',async()=>{
-    const e=environment();e.social.dataset.socialAuthProvider='yandex';await e.api.social(e.social);
+    const e=environment();e.social.dataset.socialAuthProvider='vk';await e.api.social(e.social);
     requireCase(e.calls.length===0 && e.social.disabled && !e.node('providerSocialLinkError').hidden,'DISABLED_SOCIAL_PROVIDER_CALLED_AUTH');
   }],
   ['SOCIAL_LOGOUT_RETIRED_ERROR_SILENT',async()=>{
