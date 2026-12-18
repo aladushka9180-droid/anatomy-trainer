@@ -210,19 +210,28 @@ Deno.test("Client reminder caption greets politely without a name or performer",
     "Здравствуйте! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.");
 });
 
-Deno.test("Client reminder caption adds the local time for a client in another time zone (same date)", () => {
+Deno.test("Client reminder caption shows only the client's local time in another time zone", () => {
   const vladivostok: NotificationJob = {
     ...reminderJob,
     message_payload: { ...reminderJob.message_payload, client_timezone: "Asia/Vladivostok" },
   };
-  assertEquals(reminderCaption(vladivostok, { now: beforeVisit }).split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску (по вашему времени — в 16:00).");
+  const vladivostokCaption = reminderCaption(vladivostok, { now: beforeVisit });
+  assertEquals(vladivostokCaption.split("\n")[0],
+    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 16:00.");
+  assert(!vladivostokCaption.includes("Ижевск"));
+  assert(!vladivostokCaption.includes("вашему времени"));
   const moscow: NotificationJob = {
     ...reminderJob,
     message_payload: { ...reminderJob.message_payload, client_timezone: "Europe/Moscow" },
   };
   assertEquals(reminderCaption(moscow, { now: beforeVisit }).split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску (по вашему времени — в 09:00).");
+    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 09:00.");
+  const dubai: NotificationJob = {
+    ...reminderJob,
+    message_payload: { ...reminderJob.message_payload, client_timezone: "Asia/Dubai" },
+  };
+  assertEquals(reminderCaption(dubai, { now: beforeVisit }).split("\n")[0],
+    "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00.");
 });
 
 Deno.test("Client reminder caption switches the day wording and date for a far time zone", () => {
@@ -230,8 +239,10 @@ Deno.test("Client reminder caption switches the day wording and date for a far t
     ...reminderJob,
     message_payload: { ...reminderJob.message_payload, client_timezone: "America/Los_Angeles" },
   };
-  assertEquals(reminderCaption(losAngeles, { now: beforeVisit }).split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 17 декабря (четверг), в 22:00 по вашему времени (по Ижевску — 18 декабря, в 10:00).");
+  const caption = reminderCaption(losAngeles, { now: beforeVisit });
+  assertEquals(caption.split("\n")[0],
+    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 17 декабря (четверг), в 22:00.");
+  assert(!caption.includes("Ижевск"));
 });
 
 Deno.test("Client reminder caption follows the client's calendar for сегодня/завтра", () => {
@@ -241,12 +252,12 @@ Deno.test("Client reminder caption follows the client's calendar for сегод�
   };
   const caption = reminderCaption(kamchatka, { now: new Date("2026-12-17T13:00:00Z") });
   assertEquals(caption.split("\n")[0],
-    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 18 декабря (пятница), в 10:00 по Ижевску (по вашему времени — в 18:00).");
+    "Тестовый клиент, добрый день! Будем ждать вас сегодня, 18 декабря (пятница), в 18:00.");
 });
 
-Deno.test("Client reminder caption ignores missing, same-offset or invalid time zones", () => {
+Deno.test("Client reminder caption ignores missing, local or invalid time zones", () => {
   const expected = "Тестовый клиент, добрый день! Будем ждать вас завтра, 18 декабря (пятница), в 10:00 по Ижевску.";
-  for (const zone of ["Europe/Samara", "Asia/Dubai", "Not/A_Zone", "Europe/Samara;", "", "x".repeat(80)]) {
+  for (const zone of ["Europe/Samara", "Not/A_Zone", "Europe/Samara;", "", "x".repeat(80)]) {
     const zoned: NotificationJob = {
       ...reminderJob,
       message_payload: { ...reminderJob.message_payload, client_timezone: zone },

@@ -209,11 +209,6 @@ function reminderDay(value: unknown): ReminderDay | null {
   };
 }
 
-function reminderShortDayLabel(stamp: string): string {
-  const [, month, day] = stamp.split("-").map(Number);
-  return `${day} ${REMINDER_MONTHS[month - 1]}`;
-}
-
 function shiftStamp(stamp: string, days: number): string {
   const [year, month, day] = stamp.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
@@ -274,26 +269,14 @@ function reminderClientWhenText(job: NotificationJob, now: Date): string {
   const payload = job.message_payload || {};
   const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
   const day = reminderDay(payload.booking_date);
-  const salonToday = zoneClock(now, REMINDER_TIME_ZONE).stamp;
   const clientZone = reminderClientTimeZone(payload);
   const visitInstant = day && /^\d{2}:\d{2}$/.test(time) ? zonedWallInstant(day.stamp, time, REMINDER_TIME_ZONE) : null;
   if (!day || !visitInstant || !clientZone || clientZone === REMINDER_TIME_ZONE) {
     return reminderWhenText(job, now);
   }
-  const salonClock = zoneClock(visitInstant, REMINDER_TIME_ZONE);
   const clientClock = zoneClock(visitInstant, clientZone);
-  if (clientClock.stamp === salonClock.stamp && clientClock.time === salonClock.time) {
-    return reminderWhenText(job, now);
-  }
   const relative = reminderRelativeDay(clientClock.stamp, zoneClock(now, clientZone).stamp);
-  if (clientClock.stamp === salonClock.stamp) {
-    return [relative, day.label, `в ${time} по Ижевску (по вашему времени — в ${clientClock.time})`].filter(Boolean).join(", ");
-  }
-  return [
-    relative,
-    reminderDayLabel(clientClock.stamp),
-    `в ${clientClock.time} по вашему времени (по Ижевску — ${reminderShortDayLabel(salonClock.stamp)}, в ${salonClock.time})`,
-  ].filter(Boolean).join(", ");
+  return [relative, reminderDayLabel(clientClock.stamp), `в ${clientClock.time}`].filter(Boolean).join(", ");
 }
 
 function reminderDayLabel(stamp: string): string {
