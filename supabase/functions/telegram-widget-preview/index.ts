@@ -11,8 +11,7 @@ const jsonHeaders = {
   "cache-control": "no-store",
 };
 
-const ORGANIZATION_ID = "d03a8d1f-59e5-41e3-804a-ce64818c7ae6";
-const BOOKING_CODE = "MIN-2B78AB00";
+const SYNTHETIC_CLIENT_PHONE_DIGITS = "79990000001";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: jsonHeaders });
@@ -140,13 +139,14 @@ Deno.serve(async request => {
     return json({ ok: false, error: "not_configured", component: "delivery_channels" }, 503);
   }
 
-  let body: { booking_id?: unknown; client_chat_id?: unknown; provider_chat_id?: unknown } = {};
+  let body: { booking_id?: unknown; organization_id?: unknown; client_chat_id?: unknown; provider_chat_id?: unknown } = {};
   try { body = await request.json(); } catch { /* validated below */ }
   const bookingId = typeof body.booking_id === "string" ? body.booking_id.trim() : "";
+  const organizationId = typeof body.organization_id === "string" ? body.organization_id.trim() : "";
   const clientChatId = typeof body.client_chat_id === "string" ? body.client_chat_id.trim() : "";
   const providerChatId = typeof body.provider_chat_id === "string" ? body.provider_chat_id.trim() : "";
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!uuidPattern.test(bookingId) || !/^-?[0-9]{1,20}$/.test(clientChatId) || !/^-?[0-9]{1,20}$/.test(providerChatId)) {
+  if (!uuidPattern.test(bookingId) || !uuidPattern.test(organizationId) || !/^-?[0-9]{1,20}$/.test(clientChatId) || !/^-?[0-9]{1,20}$/.test(providerChatId)) {
     return json({ ok: false, error: "invalid_preview_targets" }, 400);
   }
 
@@ -158,7 +158,10 @@ Deno.serve(async request => {
     return json({ ok: false, error: "booking_context_failed", detail: String((error as Error)?.message || "").slice(0, 240) }, 502);
   }
   if (!context?.manage_token || !context.performer_id) return json({ ok: false, error: "booking_context_missing" }, 409);
-  if (String(context.booking_code || "") !== BOOKING_CODE) return json({ ok: false, error: "synthetic_booking_mismatch" }, 409);
+  const clientPhoneDigits = String(context.client_phone || "").replace(/[^0-9]/g, "");
+  if (!context.booking_code || clientPhoneDigits !== SYNTHETIC_CLIENT_PHONE_DIGITS) {
+    return json({ ok: false, error: "synthetic_booking_mismatch" }, 409);
+  }
 
   let contactUsername = "";
   try {
@@ -186,7 +189,7 @@ Deno.serve(async request => {
   const baseJob = {
     outbox_id: "00000000-0000-4000-8000-000000000001",
     lock_token: "00000000-0000-4000-8000-000000000002",
-    organization_id: ORGANIZATION_ID,
+    organization_id: organizationId,
     performer_id: context.performer_id,
     booking_id: bookingId,
     kind: "booking_reminder" as const,
