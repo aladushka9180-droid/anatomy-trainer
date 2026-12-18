@@ -184,14 +184,83 @@ function reminderShortDate(value: unknown): string {
   return parts.length === 3 ? `${parts[0]}.${parts[1]}` : clippedTelegramText(full, 24);
 }
 
-export function reminderCaption(job: NotificationJob): string {
+const REMINDER_TIME_ZONE = "Europe/Samara";
+const REMINDER_MONTHS = [
+  "января", "февраля", "марта", "апреля", "мая", "июня",
+  "июля", "августа", "сентября", "октября", "ноября", "декабря",
+];
+const REMINDER_WEEKDAYS = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+
+export type ReminderTextOptions = { links?: TelegramLinks; now?: Date };
+type ReminderDay = { stamp: string; label: string };
+
+function reminderDay(value: unknown): ReminderDay | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? "").trim());
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return {
+    stamp: `${match[1]}-${match[2]}-${match[3]}`,
+    label: `${day} ${REMINDER_MONTHS[month - 1]} (${REMINDER_WEEKDAYS[date.getUTCDay()]})`,
+  };
+}
+
+function samaraDateStamp(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: REMINDER_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find(part => part.type === type)?.value || "";
+  return `${pick("year")}-${pick("month")}-${pick("day")}`;
+}
+
+function reminderRelativeDay(stamp: string, now: Date): string {
+  const today = samaraDateStamp(now);
+  if (stamp === today) return "сегодня";
+  const tomorrow = new Date(`${today}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  return stamp === tomorrow.toISOString().slice(0, 10) ? "завтра" : "";
+}
+
+function reminderWhenText(job: NotificationJob, now: Date): string {
   const payload = job.message_payload || {};
   const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
-  const when = reminderShortDate(payload.booking_date);
-  const caption = job.audience === "provider"
-    ? `Напоминание: ${clippedTelegramText(payload.client_name, 60) || "Клиент"} · ${when}, ${time}`
-    : `Напоминание: ${when} в ${time}\nАдрес: ${reminderAddress(payload)}`;
-  return caption.length > 1024 ? `${caption.slice(0, 1023)}…` : caption;
+  const day = reminderDay(payload.booking_date);
+  const label = day ? day.label : reminderShortDate(payload.booking_date);
+  const relative = day ? reminderRelativeDay(day.stamp, now) : "";
+  return [relative, label, time ? `в ${time}` : ""].filter(Boolean).join(", ");
+}
+
+function reminderClientText(job: NotificationJob, options: ReminderTextOptions = {}): string {
+  const payload = job.message_payload || {};
+  const name = clippedTelegramText(payload.client_name, 60);
+  const performer = clippedTelegramText(payload.performer_name, 60);
+  const address = reminderAddress(payload);
+  const greeting = name ? `${name}, добрый день!` : "Здравствуйте!";
+  const master = performer ? ` Мастер — ${performer}.` : "";
+  const lines = [
+    `${greeting} Будем ждать вас ${reminderWhenText(job, options.now || new Date())}.${master}`,
+    `Адрес: ${address}${address.endsWith(".") ? "" : "."}`,
+  ];
+  if (safeTelegramLink(options.links?.manageUrl)) {
+    lines.push("Если планы изменились, перенести запись можно кнопкой ниже.");
+  }
+  return lines.join("\n");
+}
+
+function clipCaption(value: string): string {
+  return value.length > 1024 ? `${value.slice(0, 1023)}…` : value;
+}
+
+export function reminderCaption(job: NotificationJob, options: ReminderTextOptions = {}): string {
+  if (job.audience === "provider") {
+    const payload = job.message_payload || {};
+    const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
+    const when = reminderShortDate(payload.booking_date);
+    return clipCaption(`Напоминание: ${clippedTelegramText(payload.client_name, 60) || "Клиент"} · ${when}, ${time}`);
+  }
+  return clipCaption(reminderClientText(job, options));
 }
 
 export function reminderKeyboard(job: NotificationJob, links?: TelegramLinks): { inline_keyboard: TelegramButton[][] } | undefined {
@@ -286,7 +355,7 @@ type PhotoAttempt =
   | { state: "network_unknown" };
 
 async function sendReminderPhoto(
-  job: NotificationJob, token: string, chatId: string, links?: TelegramLinks,
+  job: NotificationJob, token: string, chatId: string, links: TelegramLinks | undefined, now: Date,
 ): Promise<PhotoAttempt> {
   let photo: Uint8Array;
   try {
@@ -296,7 +365,7 @@ async function sendReminderPhoto(
   }
   const form = new FormData();
   form.append("chat_id", chatId);
-  form.append("caption", reminderCaption(job));
+  form.append("caption", reminderCaption(job, { links, now }));
   const keyboard = reminderKeyboard(job, links);
   if (keyboard) form.append("reply_markup", JSON.stringify(keyboard));
   form.append("photo", new File([photo as unknown as BlobPart], "postcard.png", { type: "image/png" }));
@@ -313,7 +382,7 @@ async function sendReminderPhoto(
   return { state: "reply", reply: await parseTelegramReply(response) };
 }
 
-async function telegram(job: NotificationJob, configuration: NonNullable<AdapterConfiguration["telegram"]>, links?: TelegramLinks): Promise<DeliveryResult> {
+async function telegram(job: NotificationJob, configuration: NonNullable<AdapterConfiguration["telegram"]>, links: TelegramLinks | undefined, now: Date): Promise<DeliveryResult> {
   let chatId = destinationString(job.destination, "chat_id");
   if (!chatId && job.audience === "provider"
       && configuration.fallbackPerformerId === job.performer_id) {
@@ -324,7 +393,7 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
     errorMessage: "Получатель Telegram не подключён", retryable: false,
   };
   if (job.kind === "booking_reminder") {
-    const attempt = await sendReminderPhoto(job, configuration.token, chatId, links);
+    const attempt = await sendReminderPhoto(job, configuration.token, chatId, links, now);
     if (attempt.state === "network_unknown") return telegramDeliveryUnknown();
     if (attempt.state === "reply") {
       const { reply } = attempt;
@@ -334,6 +403,11 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
     // A locally failed render or an explicit photo rejection falls back to the
     // plain text reminder; an ambiguous network reply stays quarantined above.
   }
+  const clientReminder = job.kind === "booking_reminder" && job.audience === "client";
+  const fallbackText = clientReminder
+    ? `<b>Напоминание о записи</b>\n\n${escapeTelegramHtml(reminderClientText(job, { links, now }))}`
+    : telegramMessage(job);
+  const fallbackKeyboard = clientReminder ? reminderKeyboard(job, links) : undefined;
   let response: Response;
   try {
     response = await fetch(`https://api.telegram.org/bot${configuration.token}/sendMessage`, {
@@ -342,9 +416,10 @@ async function telegram(job: NotificationJob, configuration: NonNullable<Adapter
       signal: AbortSignal.timeout(10000),
       body: JSON.stringify({
         chat_id: chatId,
-        text: telegramMessage(job),
+        text: fallbackText,
         parse_mode: "HTML",
         disable_web_page_preview: true,
+        ...(fallbackKeyboard ? { reply_markup: fallbackKeyboard } : {}),
       }),
     });
   } catch {
@@ -426,13 +501,15 @@ async function gatewayDelivery(job: NotificationJob, configuration: GatewayConfi
   };
 }
 
-export async function deliverNotification(job: NotificationJob, configuration: AdapterConfiguration, links?: TelegramLinks): Promise<DeliveryResult> {
+export async function deliverNotification(
+  job: NotificationJob, configuration: AdapterConfiguration, links?: TelegramLinks, now: Date = new Date(),
+): Promise<DeliveryResult> {
   const adapter = configuration[job.channel];
   if (!adapter) return {
     ok: false, errorCode: `${job.channel}_not_configured`,
     errorMessage: `Канал ${job.channel} не настроен`, retryable: false,
   };
   return job.channel === "telegram"
-    ? telegram(job, adapter as NonNullable<AdapterConfiguration["telegram"]>, links)
+    ? telegram(job, adapter as NonNullable<AdapterConfiguration["telegram"]>, links, now)
     : gatewayDelivery(job, adapter as GatewayConfiguration);
 }
