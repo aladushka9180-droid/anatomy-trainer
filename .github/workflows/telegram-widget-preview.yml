@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '398d856b7c633f8e7c303ed030c355884cdfbbca' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '27b70dedbc2b46eb32354446a1f2e9da4885fecf' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "398d856b7c633f8e7c303ed030c355884cdfbbca"
+          test "$(git rev-parse HEAD^)" = "27b70dedbc2b46eb32354446a1f2e9da4885fecf"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts
           deno test supabase/functions/notification-dispatcher/adapters_test.ts
           mkdir -p supabase/functions/telegram-widget-preview
@@ -102,59 +102,30 @@ jobs:
           stage=secrets
           cat > "$work/vault.sql" <<'VAULT_SQL'
           begin read only;
-          with by_code as (
-            select id, booking_code, organization_id, performer_id, client_phone, created_at, 'code'::text as matched_by
-            from public.bookings
-            where booking_code='MIN-2B78AB00'
-            order by created_at desc
+          with ep as (
+            select e.subject_key, e.destination->>'chat_id' as chat_id
+            from public.notification_recipient_endpoints e
+            where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+              and e.audience='provider' and e.channel='telegram' and e.active
+              and e.subject_key='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'
+            order by e.updated_at desc
             limit 1
-          ), by_phone as (
-            select id, booking_code, organization_id, performer_id, client_phone, created_at, 'phone'::text as matched_by
-            from public.bookings
-            where regexp_replace(coalesce(client_phone,''),'[^0-9]','','g')='79990000001'
-              and organization_id is not null and performer_id is not null
-            order by created_at desc
-            limit 1
-          ), b as (
-            select * from by_code
-            union all
-            select * from by_phone where not exists (select 1 from by_code)
-          ), picked as (
-            select * from b order by created_at desc nulls last limit 1
           )
           select jsonb_build_object(
             'publishable',(select decrypted_secret from vault.decrypted_secrets where name='minuta_publishable_key'),
             'worker',(select decrypted_secret from vault.decrypted_secrets where name='minuta_notification_dispatcher_secret'),
-            'matched_by',(select matched_by from picked),
-            'booking_id',(select id from picked),
-            'booking_code',(select booking_code from picked),
-            'organization_id',(select organization_id from picked),
-            'performer_id',(select performer_id from picked),
-            'client_digits',(select regexp_replace(coalesce(client_phone,''),'[^0-9]','','g') from picked),
-            'provider_count',(select count(*) from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
+            'owner_endpoint_count',(select count(*) from public.notification_recipient_endpoints e
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
                 and e.audience='provider' and e.channel='telegram' and e.active
-                and e.subject_key=p.performer_id::text),
-            'provider_chat_id',(select e.destination->>'chat_id' from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
-                and e.audience='provider' and e.channel='telegram' and e.active
-                and e.subject_key=p.performer_id::text
-              order by e.updated_at desc limit 1),
-            'client_count',(select count(*) from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
-                and e.audience='client' and e.channel='telegram' and e.active
-                and e.subject_key=regexp_replace(coalesce(p.client_phone,''),'[^0-9]','','g')),
-            'client_chat_id',(select e.destination->>'chat_id' from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
-                and e.audience='client' and e.channel='telegram' and e.active
-                and e.subject_key=regexp_replace(coalesce(p.client_phone,''),'[^0-9]','','g')
-              order by e.updated_at desc limit 1),
-            'org_provider_active',(select count(*) from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
+                and e.subject_key='abeb5b13-ca1d-45c6-a2ad-b0e4119b2e1f'),
+            'org_provider_active',(select count(*) from public.notification_recipient_endpoints e
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
                 and e.audience='provider' and e.channel='telegram' and e.active),
-            'org_client_active',(select count(*) from public.notification_recipient_endpoints e, picked p
-              where e.organization_id=p.organization_id
-                and e.audience='client' and e.channel='telegram' and e.active)
+            'org_client_active',(select count(*) from public.notification_recipient_endpoints e
+              where e.organization_id='d03a8d1f-59e5-41e3-804a-ce64818c7ae6'
+                and e.audience='client' and e.channel='telegram' and e.active),
+            'chat_id',(select chat_id from ep),
+            'performer_id',(select subject_key from ep)
           );
           commit;
           VAULT_SQL
@@ -178,37 +149,26 @@ jobs:
           jq -e 'type == "object"' "$work/vault.json" >/dev/null || fail 'vault output is not a JSON object'
           jq -c '{publishable_present: ((.publishable // "") | (type == "string" and length > 0)),
             worker_present: ((.worker // "") | (type == "string" and length > 0)),
-            matched_by: .matched_by, booking_present: ((.booking_id // "") | (type == "string" and length > 0)),
-            booking_code: .booking_code, organization_present: ((.organization_id // "") | (type == "string" and length > 0)),
-            performer_present: ((.performer_id // "") | (type == "string" and length > 0)),
-            client_digits_ok: (.client_digits == "79990000001"),
-            provider_count: .provider_count, client_count: .client_count,
+            owner_endpoint_count: .owner_endpoint_count,
             org_provider_active: .org_provider_active, org_client_active: .org_client_active,
-            provider_chat_present: ((.provider_chat_id // "") | (type == "string" and length > 0)),
-            client_chat_present: ((.client_chat_id // "") | (type == "string" and length > 0))}' "$work/vault.json"
+            chat_present: ((.chat_id // "") | (type == "string" and length > 0)),
+            performer_present: ((.performer_id // "") | (type == "string" and length > 0))}' "$work/vault.json"
           jq -e '(.publishable | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'publishable key missing'
           jq -e '(.worker | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'worker secret missing'
-          jq -e '(.booking_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'synthetic booking not found by code or phone'
-          jq -e '(.booking_code | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'matched booking has no booking_code'
-          jq -e '(.organization_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'matched booking has no organization_id'
-          jq -e '(.performer_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'matched booking has no performer_id'
-          jq -e '.client_digits == "79990000001"' "$work/vault.json" >/dev/null || fail 'matched booking phone is not the synthetic test phone'
-          jq -e '(.provider_count // -1) == 1' "$work/vault.json" >/dev/null || fail 'expected exactly one active provider telegram endpoint'
-          jq -e '(.client_count // -1) == 1' "$work/vault.json" >/dev/null || fail 'expected exactly one active client telegram endpoint for synthetic phone'
-          jq -e '(.provider_chat_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'provider chat_id missing in endpoint destination'
-          jq -e '(.client_chat_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'client chat_id missing in endpoint destination'
+          jq -e '(.owner_endpoint_count // -1) <= 1' "$work/vault.json" >/dev/null || fail 'more than one active owner provider telegram endpoint'
+          if [ "$(jq -r '.owner_endpoint_count // 0' "$work/vault.json")" = "1" ]; then
+            jq -e '(.chat_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'owner provider endpoint has no chat_id'
+            jq -e '(.performer_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'owner provider endpoint has no subject_key'
+          fi
           PUBLISHABLE="$(jq -er '.publishable' "$work/vault.json")"
           WORKER="$(jq -er '.worker' "$work/vault.json")"
           echo "::add-mask::$PUBLISHABLE"
           echo "::add-mask::$WORKER"
-          BOOKING_ID="$(jq -er '.booking_id' "$work/vault.json")"
-          ORGANIZATION_ID="$(jq -er '.organization_id' "$work/vault.json")"
-          CLIENT_CHAT_ID="$(jq -er '.client_chat_id' "$work/vault.json")"
-          PROVIDER_CHAT_ID="$(jq -er '.provider_chat_id' "$work/vault.json")"
-          echo "::add-mask::$CLIENT_CHAT_ID"
-          echo "::add-mask::$PROVIDER_CHAT_ID"
-          PAYLOAD="$(jq -cn --arg booking "$BOOKING_ID" --arg org "$ORGANIZATION_ID" --arg client "$CLIENT_CHAT_ID" --arg provider "$PROVIDER_CHAT_ID" \
-            '{booking_id:$booking,organization_id:$org,client_chat_id:$client,provider_chat_id:$provider}')"
+          CHAT_ID="$(jq -r '.chat_id // ""' "$work/vault.json")"
+          PERFORMER_ID="$(jq -r '.performer_id // ""' "$work/vault.json")"
+          if [ -n "$CHAT_ID" ]; then echo "::add-mask::$CHAT_ID"; fi
+          PAYLOAD="$(jq -cn --arg chat "$CHAT_ID" --arg performer "$PERFORMER_ID" \
+            '{chat_id:$chat,performer_id:$performer}')"
           rm -f "$work/vault.sql" "$work/vault.json"
 
           stage=send
