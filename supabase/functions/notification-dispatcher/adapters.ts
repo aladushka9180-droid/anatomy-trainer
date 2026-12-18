@@ -304,13 +304,9 @@ function reminderDayLabel(stamp: string): string {
 function reminderClientText(job: NotificationJob, options: ReminderTextOptions = {}): string {
   const payload = job.message_payload || {};
   const name = clippedTelegramText(payload.client_name, 60);
-  const performer = clippedTelegramText(payload.performer_name, 60);
-  const address = reminderAddress(payload);
   const greeting = name ? `${name}, добрый день!` : "Здравствуйте!";
-  const master = performer ? ` Мастер — ${performer}.` : "";
   const lines = [
-    `${greeting} Будем ждать вас ${reminderClientWhenText(job, options.now || new Date())}.${master}`,
-    `Адрес: ${address}${address.endsWith(".") ? "" : "."}`,
+    `${greeting} Будем ждать вас ${reminderClientWhenText(job, options.now || new Date())}.`,
   ];
   if (safeTelegramLink(options.links?.manageUrl)) {
     lines.push("Если планы изменились, перенести запись можно кнопкой ниже.");
