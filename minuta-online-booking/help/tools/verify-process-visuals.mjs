@@ -18,7 +18,7 @@ const approvedPath = join(root, 'tools', 'native-article-visuals.json');
 const approved = existsSync(approvedPath) ? JSON.parse(readFileSync(approvedPath, 'utf8')) : {};
 const processOnly = new Set(['first-booking', 'settings-quick-start', 'voice-assistant-actions']);
 const processSlugs = readdirSync(join(root, 'images', 'process')).filter(name => name.endsWith('.svg')).map(name => name.slice(0, -4));
-assert.equal(processSlugs.length, 45, 'Original diagrams and eleven additional explanatory diagrams remain available');
+assert.equal(processSlugs.length, 46, 'Original diagrams, eleven additional explanatory diagrams and the updated booking sign-in diagram remain available');
 let diagramCount = 0, pending = 0, screenshotCount = 0, replacedArticles = 0;
 function rasterDimensions(bytes) {
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return { width:bytes.readUInt32BE(16), height:bytes.readUInt32BE(20) };

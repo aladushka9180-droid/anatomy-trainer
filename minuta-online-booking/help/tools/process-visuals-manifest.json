@@ -3326,38 +3326,25 @@
   "find-booking": {
     "images": [
       {
-        "src": "images/native-client/client-login-rose-20261007-1440.webp",
-        "alt": "Вход по телефону и личному коду",
-        "caption": "Вход по телефону и личному коду. Учебные данные.",
-        "kind": "screenshot",
-        "width": 458,
-        "height": 335,
-        "step": 5,
-        "variants": [
-          {
-            "minWidth": 901,
-            "src": "images/native-client/client-login-rose-20261007-1440.webp",
-            "width": 458,
-            "height": 335
-          },
-          {
-            "minWidth": 431,
-            "src": "images/native-client/client-login-rose-20261007-760.webp",
-            "width": 486,
-            "height": 335
-          },
-          {
-            "minWidth": 0,
-            "src": "images/native-client/client-login-rose-20261007-390.webp",
-            "width": 336,
-            "height": 329
-          }
-        ]
+        "src": "images/process/find-booking.svg",
+        "alt": "Схема этапов: Личная ссылка → Telegram или Gmail → Список записей.",
+        "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
+        "kind": "diagram",
+        "width": 560,
+        "height": 368
       }
     ],
-    "capture": {
-      "status": "captured-local-native",
-      "liveVerified": false
+    "deferredCapture": {
+      "status": "pending",
+      "reason": "local_capture_pending",
+      "requirement": "Нужен актуальный снимок текущего интерфейса с тестовыми данными. Схема объясняет этапы, но не расположение элементов.",
+      "sourceToReplace": "images/my-bookings.webp",
+      "targetArticle": "Как войти в раздел «Мои записи»",
+      "widths": [
+        390,
+        760,
+        1440
+      ]
     }
   },
   "join-booking-waitlist": {

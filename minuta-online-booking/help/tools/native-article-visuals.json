@@ -384,46 +384,6 @@
       "component": "telegram-connect"
     }
   ],
-  "find-booking": [
-    {
-      "src": "images/native-client/client-login-rose-20261007-1440.webp",
-      "kind": "screenshot",
-      "alt": "Вход по телефону и личному коду",
-      "caption": "Вход по телефону и личному коду. Учебные данные.",
-      "width": 458,
-      "height": 335,
-      "step": 5,
-      "environment": "isolated-local-native-fixture",
-      "coverageExact": true,
-      "domModified": false,
-      "rendererModified": false,
-      "liveVerified": false,
-      "sha256": "010a4499de9c8aed8ebc33c986868423999c3974df3c386300cb3994a27423b6",
-      "variants": [
-        {
-          "src": "images/native-client/client-login-rose-20261007-1440.webp",
-          "width": 458,
-          "height": 335,
-          "minWidth": 901,
-          "sha256": "010a4499de9c8aed8ebc33c986868423999c3974df3c386300cb3994a27423b6"
-        },
-        {
-          "src": "images/native-client/client-login-rose-20261007-760.webp",
-          "width": 486,
-          "height": 335,
-          "minWidth": 431,
-          "sha256": "08995a931c24d60c0cd84dc28dc908b52b7ed13d4f551644efb9c82c3e1882db"
-        },
-        {
-          "src": "images/native-client/client-login-rose-20261007-390.webp",
-          "width": 336,
-          "height": 329,
-          "minWidth": 0,
-          "sha256": "8ee612988fee4b0dd57f23dce5ec79f97308436168c0f29ba9df865c38d1ba8d"
-        }
-      ]
-    }
-  ],
   "block-time-in-schedule": [
     {
       "src": "images/native-local/booking-block-form-1440.webp",

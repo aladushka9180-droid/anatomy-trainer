@@ -3326,6 +3326,30 @@
       "liveVerified": false
     }
   },
+  "find-booking": {
+    "images": [
+      {
+        "src": "images/process/find-booking.svg",
+        "alt": "Схема этапов: Личная ссылка → Telegram или Gmail → Список записей.",
+        "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
+        "kind": "diagram",
+        "width": 560,
+        "height": 368
+      }
+    ],
+    "deferredCapture": {
+      "status": "pending",
+      "reason": "local_capture_pending",
+      "requirement": "Нужен актуальный снимок текущего интерфейса с тестовыми данными. Схема объясняет этапы, но не расположение элементов.",
+      "sourceToReplace": "images/my-bookings.webp",
+      "targetArticle": "Как войти в раздел «Мои записи»",
+      "widths": [
+        390,
+        760,
+        1440
+      ]
+    }
+  },
   "join-booking-waitlist": {
     "images": [
       {
