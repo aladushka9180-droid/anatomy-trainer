@@ -60,7 +60,8 @@ try {
   // v1136 benefit lifecycle URL adds one byte.
   // v1138 visit controls and integration add 18835 measured bytes without adding a core file.
   // Lazy service offers add 1,419 measured bytes to the shell without adding a core file.
-  assert.ok(precacheBytes <= 3_877_780, `Core precache is too large: ${precacheBytes} bytes`);
+  // Telegram and Gmail client sign-in add 3,579 measured shell bytes (3,877,988 on 7c2e84c91 -> 3,881,567); match the startup cap exactly.
+  assert.ok(precacheBytes <= 3_881_567, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
