@@ -107,7 +107,7 @@ const server = createServer(async (req, res) => {
     if (!target.startsWith(root + sep)) throw new Error('Path escapes fixture root');
     if (relative === 'config.js') {
       res.writeHead(200, { 'content-type':'text/javascript' });
-      return res.end(`window.MINUTA_CONFIG=${JSON.stringify({ supabaseUrl:origin, supabaseKey:'fixture-anon-key', defaultOrganizationSlug:'studio', socialAuthProviders:{ telegram:true, vk:true, yandex:false } })};`);
+      return res.end(`window.MINUTA_CONFIG=${JSON.stringify({ supabaseUrl:origin, supabaseKey:'fixture-anon-key', defaultOrganizationSlug:'studio', socialAuthProviders:{ telegram:true, google:true, vk:false, yandex:false } })};`);
     }
     const body = relative === 'index.html' ? html : relative === 'app.js' ? source : readFileSync(target);
     res.writeHead(200, { 'content-type':relative === 'index.html' ? 'text/html; charset=utf-8' : mime[extname(target)] || 'application/octet-stream', 'cache-control':'no-store' });
@@ -234,7 +234,8 @@ const cases = [
     const socialMethods = page.locator('.client-social-auth-buttons');
     assert.equal(await socialMethods.isVisible(),true,'Configured social methods must be available');
     assert.equal(await socialMethods.locator('[data-social-auth-provider="telegram"]').isVisible(),true,'Telegram login must be offered');
-    assert.equal(await socialMethods.locator('[data-social-auth-provider="vk"]').isVisible(),true,'VK login must be offered');
+    assert.equal(await socialMethods.locator('[data-social-auth-provider="google"]').isVisible(),true,'Gmail login must be offered');
+    assert.equal(await socialMethods.locator('[data-social-auth-provider="vk"]').count(),0,'VK login button must be removed');
     assert.doesNotMatch(await page.locator('#clientLoginCard').innerText(),/SMS|личный код/i,'Code wording must not appear on the login screen');
     await page.locator('.client-access-help summary').click();
     assert.match(await page.locator('.client-access-help').innerText(),/Не создавайте повторную запись/);

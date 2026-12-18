@@ -256,7 +256,7 @@ async function handleVkCallbackIfAny() {
   stripVkCallbackParams();
   auth?.clearFlow?.();
   const intro = $('#clientLoginIntro');
-  const defaultIntro = 'Войдите через Telegram или VK — покажем ваши записи.';
+  const defaultIntro = 'Войдите через Telegram или Gmail — покажем ваши записи.';
   const errorBox = $('#clientSocialAuthError');
   const fail = text => {
     vkCallbackPending = false;

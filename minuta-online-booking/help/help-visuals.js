@@ -3326,43 +3326,6 @@
       "liveVerified": false
     }
   },
-  "find-booking": {
-    "images": [
-      {
-        "src": "images/native-client/client-login-rose-20261007-1440.webp",
-        "alt": "Вход по телефону и личному коду",
-        "caption": "Вход по телефону и личному коду. Учебные данные.",
-        "kind": "screenshot",
-        "width": 458,
-        "height": 335,
-        "step": 5,
-        "variants": [
-          {
-            "minWidth": 901,
-            "src": "images/native-client/client-login-rose-20261007-1440.webp",
-            "width": 458,
-            "height": 335
-          },
-          {
-            "minWidth": 431,
-            "src": "images/native-client/client-login-rose-20261007-760.webp",
-            "width": 486,
-            "height": 335
-          },
-          {
-            "minWidth": 0,
-            "src": "images/native-client/client-login-rose-20261007-390.webp",
-            "width": 336,
-            "height": 329
-          }
-        ]
-      }
-    ],
-    "capture": {
-      "status": "captured-local-native",
-      "liveVerified": false
-    }
-  },
   "join-booking-waitlist": {
     "images": [
       {

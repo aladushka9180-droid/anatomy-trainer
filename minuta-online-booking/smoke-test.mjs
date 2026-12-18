@@ -1066,7 +1066,8 @@ assert.match(clientAccount, /repeatBookingUrl/, 'В личном разделе 
 const clientSocialAuth = readFileSync(join(root, 'social-auth.js'), 'utf8');
 const clientVkMigration = readFileSync(join(root, 'supabase-migration-v232.sql'), 'utf8');
 const clientVkFunction = readFileSync(join(root, 'supabase/functions/vk-client-session/index.ts'), 'utf8');
-assert.match(clientSocialAuth, /CLIENT_ONLY = Object\.freeze\(\['vk'\]\)/, 'VK ID должен быть доступен только во входе клиента');
+assert.match(clientSocialAuth, /CLIENT_ONLY = Object\.freeze\(\['vk', 'google'\]\)/, 'VK ID и Gmail должны быть доступны только во входе клиента');
+assert.match(clientSocialAuth, /google: Object\.freeze\(\{ id:'google', label:'Gmail' \}\)/, 'Gmail должен использовать OAuth-провайдер Google');
 assert.match(clientSocialAuth, /code_challenge_method:\s*'S256'/, 'Вход через VK ID не использует PKCE');
 assert.match(clientSocialAuth, /id\.vk\.ru\/authorize/, 'Вход через VK ID не ведёт на VK ID');
 assert.match(clientAccount, /vk-client-session/, 'Клиентская зона не обменивает код VK ID на сессию');

@@ -5,5 +5,5 @@ window.MINUTA_CONFIG = Object.freeze({
   assistantRemoteUnderstanding: false,
   assistantCloudSpeechEnabled: false,
   statisticsBranchBackendAccepted: true,
-  socialAuthProviders: Object.freeze({ telegram:true, vk:false, yandex:false })
+  socialAuthProviders: Object.freeze({ telegram:true, google:false, vk:false, yandex:false })
 });

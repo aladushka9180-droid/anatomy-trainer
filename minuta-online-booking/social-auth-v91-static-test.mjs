@@ -45,15 +45,20 @@ assert.match(vkFunction, /device_id/);
 assert.match(vkFunction, /SUPABASE_SERVICE_ROLE_KEY/);
 assert.match(supabaseConfig, /\[functions\.vk-client-session\]\s*\nverify_jwt = false/);
 assert.match(providerHtml, /data-social-auth-provider="telegram"/i);
-assert.match(providerHtml, /data-social-auth-provider="vk"/i);
 assert.match(providerHtml, /data-social-auth-provider="yandex"/i);
+assert.doesNotMatch(providerHtml, /data-social-auth-provider="(?:vk|google)"/i, 'Gmail and VK ID are not offered in the provider cabinet');
 assert.match(clientHtml, /id="clientLinkHelp"/i);
+assert.match(clientHtml, /data-social-auth-provider="google"/i, 'Gmail login must be offered to clients');
+assert.match(clientHtml, /data-social-auth-provider="telegram"/i);
+assert.doesNotMatch(clientHtml, /data-social-auth-provider="vk"/i, 'VK login button must be removed from client login');
 assert.match(provider, /auth\.isLinked\(currentUser/i);
 assert.match(client, /bootstrap_client_identity_session_from_booking/i);
 assert.match(client, /vk-client-session/);
 assert.match(client, /handleVkCallbackIfAny\(\);/);
 assert.match(client, /render\(document, 'client'\)/);
-assert.match(config, /socialAuthProviders: Object\.freeze\(\{ telegram:true, vk:(?:true|false), yandex:false \}\)/i);
+assert.match(config, /socialAuthProviders: Object\.freeze\(\{ telegram:true, google:(?:true|false), vk:(?:true|false), yandex:false \}\)/i);
+assert.match(helperSource, /CLIENT_ONLY = Object\.freeze\(\['vk', 'google'\]\)/);
+assert.match(helperSource, /google: Object\.freeze\(\{ id:'google', label:'Gmail' \}\)/i, 'Gmail must use the Google OAuth provider');
 assert.match(helperSource, /vk: Object\.freeze\(\{ id:'vk'/i);
 assert.match(helperSource, /id\.vk\.ru\/authorize/);
 assert.match(helperSource, /code_challenge_method:\s*'S256'/);
@@ -61,7 +66,7 @@ assert.match(helperSource, /code_challenge_method:\s*'S256'/);
 const storage = new Map();
 const assigned = [];
 const sandbox = {
-  window:{ MINUTA_CONFIG:{ socialAuthProviders:{ telegram:true, vk:true, yandex:false } } },
+  window:{ MINUTA_CONFIG:{ socialAuthProviders:{ telegram:true, google:true, vk:true, yandex:false } } },
   navigator:{ onLine:true },
   location:{ href:'https://example.test/minuta/my-bookings.html', assign:url => { assigned.push(url); } },
   sessionStorage:{
@@ -80,9 +85,14 @@ assert.equal(auth.enabled('telegram', 'client'), true);
 assert.equal(auth.enabled('vk', 'client'), true);
 assert.equal(auth.enabled('vk'), false);
 assert.equal(auth.enabled('vk', 'provider'), false);
+assert.equal(auth.enabled('google', 'client'), true);
+assert.equal(auth.enabled('google'), false);
+assert.equal(auth.enabled('google', 'provider'), false);
 assert.equal(auth.enabled('yandex', 'client'), false);
 assert.equal(auth.isLinked({ identities:[{ provider:'custom:telegram' }] }, 'telegram'), true);
 assert.equal(auth.isLinked({ identities:[{ provider:'custom:telegram' }] }, 'vk'), false);
+assert.equal(auth.isLinked({ identities:[{ provider:'google' }] }, 'google'), true);
+assert.equal(auth.isLinked({ identities:[{ provider:'custom:telegram' }] }, 'google'), false);
 
 const calls = [];
 const db = { auth:{
@@ -128,6 +138,17 @@ assert.equal(auth.vkCallbackPayload('?payload=%7Bnot-json'), null);
 assert.equal(auth.vkCallbackPayload(`?payload=${encodeURIComponent(JSON.stringify({ code:'c', state:'s' }))}`), null);
 assert.equal(auth.vkCallbackPayload(`?payload=${encodeURIComponent(JSON.stringify({ code:'c', state:'s', device_id:'d', type:'code' }))}`), null);
 assert.equal(auth.vkCallbackPayload('?social_auth=1'), null);
+const googleResult = await auth.start(db,'google','client-login','my-bookings.html');
+assert.equal(calls.length, 3, 'Gmail goes through Supabase OAuth');
+assert.equal(calls[2][0], 'login');
+assert.equal(calls[2][1].provider, 'google');
+assert.equal(calls[2][1].options.redirectTo, 'https://example.test/minuta/my-bookings.html?social_auth=1');
+assert.equal(auth.flow().provider, 'google');
+assert.equal(auth.flow().mode, 'client-login');
+assert.deepEqual({ ...googleResult }, {}, 'OAuth redirect is issued by Supabase signInWithOAuth');
+await assert.rejects(() => auth.start(db,'google','provider-login','provider.html'), /social_provider_disabled/);
+await assert.rejects(() => auth.start(db,'google','provider-link','provider.html'), /social_provider_disabled/);
+assert.equal(calls.length, 3, 'Gmail is not wired into the provider cabinet');
 storage.set('minuta-social-auth-flow-v1', JSON.stringify({ provider:'vk', mode:'client-login', startedAt:Date.now() }));
 assert.equal(auth.flow(), null, 'VK flow without PKCE verifier must be rejected');
 

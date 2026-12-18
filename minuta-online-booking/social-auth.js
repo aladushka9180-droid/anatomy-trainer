@@ -5,10 +5,11 @@
   const VK_STATE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
   const VK_VERIFIER_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
   const RANDOM_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  const CLIENT_ONLY = Object.freeze(['vk']);
+  const CLIENT_ONLY = Object.freeze(['vk', 'google']);
   let activeFlowAttempt = null;
   const PROVIDERS = Object.freeze({
     telegram: Object.freeze({ id:'custom:telegram', label:'Telegram' }),
+    google: Object.freeze({ id:'google', label:'Gmail' }),
     vk: Object.freeze({ id:'vk', label:'VK ID' }),
     yandex: Object.freeze({ id:'custom:yandex', label:'Яндекс ID' })
   });
@@ -19,8 +20,8 @@
     return provider;
   }
 
-  // VK ID is wired only into the client login (PKCE + edge function), never into
-  // the provider cabinet that relies on Supabase Auth identities.
+  // VK ID (PKCE + edge function) and Gmail are wired only into the client
+  // login, never into the provider cabinet that relies on Supabase identities.
   function enabled(key, context = 'provider') {
     const name = String(key || '').toLowerCase();
     if (CLIENT_ONLY.includes(name) && context !== 'client') return false;
