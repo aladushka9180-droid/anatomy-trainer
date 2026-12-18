@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '322b54231517dc2d33f5ec3706ba7e79552428ae' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '0e91923733d89d5d1e1d6b16e340952d970ed272' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "322b54231517dc2d33f5ec3706ba7e79552428ae"
+          test "$(git rev-parse HEAD^)" = "0e91923733d89d5d1e1d6b16e340952d970ed272"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts supabase/functions/notification-dispatcher/postcard.ts
           deno test -A supabase/functions/notification-dispatcher/postcard_test.ts supabase/functions/notification-dispatcher/adapters_test.ts
           cp supabase/functions/notification-dispatcher/adapters.ts supabase/functions/notification-dispatcher/postcard.ts supabase/functions/notification-dispatcher/postcard_fonts.ts supabase/functions/telegram-postcard-preview/
