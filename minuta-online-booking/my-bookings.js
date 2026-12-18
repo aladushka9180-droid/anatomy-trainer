@@ -362,28 +362,35 @@ async function clientSmsLogin(event) {
   }
 }
 
-async function initializeSmsLogin() {
+function applySmsLoginCapability(enabled) {
+  const form = $('#clientSmsLoginForm');
   const button = $('#clientSmsButton');
   const status = $('#clientSmsStatus');
   const intro = $('#clientLoginIntro');
+  const codeLogin = $('#legacyClientLogin');
+  document.body.dataset.clientSms = enabled ? 'enabled' : 'disabled';
+  form.hidden = !enabled;
+  button.disabled = !enabled;
+  button.textContent = 'Получить код';
+  status.hidden = !enabled;
+  if (enabled) {
+    intro.textContent = 'Введите номер телефона — пришлём короткий код подтверждения.';
+    status.textContent = 'Код действует ограниченное время. Никому его не сообщайте.';
+    codeLogin?.removeAttribute('open');
+  } else {
+    intro.textContent = 'Введите номер телефона и личный код, который выдаётся после записи.';
+    status.textContent = '';
+    codeLogin?.setAttribute('open', '');
+  }
+}
+
+async function initializeSmsLogin() {
   if (!window.MinutaPhoneAuth) {
-    button.textContent = 'Вход по SMS недоступен';
-    intro.textContent = 'Вход по SMS пока недоступен. Используйте другой способ входа.';
-    status.hidden = true;
-    document.body.dataset.clientSms = 'disabled';
+    applySmsLoginCapability(false);
     return;
   }
   const capability = await window.MinutaPhoneAuth.capability();
-  document.body.dataset.clientSms = capability.enabled ? 'enabled' : 'disabled';
-  button.disabled = !capability.enabled;
-  button.textContent = capability.enabled ? 'Получить код' : 'Вход по SMS пока не подключён';
-  intro.textContent = capability.enabled
-    ? 'Введите номер телефона — пришлём короткий код подтверждения.'
-    : capability.reason === 'offline' ? 'Для входа требуется интернет.' : 'Вход по SMS пока недоступен. Используйте другой способ входа.';
-  status.hidden = !capability.enabled;
-  status.textContent = capability.enabled
-    ? 'Код действует ограниченное время. Никому его не сообщайте.'
-    : '';
+  applySmsLoginCapability(capability.enabled === true);
 }
 
 async function rotateCode() {

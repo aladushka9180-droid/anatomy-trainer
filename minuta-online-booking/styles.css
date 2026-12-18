@@ -9699,7 +9699,8 @@ html.provider-booting .provider-main {
 .client-social-auth-buttons .social-auth-button:disabled { display:none; }
 .client-social-auth-buttons:not(:has(.social-auth-button:not(:disabled))) { display:none; }
 .client-account-body[data-client-sms="disabled"] #clientSmsLoginForm { display:none; }
-.client-account-body[data-client-sms="disabled"] .legacy-client-login { margin-top:14px; }
+.client-account-body:not([data-client-sms="enabled"]) .legacy-client-login { margin-top:0; padding-top:0; border-top:0; }
+.client-account-body:not([data-client-sms="enabled"]) .legacy-client-login>summary { display:none; }
 
 .manage-error { padding:24px 10px; }
 .manage-error>span { width:46px; height:46px; margin-bottom:14px; border-radius:14px; font-size:20px; }

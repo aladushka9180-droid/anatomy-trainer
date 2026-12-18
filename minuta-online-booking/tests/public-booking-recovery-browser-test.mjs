@@ -77,7 +77,7 @@ function rpc(name, args, res) {
     performer_name:'Тестовый мастер', duration_minutes:60 }]);
   if (name === 'get_public_booking_reviews' || name === 'bootstrap_client_access') return json(res, []);
   if (name === 'get_yookassa_payment_capability') return json(res, { available:false });
-  if (['track_public_booking_funnel_event', 'upsert_public_booking_presence', 'record_minuta_booking_legal_acceptance_v110'].includes(name)) return json(res, true);
+  if (['track_public_booking_funnel_event', 'upsert_public_booking_presence', 'record_minuta_booking_legal_acceptance_v110', 'set_minuta_booking_client_timezone'].includes(name)) return json(res, true);
   unexpected.push(`RPC ${name}`);
   return json(res, { message:`Unexpected fixture RPC ${name}` }, 500);
 }
@@ -207,8 +207,10 @@ const cases = [
     await page.waitForFunction(()=>document.body.dataset.clientSms==='disabled');
     assert.equal(await page.locator('.client-social-auth-buttons').isVisible(),false,'Unconfigured social methods must not compete with usable login');
     assert.equal(await page.locator('#clientSmsLoginForm').isVisible(),false,'Unavailable SMS form must not leave a dead phone field');
-    assert.equal(await page.locator('#legacyClientLogin').getAttribute('open'),null,'Personal-code fallback must stay collapsed');
-    assert.equal(await page.locator('#legacyClientLogin summary').isVisible(),true,'Fallback remains available as a secondary action');
+    assert.notEqual(await page.locator('#legacyClientLogin').getAttribute('open'),null,'Personal-code login must be open when it is the only available method');
+    assert.equal(await page.locator('#clientLoginForm').isVisible(),true,'Personal-code form must be immediately usable');
+    assert.equal(await page.locator('#legacyClientLogin summary').isVisible(),false,'Code-login toggle is hidden while the code form is the primary method');
+    assert.doesNotMatch(await page.locator('#clientLoginCard').innerText(),/SMS/i,'Unavailable SMS wording must not appear on the login screen');
     await page.locator('.client-access-help summary').click();
     assert.match(await page.locator('.client-access-help').innerText(),/Не создавайте повторную запись/);
     await capture('lost-code');
