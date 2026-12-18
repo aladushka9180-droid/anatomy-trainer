@@ -9,6 +9,7 @@ assert.match(seed, /\\ir demo-statistics-cleanup\.sql/, 'seed must replace only 
 assert.match(seed, /public_booking_enabled[\s\S]*false/, 'demo organization must not be public');
 assert.match(seed, /generate_series\(1, 420\)/, 'fixture must contain three complete previous calendar months');
 assert.match(seed, /date_trunc\('month', current_date\) - interval '3 months'/, 'history must begin at the first day of the third previous month');
+assert.match(seed, /\(\(booking_no - 1\) \+ \(\(booking_no - 1\) \/ \(period_end - period_start \+ 1\)\)\) % 7/, 'booking slot must shift with the history cycle so active slots stay unique for any month length');
 assert.match(seed, /generate_series\(1, 7\) staff_no/, 'fixture must contain seven specialists');
 assert.match(seed, /select count\(\*\) from public\.locations[\s\S]*<> 3/, 'three branches must be verified');
 assert.match(seed, /select count\(\*\) from public\.bookings[\s\S]*<> 432/, 'booking count must be verified');

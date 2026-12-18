@@ -165,7 +165,9 @@ with bounds as (
     1 + ((booking_no * 5) % 7) as staff_no,
     1 + (booking_no % 2) as service_no,
     period_start + ((booking_no - 1) % (period_end - period_start + 1)) as booking_date,
-    (time '09:00' + make_interval(mins => ((booking_no - 1) % 7) * 90))::time as booking_time
+    -- Shift the slot by the history cycle: with a 91-day window (divisible by 7)
+    -- the plain booking_no % 7 pattern repeats the same performer/date/time.
+    (time '09:00' + make_interval(mins => (((booking_no - 1) + ((booking_no - 1) / (period_end - period_start + 1))) % 7) * 90))::time as booking_time
   from bounds
   cross join generate_series(1, 420) booking_no
 ), prepared as (
