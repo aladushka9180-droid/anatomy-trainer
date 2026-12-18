@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '34396f38552a090ad5642631e30d5ed5a3fa6cea' && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == '9b024fed611b29284ea64701c2c20dc8b20fc010' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -34,7 +34,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "34396f38552a090ad5642631e30d5ed5a3fa6cea"
+          test "$(git rev-parse HEAD^)" = "9b024fed611b29284ea64701c2c20dc8b20fc010"
           deno check supabase/functions/notification-dispatcher/index.ts supabase/functions/notification-dispatcher/adapters.ts
           deno test supabase/functions/notification-dispatcher/adapters_test.ts
           mkdir -p supabase/functions/telegram-widget-preview
@@ -133,13 +133,38 @@ jobs:
           docker run --rm -i -e REMINDER_DB_URL="$db" -e PGSSLMODE=require postgres:17 \
             bash -eu -c 'exec "$@" --dbname="$REMINDER_DB_URL"' -- \
             psql -X -qAt -v ON_ERROR_STOP=1 -f - < "$work/vault.sql" > "$work/vault.json" 2>"$work/diagnostics"
-          PUBLISHABLE="$(jq -er '.publishable | select(type=="string" and length>0)' "$work/vault.json")"
-          WORKER="$(jq -er '.worker | select(type=="string" and length>0)' "$work/vault.json")"
+          echo "vault_json_bytes=$(wc -c < "$work/vault.json" | tr -d ' ')"
+          echo "psql_diagnostics_bytes=$(wc -c < "$work/diagnostics" | tr -d ' ')"
+          if [ -s "$work/diagnostics" ]; then
+            echo '--- psql diagnostics (sanitized) ---'
+            grep -E '^(psql:|ERROR:|FATAL:|DETAIL:|HINT:|LINE [0-9]+:|WARNING:)' "$work/diagnostics" \
+              | sed -E 's#postgres(ql)?://[^ ]+#[redacted]#g' | head -n 40 || true
+            echo '--- end psql diagnostics ---'
+          fi
+          fail() {
+            rm -f "$work/vault.sql" "$work/vault.json" "$work/diagnostics"
+            echo "FAIL $1" >&2
+            exit 1
+          }
+          [ -s "$work/vault.json" ] || fail 'vault lookup produced no JSON output'
+          jq -e 'type == "object"' "$work/vault.json" >/dev/null || fail 'vault output is not a JSON object'
+          jq -c '{publishable_present: ((.publishable // "") | (type == "string" and length > 0)),
+            worker_present: ((.worker // "") | (type == "string" and length > 0)),
+            booking_present: ((.booking_id // "") | (type == "string" and length > 0)),
+            provider_count: .provider_count, client_count: .client_count,
+            provider_chat_present: ((.provider_chat_id // "") | (type == "string" and length > 0)),
+            client_chat_present: ((.client_chat_id // "") | (type == "string" and length > 0))}' "$work/vault.json"
+          jq -e '(.publishable | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'publishable key missing'
+          jq -e '(.worker | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'worker secret missing'
+          jq -e '(.booking_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'synthetic booking MIN-2B78AB00 not found in owner organization'
+          jq -e '(.provider_count // -1) == 1' "$work/vault.json" >/dev/null || fail 'expected exactly one active provider telegram endpoint'
+          jq -e '(.client_count // -1) == 1' "$work/vault.json" >/dev/null || fail 'expected exactly one active client telegram endpoint for synthetic phone'
+          jq -e '(.provider_chat_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'provider chat_id missing in endpoint destination'
+          jq -e '(.client_chat_id | type=="string" and length>0)' "$work/vault.json" >/dev/null || fail 'client chat_id missing in endpoint destination'
+          PUBLISHABLE="$(jq -er '.publishable' "$work/vault.json")"
+          WORKER="$(jq -er '.worker' "$work/vault.json")"
           echo "::add-mask::$PUBLISHABLE"
           echo "::add-mask::$WORKER"
-          jq -e '(.booking_id | type=="string" and length>0) and .provider_count == 1 and .client_count == 1
-            and (.provider_chat_id | type=="string" and length>0) and (.client_chat_id | type=="string" and length>0)' \
-            "$work/vault.json" >/dev/null
           BOOKING_ID="$(jq -er '.booking_id' "$work/vault.json")"
           CLIENT_CHAT_ID="$(jq -er '.client_chat_id' "$work/vault.json")"
           PROVIDER_CHAT_ID="$(jq -er '.provider_chat_id' "$work/vault.json")"
