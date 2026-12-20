@@ -496,14 +496,28 @@
       }
     }
 
-    async function load() {
-      const currentRevision = ++revision;
+    const importing = () => preview || pendingTable || transferBusy;
+    const transient = error => !['42501','PGRST301'].includes(error.code);
+    let refreshing = null;
+    let refreshedAt = null;
+    function load(background = false) {
+      const job = readWorkspace(background);
+      refreshing = job;
+      const done = () => { if (refreshing === job) refreshing = null; };
+      job.then(done, done);
+      return job;
+    }
+
+    async function readWorkspace(background) {
+      const currentRevision = background ? revision : ++revision;
       const organizationId = organization?.id || '';
       const requestIsCurrent = () => currentRevision === revision && organization?.id === organizationId;
-      preview = null;
-      pendingTable = null;
-      $('#clientImportPreview')?.setAttribute('hidden','');
-      $('#clientImportMapping')?.setAttribute('hidden','');
+      if (!background) {
+        preview = null;
+        pendingTable = null;
+        $('#clientImportPreview')?.setAttribute('hidden','');
+        $('#clientImportMapping')?.setAttribute('hidden','');
+      }
       if (!organizationId || !navigator.onLine) { workspace = null; onLoaded?.([], []); render(); return { ok:true,optional:true,skipped:true }; }
       const clients = [];
       const pageSize = 1000;
@@ -522,6 +536,7 @@
         if (!payload?.has_more) break;
         if (clients.length >= maxClients) { error = new Error('Слишком большой объём клиентской базы'); break; }
       }
+      if (error && background && transient(error)) return { ok:false,optional:true };
       if (error) { workspace = null; onLoaded?.([], []); render(); return { ok:false,optional:true }; }
       let historyPayload = null;
       const historyRows = [];
@@ -530,6 +545,7 @@
         const response = await db.rpc('get_minuta_imported_booking_history', { p_organization:organizationId,p_limit:pageSize,p_offset:offset });
         if (!requestIsCurrent()) return { ok:false,optional:true,stale:true };
         if (response.error) {
+          if (background && transient(response.error)) return { ok:false,optional:true };
           historyComplete = false;
           if (response.error.code === 'PGRST202' || /could not find.*get_minuta_imported_booking_history|function .* does not exist/i.test(response.error.message || '')) break;
           historyPayload = null; historyRows.length = 0; break;
@@ -545,6 +561,8 @@
       if (!requestIsCurrent()) return { ok:false,optional:true,stale:true };
       if (!journalResponse.error) transferBatches = Array.isArray(journalResponse.data?.batches) ? journalResponse.data.batches : [];
       else if (!missingRpc(journalResponse.error, 'get_minuta_provider_transfer_journal_v144')) transferBatches = [];
+      if (background && importing()) return { ok:false,optional:true };
+      refreshedAt = historyComplete ? Date.now() : null;
       workspace = { ...(payload || {}), clients,history_rows:historyRows,history_summary:historyPayload?.summary || null,transfer_batches:transferBatches };
       onLoaded?.(clients, historyRows, workspace.history_summary, { complete:historyComplete });
       render();
@@ -771,7 +789,13 @@
         const currentOrganizationId = organization?.id || '';
         const nextOrganizationId = normalized?.id || '';
         organization = normalized;
+        if (currentOrganizationId && currentOrganizationId === nextOrganizationId &&
+            navigator.onLine && !refreshing && !importing() &&
+            (refreshedAt === null || Date.now() - refreshedAt >= 60000)) {
+          void load(true);
+        }
         if (currentOrganizationId && currentOrganizationId === nextOrganizationId) return;
+        refreshedAt = null;
         workspace = null;
         onLoaded?.([], []);
         const contactsButton = $('#clientContactsImport');

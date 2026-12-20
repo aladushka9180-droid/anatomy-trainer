@@ -108,7 +108,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Lazy service offers add 1,419 measured bytes to the shell without adding a core file.
 // Telegram and Gmail client sign-in add 3,579 measured bytes to social-auth.js, styles, config and HTML
 // (3,877,988 on 7c2e84c91 -> 3,881,567 integrated total); no core file is added.
-assert.ok(precacheBytes <= 3_881_567, `Core precache is too large: ${precacheBytes} bytes`);
+// Same-workspace history refresh adds 1,111 LF bytes to client-import.js (62 assets, no new files).
+assert.ok(precacheBytes <= 3_882_678, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
