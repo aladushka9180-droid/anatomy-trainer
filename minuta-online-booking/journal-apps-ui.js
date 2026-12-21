@@ -2,6 +2,8 @@
   'use strict';
   const key=getScope=>{const s=getScope();return s?.organizationId&&s?.userId?JSON.stringify([s.organizationId,s.userId,s.generation,s.role]):'';};
   const make=(doc,tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const[k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
+  const appChangeListeners=new Set();
+  const notifyAppsChanged=()=>{for(const listener of [...appChangeListeners]){try{listener();}catch{}}};
 
   function createManager({db,container,getScope,requireWrites,requestConfirmation}) {
     const doc=container.ownerDocument,node=(...args)=>make(doc,...args);
@@ -30,7 +32,7 @@
         if(r.data?.id!==intent.p_app||r.data?.organization_id!==intent.p_organization||!Number.isInteger(r.data?.revision))throw Error('invalid_receipt');
         pending=null;succeeded=true;status.textContent='Приложение сохранено.';
       }catch{if(current(snapshot,version))status.textContent='Сохранение не подтверждено. Повторите это же действие.';}
-      finally{if(current(snapshot,version)){busy=false;lock();if(succeeded){appId='';editing=null;void load();}}}
+      finally{if(current(snapshot,version)){busy=false;lock();if(succeeded){appId='';editing=null;void load();notifyAppsChanged();}}}
     }
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(busy||pending||!model?.can_manage)return;
@@ -52,15 +54,17 @@
 
   function createSlot({db,container,getScope,slot}) {
     const doc=container.ownerDocument,node=(...args)=>make(doc,...args),panel=node('details','',{class:'minuta-four-tool organization-create journal-apps-slot'});
-    panel.append(node('summary','Приложения'));const status=node('p','',{role:'status'}),list=node('div'),reload=node('button','Обновить приложения',{type:'button',class:'secondary-button'});panel.append(status,reload,list);container.append(panel);
+    panel.hidden=true;panel.append(node('summary','Приложения'));const status=node('p','',{role:'status'}),list=node('div'),reload=node('button','Обновить приложения',{type:'button',class:'secondary-button'});panel.append(status,reload,list);container.append(panel);
     let active='',epoch=0,frames=[],disposed=false;
     const clear=()=>{epoch++;for(const frame of frames)frame.destroy();frames=[];list.replaceChildren();};
-    async function load(){clear();const snapshot=active,version=epoch;if(!snapshot||!panel.open)return;status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(disposed||active!==snapshot||key(getScope)!==snapshot||epoch!==version)return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');
-      const apps=(r.data.apps||[]).filter(app=>app.enabled&&app.slots.includes(slot));for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin]));status.textContent=apps.length?'':'Приложения пока не подключены.';
+    const refresh=()=>{if(active&&!disposed)void load();};
+    async function load(){clear();const snapshot=active,version=epoch;if(!snapshot||disposed)return;const current=()=>!disposed&&active===snapshot&&key(getScope)===snapshot&&epoch===version;const wasOpen=panel.open;if(wasOpen)status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(!current())return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');
+      const apps=(r.data.apps||[]).filter(app=>app.enabled&&app.slots.includes(slot));if(!apps.length){panel.hidden=true;panel.open=false;status.textContent='';return;}panel.hidden=false;if(!wasOpen||!panel.open)return;
+      for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin]));status.textContent='';
       list.querySelectorAll('iframe').forEach(frame=>{frame.style.width='100%';frame.style.height='360px';frame.style.border='0';});
-    }catch{if(!disposed&&epoch===version&&key(getScope)===snapshot){clear();status.textContent='Приложения не загрузились. Повторите обновление.';}}}
-    panel.addEventListener('toggle',()=>{if(panel.open)void load();else clear();});reload.addEventListener('click',()=>void load());
-    return Object.freeze({setContext(){const next=key(getScope);if(next===active)return;clear();active=next;panel.hidden=!next;if(panel.open)void load();},reset(){clear();active='';panel.hidden=true;},destroy(){disposed=true;clear();panel.remove();}});
+    }catch{if(!current())return;clear();if(wasOpen){status.textContent='Приложения не загрузились. Повторите обновление.';}else{panel.hidden=true;status.textContent='';}}}
+    appChangeListeners.add(refresh);panel.addEventListener('toggle',()=>{if(panel.open)void load();else clear();});reload.addEventListener('click',()=>void load());
+    return Object.freeze({setContext(){const next=key(getScope);if(next===active)return;clear();active=next;if(!next){panel.hidden=true;panel.open=false;return;}void load();},reset(){clear();active='';panel.hidden=true;},destroy(){disposed=true;appChangeListeners.delete(refresh);clear();panel.remove();}});
   }
   window.MinutaJournalAppsUI=Object.freeze({createManager,createSlot});
 })();

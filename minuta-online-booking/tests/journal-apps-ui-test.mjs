@@ -37,3 +37,98 @@ function fixture(allowed=true){
 }
 console.log('Application registration lazy read, exact retry and scope invalidation PASS');
 
+function slotFixture(appsFor,tag='journal'){
+ let scope={organizationId:'A',userId:'owner',generation:1,role:'owner'};
+ const calls=[];
+ const doc={createElement(name){const n={tag:name,children:[],listeners:{},attributes:{},value:'',checked:false,open:false,hidden:false,style:{},textContent:'',
+   append(...items){this.children.push(...items);},replaceChildren(...items){this.children=[...items];},
+   setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.listeners[k]=v;},remove(){this.removed=true;},
+   querySelectorAll(){return [];}};
+   n.ownerDocument=doc;return n;}};
+ const container=doc.createElement('div');
+ const db={async rpc(name,params){calls.push({name,params});if(name!=='get_minuta_journal_apps_v209')throw Error('Unexpected RPC '+name);const value=appsFor(scope.organizationId);return value&&value.error?value:{data:value};}};
+ const controller=context.window.MinutaJournalAppsUI.createSlot({db,container,getScope:()=>scope,slot:tag});
+ const panel=container.children[0],list=panel.children.find(n=>n.tag==='div'),status=panel.children.find(n=>n.attributes.role==='status');
+ return{controller,panel,list,status,calls,scope:v=>scope=v};
+}
+const appRow=(id,slots,enabled=true)=>({id,title:'Тест '+id,url:'https://'+id+'.invalid/app',origin:'https://'+id+'.invalid',slots,enabled});
+{
+ // Empty organization: the slot bar stays hidden; the scope is probed once.
+ const s=slotFixture(org=>({organization_id:org,can_manage:true,apps:[]}));
+ assert.equal(s.panel.hidden,true,'slot bar starts hidden');
+ s.controller.setContext();await tick();
+ assert.equal(s.calls.length,1);assert.equal(s.calls[0].params.p_organization,'A');assert.deepEqual(Object.keys(s.calls[0].params),['p_organization']);
+ assert.equal(s.panel.hidden,true,'no enabled apps keeps the bar hidden');
+ assert.equal(s.status.textContent,'','hidden bar shows no empty note');
+ s.controller.setContext();await tick();assert.equal(s.calls.length,1,'same scope does not re-read');
+ s.controller.destroy();assert.equal(s.panel.removed,true);
+}
+{
+ // Enabled app in the journal slot: bar appears collapsed; expanding mounts the app card.
+ const s=slotFixture(org=>({organization_id:org,can_manage:true,apps:[appRow('journal-app',['journal'])]}));
+ s.controller.setContext();await tick();
+ assert.equal(s.panel.hidden,false,'enabled journal app reveals the bar');
+ assert.equal(s.panel.open,false,'the bar appears collapsed');
+ assert.equal(s.list.children.length,0,'collapsed bar does not mount the app');
+ s.panel.open=true;s.panel.listeners.toggle();await tick();
+ assert.equal(s.list.children.length,1);assert.equal(s.list.children[0].tag,'section');
+ assert.equal(s.list.children[0].children[0].textContent,'Тест journal-app');
+ assert.equal(s.status.textContent,'','connected apps show no empty note');
+}
+{
+ // Slot separation and disabled apps.
+ const bookingOnly=org=>({organization_id:org,can_manage:true,apps:[appRow('booking-app',['booking'])]});
+ const j=slotFixture(bookingOnly,'journal');j.controller.setContext();await tick();assert.equal(j.panel.hidden,true,'booking-only app does not reveal the journal bar');
+ const b=slotFixture(bookingOnly,'booking');b.controller.setContext();await tick();assert.equal(b.panel.hidden,false,'booking slot reveals its enabled app');
+ const off=slotFixture(org=>({organization_id:org,can_manage:true,apps:[appRow('off-app',['journal'],false)]}));off.controller.setContext();await tick();assert.equal(off.panel.hidden,true,'disabled app keeps the bar hidden');
+}
+{
+ // Scope switch: another organization's apps reveal the bar, an empty one hides it again.
+ const s=slotFixture(org=>({organization_id:org,can_manage:true,apps:org==='B'?[appRow('b-app',['journal'])]:[]}));
+ s.controller.setContext();await tick();assert.equal(s.panel.hidden,true);
+ s.scope({organizationId:'B',userId:'owner',generation:1,role:'owner'});s.controller.setContext();await tick();assert.equal(s.panel.hidden,false,'apps of the next organization reveal the bar');
+ s.scope({organizationId:'A',userId:'owner',generation:1,role:'owner'});s.controller.setContext();await tick();assert.equal(s.panel.hidden,true,'empty organization hides the bar again');
+}
+{
+ // Read failure while hidden: no phantom bar and no error text.
+ const s=slotFixture(()=>({error:{message:'transport'}}));s.controller.setContext();await tick();assert.equal(s.panel.hidden,true);assert.equal(s.status.textContent,'');
+}
+{
+ // Read failure while the bar is open: the error note stays inside the open bar.
+ let fail=false;
+ const s=slotFixture(org=>fail?{error:{message:'transport'}}:{organization_id:org,can_manage:true,apps:[appRow('open-app',['journal'])]});
+ s.controller.setContext();await tick();s.panel.open=true;s.panel.listeners.toggle();await tick();
+ fail=true;s.panel.children.find(n=>n.tag==='button').listeners.click();await tick();
+ assert.equal(s.panel.hidden,false);assert.equal(s.status.textContent,'Приложения не загрузились. Повторите обновление.');
+}
+{
+ // Saving an application in settings refreshes the slot without a page reload.
+ let apps=[];
+ const nodes=[];
+ const doc={createElement(tag){const n={tag,children:[],listeners:{},attributes:{},value:'',checked:false,open:false,hidden:false,style:{},textContent:'',append(...items){this.children.push(...items);},replaceChildren(...items){this.children=[...items];},setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.listeners[k]=v;},remove(){this.removed=true;},querySelectorAll(){return[];}};n.ownerDocument=doc;nodes.push(n);return n;}};
+ const container=doc.createElement('div');
+ const scope={organizationId:'A',userId:'owner',generation:1,role:'owner'};
+ const db={async rpc(name,p){
+   if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:'A',can_manage:true,apps}};
+   if(name==='save_minuta_journal_app_v209'){apps=[{id:p.p_app,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:[...p.p_slots],enabled:p.p_enabled,revision:1}];return{data:{id:p.p_app,organization_id:'A',revision:1}};}
+   throw Error('Unexpected RPC '+name);
+ }};
+ const manager=context.window.MinutaJournalAppsUI.createManager({db,container,getScope:()=>scope,requireWrites:()=>true,requestConfirmation:async()=>true});
+ const slot=context.window.MinutaJournalAppsUI.createSlot({db,container,getScope:()=>scope,slot:'journal'});
+ manager.setContext();slot.setContext();await tick();
+ const slotPanel=container.children.find(n=>n.tag==='details'&&n.attributes.class.includes('journal-apps-slot'));
+ const managerPanel=container.children.find(n=>n.tag==='details'&&n!==slotPanel);
+ assert.equal(slotPanel.hidden,true);
+ managerPanel.open=true;managerPanel.listeners.toggle();await tick();
+ const inputs=nodes.filter(n=>n.tag==='input');
+ inputs.find(n=>!n.attributes.type).value='Synthetic app';
+ inputs.find(n=>n.attributes.type==='url').value='https://example.invalid/app';
+ inputs.filter(n=>n.attributes.type==='checkbox')[2].checked=true;
+ await nodes.find(n=>n.tag==='form').listeners.submit({preventDefault(){}});
+ for(let i=0;i<5;i++)await tick();
+ assert.equal(apps.length,1,'app saved');
+ assert.equal(slotPanel.hidden,false,'saving an enabled app reveals the slot bar');
+ manager.destroy();slot.destroy();
+}
+console.log('Journal apps slot visibility (hidden without enabled apps, shown with them, refreshed on save) PASS');
+

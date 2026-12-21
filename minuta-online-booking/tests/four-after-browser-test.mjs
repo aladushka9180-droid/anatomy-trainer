@@ -32,7 +32,7 @@ try{
     if(name==='get_minuta_referrals_v208')return{data:{organization_id:fourScope.organizationId,enabled:true,revision:1,referrals:[]}};
     if(name==='get_minuta_referral_code_v208')return{data:{organization_id:fourScope.organizationId,client_account_id:p.p_client_account,code:'ABCDEF123456'}};
     if(name==='bind_minuta_referral_v208')return{data:{id:'binding',recovered:false}};
-    if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:fourScope.organizationId,can_manage:true,apps:window.fourApps||[]}};
+    if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:fourScope.organizationId,can_manage:true,apps:fourScope.organizationId===auditIds.organization?(window.fourApps||[]):[]}};
     if(name==='save_minuta_journal_app_v209'){
      const previous=window.fourApps?.find(a=>a.id===p.p_app);
      if(!previous){window.fourSavedIntent=JSON.stringify(p);window.fourApps=[{id:p.p_app,title:p.p_title,url:p.p_url,origin:new URL(p.p_url).origin,slots:p.p_slots,enabled:p.p_enabled,revision:1}];return{error:{message:'Synthetic response lost after commit'}};}
@@ -58,17 +58,22 @@ try{
    window.fourManager=MinutaJournalAppsUI.createManager({db:fourDb,container:host,getScope:()=>fourScope,requireWrites:()=>true,requestConfirmation:async()=>true});fourManager.setContext();
    window.fourJournal=MinutaJournalAppsUI.createSlot({db:fourDb,container:host,getScope:()=>fourScope,slot:'journal'});fourJournal.setContext();
   });
-  const apps=page.locator('#fourAppsHost'),manager=apps.locator('.journal-apps');await manager.locator('summary').click();await manager.getByLabel('Название',{exact:true}).fill('Тестовый инструмент');await manager.getByLabel('Адрес HTTPS без параметров').fill('https://app.audit.test/view');await manager.getByLabel('Разрешить открытие приложения').check();await manager.getByRole('button',{name:'Сохранить приложение'}).click();await page.waitForFunction(()=>fourApps?.length===1);
+  const apps=page.locator('#fourAppsHost'),manager=apps.locator('.journal-apps');
+  await page.waitForFunction(()=>fourCalls.some(c=>c.name==='get_minuta_journal_apps_v209'));
+  assert.equal(await apps.locator('.journal-apps-slot').isVisible(),false,'Slot bar stays hidden while no app is connected');
+  await manager.locator('summary').click();await manager.getByLabel('Название',{exact:true}).fill('Тестовый инструмент');await manager.getByLabel('Адрес HTTPS без параметров').fill('https://app.audit.test/view');await manager.getByLabel('Разрешить открытие приложения').check();await manager.getByRole('button',{name:'Сохранить приложение'}).click();await page.waitForFunction(()=>fourApps?.length===1);
   await manager.getByRole('button',{name:'Повторить сохранение'}).click();
   await page.waitForFunction(()=>fourCalls.filter(c=>c.name==='save_minuta_journal_app_v209').length===2&&document.querySelector('.journal-apps input[type="url"]').disabled===false);
   assert.equal(await manager.getByRole('button',{name:'Повторить сохранение'}).isHidden(),true,'Exact SQL receipt must clear the pending write');
   assert.equal(await manager.getByRole('button',{name:'Изменить',exact:true}).count(),1,'Replay must not create another application');
-  const slot=apps.locator('.journal-apps-slot');await slot.locator('summary').click();await slot.getByRole('button',{name:'Открыть приложение'}).click();
+  const slot=apps.locator('.journal-apps-slot');await slot.locator('summary').waitFor();assert.equal(await slot.isVisible(),true,'Saving an enabled app reveals the slot bar');await slot.locator('summary').click();await slot.getByRole('button',{name:'Открыть приложение'}).click();
   const external=slot.locator('iframe');await external.waitFor();assert.equal(await external.getAttribute('sandbox'),'allow-scripts');assert.equal(await external.getAttribute('referrerpolicy'),'no-referrer');
   const child=await external.elementHandle().then(el=>el.contentFrame());await child.locator('#access').waitFor();assert.equal(await child.locator('#access').textContent(),'blocked');assert.equal(await child.evaluate(()=>document.referrer),'');
   await noOverflow(page,width);await apps.screenshot({path:`${out}/apps-${width}.png`});
   await page.evaluate(()=>{fourScope={...fourScope,organizationId:auditIds.secondOrganization};fourJournal.setContext();fourManager.setContext();});
-  assert.equal(await apps.locator('iframe').count(),0,'Old organization frame must be removed');await f.context.close();
+  assert.equal(await apps.locator('iframe').count(),0,'Old organization frame must be removed');
+  await page.waitForFunction(()=>{const p=document.querySelector('.journal-apps-slot');return p&&p.hidden===true;});
+  assert.equal(await apps.locator('.journal-apps-slot').isVisible(),false,'Slot bar hides again for an organization without apps');await f.context.close();
  }
  const fixture=await startFixture();server=fixture.server;
  for(const width of [390,760,1440]){
