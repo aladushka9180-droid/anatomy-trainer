@@ -1,7 +1,5 @@
 name: Eldion B03 phase 1 training acceptance
 on:
-  schedule:
-    - cron: '7 20 21 12 *'
   workflow_dispatch:
 permissions:
   contents: read
