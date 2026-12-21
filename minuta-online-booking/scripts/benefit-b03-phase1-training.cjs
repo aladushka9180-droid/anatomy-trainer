@@ -1,5 +1,6 @@
 'use strict';
 // Phase 1 (day D) of the B03 working acceptance on isolated synthetic training data in the production contour.
+// Repeat cohort (attempt 2, 2026-12-21): per-run synthetic phone derived from the run hash; read-only preflight requires exactly one prior training cohort (2026-12-17) and leaves it untouched.
 // Runs only inside the 20:00-24:00 UTC window (organization date = UTC date + 1); otherwise aborts read-only.
 // Logs and sealed evidence carry no secrets: no JWT, password, database URL, public_code, client name or phone.
 
@@ -11,7 +12,13 @@ const SEAL_INFO = 'B03T';
 const SEAL_PAD_BYTES = 20480;
 const SEAL_CHUNK_CHARS = 1200;
 const SEAL_PUBLIC_KEY = 'MCowBQYDK2VuAyEAZmOBXDNpamk8pL5qPaPvU2nftUahRoJQYUB4TchJylo=';
-const SYNTHETIC_PHONE = '70000000001';
+const SYNTHETIC_PHONE = '70000000001'; // first cohort (2026-12-17) training phone; kept only for the read-only prior-cohort guard
+const SYNTHETIC_PHONE_PREFIX = '70';
+const syntheticPhoneFor = runHex => {
+  if (!/^[0-9a-f]{16}$/.test(String(runHex))) throw new Error('bad run hex');
+  const n = BigInt('0x' + runHex.slice(0, 8)) % 1000000000n;
+  return SYNTHETIC_PHONE_PREFIX + (n === 1n ? 2n : n).toString().padStart(9, '0'); // never equals the first cohort phone
+};
 const SYNTHETIC_TIMEZONE = 'Europe/Samara';
 const SYNTHETIC_SLUG_PREFIX = 'b03-training-';
 const PRODUCT_VALIDITY_DAYS = 30;
@@ -128,8 +135,8 @@ function preflightSql() {
     " 'lifecycle_calls_sync',(select position('sync_minuta_benefit_expiry_v150' in p.prosrc)>0 from pg_proc p where p.oid=to_regprocedure('public.get_minuta_benefit_lifecycle_v150(uuid,uuid)')),",
     " 'stub_failclosed',(select position('benefit_not_available' in p.prosrc)>0 and p.prosrc not like '%book_minuta_appointment%' and p.prosrc not like '%insert into%' and p.prosrc not like '%update %' and p.prosrc not like '%benefit_redemptions%' and p.prosrc not like '%benefit_ledger%' and p.prosrc not like '%reserve_minuta%' from pg_proc p where p.oid=to_regprocedure('public.book_minuta_appointment_with_benefit_v115(uuid,text,uuid,uuid,date,time without time zone,text,text,text)')),",
     " 'tables_present',(select count(*) from (values ('organizations'),('organization_memberships'),('performer_profiles'),('locations'),('services'),('client_accounts'),('bookings'),('booking_outcomes'),('booking_events'),('benefit_products'),('benefit_product_services'),('organization_benefit_settings'),('client_benefit_instruments'),('benefit_instrument_service_balances'),('benefit_redemptions'),('benefit_ledger'),('benefit_audit_log'),('benefit_application_requests')) as expected(name) where to_regclass('public.'||expected.name) is not null),",
-    " 'phone_taken',(select count(*) from public.client_accounts where normalized_phone='" + SYNTHETIC_PHONE + "'),",
-    " 'slug_taken',(select count(*) from public.organizations where public_slug like '" + SYNTHETIC_SLUG_PREFIX + "%')",
+    " 'prior_cohort_phone',(select count(*) from public.client_accounts where normalized_phone='" + SYNTHETIC_PHONE + "'),",
+    " 'prior_cohort_orgs',(select count(*) from public.organizations where public_slug like '" + SYNTHETIC_SLUG_PREFIX + "%')",
     ')::text;',
     'rollback;'
   ].join('\n');
@@ -138,6 +145,7 @@ function preflightSql() {
 function seedSql(ids, dates) {
   for (const v of [ids.owner, ids.svc, ids.client, ids.b1, ids.b2, ids.b3]) if (!isUuid(v)) throw new Error('bad uuid');
   if (!/^[0-9a-f]{16}$/.test(ids.runHex)) throw new Error('bad run hex');
+  if (!/^7[0-9]{10}$/.test(String(ids.phone || ''))) throw new Error('bad phone');
   for (const k of ['bookingCodeB1', 'bookingCodeB2', 'bookingCodeB3']) if (!/^B03T-[0-9A-F]{10}$/.test(ids[k])) throw new Error('bad booking code');
   if (!dates || !DATE_RE.test(dates.D) || !DATE_RE.test(dates.utcDate)) throw new Error('bad dates');
   const slug = SYNTHETIC_SLUG_PREFIX + ids.runHex;
@@ -160,7 +168,7 @@ declare
   v_name text:='УЧЕБНАЯ ПРИЁМКА B03 (не клиент)';
 begin
   if not exists(select 1 from auth.users where id=v_owner) then raise exception using errcode='55000',message='b03t_owner_missing'; end if;
-  if exists(select 1 from public.client_accounts where normalized_phone='${SYNTHETIC_PHONE}') then raise exception using errcode='55000',message='b03t_phone_taken'; end if;
+  if exists(select 1 from public.client_accounts where normalized_phone=${sqlLit(ids.phone)}) then raise exception using errcode='55000',message='b03t_phone_taken'; end if;
   if exists(select 1 from public.organizations where public_slug=${sqlLit(slug)}) then raise exception using errcode='55000',message='b03t_slug_taken'; end if;
   v_today:=pg_catalog.timezone('${SYNTHETIC_TIMEZONE}',clock_timestamp())::date;
   if v_today<>${dateLit(dates.D)} or (now() at time zone 'UTC')::date<>${dateLit(dates.utcDate)} then raise exception using errcode='55000',message='b03t_window_mismatch'; end if;
@@ -176,7 +184,7 @@ begin
   if v_n<>1 or v_loc is null then raise exception using errcode='55000',message='b03t_foundation_location'; end if;
   update public.locations set name='Учебная точка B03', address='Учебный адрес B03', timezone='${SYNTHETIC_TIMEZONE}', active=true where id=v_loc;
   insert into public.services(id,performer_id,name,duration_minutes,price_rub,active) values(v_svc,v_owner,'Учебная услуга B03',60,${BOOKING_PRICE_RUB},true);
-  insert into public.client_accounts(id,normalized_phone,access_code_hash) values(v_client,'${SYNTHETIC_PHONE}',repeat('0',64));
+  insert into public.client_accounts(id,normalized_phone,access_code_hash) values(v_client,${sqlLit(ids.phone)},repeat('0',64));
   perform set_config('minuta.booking_organization',v_org::text,true);
   perform set_config('minuta.booking_location',v_loc::text,true);
   insert into public.bookings(id,booking_code,manage_token,performer_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,deposit_amount_rub,payment_status,payment_url,provider_note,booking_policy_snapshot) values
@@ -341,8 +349,9 @@ async function main(deps) {
     repository: null,
     runId: null,
     runUrl: null,
-    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC).',
-    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): one isolated synthetic training organization; phase 1 executed once from the pinned tag commit by a scheduled one-time workflow inside the 20:00-24:00 UTC window; nothing existing is modified.',
+    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC). Repeat cohort (attempt 2): after the 2026-12-18 phase-2 failure caused by a harness expectation bug (expired ledger row deltas are 0, not NULL), owner message 2026-12-21 ("ок сделай если можешь") approving a fresh phase-1+phase-2 cohort pair under the same contour, actor, objects, limits and settlement; the 2026-12-17 training organization stays untouched.',
+    attempt: 2,
+    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): one new isolated synthetic training organization for the repeat cohort (attempt 2); the 2026-12-17 training organization and everything else existing is left untouched; phase 1 executed once from the pinned tag commit by a one-time workflow inside the 20:00-24:00 UTC window.',
     trigger: 'GitHub schedule (cron in the 20:00-24:00 UTC window; workflow_dispatch allowed as fallback) + read-only preflight window guard: Europe/Samara date = UTC date + 1 and UTC hour 20..23, otherwise abort before any mutation',
     actorRole: 'owner',
     productKind: 'certificate',
@@ -495,8 +504,8 @@ async function main(deps) {
     for (const k of ['acl_authenticated_v149', 'acl_authenticated_issue', 'acl_authenticated_workspace', 'acl_authenticated_lifecycle', 'acl_anon_stub', 'r3_uses_business_date', 'r3_cert_cap', 'issue_uses_business_date', 'wrapper_uses_requests', 'workspace_uses_tz', 'sync_uses_org_clock', 'lifecycle_calls_sync', 'stub_failclosed']) requireCheck(pf[k] === true, k);
     for (const k of ['acl_anon_v149', 'acl_authenticated_private_apply']) requireCheck(pf[k] === false, k);
     requireCheck(pf.tables_present === 18, 'tables_present');
-    requireCheck(pf.phone_taken === 0, 'phone_free');
-    requireCheck(pf.slug_taken === 0, 'slug_free');
+    requireCheck(pf.prior_cohort_orgs === 1, 'prior_cohort_single');
+    requireCheck(pf.prior_cohort_phone === 1, 'prior_cohort_phone_single');
     requireCheck(DATE_RE.test(String(pf.utc_date)) && DATE_RE.test(String(pf.samara_date)) && Number.isInteger(pf.utc_hour), 'window_values');
     requireCheck(pf.utc_hour >= 20 && pf.utc_hour <= 23, 'window_hour');
     requireCheck(pf.samara_date === addDays(pf.utc_date, 1), 'window_samara_ahead');
@@ -510,6 +519,7 @@ async function main(deps) {
 
     state.stage = 'auth';
     const runHex = randomBytes(8).toString('hex');
+    const phone = syntheticPhoneFor(runHex);
     email = 'b03-training-' + runHex + '@example.invalid';
     password = randomBytes(24).toString('base64url');
     const created = await adminCall('auth', 'POST', '/users', { email, password, email_confirm: true, user_metadata: { synthetic_training: 'B03' }, app_metadata: { synthetic_training: true } });
@@ -532,7 +542,7 @@ async function main(deps) {
     state.stage = 'seed';
     const ids = {
       owner: userId, svc: randomUUID(), client: randomUUID(),
-      b1: randomUUID(), b2: randomUUID(), b3: randomUUID(), runHex,
+      b1: randomUUID(), b2: randomUUID(), b3: randomUUID(), runHex, phone,
       instrument: null, product: null, org: null, loc: null, slug: SYNTHETIC_SLUG_PREFIX + runHex,
       redemptionB1: null, redemptionB2: null,
       requestIssueYesterday: null, requestIssueToday: null, requestReserveB1: null, requestReleaseB1: null, requestReserveB2: null,
@@ -547,7 +557,7 @@ async function main(deps) {
     ids.org = seedOut.organization;
     ids.loc = seedOut.location;
     state.seedCommitted = true;
-    ev.seed = { method: 'one SQL transaction as postgres: adopts the foundation provisioned by the production auth trigger for the new owner account (performer profile, personal organization renamed to the training organization with slug b03-training-<hex>, primary location Europe/Samara, owner membership), then adds training service (price 1000 RUB), client account with synthetic phone and three synthetic bookings on the organization business date D (09:00, 10:00, 11:00)', businessDate: D, utcDate, note: 'synthetic prehistory is fixture setup built in the same isolated training organization; it is not evidence of real client operations' };
+    ev.seed = { method: 'one SQL transaction as postgres: adopts the foundation provisioned by the production auth trigger for the new owner account (performer profile, personal organization renamed to the training organization with slug b03-training-<hex>, primary location Europe/Samara, owner membership), then adds training service (price 1000 RUB), client account with a per-run synthetic phone (70 + 9 digits derived from the run hash, distinct from the 2026-12-17 cohort phone) and three synthetic bookings on the organization business date D (09:00, 10:00, 11:00)', businessDate: D, utcDate, note: 'synthetic prehistory is fixture setup built in the same isolated training organization; it is not evidence of real client operations' };
     log('B03T_STAGE seed ok bookings=3 timezone=' + SYNTHETIC_TIMEZONE + ' business_date=' + D + ' utc_date=' + utcDate);
 
     state.stage = 'enable';
@@ -671,7 +681,7 @@ async function main(deps) {
     // Public anon call exactly as the website makes it: the deployed fail-closed stub must refuse.
     state.stage = 'public_stub';
     ids.requestPublicProbe = randomUUID();
-    const pubRes = await rpc('public_stub', 'book_minuta_appointment_with_benefit_v115', { p_request_id: ids.requestPublicProbe, p_slug: ids.slug, p_location: ids.loc, p_service: ids.svc, p_date: D, p_time: '11:30:00', p_client_name: 'УЧЕБНЫЙ КЛИЕНТ B03', p_client_phone: SYNTHETIC_PHONE, p_benefit_code: publicCode }, state.cfg.key);
+    const pubRes = await rpc('public_stub', 'book_minuta_appointment_with_benefit_v115', { p_request_id: ids.requestPublicProbe, p_slug: ids.slug, p_location: ids.loc, p_service: ids.svc, p_date: D, p_time: '11:30:00', p_client_name: 'УЧЕБНЫЙ КЛИЕНТ B03', p_client_phone: ids.phone, p_benefit_code: publicCode }, state.cfg.key);
     const pubErr = pgError(pubRes);
     requireCheck(pubRes.ok === false && pubErr.code === 'P0001' && pubErr.message === 'benefit_not_available', 'stub_refused_fail_closed');
     ev.publicBooking = { entrypoint: 'public.book_minuta_appointment_with_benefit_v115', auth: 'anon publishable key (same RPC the public website calls when a benefit code is entered)', date: D, time: '11:30', requestId: ids.requestPublicProbe, httpStatus: pubRes.status, code: pubErr.code, message: pubErr.message, outcome: 'refused_by_deployed_fail_closed_stub', bookingCreated: false, note: 'positive public benefit booking is not observable in the deployed product; public booking route is unobserved' };
@@ -790,5 +800,5 @@ if (require.main === module) {
 
 module.exports = {
   main, realMain, sealFor, splitSealed, openSealed, preflightSql, seedSql, snapshotSql, extractWorkspace, extractLifecycle,
-  SEAL_PUBLIC_KEY, SEAL_PAD_BYTES, SEAL_CHUNK_CHARS, SEAL_INFO, EXPECTED_REF, SYNTHETIC_PHONE, RPC_LIMIT, SNAPSHOT_LIMIT
+  SEAL_PUBLIC_KEY, SEAL_PAD_BYTES, SEAL_CHUNK_CHARS, SEAL_INFO, EXPECTED_REF, SYNTHETIC_PHONE, SYNTHETIC_PHONE_PREFIX, syntheticPhoneFor, RPC_LIMIT, SNAPSHOT_LIMIT
 };

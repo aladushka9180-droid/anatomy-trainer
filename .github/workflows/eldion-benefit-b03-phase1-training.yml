@@ -1,7 +1,7 @@
 name: Eldion B03 phase 1 training acceptance
 on:
   schedule:
-    - cron: '7 20 17 12 *'
+    - cron: '7 20 21 12 *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,17 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: refs/tags/b03-phase1-20261217
+          ref: refs/tags/b03-phase1-retry-20261221
           fetch-depth: 2
           persist-credentials: false
       - name: Require only this phase-1 training acceptance and the reviewed guards
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 1bd6f68282f696ca45018a645c1d3349d1cda5dc
+          test "$(git rev-parse HEAD^)" = f55863fc89bde3a853b76033ae2593e45cb3e2c6
           test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b03-phase1-training.yml minuta-online-booking/scripts/benefit-b03-phase1-training.cjs)"
           test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
-          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b03-phase1-training.cjs)" = 179ffa685e8a40a0f2cc1ecfb009a900d91c0613
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b03-phase1-training.cjs)" = 2c96fd20dab7dc453063693004b556c14d3ea4cf
           command -v psql >/dev/null
       - name: Run the one-pass B03 phase-1 training acceptance and seal the evidence
         shell: bash
