@@ -1,5 +1,6 @@
 'use strict';
 // Phase 2 (day D+1, next evening) of the B03 working acceptance on the isolated synthetic training organization created by phase 1.
+// Repeat cohort (attempt 2, 2026-12-22): phase 2 attaches to the newest synthetic training organization (created by the repeated phase 1 on the previous UTC day); the 2026-12-17 cohort organization stays untouched; expired ledger row deltas are 0 (schema NOT NULL DEFAULT 0).
 // Runs only inside the 20:00-24:00 UTC window; otherwise aborts read-only. Read-only preflight failures never touch the owner account.
 
 const crypto = require('node:crypto');
@@ -10,7 +11,7 @@ const SEAL_INFO = 'B03T';
 const SEAL_PAD_BYTES = 20480;
 const SEAL_CHUNK_CHARS = 1200;
 const SEAL_PUBLIC_KEY = 'MCowBQYDK2VuAyEAZmOBXDNpamk8pL5qPaPvU2nftUahRoJQYUB4TchJylo=';
-const PHASE1_COMMIT = '87268d5e7cbcb4f129e9f231ad798ac9db298bc0';
+const PHASE1_COMMIT = '9438d07ebfb989406dcd3b55b26173b977312ee3'; // repeat-cohort phase 1 (tag b03-phase1-retry-20261221)
 const EXPECTED_ORG_NAME = 'УЧЕБНАЯ ПРИЁМКА B03 (не клиент)';
 const SYNTHETIC_TIMEZONE = 'Europe/Samara';
 const SYNTHETIC_SLUG_PREFIX = 'b03-training-';
@@ -140,6 +141,7 @@ select jsonb_build_object(
    'id',o.id,
    'slug',o.public_slug,
    'name',o.name,
+   'created_utc_date',to_char(o.created_at at time zone 'UTC','YYYY-MM-DD'),
    'status',o.status,
    'public_booking_enabled',o.public_booking_enabled,
    'owner',o.legacy_performer_id,
@@ -154,7 +156,7 @@ select jsonb_build_object(
    'instrument_count',(select count(*) from public.client_benefit_instruments i where i.organization_id=o.id),
    'instrument',(select jsonb_build_object('id',i.id,'product_id',i.product_id,'client_account_id',i.client_account_id,'kind',i.product_snapshot->>'kind','visits_count',coalesce((i.product_snapshot->>'visits_count')::integer,0),'status',i.status,'expires_on',i.expires_on::text,'remaining_amount_rub',i.remaining_amount_rub,'remaining_visits',i.remaining_visits,'issued_by_owner',i.issued_by=o.legacy_performer_id) from public.client_benefit_instruments i where i.organization_id=o.id order by i.issued_at,i.id limit 1),
    'bookings',coalesce((select jsonb_agg(jsonb_build_object('id',b.id,'date',b.booking_date::text,'time',to_char(b.booking_time,'HH24:MI'),'status',b.status,'price',b.total_price_rub,'client_account_id',b.client_account_id) order by b.booking_time,b.id) from public.bookings b where b.organization_id=o.id and b.client_account_id is not null and b.booking_date>=public.minuta_benefit_business_date_v192(o.id)-90 and b.status<>'cancelled'),'[]'::jsonb)
- ) from public.organizations o where o.name=${N} and o.public_slug like ${S} limit 1)
+ ) from public.organizations o where o.name=${N} and o.public_slug like ${S} order by o.created_at desc, o.id desc limit 1)
 )::text;
 rollback;`;
 }
@@ -293,6 +295,7 @@ async function main(deps) {
   const ev = {
     kind: 'ELDION_BENEFIT_B03_TRAINING_ACCEPTANCE_V1',
     phase: 2,
+    attempt: 2,
     ok: false,
     executedAtUtc: null,
     commit: null,
@@ -300,8 +303,8 @@ async function main(deps) {
     runId: null,
     runUrl: null,
     phase1Ref: PHASE1_COMMIT,
-    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC).',
-    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): the isolated synthetic training organization created by phase 1 on day D; phase 2 runs once on the next evening (day D+1 in the organization calendar) from the pinned tag commit by a scheduled one-time workflow inside the 20:00-24:00 UTC window; nothing existing is modified.',
+    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC). Repeat cohort (attempt 2): after the 2026-12-18 phase-2 failure caused by a harness expectation bug (expired ledger row deltas are 0, not NULL), owner message 2026-12-21 ("ок сделай если можешь") approving a fresh phase-1+phase-2 cohort pair under the same contour, actor, objects, limits and settlement; the 2026-12-17 training organization stays untouched.',
+    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): the newest isolated synthetic training organization (repeat cohort, attempt 2, created by the repeated phase 1 on the previous UTC day); phase 2 runs once on the next evening (day D+1 in the organization calendar) from the pinned tag commit by a one-time workflow inside the 20:00-24:00 UTC window; the previous cohort organization and all existing data are left untouched.',
     trigger: 'GitHub schedule (cron in the 20:00-24:00 UTC window; workflow_dispatch allowed as fallback) + read-only preflight window guard: Europe/Samara date = UTC date + 1 and UTC hour 20..23, otherwise abort before any mutation or account change',
     actorRole: 'owner',
     productKind: 'certificate',
@@ -460,11 +463,12 @@ async function main(deps) {
 
     const loc = lastJson(psql('preflight', locateSql(), state.dbEnv.read));
     requireCheck(loc && loc.utc_date === pf.utc_date && loc.samara_date === pf.samara_date && loc.utc_hour === pf.utc_hour, 'window_consistent');
-    requireCheck(loc.org_count === 1, 'training_org_unique');
+    requireCheck(loc.org_count >= 1, 'training_org_present');
     const org = loc.org;
     requireCheck(org && typeof org === 'object', 'training_org_found');
     requireCheck(typeof org.slug === 'string' && /^b03-training-[0-9a-f]{16}$/.test(org.slug), 'slug_shape');
     requireCheck(org.name === EXPECTED_ORG_NAME, 'org_name');
+    requireCheck(org.created_utc_date === addDays(loc.utc_date, -1), 'training_org_created_yesterday_utc');
     requireCheck(org.status === 'active' && org.public_booking_enabled === false, 'org_flags');
     requireCheck(isUuid(org.owner) && isUuid(org.id), 'owner_uuid');
     requireCheck(typeof org.owner_email === 'string' && /^b03-training-[0-9a-f]{16}@example\.invalid$/.test(org.owner_email), 'owner_email_shape');
@@ -503,8 +507,8 @@ async function main(deps) {
     state.ids = ids;
     ev.preflight = { serverMajor: pf.server_major, dbUtc: pf.db_utc || null };
     ev.window = { utcDate: loc.utc_date, utcHour: loc.utc_hour, samaraDate: loc.samara_date, businessDate: loc.samara_date, utcHourRange: '20-23', samaraAheadOfUtc: true };
-    ev.seed = { method: 'none: phase 2 reuses the isolated synthetic training organization created by phase 1 on day D; no new seed data is created', priorPhaseCommit: PHASE1_COMMIT, priorBusinessDate: D, businessDate: next };
-    log('B03T_STAGE preflight ok server_major=' + pf.server_major + ' tables=18 utc_date=' + loc.utc_date + ' samara_date=' + loc.samara_date + ' utc_hour=' + loc.utc_hour + ' training_orgs=1');
+    ev.seed = { method: 'none: phase 2 reuses the newest isolated synthetic training organization created by the repeated phase 1 on the previous UTC day; no new seed data is created', priorPhaseCommit: PHASE1_COMMIT, priorBusinessDate: D, businessDate: next };
+    log('B03T_STAGE preflight ok server_major=' + pf.server_major + ' tables=18 utc_date=' + loc.utc_date + ' samara_date=' + loc.samara_date + ' utc_hour=' + loc.utc_hour + ' training_orgs=' + loc.org_count);
     log('B03T_STAGE locate ok instrument=active remaining=4000 expires_on=' + D + ' bookings=3 audit_count_expected=6');
 
     state.stage = 'auth';
@@ -578,15 +582,15 @@ async function main(deps) {
     ev.timeline.s1ObservedUtc = s1Raw.observed_utc;
     log('B03T_STAGE s1 ok unchanged=true after_refused_issue_and_reserve');
 
-    // Lifecycle view runs the expiry sync in the organization timezone: active -> expired, null-delta ledger row, clock actor.
+    // Lifecycle view runs the expiry sync in the organization timezone: active -> expired, zero-delta ledger row (benefit_ledger deltas are NOT NULL DEFAULT 0), clock actor.
     state.stage = 'lifecycle';
     const lcRaw = rpcBody('lifecycle', await rpc('lifecycle', 'get_minuta_benefit_lifecycle_v150', { p_organization: ids.org, p_client_account: ids.client }, token), 'lifecycle');
     let lc; try { lc = extractLifecycle(lcRaw, ids.owner, ids.instrument); } catch { throw new StageError('lifecycle', 'lifecycle_shape'); }
     requireEqual({ organization_id: lc.organization_id, client_account_id: lc.client_account_id, current_role: lc.current_role, instrument_count: lc.instrument_count }, { organization_id: ids.org, client_account_id: ids.client, current_role: 'owner', instrument_count: 1 }, 'lifecycle_scope');
     requireEqual(lc.instrument, { id: ids.instrument, status: 'expired', expires_on: D, remaining_amount_rub: FACE_VALUE_RUB - BOOKING_PRICE_RUB, remaining_visits: 0, allowed_actions: [], freeze_count: 0, total_frozen_days: 0 }, 'lifecycle_instrument_expired_after_sync');
     requireEqual(lc.history.map(h => h.event_type), ['expired', 'reserved', 'released', 'reserved', 'issued'], 'lifecycle_history_events');
-    requireEqual(lc.history.map(h => [h.amount_delta_rub, h.visits_delta, h.amount_balance_rub, h.visits_balance]), [[null, null, 4000, 0], [-BOOKING_PRICE_RUB, 0, 4000, 0], [BOOKING_PRICE_RUB, 0, 5000, 0], [-BOOKING_PRICE_RUB, 0, 4000, 0], [FACE_VALUE_RUB, 0, 5000, 0]], 'lifecycle_history_amounts');
-    requireEqual(lc.history[0], { event_type: 'expired', amount_delta_rub: null, visits_delta: null, amount_balance_rub: 4000, visits_balance: 0, actor_is_owner: false, actor_null: true }, 'lifecycle_expired_event_clock_actor_null');
+    requireEqual(lc.history.map(h => [h.amount_delta_rub, h.visits_delta, h.amount_balance_rub, h.visits_balance]), [[0, 0, 4000, 0], [-BOOKING_PRICE_RUB, 0, 4000, 0], [BOOKING_PRICE_RUB, 0, 5000, 0], [-BOOKING_PRICE_RUB, 0, 4000, 0], [FACE_VALUE_RUB, 0, 5000, 0]], 'lifecycle_history_amounts');
+    requireEqual(lc.history[0], { event_type: 'expired', amount_delta_rub: 0, visits_delta: 0, amount_balance_rub: 4000, visits_balance: 0, actor_is_owner: false, actor_null: true }, 'lifecycle_expired_event_clock_actor_null');
     requireCheck(lc.history.slice(1).every(h => h.actor_is_owner === true && h.actor_null === false), 'lifecycle_history_actor_owner');
     requireCheck(lc.expired_events === 1, 'lifecycle_expired_once');
     ev.lifecycle = { entrypoint: 'public.get_minuta_benefit_lifecycle_v150', extracted: lc };
@@ -663,7 +667,7 @@ async function main(deps) {
     ev.ok = true;
     ev.executedAtUtc = s4Raw.observed_utc || null;
     ev.ids = evidenceIds(ids);
-    ev.settlement = { finalState: 'day D+1 after the owner-local midnight: certificate expired (expires_on=D), expiry sync event with null deltas and clock actor; B1 released on D, B2 reservation released on D+1 returning 1000 (balance 5000), B3 untouched; organization kept isolated for readback; owner banned after the pass', ownerBanned: true, balanceAndRowsUnchangedOnExpiryRefusal: true };
+    ev.settlement = { finalState: 'day D+1 after the owner-local midnight: certificate expired (expires_on=D), expiry sync event with zero deltas (schema NOT NULL DEFAULT 0) and clock actor; B1 released on D, B2 reservation released on D+1 returning 1000 (balance 5000), B3 untouched; organization kept isolated for readback; owner banned after the pass', ownerBanned: true, balanceAndRowsUnchangedOnExpiryRefusal: true };
     ev.limits = { cohorts: 1, rpcDispatches: dispatches, rpcLimit: RPC_LIMIT, snapshots: state.snapshotsTaken, snapshotsLimit: SNAPSHOT_LIMIT, windowSeconds: Math.round((now().getTime() - startedMs) / 1000) };
     ev.checkCount = checks.length;
     ev.checks = checks;
