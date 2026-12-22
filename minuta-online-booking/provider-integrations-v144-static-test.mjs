@@ -15,9 +15,18 @@ assert.match(html, /data-section-target="paymentProviderPanel">Оплата и �
 assert.match(html, /id="providerIntegrationsDisclosure"[\s\S]*Внешние календари/);
 assert.match(html, /data-provider-integration-form="dikidi"/);
 assert.match(html, /data-provider-integration-form="yclients"/);
-assert.match(html, /Обмен данными не начинается/);
+assert.match(html, /Обмен с внешним сервисом не начинается/);
+assert.match(html, /тестовое подключение/);
+assert.match(html, /data-provider-integration-toggle/);
+assert.match(html, /Журнал ошибок:/);
+assert.match(html, /data-provider-integration-error-list/);
 assert.match(html, /Сохранить черновик/);
 assert.match(module, /Сохранить черновик/);
+assert.match(module, /Последний успешный обмен/);
+assert.match(module, /data-provider-integration-error-list/);
+assert.match(module, /item\.state === 'processed'/);
+assert.match(module, /item\.state === 'failed'/);
+assert.match(module, /item\.errorCode/);
 const integrationMarkup = html.match(/id="providerIntegrationsDisclosure"[\s\S]*?<\/details>\s*<\/section>/)?.[0] || '';
 assert.doesNotMatch(integrationMarkup, /Secret Key|API[- ]?ключ|токен/i);
 assert.match(html, /provider-integrations\.css\?v=\d+/);
@@ -30,6 +39,10 @@ assert.match(module, /get_minuta_provider_connector_read_model_v144/);
 assert.match(module, /configure_minuta_integration_connection_v142/);
 assert.match(module, /p_environment:'testing'/);
 assert.match(module, /p_enabled:false/);
+assert.match(module, /p_enabled:targetEnabled/);
+assert.match(module, /async function toggleConnection/);
+assert.match(module, /Тестовый контур включён/);
+assert.match(module, /Тестовый контур отключён/);
 assert.match(module, /\['owner', 'admin'\]/);
 assert.match(module, /String\(value\.organizationId \|\| ''\) !== String\(organizationId \|\| ''\)/);
 assert.match(module, /!validWorkspace\(result\.data, organizationId\)/);
@@ -53,5 +66,8 @@ assert.doesNotMatch(worker, /integration-management\.js\?v=\d+/,
 assert.match(styles, /grid-template-columns:\s*repeat\(2/);
 assert.match(styles, /@media \(max-width: 760px\)[\s\S]*grid-template-columns:\s*1fr/);
 assert.match(styles, /min-height:\s*44px/);
+assert.doesNotMatch(styles, /#providerIntegrationsDisclosure\s*\{\s*display:\s*none/i,
+  'Test-contour connection controls must be visible to owner/admin');
+assert.match(styles, /\.provider-integration-errors/);
 
 console.log('PrimeTime Pro integrations v144 static checks passed');

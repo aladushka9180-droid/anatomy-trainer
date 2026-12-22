@@ -78,41 +78,62 @@
       return connections.find(item => item.provider === provider && item.environment === 'testing') || null;
     }
 
-    function eventsFor(provider) {
+    function providerEvents(provider) {
       const events = Array.isArray(payload?.recentEvents) ? payload.recentEvents : [];
-      return events.filter(item => item.provider === provider).slice(0, 12);
+      return events.filter(item => item.provider === provider);
+    }
+
+    function eventRow(item) {
+      const event = EVENT_LABELS[item.eventType] || item.eventType || 'Событие';
+      const status = STATE_LABELS[item.state] || item.state || 'Принято';
+      const moment = formatMoment(item.processedAt || item.receivedAt);
+      const failure = item.state === 'failed' && item.errorCode ? ` · ${item.errorCode}` : '';
+      return `<article class="organization-audit-data-row"><div><strong>${escapeHtml(event)}</strong><small>${escapeHtml(moment || 'Время не указано')}</small></div><span><em>${escapeHtml(status)}${escapeHtml(failure)}</em></span></article>`;
     }
 
     function renderProvider(provider) {
       const card = document.querySelector(`[data-provider-integration="${provider}"]`);
       if (!card) return;
       const connection = connectionFor(provider);
-      const events = eventsFor(provider);
+      const allEvents = providerEvents(provider);
+      const events = allEvents.slice(0, 12);
+      const failed = allEvents.filter(item => item.state === 'failed');
+      const lastSuccessEvent = allEvents.find(item => item.state === 'processed'
+        && (item.processedAt || item.receivedAt));
+      const lastSuccess = lastSuccessEvent ? formatMoment(lastSuccessEvent.processedAt || lastSuccessEvent.receivedAt) : '';
       const input = card.querySelector('[data-provider-integration-account]');
       const state = card.querySelector('[data-provider-integration-state]');
       const note = card.querySelector('[data-provider-integration-note]');
       const button = card.querySelector('button[type="submit"]');
+      const toggle = card.querySelector('[data-provider-integration-toggle]');
       const history = card.querySelector('.provider-integration-history');
       const eventList = card.querySelector('[data-provider-integration-events]');
+      const errorCount = card.querySelector('[data-provider-integration-error-count]');
+      const errorList = card.querySelector('[data-provider-integration-error-list]');
       if (input && document.activeElement !== input) input.value = pendingSaves.get(provider)?.accountId || connection?.externalAccountId || '';
-      if (state) state.textContent = connection ? (connection.enabled ? 'Тестовая настройка включена' : 'Черновик сохранён') : 'Черновика нет';
+      if (state) state.textContent = connection ? (connection.enabled ? 'Тестовый контур включён' : 'Черновик сохранён') : 'Черновика нет';
       if (button) button.textContent = 'Сохранить черновик';
+      if (toggle) {
+        toggle.hidden = !connection;
+        if (connection) {
+          toggle.dataset.enabled = connection.enabled ? 'true' : 'false';
+          toggle.textContent = connection.enabled ? 'Отключить тестовый контур' : 'Включить тестовый контур';
+        }
+      }
       if (note) {
-        const last = events[0]?.receivedAt ? formatMoment(events[0].receivedAt) : '';
+        const lastEvent = events[0]?.receivedAt ? formatMoment(events[0].receivedAt) : '';
+        const success = lastSuccess ? `Последний успешный обмен: ${lastSuccess}.` : 'Успешного обмена ещё не было.';
+        const seen = lastEvent ? ` Последнее событие: ${lastEvent}.` : '';
         note.textContent = connection
-          ? connection.enabled
-            ? `Тестовая настройка включена. Подключение к провайдеру здесь не проверяется${last ? ` · последнее событие ${last}` : ''}.`
-            : `Черновик сохранён. Для этой тестовой настройки обмен выключен${last ? ` · последнее событие ${last}` : ''}.`
+          ? `${connection.enabled ? 'Тестовый контур включён' : 'Черновик сохранён'}: обмен с внешним сервисом не выполняется. ${success}${seen}`
           : `Укажите ID филиала в ${provider === 'dikidi' ? 'календаре 1' : 'календаре 2'}. Сохранение черновика не включает обмен данными.`;
       }
       if (history) history.hidden = events.length === 0;
-      if (eventList) eventList.innerHTML = events.map(item => {
-        const event = EVENT_LABELS[item.eventType] || item.eventType || 'Событие';
-        const status = STATE_LABELS[item.state] || item.state || 'Принято';
-        const moment = formatMoment(item.processedAt || item.receivedAt);
-        const failure = item.state === 'failed' && item.errorCode ? ` · ${item.errorCode}` : '';
-        return `<article class="organization-audit-data-row"><div><strong>${escapeHtml(event)}</strong><small>${escapeHtml(moment || 'Время не указано')}</small></div><span><em>${escapeHtml(status)}${escapeHtml(failure)}</em></span></article>`;
-      }).join('');
+      if (eventList) eventList.innerHTML = events.map(eventRow).join('');
+      if (errorCount) errorCount.textContent = String(failed.length);
+      if (errorList) errorList.innerHTML = failed.length
+        ? failed.map(eventRow).join('')
+        : '<p class="provider-integration-empty">Ошибок пока нет.</p>';
     }
 
     function render(error = null) {
@@ -205,6 +226,10 @@
         return;
       }
       const connection = connectionFor(provider);
+      if (connection?.enabled) {
+        notify('Сначала отключите тестовый контур, чтобы изменить черновик.');
+        return;
+      }
       const pending = pendingSaves.get(provider);
       if (connection?.externalAccountId !== accountId && pending?.accountId !== accountId
         && !global.crypto?.randomUUID) {
@@ -235,7 +260,7 @@
       if (!isCurrent()) return;
       setBusy(false);
       const saved = available === true ? connectionFor(provider) : null;
-      if (saved?.externalAccountId === accountId && saved.enabled === false) {
+      if (saved?.externalAccountId === accountId && saved.connectionId === connectionId && saved.enabled === false) {
         pendingSaves.delete(provider);
         notify(`Черновик ${provider === 'dikidi' ? 'календаря 1' : 'календаря 2'} сохранён`);
       } else {
@@ -243,10 +268,51 @@
       }
     }
 
+    async function toggleConnection(provider) {
+      if (!organization?.id || !manager() || busy) return;
+      const connection = connectionFor(provider);
+      if (!connection || !requireWrites()) return;
+      const targetEnabled = !connection.enabled;
+      const organizationId = organization.id;
+      const operationContext = contextRevision;
+      const isCurrent = () => operationContext === contextRevision && organization?.id === organizationId;
+      setBusy(true);
+      try {
+        await db.rpc('configure_minuta_integration_connection_v142', {
+          p_organization:organizationId,
+          p_connection:connection.connectionId,
+          p_provider:provider,
+          p_environment:'testing',
+          p_external_account_id:connection.externalAccountId,
+          p_enabled:targetEnabled
+        });
+      } catch {
+        // The server may have committed before the response was lost.
+      }
+      if (!isCurrent()) return;
+      await load();
+      if (!isCurrent()) return;
+      setBusy(false);
+      const saved = available === true ? connectionFor(provider) : null;
+      if (saved?.connectionId === connection.connectionId && saved.enabled === targetEnabled) {
+        notify(targetEnabled ? 'Тестовый контур включён' : 'Тестовый контур отключён');
+      } else {
+        notify('Не удалось подтвердить изменение тестового контура. Обновите статусы или повторите.');
+      }
+    }
+
     function bind() {
       if (bound) return;
       bound = true;
-      $('#providerIntegrationsDisclosure')?.addEventListener('submit', submit);
+      const disclosure = $('#providerIntegrationsDisclosure');
+      disclosure?.addEventListener('submit', submit);
+      disclosure?.addEventListener('click', event => {
+        const toggle = event.target.closest?.('[data-provider-integration-toggle]');
+        if (!toggle) return;
+        const card = toggle.closest('[data-provider-integration]');
+        const provider = card?.dataset.providerIntegration;
+        if (PROVIDERS.includes(provider)) void toggleConnection(provider);
+      });
       $('#reloadProviderIntegrations')?.addEventListener('click', () => { void load(); });
     }
 
