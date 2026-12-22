@@ -94,7 +94,7 @@ async function fixture({ width=390, theme='pink-porcelain', selected='organizati
     const providerSectionSelections=new Map(), providerSectionPresentation=new Map(), PROVIDER_SECTION_STORAGE_PREFIX='minuta-provider-subsection-v1';
     ${source.match(/const PROVIDER_SECTION_COMPANIONS = Object\.freeze\([\s\S]*?\n\}\);/)[0]}
     let sectionNavigationFrame=0,currentUser={id:'test-user'},sessionGeneration=1;
-    let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
+    let certificateController=null,clientCertificateController=null,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null,orgPlanLicenseController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
     const providerFourController=null,providerFour=async()=>{}; // Exclude unrelated tools from the navigation fixture.
     const organizationController={getActiveOrganization:()=>window.activeOrg};

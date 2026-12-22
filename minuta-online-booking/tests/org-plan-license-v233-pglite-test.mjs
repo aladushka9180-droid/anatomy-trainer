@@ -27,6 +27,8 @@ const plusMonth = async d => scalar(`select ($1::date + interval '1 month')::dat
 const change = (org, req, command, plan, rev, actor = 1) => as(actor)
   .then(() => scalar('select public.change_minuta_org_plan_v233($1,$2,$3,$4,$5) r', [org, R(req), command, plan, rev]));
 const state = async (org = org1, actor = 1) => { await as(actor); return scalar('select public.get_minuta_org_plan_state_v233($1) r', [org]); };
+// A failed BEGIN..COMMIT leaves the session in an aborted transaction: close it like psql would.
+const refusedRollback = async () => { try { await db.exec(rollback); return { message: '' }; } catch (e) { await db.exec('rollback'); return e; } };
 
 try {
   await db.exec(`
@@ -74,7 +76,9 @@ try {
   `);
   await asRoot(); await db.exec(apply);
   // The model is the same four plan cards the cabinet already shows.
-  const plans = (await state()).plans;
+  let s = await state();
+  assert.equal(s.contour, false, 'a real organization starts outside the test contour');
+  const plans = s.plans;
   assert.equal(plans.length, 4);
   assert.deepEqual(plans.map(p => [p.plan, p.title, p.staff_limit, p.location_limit, p.monthly_price_rub, p.annual_price_rub]), [
     ['master', 'Мастер', 1, null, 490, 4900], ['team', 'Команда', 5, 1, 990, 9900],
@@ -93,7 +97,6 @@ try {
   assert.deepEqual(await sql('select id,organization_id,name,active from public.locations order by id'), locationsBefore, 'locations are not touched');
 
   // Free access: no license row means no limits at all.
-  let s = await state();
   assert.equal(s.mode, 'free'); assert.equal(s.revision, 0); assert.equal(s.allowed, true);
   assert.equal(s.staff_used, 1); assert.equal(s.locations_used, 0);
   await asRoot();
@@ -105,11 +108,32 @@ try {
   await db.exec(`delete from public.organization_memberships where organization_id='${org1}' and user_id::text > '00000000-0000-0000-0000-000000000003' and user_id<>'${uSpec}'; delete from public.locations`);
   assert.equal((await state()).staff_used, 1);
 
+  // A real free organization outside the test contour cannot start a tariff and is never
+  // limited by a simulation: even a stray expired license row does not block growth.
+  await assert.rejects(change(org1, 90, 'start', 'team', 0), /test_contour_required/);
+  await asRoot();
+  await db.query(`insert into public.minuta_org_licenses_v233(organization_id,plan,started_on,until_at,revision,updated_by)
+    values ($1,'team',current_date-10,current_date-1,7,$2)`, [org1, uOwner]);
+  await db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'specialist',true,true)`, [org1, U(15)]);
+  await db.query(`insert into public.locations(organization_id,name,active) values ($1,'Вне контура 1',true),($1,'Вне контура 2',true)`, [org1]);
+  s = await state();
+  assert.equal(s.contour, false); assert.equal(s.mode, 'expired'); assert.equal(s.allowed, true, 'simulated license never limits a real free organization');
+  assert.equal(s.staff_used, 2); assert.equal(s.locations_used, 2, 'member and locations were added despite the simulated expired license');
+  await asRoot();
+  await db.query(`delete from public.organization_memberships where organization_id=$1 and user_id=$2`, [org1, U(15)]);
+  await db.query(`delete from public.locations where organization_id=$1`, [org1]);
+  await db.query(`delete from public.minuta_org_licenses_v233 where organization_id=$1`, [org1]);
+
+  // Explicit test contour membership enables the simulated tariff for this organization only.
+  await db.query(`insert into public.minuta_org_plan_contour_v233(organization_id) values ($1)`, [org1]);
+  s = await state();
+  assert.equal(s.contour, true); assert.equal(s.mode, 'free'); assert.equal(s.allowed, true);
+
   // Start: owner only, one calendar month, boundary excluded later.
   await assert.rejects(change(org1, 1, 'start', 'team', 0, 2), /integration_access_denied/);
   await assert.rejects(change(org1, 1, 'start', 'team', 0, 3), /integration_access_denied/);
   await assert.rejects(state(org1, 2), /integration_access_denied/);
-  await asRoot(); await db.query(`insert into public.locations(organization_id,name,is_primary,active) values ($1,'Главный филиал',true,true)`, [org1]);
+  await asRoot(); const primaryLoc = await scalar(`insert into public.locations(organization_id,name,is_primary,active) values ($1,'Главный филиал',true,true) returning id`, [org1]);
   await as(1);
   const until0 = await plusMonth(today);
   let r = await change(org1, 1, 'start', 'team', 0);
@@ -168,6 +192,17 @@ try {
   assert.equal(s.mode, 'expired'); assert.equal(s.allowed, false); assert.equal(s.revision, 3);
   await asRoot();
   await assert.rejects(db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'specialist',true,true)`, [org1, U(19)]), /plan_limit_exceeded/);
+  // UPSERT of an existing member or location without growth is not growth and stays allowed while expired.
+  await db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'admin',true,true)
+    on conflict(organization_id,user_id) do update set role=excluded.role, is_bookable=excluded.is_bookable, active=excluded.active`, [org1, U(11)]);
+  assert.equal((await sql(`select role from public.organization_memberships where organization_id=$1 and user_id=$2`, [org1, U(11)]))[0].role, 'admin');
+  await db.query(`insert into public.locations(id,organization_id,name,is_primary,active) values ($1,$2,'Главный филиал',true,true)
+    on conflict(id) do update set name=excluded.name, is_primary=excluded.is_primary, active=excluded.active`, [primaryLoc, org1]);
+  // Growth through UPSERT is still refused while expired.
+  await assert.rejects(db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'admin',true,true)
+    on conflict(organization_id,user_id) do update set is_bookable=excluded.is_bookable`, [org1, U(16)]), /plan_limit_exceeded/);
+  await assert.rejects(db.query(`insert into public.locations(id,organization_id,name,is_primary,active) values ($1,$2,'Второй выключенный',false,true)
+    on conflict(id) do update set active=excluded.active`, [loc2, org1]), /plan_limit_exceeded/);
   await assert.rejects(change(org1, 5, 'change', 'network', 3), /invalid_plan_transition/);
   await assert.rejects(change(org1, 5, 'renew', 'business', 2), /plan_revision_conflict/);
   r = await change(org1, 5, 'renew', 'business', 3);
@@ -193,12 +228,15 @@ try {
   await db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'specialist',true,true)`, [org1, U(12)]); // 5 bookable now
   await assert.rejects(db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'specialist',true,true)`, [org1, U(19)]), /plan_limit_exceeded/); // 6 > 5
   s = await state(org2, 3);
-  assert.equal(s.mode, 'free'); assert.equal(s.revision, 0);
+  assert.equal(s.contour, false); assert.equal(s.mode, 'free'); assert.equal(s.revision, 0);
+  await assert.rejects(change(org2, 7, 'start', 'master', 0, 3), /test_contour_required/, 'second organization is also outside the contour until listed');
+  await asRoot();
+  await db.query(`insert into public.minuta_org_plan_contour_v233(organization_id) values ($1)`, [org2]);
   await assert.rejects(change(org2, 7, 'start', 'master', 0, 1), /integration_access_denied/);
   r = await change(org2, 7, 'start', 'master', 0, 3);
   assert.equal(r.plan, 'master'); assert.equal(r.revision, 1);
   const master = await state(org2, 3);
-  assert.equal(master.staff_limit, 1); assert.equal(master.location_limit, null); // Master card has no branch cap
+  assert.equal(master.contour, true); assert.equal(master.staff_limit, 1); assert.equal(master.location_limit, null); // Master card has no branch cap
   assert.equal((await state(org1)).revision, 5, 'organizations are isolated');
 
   // Direct tables stay closed to clients.
@@ -206,17 +244,69 @@ try {
   assert.equal(await scalar(`select has_table_privilege('authenticated','public.minuta_org_licenses_v233','select')`), false);
   assert.equal(await scalar(`select has_table_privilege('authenticated','public.minuta_org_license_receipts_v233','select')`), false);
   assert.equal(await scalar(`select has_table_privilege('authenticated','public.minuta_org_plans_v233','select')`), false);
+  assert.equal(await scalar(`select has_table_privilege('authenticated','public.minuta_org_plan_contour_v233','select')`), false);
   await assert.rejects(sql('select * from public.minuta_org_licenses_v233'), /permission denied/);
+  await assert.rejects(scalar(`select public.change_minuta_org_plan_v233($1,$2,'start','team',0)`, [org2, R(99)]), /integration_access_denied/);
 
-  // Rollback removes only the candidate and restores the unconstrained composition.
+  // Rollback is forbidden under locks while any history or non-seed plan data exists.
   await asRoot();
+  const licensesBefore = await sql('select organization_id,plan,started_on::text,until_at::text,revision,updated_by from public.minuta_org_licenses_v233 order by organization_id');
+  const receiptsBefore = await sql('select organization_id,request_id,actor,command,target_plan,expected_revision,result from public.minuta_org_license_receipts_v233 order by organization_id,request_id');
+  const contourBefore = await sql('select organization_id from public.minuta_org_plan_contour_v233 order by organization_id');
+  assert.equal(licensesBefore.length, 2); assert.equal(receiptsBefore.length, 6); assert.equal(contourBefore.length, 2);
+  assert.match(String((await refusedRollback()).message || ''), /org_plan_license_data_retention_hold/);
+  assert.equal(await scalar(`select to_regclass('public.minuta_org_licenses_v233') is null`), false, 'refused rollback keeps the tables');
+  assert.equal(await scalar(`select to_regprocedure('public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer)') is null`), false);
+  assert.deepEqual(await sql('select organization_id,plan,started_on::text,until_at::text,revision,updated_by from public.minuta_org_licenses_v233 order by organization_id'), licensesBefore);
+  assert.deepEqual(await sql('select organization_id,request_id,actor,command,target_plan,expected_revision,result from public.minuta_org_license_receipts_v233 order by organization_id,request_id'), receiptsBefore);
+  assert.deepEqual(await sql('select organization_id from public.minuta_org_plan_contour_v233 order by organization_id'), contourBefore);
+  assert.equal((await state()).revision, 5, 'state still works after the refused rollback');
+  await asRoot();
+
+  // A changed seed row also blocks: the exact standard seed is the only acceptable plan data.
+  await db.query('delete from public.minuta_org_license_receipts_v233');
+  await db.query('delete from public.minuta_org_licenses_v233');
+  await db.query(`update public.minuta_org_plans_v233 set title='Мастер+' where plan='master'`);
+  assert.match(String((await refusedRollback()).message || ''), /org_plan_license_data_retention_hold/);
+  assert.equal(await scalar(`select title from public.minuta_org_plans_v233 where plan='master'`), 'Мастер+');
+  assert.equal(await scalar(`select count(*)::int from public.minuta_org_plans_v233`), 4, 'plans are kept while the seed differs');
+  await db.query(`update public.minuta_org_plans_v233 set title='Мастер' where plan='master'`);
+  // A contour row alone still blocks.
+  assert.match(String((await refusedRollback()).message || ''), /org_plan_license_data_retention_hold/);
+  await db.query('delete from public.minuta_org_plan_contour_v233');
+
+  // Synthetic rows are cleaned: rollback reaches an empty down and is idempotent.
   await db.exec(rollback); await db.exec(rollback);
-  assert.equal(await scalar(`select to_regclass('public.minuta_org_licenses_v233') is null`), true);
-  assert.equal(await scalar(`select to_regprocedure('public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer)') is null`), true);
+  for (const name of ['minuta_org_licenses_v233', 'minuta_org_license_receipts_v233', 'minuta_org_plans_v233', 'minuta_org_plan_contour_v233']) {
+    assert.equal(await scalar(`select to_regclass('public.${name}') is null`), true, name + ' dropped');
+  }
+  for (const sig of ['change_minuta_org_plan_v233(uuid,uuid,text,text,integer)', 'get_minuta_org_plan_state_v233(uuid)',
+    'guard_minuta_org_plan_location_v233()', 'guard_minuta_org_plan_membership_v233()', 'minuta_org_plan_allows_v233(uuid,integer,integer)', 'minuta_org_actual_usage_v233(uuid)']) {
+    assert.equal(await scalar(`select to_regprocedure('public.${sig}') is null`), true, sig + ' dropped');
+  }
+  assert.equal(await scalar(`select count(*)::int from pg_trigger where tgname in ('minuta_org_plan_membership_guard_v233','minuta_org_plan_location_guard_v233')`), 0);
+  // Without the candidate the composition is unconstrained again.
   await db.query(`insert into public.organization_memberships(organization_id,user_id,role,is_bookable,active) values ($1,$2,'specialist',true,true)`, [org1, U(20)]);
   await db.query(`insert into public.locations(organization_id,name,active) values ($1,'После отката',true)`, [org1]);
   assert.equal((await sql(`select count(*)::int c from public.organization_memberships where organization_id=$1 and active and is_bookable`, [org1]))[0].c, 6);
-  console.log('PASS v233 free default, plan start/change/renew, expiry, capacity, history triggers, roles, replay/conflict, isolation, rollback');
+  assert.equal((await sql(`select count(*)::int c from public.locations where organization_id=$1 and active`, [org1]))[0].c, 2);
+
+  // Re-apply works after a clean down and keeps contour gating; then roll back again to empty down.
+  await db.exec(apply);
+  s = await state();
+  assert.equal(s.contour, false); assert.equal(s.mode, 'free');
+  await assert.rejects(change(org1, 8, 'start', 'business', 0), /test_contour_required/);
+  await asRoot();
+  await db.query(`insert into public.minuta_org_plan_contour_v233(organization_id) values ($1)`, [org1]);
+  r = await change(org1, 8, 'start', 'business', 0);
+  assert.equal(r.plan, 'business'); assert.equal(r.revision, 1);
+  await asRoot();
+  await db.query('delete from public.minuta_org_license_receipts_v233');
+  await db.query('delete from public.minuta_org_licenses_v233');
+  await db.query('delete from public.minuta_org_plan_contour_v233');
+  await db.exec(rollback);
+  assert.equal(await scalar(`select to_regclass('public.minuta_org_licenses_v233') is null`), true, 'final state is an empty down');
+  console.log('PASS v233 contour-only limits, free access, plan start/change/renew, expiry upsert, capacity, history triggers, roles, replay/conflict, isolation, locked rollback hold, clean down, re-apply');
 } finally {
   await db.close();
 }

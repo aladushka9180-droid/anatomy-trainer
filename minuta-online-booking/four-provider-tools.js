@@ -5,11 +5,11 @@
   }
   function create(options){
     const {db,$,getScope,requireWrites,normalizePhone,getClients,loadScript,saveDraft,requestConfirmation}=options;
-    let active='',epoch=0,bookingRevision=0,visitRevision=0,guest=null,guestForm=null,manager=null,journal=null,visit=null,clientHolder=null;
+    let active='',epoch=0,bookingRevision=0,visitRevision=0,guest=null,guestForm=null,manager=null,journal=null,report=null,assignment=null,visit=null,clientHolder=null;
     const scopeKey=()=>{const s=getScope();return s?.organizationId&&s?.userId?JSON.stringify([s.organizationId,s.userId,s.generation,s.role]):'';};
     const frames=async()=>{await loadScript('journal-app-frames.js');await loadScript('journal-apps-ui.js');};
     const holder=(id,parent)=>{let el=document.getElementById(id);if(!el){el=document.createElement('div');el.id=id;parent.append(el);}return el;};
-    function reset(){epoch++;active='';if(guestForm?.isConnected&&guest?.snapshot())guestForm.dataset.guestContextInvalid='true';guest?.destroy();guest=null;guestForm=null;manager?.destroy();manager=null;journal?.destroy();journal=null;visit?.destroy();visit=null;clientHolder?.remove();clientHolder=null;}
+    function reset(){epoch++;active='';if(guestForm?.isConnected&&guest?.snapshot())guestForm.dataset.guestContextInvalid='true';guest?.destroy();guest=null;guestForm=null;manager?.destroy();manager=null;journal?.destroy();journal=null;report?.destroy();report=null;assignment?.destroy();assignment=null;visit?.destroy();visit=null;clientHolder?.remove();clientHolder=null;}
     function context(){const next=scopeKey();if(active!==next){reset();active=next;}return next;}
     function valid(key,version){return active===key&&scopeKey()===key&&epoch===version;}
     async function organization(){
@@ -23,6 +23,16 @@
         manager=window.MinutaJournalAppsUI.createManager({db,container,getScope,requireWrites,requestConfirmation});
       }
       manager?.setContext();
+      let developer=false;try{await loadScript('journal-app-developer-ui.js');developer=Boolean(window.MinutaJournalAppsDeveloperUI);}catch{}
+      if(!valid(key,version)||!developer)return;
+      const journalHost=$('#providerBookings')?.parentElement;
+      if(!report&&journalHost)report=window.MinutaJournalAppsDeveloperUI.createReport({db,container:holder('journalAppsDeveloperReport',journalHost),getScope});
+      report?.setContext();
+      if(!assignment&&disclosure&&['owner','admin'].includes(getScope().role)){
+        const container=holder('journalAppsDeveloperManager',disclosure.parentElement);
+        assignment=window.MinutaJournalAppsDeveloperUI.createAssignments({db,container,getScope,requireWrites,requestConfirmation});
+      }
+      assignment?.setContext();
     }
     async function booking(form,draft){
       const key=context(),version=epoch;if(!key||!form?.isConnected)return;

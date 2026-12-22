@@ -150,7 +150,7 @@ async function harness({ digestTicks = 0 } = {}) {
   ctx.localStorage = ctx.window.localStorage;
   for (const name of ['teamCalendarController', 'groupBookingsController', 'integrationController', 'notificationCenterController', 'providerFeedbackController', 'feedbackInboxController',
     'clientFieldsController', 'clientRecordsController', 'clientResultsController', 'clientImportController', 'organizationController', 'resourceController', 'shiftController',
-    'payrollController', 'benefitController', 'loyaltyController', 'inventoryController', 'retentionController',
+    'payrollController', 'benefitController', 'loyaltyController', 'inventoryController', 'retentionController', 'orgPlanLicenseController',
     'batchBookingsController', 'bookingPolicyController', 'dataGovernanceController']) ctx[name] = controllerStub();
   for (const name of ['renderProviderVerification', 'resetReportSessionState', 'stopLiveUpdates', 'restoreTelegramClientSettings',
     'renderTelegramClientSettings', 'renderProviderPhoneState', 'renderProviderSocialState', 'setAuthTabImmediate', 'showFormError',

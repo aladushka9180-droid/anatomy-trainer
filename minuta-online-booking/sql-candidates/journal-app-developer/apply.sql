@@ -87,6 +87,34 @@ begin
   return jsonb_build_object('ok',true,'app_id',p_app,'event_id',p_event,'kind',p_kind,'day',v_day,'recorded',true);
 end $$;
 
+-- 4a. Trusted producer entry point for the backend Edge Function journal-app-events.
+-- service_role carries no end-user JWT, so the authenticated user checked by the
+-- function is passed explicitly. An event is accepted only for an enabled application
+-- and for an active member of its active organization; the day is always the server
+-- date. A client can never call this function directly.
+create or replace function public.record_minuta_journal_app_provider_event_v234(
+  p_actor uuid,p_app uuid,p_event uuid,p_kind text
+) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v_app public.journal_apps_v209%rowtype;
+begin
+  if p_actor is null or p_app is null or p_event is null or p_kind is null or p_kind not in ('use','error') then
+    raise exception using errcode='22023',message='invalid_journal_event';
+  end if;
+  select * into v_app from public.journal_apps_v209 a where a.id=p_app;
+  if not found or not v_app.enabled then
+    raise exception using errcode='42501',message='app_event_denied';
+  end if;
+  if not exists(
+    select 1 from public.organization_memberships m
+    join public.organizations o on o.id=m.organization_id and o.status='active'
+    where m.organization_id=v_app.organization_id and m.user_id=p_actor and m.active
+  ) then
+    raise exception using errcode='42501',message='app_event_denied';
+  end if;
+  return public.record_minuta_journal_app_event_v234(p_app,p_event,p_kind,null);
+end $$;
+
 -- 5. Assignment and revocation by an organization owner/admin (v142 guard).
 -- Re-assigning an existing developer refreshes the origin pin after an application move.
 create or replace function public.assign_minuta_journal_app_developer_v234(
@@ -161,14 +189,65 @@ begin
     'first_day',p_first_day,'last_day',p_last_day,'installs',v_installs,'uses',v_uses,'errors',v_errors);
 end $$;
 
+-- 7. Owner/admin view of the verified developer links of one application (v142 guard).
+-- origin_matches tells the owner whether the link still matches the current app origin.
+create or replace function public.list_minuta_journal_app_developers_v234(
+  p_organization uuid,p_app uuid
+) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare v_actor uuid; v_app public.journal_apps_v209%rowtype; v_developers jsonb;
+begin
+  v_actor:=public.require_minuta_integration_owner_v142(p_organization);
+  if p_app is null then
+    raise exception using errcode='22023',message='invalid_journal_developer';
+  end if;
+  select * into v_app from public.journal_apps_v209 a where a.id=p_app;
+  if not found or v_app.organization_id<>p_organization then
+    raise exception using errcode='42501',message='journal_app_scope_denied';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'developer',d.developer,'origin',d.origin,'origin_matches',d.origin=v_app.origin,'assigned_at',d.assigned_at
+    ) order by d.assigned_at,d.developer),'[]'::jsonb)
+    into v_developers
+    from public.minuta_journal_app_developers_v234 d
+   where d.app_id=p_app and d.organization_id=p_organization;
+  return jsonb_build_object('app_id',p_app,'organization_id',p_organization,'origin',v_app.origin,'developers',v_developers);
+end $$;
+
+-- 8. Developer's own list of linked applications: only explicit assignments of the caller.
+-- A moved origin is reported with origin_matches=false so the developer can ask the owner
+-- to confirm the link again; the report itself stays denied until then.
+create or replace function public.get_minuta_journal_app_developer_reports_v234()
+returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare v_actor uuid:=auth.uid(); v_apps jsonb;
+begin
+  if v_actor is null then raise exception using errcode='42501',message='authentication_required'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'app_id',a.id,'organization_id',a.organization_id,'title',a.title,'origin',a.origin,
+      'link_origin',d.origin,'origin_matches',d.origin=a.origin
+    ) order by a.title,a.id),'[]'::jsonb)
+    into v_apps
+    from public.minuta_journal_app_developers_v234 d
+    join public.journal_apps_v209 a on a.id=d.app_id and a.organization_id=d.organization_id
+   where d.developer=v_actor;
+  return jsonb_build_object('apps',v_apps);
+end $$;
+
 revoke all on function public.journal_app_install_lifecycle_v234(),
   public.record_minuta_journal_app_event_v234(uuid,uuid,text,date),
+  public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text),
   public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid),
   public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid),
-  public.get_minuta_journal_app_stats_v234(uuid,date,date)
+  public.get_minuta_journal_app_stats_v234(uuid,date,date),
+  public.list_minuta_journal_app_developers_v234(uuid,uuid),
+  public.get_minuta_journal_app_developer_reports_v234()
   from public,anon,authenticated,service_role;
 grant execute on function public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid),
   public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid),
-  public.get_minuta_journal_app_stats_v234(uuid,date,date) to authenticated;
+  public.get_minuta_journal_app_stats_v234(uuid,date,date),
+  public.list_minuta_journal_app_developers_v234(uuid,uuid),
+  public.get_minuta_journal_app_developer_reports_v234() to authenticated;
 grant execute on function public.record_minuta_journal_app_event_v234(uuid,uuid,text,date) to service_role;
+grant execute on function public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text) to service_role;
 commit;

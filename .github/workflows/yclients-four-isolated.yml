@@ -2,7 +2,7 @@ name: Eldion four additions isolated tests
 on:
   workflow_dispatch:
   push:
-    branches: [codex/yclients-four-20261216, codex/pro-165-combined, codex/pro-165-startup]
+    branches: [codex/yclients-four-20261216, codex/pro-165-combined, codex/pro-165-startup, codex/pro-yclients-64-48-20261222]
 permissions:
   contents: read
 jobs:
@@ -52,6 +52,38 @@ jobs:
           node minuta-online-booking/tests/provider-booking-v131-browser-test.mjs
           node minuta-online-booking/tests/guest-profile-owner-test.mjs
           node minuta-online-booking/scripts/build-guest-crm-compat-v207.cjs --check
+      - name: Tariff and developer candidate checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/candidate-deps" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.8
+          export MINUTA_PGLITE_MODULE="$RUNNER_TEMP/candidate-deps/node_modules/@electric-sql/pglite/dist/index.js"
+          node minuta-online-booking/tests/org-plan-license-ui-test.mjs
+          node minuta-online-booking/tests/org-plan-license-v233-pglite-test.mjs
+          node minuta-online-booking/tests/journal-app-developer-v234-pglite-test.mjs
+          node minuta-online-booking/tests/journal-app-developer-ui-test.mjs
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with: { deno-version: v2.x }
+      - name: Trusted journal app event producer checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          deno check minuta-online-booking/supabase/functions/journal-app-events/index.ts
+          deno test minuta-online-booking/supabase/functions/journal-app-events/handler_test.ts
+          node minuta-online-booking/tests/journal-app-events-preflight-test.mjs
+      - name: Two-session tariff serialization checks on native PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675'
+          docker pull "$image" >/dev/null
+          container=$(docker run -d -e POSTGRES_PASSWORD=synthetic-only -p 127.0.0.1:55433:5432 "$image")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for n in {1..30}; do docker exec "$container" pg_isready -U postgres >/dev/null && break; sleep 1; done
+          npm install --prefix "$RUNNER_TEMP/pg-client-deps" --no-save --ignore-scripts --no-audit --no-fund pg@8.23.1
+          MINUTA_PG_MODULE="$RUNNER_TEMP/pg-client-deps/node_modules/pg" \
+          MINUTA_TEST_DATABASE_URL="postgres://postgres:synthetic-only@127.0.0.1:55433/postgres" \
+            node minuta-online-booking/tests/org-plan-license-v233-concurrency-test.mjs
       - name: Native PostgreSQL application registry checks without network
         shell: bash
         run: |

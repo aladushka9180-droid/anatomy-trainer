@@ -1,6 +1,7 @@
 -- SOURCE candidate only: not applied to production automatically.
--- Tariff and license model for a test contour. Free access stays the default:
--- an organization without a license row has no plan limits at all.
+-- Tariff and license model for an explicit test contour. Free access stays the default:
+-- an organization without a license row has no plan limits at all, and organizations
+-- outside minuta_org_plan_contour_v233 are never limited even by a simulated license.
 -- No payment provider is called; a license change is confirmed by an idempotent receipt.
 begin;
 set local lock_timeout='5s';
@@ -49,10 +50,20 @@ create table if not exists public.minuta_org_license_receipts_v233 (
   primary key (organization_id, request_id)
 );
 
+-- 3a. Explicit test contour. Plan limits and simulated licenses exist only for the
+-- organizations listed here. Membership is assigned only by the operator in SQL;
+-- no API can add an organization, so a simulation can never limit a real free org.
+create table if not exists public.minuta_org_plan_contour_v233 (
+  organization_id uuid primary key references public.organizations(id) on delete cascade,
+  added_at timestamptz not null default now()
+);
+
 alter table public.minuta_org_plans_v233 enable row level security;
 alter table public.minuta_org_licenses_v233 enable row level security;
 alter table public.minuta_org_license_receipts_v233 enable row level security;
-revoke all on public.minuta_org_plans_v233,public.minuta_org_licenses_v233,public.minuta_org_license_receipts_v233
+alter table public.minuta_org_plan_contour_v233 enable row level security;
+revoke all on public.minuta_org_plans_v233,public.minuta_org_licenses_v233,public.minuta_org_license_receipts_v233,
+  public.minuta_org_plan_contour_v233
   from public,anon,authenticated,service_role;
 
 -- 4. Actual composition of the organization: active bookable specialists and active locations.
@@ -66,7 +77,8 @@ language sql stable security definer set search_path='' as $$
       where l.organization_id=p_organization and l.active);
 $$;
 
--- True when the composition fits. No license row = free access, no limits.
+-- True when the composition fits. Only the explicit test contour is limited:
+-- any other organization keeps free access even if a simulated license row exists.
 -- The end date is outside the term: until_at > today is required.
 create or replace function public.minuta_org_plan_allows_v233(p_organization uuid, p_staff integer, p_locations integer)
 returns boolean
@@ -74,6 +86,7 @@ language plpgsql stable security definer set search_path='' as $$
 declare v_license public.minuta_org_licenses_v233%rowtype; v_plan public.minuta_org_plans_v233%rowtype;
 begin
   if p_organization is null or p_staff is null or p_locations is null or p_staff<0 or p_locations<0 then return false; end if;
+  if not exists(select 1 from public.minuta_org_plan_contour_v233 c where c.organization_id=p_organization) then return true; end if;
   select * into v_license from public.minuta_org_licenses_v233 where organization_id=p_organization;
   if not found then return true; end if;
   if v_license.until_at<=current_date then return false; end if;
@@ -83,16 +96,25 @@ begin
 end $$;
 
 -- 5. Server-side checks for changes of the real composition. Only growth is checked,
--- so releasing a seat or a location is always possible.
+-- so releasing a seat or a location is always possible. Every write takes the same
+-- per-organization advisory lock as change_minuta_org_plan_v233 before counting, so a
+-- count made after the wait uses a fresh statement snapshot and no parallel insert or
+-- plan change can exceed the limit.
 create or replace function public.guard_minuta_org_plan_membership_v233()
 returns trigger language plpgsql security definer set search_path='' as $$
-declare v_rest integer; v_old integer; v_new integer; v_locations integer;
+declare v_rest integer; v_old integer; v_new integer; v_locations integer; v_existing boolean;
 begin
+  perform pg_advisory_xact_lock(hashtextextended(new.organization_id::text,23301));
   select count(*)::integer into v_rest from public.organization_memberships m
     where m.organization_id=new.organization_id and m.active and m.is_bookable and m.user_id<>new.user_id;
   v_new:=v_rest + case when new.active and new.is_bookable then 1 else 0 end;
   if tg_op='INSERT' then
-    v_old:=v_rest;
+    -- INSERT ... ON CONFLICT DO UPDATE fires this trigger before the conflict is
+    -- resolved, so an existing row of the same key counts as the old state: an upsert
+    -- without growth is not growth, while the update trigger still checks any growth.
+    select (m.active and m.is_bookable) into v_existing from public.organization_memberships m
+      where m.organization_id=new.organization_id and m.user_id=new.user_id;
+    v_old:=v_rest + case when coalesce(v_existing,false) then 1 else 0 end;
   elsif old.organization_id=new.organization_id then
     v_old:=v_rest + case when old.active and old.is_bookable then 1 else 0 end;
   else
@@ -109,13 +131,17 @@ end $$;
 
 create or replace function public.guard_minuta_org_plan_location_v233()
 returns trigger language plpgsql security definer set search_path='' as $$
-declare v_rest integer; v_old integer; v_new integer; v_staff integer;
+declare v_rest integer; v_old integer; v_new integer; v_staff integer; v_existing_org uuid; v_existing_active boolean;
 begin
+  perform pg_advisory_xact_lock(hashtextextended(new.organization_id::text,23301));
   select count(*)::integer into v_rest from public.locations l
     where l.organization_id=new.organization_id and l.active and l.id<>new.id;
   v_new:=v_rest + case when new.active then 1 else 0 end;
   if tg_op='INSERT' then
-    v_old:=v_rest;
+    -- Same reasoning as the membership guard: an upsert of an existing location id
+    -- counts its current active state as the old state.
+    select l.organization_id,l.active into v_existing_org,v_existing_active from public.locations l where l.id=new.id;
+    v_old:=v_rest + case when v_existing_org=new.organization_id and coalesce(v_existing_active,false) then 1 else 0 end;
   elsif old.organization_id=new.organization_id then
     v_old:=v_rest + case when old.active then 1 else 0 end;
   else
@@ -144,9 +170,10 @@ for each row execute function public.guard_minuta_org_plan_location_v233();
 create or replace function public.get_minuta_org_plan_state_v233(p_organization uuid)
 returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare v_actor uuid; v_usage record; v_license public.minuta_org_licenses_v233%rowtype; v_plan public.minuta_org_plans_v233%rowtype; v_plans jsonb;
+declare v_actor uuid; v_usage record; v_license public.minuta_org_licenses_v233%rowtype; v_plan public.minuta_org_plans_v233%rowtype; v_plans jsonb; v_contour boolean;
 begin
   v_actor:=public.require_minuta_integration_owner_v142(p_organization);
+  v_contour:=exists(select 1 from public.minuta_org_plan_contour_v233 c where c.organization_id=p_organization);
   select * into v_usage from public.minuta_org_actual_usage_v233(p_organization);
   select jsonb_agg(jsonb_build_object('plan',p.plan,'title',p.title,'staff_limit',p.staff_limit,'location_limit',p.location_limit,
     'monthly_price_rub',p.monthly_price_rub,'annual_price_rub',p.annual_price_rub) order by p.sort_order)
@@ -154,14 +181,14 @@ begin
   select * into v_license from public.minuta_org_licenses_v233 where organization_id=p_organization;
   if found then
     select * into v_plan from public.minuta_org_plans_v233 where plan=v_license.plan;
-    return jsonb_build_object('organization_id',p_organization,
+    return jsonb_build_object('organization_id',p_organization,'contour',v_contour,
       'mode',case when v_license.until_at>current_date then 'licensed' else 'expired' end,
       'plan',v_license.plan,'plan_title',v_plan.title,'started_on',v_license.started_on,'until_at',v_license.until_at,
       'revision',v_license.revision,'staff_limit',v_plan.staff_limit,'location_limit',v_plan.location_limit,
       'staff_used',v_usage.staff,'locations_used',v_usage.locations,
       'allowed',public.minuta_org_plan_allows_v233(p_organization,v_usage.staff,v_usage.locations),'plans',v_plans);
   end if;
-  return jsonb_build_object('organization_id',p_organization,'mode','free','plan',null,'plan_title',null,'started_on',null,
+  return jsonb_build_object('organization_id',p_organization,'contour',v_contour,'mode','free','plan',null,'plan_title',null,'started_on',null,
     'until_at',null,'revision',0,'staff_limit',null,'location_limit',null,'staff_used',v_usage.staff,'locations_used',v_usage.locations,
     'allowed',true,'plans',v_plans);
 end $$;
@@ -182,9 +209,16 @@ begin
      or p_command is null or p_command not in ('start','change','renew') then
     raise exception using errcode='22023',message='invalid_plan_command';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,23301));
+  -- Role, contour and plan catalog are re-checked under the shared lock before any
+  -- replay or write: a role change committed while this call waited for the lock
+  -- must stop both the replay of an old receipt and a new write.
+  v_actor:=public.require_minuta_integration_owner_v142(p_organization);
+  if not exists(select 1 from public.minuta_org_plan_contour_v233 c where c.organization_id=p_organization) then
+    raise exception using errcode='22023',message='test_contour_required';
+  end if;
   select * into v_plan from public.minuta_org_plans_v233 where plan=p_plan;
   if not found then raise exception using errcode='22023',message='invalid_plan'; end if;
-  perform pg_advisory_xact_lock(hashtextextended(p_organization::text,23301));
   select * into v_existing from public.minuta_org_license_receipts_v233
     where organization_id=p_organization and request_id=p_request;
   if found then

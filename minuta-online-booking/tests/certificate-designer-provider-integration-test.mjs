@@ -50,7 +50,7 @@ async function fixture(width=390,{role='specialist',selected='organizationOvervi
     const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     const providerSectionSelections=new Map(),providerSectionPresentation=new Map(),PROVIDER_SECTION_STORAGE_PREFIX='minuta-provider-subsection-v1',PROVIDER_SECTION_COMPANIONS={};
     let sectionNavigationFrame=0,currentUser={id:'user-a'},sessionGeneration=1,selectedClientPhone='';
-    let certificateController=null,clientCertificateController=null,clientCertificateRevision=0,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null;
+    let certificateController=null,clientCertificateController=null,clientCertificateRevision=0,resourceController=null,shiftController=null,payrollController=null,commerceController=null,benefitController=null,loyaltyController=null,inventoryController=null,retentionController=null,orgPlanLicenseController=null;
     const organizationFeatureRequests=new Map();let organizationFeatureContext='',organizationFeatureContextRevision=0;
     const providerFourController=null,providerFour=async()=>{}; // Certificate-only source fixture; no unrelated tools.
     const organizationController={getActiveOrganization:()=>window.activeOrg};

@@ -108,8 +108,8 @@ function providerOrganizationRequests(release) {
   const paths = [...definitions.matchAll(/\b(?:before|script)\s*:\s*'([^']+)'/g)].map(match => match[1]);
   assert.deepEqual([...paths].sort(), [
     'benefit-management.js', 'certificate-designer.js', 'certificate-renderer.js',
-    'commerce-management.js', 'inventory-management.js', 'inventory-soft-ui.js',
-    'loyalty-program-v166.js', 'payroll-management.js', 'resource-management.js',
+    'commerce-management.js', 'four-provider-tools.js', 'inventory-management.js', 'inventory-soft-ui.js',
+    'loyalty-program-v166.js', 'org-plan-license-ui.js', 'payroll-management.js', 'resource-management.js',
     'retention-management.js', 'retention-mobile-ui.js', 'shift-management.js', 'team-schedule-ui.js'
   ], 'Organization features must retain every lazy script and dependency exactly once');
   assert.ok(paths.every(path => /^[a-z0-9][a-z0-9/-]*\.js$/.test(path)), 'Unexpected organization feature path');
@@ -161,7 +161,7 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1147' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1148' },
     { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1112' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
