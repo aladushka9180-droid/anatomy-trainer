@@ -1,7 +1,7 @@
 set -euo pipefail
 umask 077
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "f3d819244fa32c6cae8ae46ccdac5c5675decfc7"
+test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "c896509175ef43680a494e859a1c3faa17f3a936"
 source_path=.github/workflows/eldion-verify-archive-access.yml
 test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
 python3 - "$source_path" <<'PY'
@@ -649,6 +649,18 @@ tg07 deps-present eq "$(sql -c "select to_regprocedure('public.require_minuta_in
   and to_regclass('public.organization_memberships') is not null and to_regclass('public.locations') is not null
   and to_regclass('auth.users') is not null" </dev/null)" t
 echo 'PASS G07 pre-state: no candidate objects, catalog hashes fixed, v142 and v209 dependencies present'
+
+# The portable fallback restore replays ACLs only for public/storage; restore the auth.users
+# rights that production grants to postgres so the candidates install under the production role.
+stage=g07-auth-grants
+checkg07
+sql >/dev/null <<'G07_AUTH_GRANTS'
+grant usage on schema auth to postgres;
+grant select, references on auth.users to postgres;
+G07_AUTH_GRANTS
+tg07 apply-auth-rights eq "$(sql -c "select has_schema_privilege('postgres','auth','USAGE')
+  and has_table_privilege('postgres','auth.users','SELECT')
+  and has_table_privilege('postgres','auth.users','REFERENCES')" </dev/null)" t
 
 stage=g07-install-org
 runf07 postgres org-apply.sql install233.log
