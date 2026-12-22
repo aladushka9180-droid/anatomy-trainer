@@ -4,11 +4,6 @@
   padding-top: 18px;
 }
 
-/* Keep the unfinished connector drafts available internally, but out of the cabinet UI. */
-#providerIntegrationsDisclosure {
-  display: none !important;
-}
-
 .payment-sandbox-disclosure {
   margin: 18px 0;
 }
@@ -247,17 +242,140 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
   justify-self: start;
 }
 
+.provider-integration-card > button {
+  justify-self: start;
+  min-height: 44px;
+}
+
 .provider-integration-card > small {
   color: var(--muted);
   line-height: 1.45;
 }
 
-.provider-integration-history {
+.provider-integration-connection {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.provider-integration-connection[hidden] {
+  display: none;
+}
+
+.provider-integration-connection label,
+.provider-contour-fields label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.provider-integration-connection select,
+.provider-contour-fields select {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--theme-surface, #fff);
+  color: var(--theme-ink, #173b2c);
+  font: 650 12px/1.35 inherit;
+}
+
+.provider-integration-connection > small {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.provider-integration-caveat {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.provider-contour {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--theme-surface, #fff);
+}
+
+.provider-contour-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.provider-contour-head > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.provider-contour-head small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.provider-contour-head strong {
+  font-size: 13px;
+}
+
+.provider-contour-help,
+.provider-contour-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.provider-contour > button,
+.provider-contour form button {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.provider-contour-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.provider-contour-history[hidden],
+.provider-contour [data-provider-contour-errors][hidden] {
+  display: none;
+}
+
+.provider-integration-history,
+.provider-integration-errors {
   margin-top: 2px;
 }
 
-.provider-integration-history[hidden] {
+.provider-integration-history[hidden],
+.provider-integration-errors[hidden] {
   display: none;
+}
+
+.provider-integration-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 @media (max-width: 760px) {
@@ -303,8 +421,15 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
     border-radius: 16px;
   }
 
-  .provider-integration-card form button {
+  .provider-integration-card form button,
+  .provider-integration-card > button,
+  .provider-contour > button,
+  .provider-contour form button {
     width: 100%;
     min-height: 44px;
+  }
+
+  .provider-contour-fields {
+    grid-template-columns: 1fr;
   }
 }

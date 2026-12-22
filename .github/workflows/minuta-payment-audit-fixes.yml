@@ -5,6 +5,12 @@ on:
       - '.github/workflows/minuta-payment-audit-fixes.yml'
       - 'minuta-online-booking/payment-management.js'
       - 'minuta-online-booking/integration-management.js'
+      - 'minuta-online-booking/provider-test-contour.js'
+      - 'minuta-online-booking/provider.html'
+      - 'minuta-online-booking/provider-integrations.css'
+      - 'minuta-online-booking/provider-integrations-v144-static-test.mjs'
+      - 'minuta-online-booking/tests/provider-test-contour-test.mjs'
+      - 'minuta-online-booking/tests/provider-integrations-v144-browser-test.mjs'
       - 'minuta-online-booking/tests/payment-audit-native-test.mjs'
       - 'minuta-online-booking/tests/payment-edge-*.mjs'
       - 'supabase/functions/yookassa-*/**'
@@ -47,6 +53,7 @@ jobs:
           echo "PAYMENT_AUDIT_OUTPUT_DIR=$RUNNER_TEMP/payment-audit-results" >> "$GITHUB_ENV"
       - name: Verify payment and recovery contracts
         run: |
+          node --test minuta-online-booking/tests/provider-test-contour-test.mjs
           node --test minuta-online-booking/tests/payment-edge-integration-test.mjs minuta-online-booking/tests/refund-amount-ux-test.mjs minuta-online-booking/tests/refund-context-recovery-test.mjs
           node minuta-online-booking/yookassa-v87-static-test.mjs
           node minuta-online-booking/provider-integrations-v144-static-test.mjs
