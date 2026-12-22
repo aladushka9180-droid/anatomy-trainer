@@ -1,0 +1,366 @@
+name: YCLIENTS 64 48 production SQL release
+run-name: yclients-64-48 ${{ inputs.phase }} - ${{ inputs.commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        required: true
+        type: choice
+        default: check
+        options: [check, apply]
+      commit_sha:
+        description: Exact 40-character current main commit SHA
+        required: true
+        type: string
+      rehearsal_run_id:
+        description: Successful G07 rehearsal run on the parent commit
+        required: true
+        type: string
+      confirmation:
+        description: APPLY_YCLIENTS_64_48_AFTER_G07 required for apply
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'aladushka9180-droid/anatomy-trainer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: minuta-production
+    env:
+      RELEASE_PHASE: ${{ inputs.phase }}
+      RELEASE_SHA: ${{ inputs.commit_sha }}
+      REHEARSAL_RUN: ${{ inputs.rehearsal_run_id }}
+      RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+      MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      PGSSLMODE: require
+      PGCONNECT_TIMEOUT: '15'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false, fetch-depth: 0 }
+      - name: Pin exact release chain, candidates and G07 rehearsal evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$REHEARSAL_RUN" =~ ^[0-9]+$ ]]
+          test "$RELEASE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD^)" = 12f58e2ab2db46d51477ff1dec7659724253ac15
+          test "$(git rev-parse HEAD^^)" = 74ca4a1a61e412053efaac0bedfbf3b2212d6d65
+          test "$(git rev-parse HEAD^^^)" = c896509175ef43680a494e859a1c3faa17f3a936
+          test "$(git rev-parse HEAD^^^^)" = f3d819244fa32c6cae8ae46ccdac5c5675decfc7
+          test "$(git rev-parse HEAD^^^^^)" = 791dfdcece9789b623577f8d3f8b56b5330d7a4b
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/yclients-64-48-production-release.yml
+          test "$(git rev-parse HEAD^:.github/workflows/eldion-full-recovery-check.yml)" = 80168789159b4288e2e9992f23a510b95314e475
+          test "$(git rev-parse HEAD^:.github/scripts/eldion-g07-rehearsal.sh)" = 9e16e81ed1289141b5f89e733e5b219f361acd99
+          test "$(git show HEAD^:.github/scripts/eldion-g07-rehearsal.sh | sha256sum | cut -d' ' -f1)" = fffac18c1fef8039532b6f19fe465edcd750c1523174f56735bef84c3bd11806
+          test "$(git cat-file -s HEAD^^^^:.github/workflows/eldion-full-recovery-check.yml)" = 538584
+          test "$(git diff --name-only HEAD^^^^^ HEAD^^^^ | LC_ALL=C sort | paste -sd, -)" = .github/workflows/eldion-full-recovery-check.yml
+          for r in HEAD^^^ HEAD^^ HEAD^; do
+            test "$(git diff --name-only "$r^" "$r" | LC_ALL=C sort | paste -sd, -)" = .github/scripts/eldion-g07-rehearsal.sh,.github/workflows/eldion-full-recovery-check.yml
+          done
+          test "$(git show HEAD:minuta-online-booking/sql-candidates/org-plan-license/apply.sql | sha256sum | cut -d' ' -f1)" = e3bc15b1966118d98e926b1952a3bbc2a173c766ee4b5f50757e97a1f5599004
+          test "$(git show HEAD:minuta-online-booking/sql-candidates/org-plan-license/rollback.sql | sha256sum | cut -d' ' -f1)" = 7b3f3b8d6b71666316cc9d23e7dc1d78d51e824674d9bb12411e6f26ad17d776
+          test "$(git show HEAD:minuta-online-booking/sql-candidates/journal-app-developer/apply.sql | sha256sum | cut -d' ' -f1)" = 8aec2750eacda0fd6d385c7496a83c0198bdcea84be79bf6afc4225a2043ee2a
+          test "$(git show HEAD:minuta-online-booking/sql-candidates/journal-app-developer/rollback.sql | sha256sum | cut -d' ' -f1)" = 33dfd77dd1532e9a927253f2c4c291ba823ae14c91dd373b6f63c32cc31aa171
+          test "$(git show 791dfdcece9789b623577f8d3f8b56b5330d7a4b:.github/workflows/minuta-journal-app-events-edge-release.yml | sha256sum | cut -d' ' -f1)" = 72cb1351755e78af5173692b8071abbc9ce2e26bff64750e070cedacdb990ab4
+          if git cat-file -e "791dfdcece9789b623577f8d3f8b56b5330d7a4b^:.github/workflows/minuta-journal-app-events-edge-release.yml" 2>/dev/null; then
+            echo 'YCLIENTS_64_48 failed: edge release workflow predates its release commit' >&2
+            exit 1
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          step_name='Rehearse org plan license and journal app developer candidates on a fresh isolated ACL clone'
+          gh api "$repo/actions/runs/$REHEARSAL_RUN" > "$RUNNER_TEMP/rehearsal-run.json"
+          jq -e --arg path ".github/workflows/eldion-full-recovery-check.yml" --arg sha "12f58e2ab2db46d51477ff1dec7659724253ac15" '
+            .path==$path and .event=="push" and .head_branch=="main" and .head_sha==$sha and
+            .run_attempt==1 and .conclusion=="success" and
+            .repository.full_name==env.GITHUB_REPOSITORY and
+            (now-(.created_at|fromdateiso8601) | .>=0 and .<7200)' "$RUNNER_TEMP/rehearsal-run.json" >/dev/null
+          gh api "$repo/actions/runs/$REHEARSAL_RUN/jobs" > "$RUNNER_TEMP/rehearsal-jobs.json"
+          jq -e --arg sha "12f58e2ab2db46d51477ff1dec7659724253ac15" --arg step "$step_name" '
+            [.jobs[] | select(.run_attempt==1 and .head_sha==$sha and .status=="completed" and .conclusion=="success" and
+              ([.steps[] | select(.name==$step and .status=="completed" and .conclusion=="success")] | length)==1)] as $j |
+            ($j | length)==1 and ($j[0].steps | map(select(.name==$step)) | length)==1' "$RUNNER_TEMP/rehearsal-jobs.json" >/dev/null
+          job_id="$(jq -r --arg sha "12f58e2ab2db46d51477ff1dec7659724253ac15" --arg step "$step_name" '.jobs[] | select(.run_attempt==1 and .head_sha==$sha and .conclusion=="success" and ([.steps[] | select(.name==$step and .conclusion=="success")] | length)==1) | .id' "$RUNNER_TEMP/rehearsal-jobs.json")"
+          [[ "$job_id" =~ ^[0-9]+$ ]]
+          job_name="$(jq -r --arg sha "12f58e2ab2db46d51477ff1dec7659724253ac15" --arg step "$step_name" '.jobs[] | select(.run_attempt==1 and .head_sha==$sha and .conclusion=="success" and ([.steps[] | select(.name==$step and .conclusion=="success")] | length)==1) | .name' "$RUNNER_TEMP/rehearsal-jobs.json")"
+          test -n "$job_name"
+          test "$(printf '%s\n' "$job_name" | wc -l)" = 1
+          gh api "$repo/actions/runs/$REHEARSAL_RUN/artifacts" > "$RUNNER_TEMP/rehearsal-artifacts.json"
+          jq -e --arg name "eldion-full-$REHEARSAL_RUN-1" --arg sha "12f58e2ab2db46d51477ff1dec7659724253ac15" --argjson id 17502995174 --arg digest "sha256:23d11058f920f0d882837f1c37300bbecc91c09a6351a10120eb8e0898e9e7af" '
+            [.artifacts[] | select(.id==$id and .name==$name and .expired==false and .size_in_bytes>0 and
+              .digest==$digest and .workflow_run.head_sha==$sha and .workflow_run.head_branch=="main" and
+              (now-(.created_at|fromdateiso8601) | .>=0 and .<7200) and ((.expires_at|fromdateiso8601) > now))] | length==1' "$RUNNER_TEMP/rehearsal-artifacts.json" >/dev/null
+          gh run view "$REHEARSAL_RUN" --repo "$GITHUB_REPOSITORY" --job "$job_id" --log > "$RUNNER_TEMP/rehearsal.log"
+          awk -F'\t' -v j="$job_name" -v s="$step_name" 'NF>=3 && $1==j && $2==s { sub(/^[^\t]*\t[^\t]*\t/, ""); print }' "$RUNNER_TEMP/rehearsal.log" > "$RUNNER_TEMP/rehearsal-step.log"
+          test -s "$RUNNER_TEMP/rehearsal-step.log"
+          sed -e 's/^\xEF\xBB\xBF//' -e 's/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z \{0,1\}//' "$RUNNER_TEMP/rehearsal-step.log" > "$RUNNER_TEMP/rehearsal-content.log"
+          { grep -vF '^[[' "$RUNNER_TEMP/rehearsal-content.log" | grep -v $'\x1b' || true; } > "$RUNNER_TEMP/rehearsal-plain.log"
+          { grep -E '^(PASS |G07_REHEARSAL_OK$)' "$RUNNER_TEMP/rehearsal-plain.log" || true; } | LC_ALL=C sort > "$RUNNER_TEMP/rehearsal-pass.log"
+          cat > "$RUNNER_TEMP/rehearsal-pass.expected" <<'EXPECTED'
+          G07_REHEARSAL_OK
+          PASS G07 both rollbacks drop only their own objects and restore the exact pre-state
+          PASS G07 journal app developer behavior: link pin, reports, events, duplicates, origin move, revoke, isolation
+          PASS G07 journal app developer installed: 2 private tables, 8 functions, lifecycle trigger, service-only recorder
+          PASS G07 journal rollback refuses inside a rolled-back transaction while a developer link exists
+          PASS G07 journal rollback refuses inside a rolled-back transaction while a lifecycle install event exists
+          PASS G07 org plan license behavior: free access, contour, limits, receipts, expiry, roles, isolation
+          PASS G07 org plan license installed: 4 private tables, 6 functions, 2 guards, authenticated only for state and change
+          PASS G07 org plan license: rollback restores exact pre-state and re-apply restores exact installed state
+          PASS G07 org rollback refuses inside a rolled-back transaction when the standard plan seed was changed
+          PASS G07 org rollback refuses inside a rolled-back transaction while a contour row exists
+          PASS G07 pre-state: no candidate objects, catalog hashes fixed, v142 and v209 dependencies present
+          PASS G07 rehearsal uses the one-time networkless clone with no other client sessions
+          PASS one-time G07 rehearsal container removed
+          PASS pinned G07 org plan license and journal app developer candidates extracted from main by exact SHA256
+          EXPECTED
+          LC_ALL=C sort -o "$RUNNER_TEMP/rehearsal-pass.expected" "$RUNNER_TEMP/rehearsal-pass.expected"
+          if ! cmp -s "$RUNNER_TEMP/rehearsal-pass.expected" "$RUNNER_TEMP/rehearsal-pass.log"; then
+            echo "YCLIENTS_64_48 failed: rehearsal step output does not exactly match the pinned PASS lines ($(wc -l < "$RUNNER_TEMP/rehearsal-pass.log") of $(wc -l < "$RUNNER_TEMP/rehearsal-pass.expected"))" >&2
+            exit 1
+          fi
+          echo 'PASS release chain pinned: main, G07 rehearsal commit, edge release commit, candidate SQL hashes, job step success and exact artifact id/digest'
+      - name: Install PostgreSQL client
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          psql --version
+      - name: Stage pinned candidates, state and dependency SQL
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/rel"
+          mkdir -m 700 "$work"
+          git show HEAD:minuta-online-booking/sql-candidates/org-plan-license/apply.sql > "$work/org-apply.sql"
+          git show HEAD:minuta-online-booking/sql-candidates/journal-app-developer/apply.sql > "$work/journal-apply.sql"
+          cat > "$work/deps.sql" <<'DEPS'
+          select to_regprocedure('public.require_minuta_integration_owner_v142(uuid)') is not null
+            and to_regprocedure('public.save_minuta_journal_app_v209(uuid,uuid,text,text,text[],boolean,integer)') is not null
+            and to_regprocedure('public.get_minuta_journal_apps_v209(uuid)') is not null
+            and to_regclass('public.journal_apps_v209') is not null and to_regclass('public.organizations') is not null
+            and to_regclass('public.organization_memberships') is not null and to_regclass('public.locations') is not null
+            and to_regclass('auth.users') is not null
+            and has_schema_privilege(current_user,'public','USAGE')
+            and has_schema_privilege(current_user,'public','CREATE')
+            and current_user in ('postgres','postgres.cawexmmrqjvothcbgjxr') and current_database()='postgres' as ok;
+          select current_user in ('postgres','postgres.cawexmmrqjvothcbgjxr')
+            and has_schema_privilege(current_user,'auth','USAGE')
+            and has_column_privilege(current_user,'auth.users','id','REFERENCES') as auth_ok;
+          DEPS
+          cat > "$work/prodstate.sql" <<'PRODSTATE'
+          begin read only;
+          set local search_path=pg_catalog;
+          set local timezone='UTC';
+          select :'tag','guard',current_database()='postgres' and current_user in ('postgres','postgres.cawexmmrqjvothcbgjxr'),current_database(),current_user;
+          select :'tag','obj',c.relkind::text,c.relname,pg_get_userbyid(c.relowner),coalesce(c.relacl::text,''),c.relrowsecurity,c.relforcerowsecurity
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relname ~ '_v23[34]$' order by c.relname;
+          select :'tag','fn',p.oid::regprocedure::text,p.prosecdef::text,p.provolatile::text,pg_get_userbyid(p.proowner),coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),''),coalesce(array_to_string(p.proconfig,','),''),md5(regexp_replace(p.prosrc,'[[:space:]]','','g'))
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' order by 3;
+          select :'tag','trg',c.relname,t.tgname,pg_get_triggerdef(t.oid),t.tgenabled::text
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid
+           where not t.tgisinternal and c.relnamespace='public'::regnamespace and t.tgname ~ '_v23[34]$' order by 3,4;
+          select :'tag','tpriv',c.relname,
+           has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+           has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+           has_table_privilege('service_role',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname ~ '_v23[34]$' order by c.relname;
+          select :'tag','fpriv',p.oid::regprocedure::text,
+           has_function_privilege('anon',p.oid,'EXECUTE'),has_function_privilege('authenticated',p.oid,'EXECUTE'),has_function_privilege('service_role',p.oid,'EXECUTE')
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' order by 3;
+          select :'tag','fnother',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select p.oid::regprocedure::text||'|'||p.prosecdef::text||'|'||p.provolatile::text||'|'||pg_get_userbyid(p.proowner)||'|'||coalesce((select string_agg(a::text,',' order by a::text) from unnest(p.proacl) a),'')||'|'||coalesce(array_to_string(p.proconfig,','),'')||'|'||md5(regexp_replace(p.prosrc,'[[:space:]]','','g')) as x
+           from pg_proc p where p.pronamespace='public'::regnamespace and p.proname !~ '_v23[34]$') s;
+          select :'tag','fncount',count(*) from pg_proc p where p.pronamespace='public'::regnamespace;
+          select :'tag','relall',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select c.oid::regclass::text||'|'||c.relkind::text||'|'||pg_get_userbyid(c.relowner)||'|'||coalesce(c.relacl::text,'')||'|'||c.relrowsecurity::text||'|'||c.relforcerowsecurity::text as x
+           from pg_class c where c.relnamespace='public'::regnamespace and c.relkind in ('r','p','v','m','S') and c.relname !~ '_v23[34]$') s;
+          select :'tag','trgall',count(*),encode(sha256(convert_to(coalesce(string_agg(x,chr(10) order by x),''),'UTF8')),'hex') from (
+           select c.oid::regclass::text||'|'||t.tgname||'|'||pg_get_triggerdef(t.oid)||'|'||t.tgenabled::text as x
+           from pg_trigger t join pg_class c on c.oid=t.tgrelid
+           where not t.tgisinternal and c.relnamespace='public'::regnamespace and t.tgname !~ '_v23[34]$') s;
+          select :'tag','rows','organizations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organizations r;
+          select :'tag','rows','organization_memberships',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.organization_memberships r;
+          select :'tag','rows','locations',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.locations r;
+          select :'tag','rows','journal_apps_v209',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(r)::text,chr(10) order by to_jsonb(r)::text),''),'UTF8')),'hex') from public.journal_apps_v209 r;
+          rollback;
+          PRODSTATE
+      - name: Verify release pre-state on production without changes
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000'
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/rel"
+          priv="$work/pre-private.log"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          cd "$work"
+          fail_sql() {
+            echo "Stopped during $1; private database output withheld" >&2
+            grep -Eo '^psql:[^ ]*:[0-9]+:' "$priv" | tail -1 >&2 || true
+            exit 1
+          }
+          runro() {
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v tag="$1" -f prodstate.sql > "$2" 2> "$priv" || fail_sql "read-only state $1"
+          }
+          tg() {
+            [ "$2" = "$3" ] || { printf 'YCLIENTS_64_48 failed: %s\n' "$1" >&2; exit 1; }
+          }
+          cntsec() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { n++ } END { print n+0 }' "$1"; }
+          fieldval() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { print $3 }' "$1"; }
+          runro pre pre.g07
+          tg guard-count "$(cntsec pre.g07 pre guard)" 1
+          tg guard-ok "$(fieldval pre.g07 pre guard)" t
+          tg candidate-empty "$(cntsec pre.g07 pre obj)$(cntsec pre.g07 pre fn)$(cntsec pre.g07 pre trg)$(cntsec pre.g07 pre tpriv)$(cntsec pre.g07 pre fpriv)" 00000
+          tg catalog-lines "$(cntsec pre.g07 pre fnother)/$(cntsec pre.g07 pre fncount)/$(cntsec pre.g07 pre relall)/$(cntsec pre.g07 pre trgall)/$(cntsec pre.g07 pre rows)" 1/1/1/1/4
+          psql "$db" -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f deps.sql > deps.out 2> "$priv" || fail_sql deps
+          tg deps-lines "$(wc -l < deps.out | tr -d ' ')" 2
+          tg deps-present "$(sed -n 1p deps.out)" t
+          tg deps-auth-rights "$(sed -n 2p deps.out)" t
+          echo 'PASS production pre-state: candidate v233/v234 objects absent, dependencies and schema rights present, actual executor USAGE auth and REFERENCES(id) auth.users proven read-only, catalog and protected-row hashes recorded'
+      - name: Apply v233 and v234 atomically in one transaction once on explicit dispatch
+        if: inputs.phase == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=off -c statement_timeout=60000 -c lock_timeout=5000'
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RELEASE_CONFIRMATION" = APPLY_YCLIENTS_64_48_AFTER_G07
+          test "$RELEASE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          work="$RUNNER_TEMP/rel"
+          priv="$work/apply-private.log"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          cd "$work"
+          fail_sql() {
+            echo "Stopped during $1; private database output withheld" >&2
+            grep -Eo '^psql:[^ ]*:[0-9]+:' "$priv" | tail -1 >&2 || true
+            exit 1
+          }
+          tg() {
+            [ "$2" = "$3" ] || { printf 'YCLIENTS_64_48 failed: %s\n' "$1" >&2; exit 1; }
+          }
+          cntsec() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { n++ } END { print n+0 }' "$1"; }
+          fieldval() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { print $3 }' "$1"; }
+          other() { grep -E '\|(fnother|relall|trgall)\|' "$1" | cut -d'|' -f2- > "$2"; }
+          rowsh() { grep -F '|rows|' "$1" | cut -d'|' -f2- > "$2"; }
+          ro_psql() { PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000' psql "$db" "$@"; }
+          ro_psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v tag=preapply -f prodstate.sql > preapply.g07 2> "$priv" || fail_sql 'read-only pre-apply state'
+          tg guard-count "$(cntsec preapply.g07 preapply guard)" 1
+          tg guard-ok "$(fieldval preapply.g07 preapply guard)" t
+          tg candidate-empty "$(cntsec preapply.g07 preapply obj)$(cntsec preapply.g07 preapply fn)$(cntsec preapply.g07 preapply trg)$(cntsec preapply.g07 preapply tpriv)$(cntsec preapply.g07 preapply fpriv)" 00000
+          tg catalog-lines "$(cntsec preapply.g07 preapply fnother)/$(cntsec preapply.g07 preapply fncount)/$(cntsec preapply.g07 preapply relall)/$(cntsec preapply.g07 preapply trgall)/$(cntsec preapply.g07 preapply rows)" 1/1/1/1/4
+          ro_psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f deps.sql > preapply.deps 2> "$priv" || fail_sql 'read-only pre-apply dependencies'
+          tg deps-lines "$(wc -l < preapply.deps | tr -d ' ')" 2
+          tg deps-present "$(sed -n 1p preapply.deps)" t
+          tg deps-auth-rights "$(sed -n 2p preapply.deps)" t
+          other pre.g07 pre.other
+          other preapply.g07 preapply.other
+          cmp -s pre.other preapply.other || { echo 'YCLIENTS_64_48 failed: surrounding catalog changed before apply' >&2; exit 1; }
+          rowsh pre.g07 pre.rows
+          rowsh preapply.g07 preapply.rows
+          cmp -s pre.rows preapply.rows || { echo 'YCLIENTS_64_48 failed: protected rows changed before apply' >&2; exit 1; }
+          test "$(tail -n 1 org-apply.sql)" = 'commit;'
+          test "$(grep -c '^begin;$' org-apply.sql)" = 1
+          test "$(grep -c '^commit;$' org-apply.sql)" = 1
+          test "$(grep -c '^begin;$' journal-apply.sql)" = 1
+          test "$(grep -c '^commit;$' journal-apply.sql)" = 1
+          sed '$d' org-apply.sql > combined-apply.sql
+          awk 'BEGIN{removed=0} { if (!removed && $0=="begin;") { removed=1; next } print } END{ if (!removed) exit 1 }' journal-apply.sql >> combined-apply.sql
+          test "$(grep -c '^begin;$' combined-apply.sql)" = 1
+          test "$(grep -c '^commit;$' combined-apply.sql)" = 1
+          test "$(grep -cE '^(rollback|savepoint|release|start transaction);' combined-apply.sql)" = 0
+          test "$(tail -n 1 combined-apply.sql)" = 'commit;'
+          test "$(sha256sum combined-apply.sql | cut -d' ' -f1)" = a35b3a3db706757be50bc563a28c83d597d172e4a4916b0efb02830c3d5eb2d1
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          if ! psql "$db" -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f combined-apply.sql > combined.out 2> "$priv"; then
+            echo "Stopped during single-transaction v233+v234 apply; both candidates are all-or-nothing, verify state read-only before any retry; private output withheld" >&2
+            grep -Eo '^psql:[^ ]*:[0-9]+:' "$priv" | tail -1 >&2 || true
+            exit 1
+          fi
+          test ! -s combined.out
+          echo 'PASS applied org plan license v233 and journal app developer v234 atomically in one production transaction'
+      - name: Verify installed v233/v234 state and unchanged surroundings without changes
+        if: inputs.phase == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000'
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/rel"
+          priv="$work/post-private.log"
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          cd "$work"
+          fail_sql() {
+            echo "Stopped during $1; private database output withheld" >&2
+            grep -Eo '^psql:[^ ]*:[0-9]+:' "$priv" | tail -1 >&2 || true
+            exit 1
+          }
+          runro() {
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v tag="$1" -f prodstate.sql > "$2" 2> "$priv" || fail_sql "read-only state $1"
+          }
+          tg() {
+            [ "$2" = "$3" ] || { printf 'YCLIENTS_64_48 failed: %s\n' "$1" >&2; exit 1; }
+          }
+          cntsec() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { n++ } END { print n+0 }' "$1"; }
+          cntone() { awk -F'|' -v t="$2" -v sec="$3" -v sig="$4" '$1==t && $2==sec && $3==sig { n++ } END { print n+0 }' "$1"; }
+          fieldval() { awk -F'|' -v t="$2" -v sec="$3" '$1==t && $2==sec { print $3 }' "$1"; }
+          other() { grep -E '\|(fnother|relall|trgall)\|' "$1" | cut -d'|' -f2- > "$2"; }
+          rowsh() { grep -F '|rows|' "$1" | cut -d'|' -f2- > "$2"; }
+          runro post post.g07
+          tg guard-ok "$(fieldval post.g07 post guard)" t
+          tg all-tables "$(cntsec post.g07 post obj)/$(awk -F'|' '$1=="post" && $2=="obj" && $3=="r" && $7=="t" && $8=="f"{n++} END{print n+0}' post.g07)" 6/6
+          tg all-fn "$(cntsec post.g07 post fn)" 14
+          tg all-trg "$(awk -F'|' '$1=="post" && $2=="trg"{print $3"."$4}' post.g07 | sort | paste -sd, -)" "journal_apps_v209.minuta_journal_app_install_lifecycle_v234,locations.minuta_org_plan_location_guard_v233,organization_memberships.minuta_org_plan_membership_guard_v233"
+          tg all-tpriv "$(awk -F'|' '$1=="post" && $2=="tpriv" && $4=="f" && $5=="f" && $6=="f"{n++} END{print n+0}' post.g07)/$(cntsec post.g07 post tpriv)" 6/6
+          tg all-fpriv "$(awk -F'|' '$1=="post" && $2=="fpriv" && $4=="t"{a++} $1=="post" && $2=="fpriv" && $5=="t"{b++} $1=="post" && $2=="fpriv" && $6=="t"{c++} END{print a+0"/"b+0"/"c+0}' post.g07)/$(cntsec post.g07 post fpriv)" 0/7/2/14
+          tg auth-set "$(awk -F'|' '$1=="post" && $2=="fpriv" && $5=="t"{print $3}' post.g07 | sort | paste -sd, -)" "public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid),public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer),public.get_minuta_journal_app_developer_reports_v234(),public.get_minuta_journal_app_stats_v234(uuid,date,date),public.get_minuta_org_plan_state_v233(uuid),public.list_minuta_journal_app_developers_v234(uuid,uuid),public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid)"
+          tg svc-set "$(awk -F'|' '$1=="post" && $2=="fpriv" && $6=="t"{print $3}' post.g07 | sort | paste -sd, -)" "public.record_minuta_journal_app_event_v234(uuid,uuid,text,date),public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text)"
+          for s in 'public.journal_app_install_lifecycle_v234()' 'public.record_minuta_journal_app_event_v234(uuid,uuid,text,date)' 'public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text)' 'public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid)' 'public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid)' 'public.get_minuta_journal_app_stats_v234(uuid,date,date)' 'public.list_minuta_journal_app_developers_v234(uuid,uuid)' 'public.get_minuta_journal_app_developer_reports_v234()' 'public.minuta_org_actual_usage_v233(uuid)' 'public.minuta_org_plan_allows_v233(uuid,integer,integer)' 'public.guard_minuta_org_plan_membership_v233()' 'public.guard_minuta_org_plan_location_v233()' 'public.get_minuta_org_plan_state_v233(uuid)' 'public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer)'; do
+            tg "fn-sig $s" "$(cntone post.g07 post fn "$s")" 1
+          done
+          other pre.g07 pre.other
+          other post.g07 post.other
+          cmp -s pre.other post.other || { echo 'YCLIENTS_64_48 failed: surrounding catalog changed during apply' >&2; exit 1; }
+          rowsh pre.g07 pre.rows
+          rowsh post.g07 post.rows
+          cmp -s pre.rows post.rows || { echo 'YCLIENTS_64_48 failed: protected rows changed during apply' >&2; exit 1; }
+          tg fncount-delta "$(( $(fieldval post.g07 post fncount) - $(fieldval pre.g07 pre fncount) ))" 14
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          echo 'PASS installed state verified: 6 private tables, 14 functions, 3 triggers, exact grants; actual executor auth rights were re-proven read-only before the single-transaction apply; other functions, relations, triggers and protected rows unchanged; main still at release commit'
+          jq -n --arg sha "$RELEASE_SHA" --arg run "$REHEARSAL_RUN" \
+            '{status:"success",commitSha:$sha,rehearsalRunId:($run|tonumber),tables:6,functions:14,triggers:3,functionCountDelta:14,atomicSingleTransaction:true,orderedCandidates:["org-plan-license-v233","journal-app-developer-v234"],otherFunctionsUnchanged:true,otherRelationsUnchanged:true,otherTriggersUnchanged:true,protectedRowsUnchanged:true,productionDatabaseChanged:true}' \
+            > "$work/yclients-64-48-release.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.phase == 'apply'
+        with:
+          name: yclients-64-48-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/rel/yclients-64-48-release.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Remove temporary SQL and private outputs
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/rel" "$RUNNER_TEMP"/rehearsal-*
