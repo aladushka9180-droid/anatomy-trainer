@@ -70,6 +70,7 @@ jobs:
           set -euo pipefail
           deno check minuta-online-booking/supabase/functions/journal-app-events/index.ts
           deno test minuta-online-booking/supabase/functions/journal-app-events/handler_test.ts
+          node minuta-online-booking/tests/journal-app-events-preflight-test.mjs
       - name: Two-session tariff serialization checks on native PostgreSQL
         shell: bash
         run: |

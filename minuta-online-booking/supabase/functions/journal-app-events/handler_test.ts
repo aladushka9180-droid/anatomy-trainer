@@ -91,6 +91,30 @@ Deno.test("preflight, method and origin checks run before authentication", async
   equal(calls.record, 0, "record calls");
 });
 
+Deno.test("preflight allows the bundled Supabase SDK request headers and refuses a foreign origin", async () => {
+  const { calls, handler } = fixture();
+  // Captured from vendor/supabase-2.112.4.min.js functions.invoke with a user session.
+  const sdkHeaders = "apikey, authorization, content-type, x-client-info";
+  const allowed = await handler(new Request("https://functions.invalid/journal-app-events", {
+    method: "OPTIONS",
+    headers: { origin: SITE, "access-control-request-method": "POST", "access-control-request-headers": sdkHeaders },
+  }));
+  equal(allowed.status, 204, "sdk preflight status");
+  equal(allowed.headers.get("access-control-allow-origin"), SITE, "sdk preflight origin");
+  equal(allowed.headers.get("access-control-allow-methods"), "POST, OPTIONS", "sdk preflight methods");
+  const granted = new Set((allowed.headers.get("access-control-allow-headers") || "").split(",").map(name => name.trim().toLowerCase()));
+  for (const name of sdkHeaders.split(", ")) assert(granted.has(name), `preflight must allow ${name}`);
+  const foreign = await handler(new Request("https://functions.invalid/journal-app-events", {
+    method: "OPTIONS",
+    headers: { origin: "https://evil.invalid", "access-control-request-method": "POST", "access-control-request-headers": sdkHeaders },
+  }));
+  equal(foreign.status, 403, "foreign preflight status");
+  equal(foreign.headers.get("access-control-allow-origin"), null, "foreign preflight gets no origin grant");
+  equal((await body(foreign)).error, "origin_denied", "foreign preflight error");
+  equal(calls.verify, 0, "verify calls");
+  equal(calls.record, 0, "record calls");
+});
+
 Deno.test("missing or rejected user token is unauthorized without recording", async () => {
   const missing = fixture();
   const noHeader = await missing.handler(request({ appId: APP, eventId: EVENT, kind: "use" }, { authorization: null }));

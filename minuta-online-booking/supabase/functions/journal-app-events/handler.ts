@@ -87,7 +87,7 @@ export function createJournalAppEventHandler(dependencies: JournalEventDependenc
   const allowedOrigins = new Set([...DEFAULT_ALLOWED_ORIGINS, ...(dependencies.allowedOrigins ?? [])]);
   const corsFor = (origin: string | null) => {
     const headers: Record<string, string> = {
-      "access-control-allow-headers": "authorization, apikey, content-type",
+      "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
       "access-control-allow-methods": "POST, OPTIONS",
       "vary": "Origin",
     };
