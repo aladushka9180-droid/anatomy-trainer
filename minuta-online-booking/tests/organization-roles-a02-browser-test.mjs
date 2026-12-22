@@ -62,7 +62,8 @@ try {
   // Lazy service offers add 1,419 measured bytes to the shell without adding a core file.
   // Telegram and Gmail client sign-in add 3,579 measured shell bytes (3,877,988 on 7c2e84c91 -> 3,881,567); match the startup cap exactly.
   // Same-workspace history refresh adds 1,111 LF bytes to client-import.js (62 assets, no new files).
-  assert.ok(precacheBytes <= 3_882_678, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1148 journal app developer and organization plan cabinet screens add 367 measured bytes (62 assets, no new core files).
+  assert.ok(precacheBytes <= 3_883_045, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
