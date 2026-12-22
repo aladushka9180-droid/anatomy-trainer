@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 const context=vm.createContext({window:{},URL,crypto:{randomUUID:()=> '10000000-0000-4000-8000-000000000001'}});
+const winListeners=[];
+context.window.addEventListener=(type,fn)=>{if(type==='message')winListeners.push(fn);};
+context.window.removeEventListener=(type,fn)=>{if(type==='message'){const index=winListeners.indexOf(fn);if(index>=0)winListeners.splice(index,1);}};
+const fireWin=(data,source)=>{for(const fn of [...winListeners])fn({data,source});};
 for(const file of ['journal-app-frames.js','journal-apps-ui.js'])vm.runInContext(readFileSync(new URL('../'+file,import.meta.url),'utf8'),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(allowed=true){
@@ -37,9 +41,9 @@ function fixture(allowed=true){
 }
 console.log('Application registration lazy read, exact retry and scope invalidation PASS');
 
-function slotFixture(appsFor,tag='journal'){
+function slotFixture(appsFor,tag='journal',options={}){
  let scope={organizationId:'A',userId:'owner',generation:1,role:'owner'};
- const calls=[];
+ const calls=[],invokes=[];
  const doc={createElement(name){const n={tag:name,children:[],listeners:{},attributes:{},value:'',checked:false,open:false,hidden:false,style:{},textContent:'',
    append(...items){this.children.push(...items);},replaceChildren(...items){this.children=[...items];},
    setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.listeners[k]=v;},remove(){this.removed=true;},
@@ -47,9 +51,10 @@ function slotFixture(appsFor,tag='journal'){
    n.ownerDocument=doc;return n;}};
  const container=doc.createElement('div');
  const db={async rpc(name,params){calls.push({name,params});if(name!=='get_minuta_journal_apps_v209')throw Error('Unexpected RPC '+name);const value=appsFor(scope.organizationId);return value&&value.error?value:{data:value};}};
+ if(options.functions)db.functions={invoke(name,init){invokes.push({name,init});return options.functions(name,init);}};
  const controller=context.window.MinutaJournalAppsUI.createSlot({db,container,getScope:()=>scope,slot:tag});
  const panel=container.children[0],list=panel.children.find(n=>n.tag==='div'),status=panel.children.find(n=>n.attributes.role==='status');
- return{controller,panel,list,status,calls,scope:v=>scope=v};
+ return{controller,panel,list,status,calls,invokes,scope:v=>scope=v};
 }
 const appRow=(id,slots,enabled=true)=>({id,title:'Тест '+id,url:'https://'+id+'.invalid/app',origin:'https://'+id+'.invalid',slots,enabled});
 {
@@ -131,4 +136,46 @@ const appRow=(id,slots,enabled=true)=>({id,title:'Тест '+id,url:'https://'+i
  manager.destroy();slot.destroy();
 }
 console.log('Journal apps slot visibility (hidden without enabled apps, shown with them, refreshed on save) PASS');
-
+{
+ // Explicit in-app event from the mounted iframe is relayed to the trusted function; open and load send nothing.
+ const EVENT='11111111-1111-4111-8111-111111111111';
+ const s=slotFixture(org=>({organization_id:org,can_manage:true,apps:[appRow('journal-app',['journal'])]}),'journal',{functions:()=>Promise.resolve({data:{ok:true}})});
+ assert.equal(winListeners.length,0);
+ s.controller.setContext();await tick();
+ s.panel.open=true;s.panel.listeners.toggle();await tick();
+ const section=s.list.children[0],openButton=section.children[1];openButton.listeners.click();
+ const frame=section.children.at(-1);assert.equal(frame.tag,'iframe');
+ const child={tag:'child-window'};frame.contentWindow=child;
+ frame.listeners.load?.();
+ assert.equal(s.invokes.length,0,'mounting, opening and loading the iframe send no event');
+ assert.equal(winListeners.length,1,'slot attaches one message listener for the mounted app');
+ fireWin({type:'minuta-journal-app-event',eventId:EVENT,kind:'use'},child);
+ assert.equal(s.invokes.length,1);
+ assert.equal(s.invokes[0].name,'journal-app-events');
+ assert.deepEqual({...s.invokes[0].init.body},{appId:'journal-app',eventId:EVENT,kind:'use'});
+ fireWin({type:'minuta-journal-app-event',eventId:EVENT,kind:'use'},child);
+ assert.equal(s.invokes.length,1,'repeated event id is relayed once');
+ const FOREIGN='44444444-4444-4444-8444-444444444444';
+ fireWin({type:'minuta-journal-app-event',eventId:FOREIGN,kind:'use'},{});
+ fireWin({type:'minuta-journal-app-event',eventId:FOREIGN,kind:'install'},child);
+ assert.equal(s.invokes.length,1,'foreign source and install kind are not relayed');
+ fireWin({type:'minuta-journal-app-event',eventId:'22222222-2222-4222-8222-222222222222',kind:'error'},child);
+ assert.equal(s.invokes.length,2);assert.equal(s.invokes[1].init.body.kind,'error');
+ s.controller.destroy();assert.equal(winListeners.length,0,'destroy removes the slot listener');
+}
+{
+ // A failing relay never surfaces to the user; a db without functions attaches no listener.
+ const EVENT='33333333-3333-4333-8333-333333333333';
+ const s=slotFixture(org=>({organization_id:org,can_manage:true,apps:[appRow('journal-app',['journal'])]}),'journal',{functions:()=>Promise.reject(new Error('offline'))});
+ s.controller.setContext();await tick();s.panel.open=true;s.panel.listeners.toggle();await tick();
+ const section=s.list.children[0];section.children[1].listeners.click();const child={};section.children.at(-1).contentWindow=child;
+ fireWin({type:'minuta-journal-app-event',eventId:EVENT,kind:'use'},child);await tick();
+ assert.equal(s.invokes.length,1);assert.equal(s.status.textContent,'');
+ s.controller.destroy();
+ const plain=slotFixture(org=>({organization_id:org,can_manage:true,apps:[appRow('plain-app',['journal'])]}));
+ plain.controller.setContext();await tick();plain.panel.open=true;plain.panel.listeners.toggle();await tick();
+ plain.list.children[0].children[1].listeners.click();
+ assert.equal(winListeners.length,0,'without db.functions no listener is attached');
+ plain.controller.destroy();
+}
+console.log('Journal apps event relay (explicit use/error only, approved app id, dedupe, failure isolation, teardown) PASS');

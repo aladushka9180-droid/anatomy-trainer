@@ -533,6 +533,7 @@ let inventoryController = null;
 let retentionController = null;
 let commerceController = null;
 let financeController = null;
+let orgPlanLicenseController = null;
 const organizationFeatureRequests = new Map();
 let organizationFeatureContext = '';
 let organizationFeatureContextRevision = 0;
@@ -18459,7 +18460,8 @@ const organizationFeatureDefinitions = new Map([
   ['benefitsPanel', { script:'benefit-management.js', api:() => window.MinutaBenefits, get:() => benefitController, set:value => { benefitController = value; }, admin:true }],
   ['loyaltyPanel', { before:['four-provider-tools.js','referral-program-v208.js'], script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
   ['inventoryPanel', { before:'inventory-soft-ui.js', script:'inventory-management.js', api:() => window.MinutaInventory, get:() => inventoryController, set:value => { inventoryController = value; }, admin:true }],
-['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}]
+['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}],
+  ['subscriptionSettingsCard',{before:'four-provider-tools.js',script:'org-plan-license-ui.js',api:()=>window.MinutaOrgPlanLicenseUI,get:()=>orgPlanLicenseController,set:v=>{orgPlanLicenseController=v;},admin:false}]
 ]);
 
 function organizationFeatureOptions() {
@@ -18807,6 +18809,7 @@ const organizationController = window.MinutaOrganization.createController({
     retentionController?.setOrganization(organization);
     if (typeof commerceController !== 'undefined') commerceController?.setOrganization(organization);
     if (typeof financeController !== 'undefined') financeController?.setOrganization(organization);
+    void orgPlanLicenseController?.setOrganization(organization);
     batchBookingsController.setOrganization(organization);
     bookingPolicyController.setOrganization(organization);
     groupBookingsController.setOrganization(organization);

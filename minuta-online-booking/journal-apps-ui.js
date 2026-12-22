@@ -55,12 +55,13 @@
   function createSlot({db,container,getScope,slot}) {
     const doc=container.ownerDocument,node=(...args)=>make(doc,...args),panel=node('details','',{class:'minuta-four-tool organization-create journal-apps-slot'});
     panel.hidden=true;panel.append(node('summary','Приложения'));const status=node('p','',{role:'status'}),list=node('div'),reload=node('button','Обновить приложения',{type:'button',class:'secondary-button'});panel.append(status,reload,list);container.append(panel);
+    const relay=typeof db?.functions?.invoke==='function'?event=>{try{const pending=db.functions.invoke('journal-app-events',{body:event});if(pending&&typeof pending.catch==='function')pending.catch(()=>{});}catch{}}:null;
     let active='',epoch=0,frames=[],disposed=false;
     const clear=()=>{epoch++;for(const frame of frames)frame.destroy();frames=[];list.replaceChildren();};
     const refresh=()=>{if(active&&!disposed)void load();};
     async function load(){clear();const snapshot=active,version=epoch;if(!snapshot||disposed)return;const current=()=>!disposed&&active===snapshot&&key(getScope)===snapshot&&epoch===version;const wasOpen=panel.open;if(wasOpen)status.textContent='Загружаем приложения…';try{const r=await db.rpc('get_minuta_journal_apps_v209',{p_organization:getScope().organizationId});if(!current())return;if(r.error||r.data?.organization_id!==getScope().organizationId)throw Error('apps_read_failed');
       const apps=(r.data.apps||[]).filter(app=>app.enabled&&app.slots.includes(slot));if(!apps.length){panel.hidden=true;panel.open=false;status.textContent='';return;}panel.hidden=false;if(!wasOpen||!panel.open)return;
-      for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin]));status.textContent='';
+      for(const app of apps)frames.push(window.MinutaJournalApps.mount(list,app,slot,[app.origin],relay?{onEvent:relay}:undefined));status.textContent='';
       list.querySelectorAll('iframe').forEach(frame=>{frame.style.width='100%';frame.style.height='360px';frame.style.border='0';});
     }catch{if(!current())return;clear();if(wasOpen){status.textContent='Приложения не загрузились. Повторите обновление.';}else{panel.hidden=true;status.textContent='';}}}
     appChangeListeners.add(refresh);panel.addEventListener('toggle',()=>{if(panel.open)void load();else clear();});reload.addEventListener('click',()=>void load());
