@@ -2,7 +2,6 @@ import {
   createJournalAppEventHandler,
   MAX_EVENT_BODY_BYTES,
   type JournalEventDependencies,
-  type JournalEventKind,
 } from "./handler.ts";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -28,8 +27,8 @@ const receipt = (appId: string, eventId: string, kind: string, recorded = true) 
 
 function fixture(overrides: Partial<JournalEventDependencies> = {}) {
   const calls = { verify: 0, record: 0, actor: "", appId: "", eventId: "", kind: "", authorization: "" };
-  const verifyUser = overrides.verifyUser ?? (async () => USER);
-  const recordEvent = overrides.recordEvent ?? (async (_actor: string, appId: string, eventId: string, kind: JournalEventKind) => receipt(appId, eventId, kind));
+  const verifyUser: JournalEventDependencies["verifyUser"] = overrides.verifyUser ?? (async () => USER);
+  const recordEvent: JournalEventDependencies["recordEvent"] = overrides.recordEvent ?? (async (_actor, appId, eventId, kind) => receipt(appId, eventId, kind));
   const dependencies: JournalEventDependencies = {
     ...overrides,
     timeoutMs: overrides.timeoutMs ?? 100,

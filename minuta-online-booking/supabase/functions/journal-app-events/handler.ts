@@ -129,10 +129,11 @@ export function createJournalAppEventHandler(dependencies: JournalEventDependenc
       parsed = null;
     }
     if (!parsed) return json({ ok: false, error: "invalid_request" }, 400, cors);
+    const event = parsed;
 
     let result: JournalEventRecordResult;
     try {
-      result = await bounded(timeoutMs, signal => dependencies.recordEvent(actor, parsed.appId, parsed.eventId, parsed.kind, signal));
+      result = await bounded(timeoutMs, signal => dependencies.recordEvent(actor, event.appId, event.eventId, event.kind, signal));
     } catch (error) {
       const timeout = timedOut(error);
       return json({ ok: false, error: timeout ? "upstream_timeout" : "upstream_failed" }, timeout ? 504 : 502, cors);
@@ -141,7 +142,7 @@ export function createJournalAppEventHandler(dependencies: JournalEventDependenc
       const failure = upstreamFailure(result.error);
       return json({ ok: false, error: failure.error }, failure.status, cors);
     }
-    const saved = receipt(result?.data, parsed.kind);
+    const saved = receipt(result?.data, event.kind);
     if (!saved) return json({ ok: false, error: "invalid_upstream_response" }, 502, cors);
     return json({ ok: true, recorded: saved.recorded, kind: saved.kind, day: saved.day }, 200, cors);
   };
