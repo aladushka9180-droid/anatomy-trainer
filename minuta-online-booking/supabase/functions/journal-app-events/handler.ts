@@ -30,7 +30,7 @@ function json(body: unknown, status: number, cors: Record<string, string>): Resp
 
 async function bounded<T>(timeoutMs: number, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       const error = new DOMException("Timed out", "TimeoutError");
