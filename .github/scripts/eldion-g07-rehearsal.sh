@@ -1,7 +1,7 @@
 set -euo pipefail
 umask 077
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "c896509175ef43680a494e859a1c3faa17f3a936"
+test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p' | head -n 1)" = "74ca4a1a61e412053efaac0bedfbf3b2212d6d65"
 source_path=.github/workflows/eldion-verify-archive-access.yml
 test "$(git hash-object --no-filters "$source_path")" = faa45ea69be43950a87a1983cab4f547454bbc71
 python3 - "$source_path" <<'PY'
@@ -47,6 +47,17 @@ rollbackf07() {
   docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d eldion_rehearsal -f - <"$1" >"$2" 2>"$3" || rc=$?
   return "$rc"
 }
+probef07() {
+  local rc=0
+  checkg07
+  {
+    printf 'begin;\n'
+    cat "$1"
+    cat "$2"
+    printf 'rollback;\n'
+  } | docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d eldion_rehearsal -f - >"$3" 2>"$4" || rc=$?
+  return "$rc"
+}
 holderr07() {
   if [ "$(grep -c '^psql:<stdin>:[0-9][0-9]*: ERROR:  ' "$1")" != 1 ] || ! grep -qx "psql:<stdin>:[0-9][0-9]*: ERROR:  $2: $3" "$1"; then
     printf 'CHECKG07 failed: %s expected exact closed error %s %s\n' "$stage" "$2" "$3" >&2
@@ -85,6 +96,14 @@ test "$(sha256sum org-apply.sql | cut -d' ' -f1)" = e3bc15b1966118d98e926b1952a3
 test "$(sha256sum org-rollback.sql | cut -d' ' -f1)" = 7b3f3b8d6b71666316cc9d23e7dc1d78d51e824674d9bb12411e6f26ad17d776
 test "$(sha256sum journal-apply.sql | cut -d' ' -f1)" = 8aec2750eacda0fd6d385c7496a83c0198bdcea84be79bf6afc4225a2043ee2a
 test "$(sha256sum journal-rollback.sql | cut -d' ' -f1)" = 33dfd77dd1532e9a927253f2c4c291ba823ae14c91dd373b6f63c32cc31aa171
+test "$(grep -cx 'begin;' org-rollback.sql)" = 1
+test "$(grep -cx 'commit;' org-rollback.sql)" = 1
+grep -vx 'begin;' org-rollback.sql | grep -vx 'commit;' > org-rollback-body.sql
+tg07 org-rollback-body-tx eq "$(grep -Ec '^[[:space:]]*(begin|commit|rollback|start[[:space:]]+transaction|savepoint)[[:space:]]*;' org-rollback-body.sql || true)" 0
+test "$(grep -cx 'begin;' journal-rollback.sql)" = 1
+test "$(grep -cx 'commit;' journal-rollback.sql)" = 1
+grep -vx 'begin;' journal-rollback.sql | grep -vx 'commit;' > journal-rollback-body.sql
+tg07 journal-rollback-body-tx eq "$(grep -Ec '^[[:space:]]*(begin|commit|rollback|start[[:space:]]+transaction|savepoint)[[:space:]]*;' journal-rollback-body.sql || true)" 0
 echo 'PASS pinned G07 org plan license and journal app developer candidates extracted from main by exact SHA256'
 
 cat > stateg07.sql <<'G07_STATE_SQL'
@@ -650,8 +669,10 @@ tg07 deps-present eq "$(sql -c "select to_regprocedure('public.require_minuta_in
   and to_regclass('auth.users') is not null" </dev/null)" t
 echo 'PASS G07 pre-state: no candidate objects, catalog hashes fixed, v142 and v209 dependencies present'
 
-# The portable fallback restore replays ACLs only for public/storage; restore the auth.users
-# rights that production grants to postgres so the candidates install under the production role.
+# The portable fallback restore replays ACLs only for public/storage; this one-time
+# networkless rehearsal clone therefore mirrors the auth rights that production grants to
+# postgres so the candidates install under the production role. These grants are rehearsal-only
+# and never touch production, where the executor's rights are proven read-only in deps.sql.
 stage=g07-auth-grants
 checkg07
 sql >/dev/null <<'G07_AUTH_GRANTS'
@@ -675,6 +696,13 @@ tg07 org-trg eq "$(awk -F'|' '$1=="inst233" && $2=="trg"{print $3"."$4}' inst233
 tg07 org-tpriv eq "$(awk -F'|' '$1=="inst233" && $2=="tpriv" && $4=="f" && $5=="f" && $6=="f"{n++} END{print n+0}' inst233.g07)/$(cntsec inst233.g07 inst233 tpriv)" 4/4
 tg07 org-fpriv eq "$(awk -F'|' '$1=="inst233" && $2=="fpriv" && $4=="t"{a++} $1=="inst233" && $2=="fpriv" && $5=="t"{b++} $1=="inst233" && $2=="fpriv" && $6=="t"{c++} END{print a+0"/"b+0"/"c+0}' inst233.g07)/$(cntsec inst233.g07 inst233 fpriv)" 0/2/0/6
 tg07 org-auth-set eq "$(awk -F'|' '$1=="inst233" && $2=="fpriv" && $5=="t"{print $3}' inst233.g07 | sort | paste -sd, -)" "public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer),public.get_minuta_org_plan_state_v233(uuid)"
+tg07 org-owner eq "$(awk -F'|' '$1=="inst233" && $2=="obj"{n++; if($5=="postgres" && $6!="")o++} $1=="inst233" && $2=="fn"{m++; if($6=="postgres" && $4=="true" && $7!="" && $8=="search_path=\"\"")k++} END{print n+0"/"o+0"/"m+0"/"k+0}' inst233.g07)" 4/4/6/6
+tg07 org-acl eq "$(sql -c "select
+  (select count(*)=0 from pg_class c, aclexplode(c.relacl) a where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname ~ '_v233$' and a.grantee<>c.relowner)
+  and (select count(*)=0 from pg_proc p, aclexplode(p.proacl) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v233$' and a.grantee<>p.proowner and not (a.grantee='authenticated'::regrole and a.privilege_type='EXECUTE' and p.proname in ('change_minuta_org_plan_v233','get_minuta_org_plan_state_v233')))
+  and (select count(*)=2 from pg_proc p, aclexplode(p.proacl) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v233$' and a.grantee='authenticated'::regrole and a.privilege_type='EXECUTE')
+  and (select count(*)=0 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v233$' and a.grantee=0)
+  and (select count(*)=0 from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) a where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname ~ '_v233$' and a.grantee=0)" </dev/null)" t
 for s in 'public.minuta_org_actual_usage_v233(uuid)' 'public.minuta_org_plan_allows_v233(uuid,integer,integer)' 'public.guard_minuta_org_plan_membership_v233()' 'public.guard_minuta_org_plan_location_v233()' 'public.get_minuta_org_plan_state_v233(uuid)' 'public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer)'; do
   tg07 "org-sig $s" eq "$(cntone inst233.g07 inst233 fn "$s")" 1
 done
@@ -700,34 +728,53 @@ echo 'PASS G07 org plan license behavior: free access, contour, limits, receipts
 
 stage=g07-hold233
 checkg07
-sql <<'HOLD233'
+cat > probe-org-contour.sql <<'P233A'
 insert into public.organizations(id,name,public_slug) values ('f0700001-0000-4000-8000-0000000000a1','Г07 Удержание','g07-hold-org');
 insert into public.minuta_org_plan_contour_v233(organization_id) values ('f0700001-0000-4000-8000-0000000000a1');
-HOLD233
+P233A
 rc=0
-rollbackf07 org-rollback.sql hold233.log hold233.err || rc=$?
+probef07 probe-org-contour.sql org-rollback-body.sql hold233.log hold233.err || rc=$?
 checkg07
 tg07 hold233-rc eq "$([ "$rc" -ne 0 ] && echo refused || echo applied)" refused
 holderr07 hold233.err 55000 org_plan_license_data_retention_hold
-tg07 hold233-alive eq "$(sql -c "select to_regclass('public.minuta_org_licenses_v233') is not null
+tg07 hold233-out eq "$(wc -c < hold233.log | tr -d ' ')" 0
+statef07 supabase_admin probe233a probe233a.g07
+checkg07
+snapf07 inst233.g07 inst233.snap
+snapf07 probe233a.g07 probe233a.snap
+cmp -s inst233.snap probe233a.snap
+tg07 hold233-clean eq "$(sql -c "select to_regclass('public.minuta_org_licenses_v233') is not null
   and to_regprocedure('public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer)') is not null
-  and (select count(*)=1 from public.minuta_org_plan_contour_v233)" </dev/null)" t
-echo 'PASS G07 org rollback refuses to drop tables while a contour row exists'
-sql <<'HOLD233CLEAN'
-delete from public.minuta_org_plan_contour_v233;
-delete from public.organizations where id='f0700001-0000-4000-8000-0000000000a1';
+  and (select count(*)=0 from public.minuta_org_plan_contour_v233)
+  and (select count(*)=0 from public.minuta_org_licenses_v233)
+  and (select count(*)=0 from public.minuta_org_license_receipts_v233)
+  and (select count(*)=4 from public.minuta_org_plans_v233)
+  and (select title='Мастер' from public.minuta_org_plans_v233 where plan='master')
+  and (select count(*)=0 from public.organizations where id='f0700001-0000-4000-8000-0000000000a1')
+  and (select count(*)=0 from public.organization_group_booking_settings where organization_id='f0700001-0000-4000-8000-0000000000a1')
+  and (select count(*)=0 from public.organization_notification_channels where organization_id='f0700001-0000-4000-8000-0000000000a1')" </dev/null)" t
+echo 'PASS G07 org rollback refuses inside a rolled-back transaction while a contour row exists'
+stage=g07-hold233seed
+checkg07
+cat > probe-org-seed.sql <<'P233B'
 update public.minuta_org_plans_v233 set title='Мастер+' where plan='master';
-HOLD233CLEAN
+P233B
 rc=0
-rollbackf07 org-rollback.sql hold233.log hold233.err || rc=$?
+probef07 probe-org-seed.sql org-rollback-body.sql hold233b.log hold233b.err || rc=$?
 checkg07
 tg07 hold233-seed-rc eq "$([ "$rc" -ne 0 ] && echo refused || echo applied)" refused
-holderr07 hold233.err 55000 org_plan_license_data_retention_hold
+holderr07 hold233b.err 55000 org_plan_license_data_retention_hold
+tg07 hold233-seed-out eq "$(wc -c < hold233b.log | tr -d ' ')" 0
+statef07 supabase_admin probe233b probe233b.g07
+checkg07
+snapf07 probe233b.g07 probe233b.snap
+cmp -s inst233.snap probe233b.snap
 tg07 hold233-seed-kept eq "$(sql -c "select to_regclass('public.minuta_org_plans_v233') is not null
   and (select count(*)=4 from public.minuta_org_plans_v233)
-  and (select title='Мастер+' from public.minuta_org_plans_v233 where plan='master')" </dev/null)" t
-sql -c "update public.minuta_org_plans_v233 set title='Мастер' where plan='master'" </dev/null >/dev/null
-echo 'PASS G07 org rollback refuses to drop tables when the standard plan seed was changed'
+  and (select title='Мастер' from public.minuta_org_plans_v233 where plan='master')
+  and (select count(*)=0 from public.minuta_org_plan_contour_v233)
+  and (select count(*)=0 from public.organizations where id='f0700001-0000-4000-8000-0000000000a1')" </dev/null)" t
+echo 'PASS G07 org rollback refuses inside a rolled-back transaction when the standard plan seed was changed'
 
 stage=g07-rollback-org
 runf07 postgres org-rollback.sql rollback233.log
@@ -761,6 +808,14 @@ tg07 all-tpriv eq "$(awk -F'|' '$1=="inst234" && $2=="tpriv" && $4=="f" && $5=="
 tg07 all-fpriv eq "$(awk -F'|' '$1=="inst234" && $2=="fpriv" && $4=="t"{a++} $1=="inst234" && $2=="fpriv" && $5=="t"{b++} $1=="inst234" && $2=="fpriv" && $6=="t"{c++} END{print a+0"/"b+0"/"c+0}' inst234.g07)/$(cntsec inst234.g07 inst234 fpriv)" 0/7/2/14
 tg07 auth-set eq "$(awk -F'|' '$1=="inst234" && $2=="fpriv" && $5=="t"{print $3}' inst234.g07 | sort | paste -sd, -)" "public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid),public.change_minuta_org_plan_v233(uuid,uuid,text,text,integer),public.get_minuta_journal_app_developer_reports_v234(),public.get_minuta_journal_app_stats_v234(uuid,date,date),public.get_minuta_org_plan_state_v233(uuid),public.list_minuta_journal_app_developers_v234(uuid,uuid),public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid)"
 tg07 svc-set eq "$(awk -F'|' '$1=="inst234" && $2=="fpriv" && $6=="t"{print $3}' inst234.g07 | sort | paste -sd, -)" "public.record_minuta_journal_app_event_v234(uuid,uuid,text,date),public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text)"
+tg07 all-owner eq "$(awk -F'|' '$1=="inst234" && $2=="obj"{n++; if($5=="postgres" && $6!="")o++} $1=="inst234" && $2=="fn"{m++; if($6=="postgres" && $7!="" && $8=="search_path=\"\""){k++; if($4=="true")d++; if($3=="public.journal_app_install_lifecycle_v234()" && $4=="false")i++}} END{print n+0"/"o+0"/"m+0"/"k+0"/"d+0"/"i+0}' inst234.g07)" 6/6/14/14/13/1
+tg07 all-acl eq "$(sql -c "select
+  (select count(*)=0 from pg_class c, aclexplode(c.relacl) a where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname ~ '_v23[34]$' and a.grantee<>c.relowner)
+  and (select count(*)=0 from pg_proc p, aclexplode(p.proacl) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' and a.grantee<>p.proowner and not (a.privilege_type='EXECUTE' and ((a.grantee='authenticated'::regrole and p.proname in ('assign_minuta_journal_app_developer_v234','change_minuta_org_plan_v233','get_minuta_journal_app_developer_reports_v234','get_minuta_journal_app_stats_v234','get_minuta_org_plan_state_v233','list_minuta_journal_app_developers_v234','revoke_minuta_journal_app_developer_v234')) or (a.grantee='service_role'::regrole and p.proname in ('record_minuta_journal_app_event_v234','record_minuta_journal_app_provider_event_v234')))))
+  and (select count(*)=7 from pg_proc p, aclexplode(p.proacl) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' and a.grantee='authenticated'::regrole and a.privilege_type='EXECUTE')
+  and (select count(*)=2 from pg_proc p, aclexplode(p.proacl) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' and a.grantee='service_role'::regrole and a.privilege_type='EXECUTE')
+  and (select count(*)=0 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f',p.proowner))) a where p.pronamespace='public'::regnamespace and p.proname ~ '_v23[34]$' and a.grantee=0)
+  and (select count(*)=0 from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) a where c.relnamespace='public'::regnamespace and c.relkind='r' and c.relname ~ '_v23[34]$' and a.grantee=0)" </dev/null)" t
 for s in 'public.journal_app_install_lifecycle_v234()' 'public.record_minuta_journal_app_event_v234(uuid,uuid,text,date)' 'public.record_minuta_journal_app_provider_event_v234(uuid,uuid,uuid,text)' 'public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid)' 'public.revoke_minuta_journal_app_developer_v234(uuid,uuid,uuid)' 'public.get_minuta_journal_app_stats_v234(uuid,date,date)' 'public.list_minuta_journal_app_developers_v234(uuid,uuid)' 'public.get_minuta_journal_app_developer_reports_v234()'; do
   tg07 "journal-sig $s" eq "$(cntone inst234.g07 inst234 fn "$s")" 1
 done
@@ -786,44 +841,73 @@ echo 'PASS G07 journal app developer behavior: link pin, reports, events, duplic
 
 stage=g07-hold234
 checkg07
-sql <<'HOLD234'
-insert into auth.users(id) values ('f0700000-0000-4000-8000-0000000000f1'),('f0700000-0000-4000-8000-0000000000f2');
+cat > probe-journal-event.sql <<'P234A'
 insert into public.organizations(id,name,public_slug) values ('f0700001-0000-4000-8000-0000000000f1','Г07 Удержание','g07-hold-234');
 insert into public.journal_apps_v209(id,organization_id,title,app_url,origin,slots,enabled,updated_by)
- values ('f0700002-0000-4000-8000-0000000000f1','f0700001-0000-4000-8000-0000000000f1','Г07 Удержание','https://hold.example.test/app','https://hold.example.test',array['journal'],true,'f0700000-0000-4000-8000-0000000000f1');
-HOLD234
-tg07 hold234-install eq "$(sql -c "select to_regclass('public.minuta_journal_app_events_v234') is not null
-  and (select count(*)=1 from public.minuta_journal_app_events_v234 where app_id='f0700002-0000-4000-8000-0000000000f1' and kind='install' and source='lifecycle')" </dev/null)" t
+ values ('f0700002-0000-4000-8000-0000000000f1','f0700001-0000-4000-8000-0000000000f1','Г07 Удержание','https://hold.example.test/app','https://hold.example.test',array['journal'],true,
+  (select id from auth.users order by id limit 1));
+do $$
+begin
+  if not exists(select 1 from public.minuta_journal_app_events_v234 e where e.app_id='f0700002-0000-4000-8000-0000000000f1' and e.kind='install' and e.source='lifecycle') then
+    raise exception using errcode='P0001',message='g07_probe_lifecycle_event_missing';
+  end if;
+end $$;
+P234A
 rc=0
-rollbackf07 journal-rollback.sql hold234.log hold234.err || rc=$?
+probef07 probe-journal-event.sql journal-rollback-body.sql hold234.log hold234.err || rc=$?
 checkg07
 tg07 hold234-rc eq "$([ "$rc" -ne 0 ] && echo refused || echo applied)" refused
 holderr07 hold234.err 55000 journal_app_developer_data_retention_hold
-tg07 hold234-alive eq "$(sql -c "select to_regclass('public.minuta_journal_app_events_v234') is not null
+tg07 hold234-out eq "$(wc -c < hold234.log | tr -d ' ')" 0
+statef07 supabase_admin probe234a probe234a.g07
+checkg07
+snapf07 inst234.g07 inst234.snap
+snapf07 probe234a.g07 probe234a.snap
+cmp -s inst234.snap probe234a.snap
+tg07 hold234-clean eq "$(sql -c "select to_regclass('public.minuta_journal_app_events_v234') is not null
   and to_regclass('public.minuta_journal_app_developers_v234') is not null
   and to_regprocedure('public.assign_minuta_journal_app_developer_v234(uuid,uuid,uuid)') is not null
-  and to_regclass('public.journal_apps_v209') is not null" </dev/null)" t
-echo 'PASS G07 journal rollback refuses to drop tables while a lifecycle install event exists'
-sql <<'HOLD234LINK'
+  and (select count(*)=0 from public.minuta_journal_app_events_v234)
+  and (select count(*)=0 from public.minuta_journal_app_developers_v234)
+  and (select count(*)=0 from public.journal_apps_v209 where id='f0700002-0000-4000-8000-0000000000f1')
+  and (select count(*)=0 from public.organizations where id='f0700001-0000-4000-8000-0000000000f1')
+  and (select count(*)=0 from public.organization_payment_provider_settings where organization_id='f0700001-0000-4000-8000-0000000000f1')
+  and (select count(*)=0 from public.organization_notification_channels where organization_id='f0700001-0000-4000-8000-0000000000f1')" </dev/null)" t
+echo 'PASS G07 journal rollback refuses inside a rolled-back transaction while a lifecycle install event exists'
+stage=g07-hold234link
+checkg07
+cat > probe-journal-link.sql <<'P234B'
+insert into public.organizations(id,name,public_slug) values ('f0700001-0000-4000-8000-0000000000f1','Г07 Удержание','g07-hold-234');
+insert into public.journal_apps_v209(id,organization_id,title,app_url,origin,slots,enabled,updated_by)
+ values ('f0700002-0000-4000-8000-0000000000f1','f0700001-0000-4000-8000-0000000000f1','Г07 Удержание','https://hold.example.test/app','https://hold.example.test',array['journal'],false,
+  (select id from auth.users order by id limit 1));
 insert into public.minuta_journal_app_developers_v234(app_id,organization_id,developer,origin,assigned_by)
- values ('f0700002-0000-4000-8000-0000000000f1','f0700001-0000-4000-8000-0000000000f1','f0700000-0000-4000-8000-0000000000f2','https://hold.example.test','f0700000-0000-4000-8000-0000000000f1');
-delete from public.minuta_journal_app_events_v234 where app_id='f0700002-0000-4000-8000-0000000000f1';
-HOLD234LINK
+ values ('f0700002-0000-4000-8000-0000000000f1','f0700001-0000-4000-8000-0000000000f1',(select id from auth.users order by id limit 1),'https://hold.example.test',(select id from auth.users order by id limit 1));
+do $$
+begin
+  if not exists(select 1 from public.minuta_journal_app_developers_v234 d where d.app_id='f0700002-0000-4000-8000-0000000000f1')
+    or exists(select 1 from public.minuta_journal_app_events_v234 e where e.app_id='f0700002-0000-4000-8000-0000000000f1') then
+    raise exception using errcode='P0001',message='g07_probe_link_setup_failed';
+  end if;
+end $$;
+P234B
 rc=0
-rollbackf07 journal-rollback.sql hold234.log hold234.err || rc=$?
+probef07 probe-journal-link.sql journal-rollback-body.sql hold234b.log hold234b.err || rc=$?
 checkg07
 tg07 hold234-link-rc eq "$([ "$rc" -ne 0 ] && echo refused || echo applied)" refused
-holderr07 hold234.err 55000 journal_app_developer_data_retention_hold
+holderr07 hold234b.err 55000 journal_app_developer_data_retention_hold
+tg07 hold234-link-out eq "$(wc -c < hold234b.log | tr -d ' ')" 0
+statef07 supabase_admin probe234b probe234b.g07
+checkg07
+snapf07 probe234b.g07 probe234b.snap
+cmp -s inst234.snap probe234b.snap
 tg07 hold234-link-kept eq "$(sql -c "select to_regclass('public.minuta_journal_app_events_v234') is not null
   and to_regclass('public.minuta_journal_app_developers_v234') is not null
-  and (select count(*)=1 from public.minuta_journal_app_developers_v234)" </dev/null)" t
-sql <<'HOLD234CLEAN'
-delete from public.minuta_journal_app_developers_v234 where app_id='f0700002-0000-4000-8000-0000000000f1';
-delete from public.journal_apps_v209 where id='f0700002-0000-4000-8000-0000000000f1';
-delete from public.organizations where id='f0700001-0000-4000-8000-0000000000f1';
-delete from auth.users where id in ('f0700000-0000-4000-8000-0000000000f1','f0700000-0000-4000-8000-0000000000f2');
-HOLD234CLEAN
-echo 'PASS G07 journal rollback refuses to drop tables while a developer link exists'
+  and (select count(*)=0 from public.minuta_journal_app_events_v234)
+  and (select count(*)=0 from public.minuta_journal_app_developers_v234)
+  and (select count(*)=0 from public.journal_apps_v209 where id='f0700002-0000-4000-8000-0000000000f1')
+  and (select count(*)=0 from public.organizations where id='f0700001-0000-4000-8000-0000000000f1')" </dev/null)" t
+echo 'PASS G07 journal rollback refuses inside a rolled-back transaction while a developer link exists'
 
 stage=g07-rollback-journal
 runf07 postgres journal-rollback.sql rollback234.log
