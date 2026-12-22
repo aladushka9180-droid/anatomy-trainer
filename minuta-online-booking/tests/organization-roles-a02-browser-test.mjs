@@ -64,7 +64,8 @@ try {
   // Same-workspace history refresh adds 1,111 LF bytes to client-import.js (62 assets, no new files).
   // v1148 journal app developer and organization plan cabinet screens add 367 measured bytes (62 assets, no new core files).
   // v1149 isolated provider integration contour adds 7,729 measured bytes to provider.html (62 assets, no new core files).
-  assert.ok(precacheBytes <= 3_890_774, `Core precache is too large: ${precacheBytes} bytes`);
+  // The initial hidden attribute on the integration disclosure adds 7 bytes (3,890,774 -> 3,890,781).
+  assert.ok(precacheBytes <= 3_890_781, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
