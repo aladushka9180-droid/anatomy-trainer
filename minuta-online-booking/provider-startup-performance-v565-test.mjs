@@ -60,7 +60,7 @@ for (const script of lazyScripts) {
 
 const assetBlock = worker.match(/const ASSETS = \[([\s\S]*?)\];/)?.[1] || '';
 const assets = [...assetBlock.matchAll(/'([^']+)'/g)].map(match => match[1]);
-const onlineOnlyScripts = ['notification-center.js', 'telegram-auth.js', 'integration-management.js', 'provider-feedback.js'];
+const onlineOnlyScripts = ['notification-center.js', 'telegram-auth.js', 'integration-management.js', 'provider-test-contour.js', 'provider-feedback.js'];
 assert.ok(assets.length > 0 && assets.length <= 75, `Unexpected core precache size: ${assets.length}`);
 for (const asset of assets) {
   assert.ok(!asset.startsWith('./help/images/'), 'Help screenshots must be runtime-cached');
@@ -111,7 +111,9 @@ const precacheBytes = assets.reduce((total, asset) => {
 // Same-workspace history refresh adds 1,111 LF bytes to client-import.js (62 assets, no new files).
 // v1148 journal app developer and organization plan cabinet screens add 367 measured bytes
 // (provider.html 46, provider.js 321; 62 assets, no new core files).
-assert.ok(precacheBytes <= 3_883_045, `Core precache is too large: ${precacheBytes} bytes`);
+// v1149 isolated provider integration contour adds 7,729 measured bytes to provider.html
+// (62 assets, no new core files; contour module stays runtime-cached).
+assert.ok(precacheBytes <= 3_890_774, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
