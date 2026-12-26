@@ -230,3 +230,70 @@ test('different service and performer pairs with the same v144 key stop before p
   assert.match(f.notices[0], /«\|».*01\.03\.2025.*C2/);
   assert.equal(f.$('#clientImportPreview').hidden, true);
 });
+
+test('same organization loses the preview immediately, only an explicit retry may apply it', async () => {
+  const org = { id:'A',current_role:'owner' };
+  const gate = deferred(), ids = [];
+  const f = await fixture({
+    preview_minuta_provider_transfer_v144:args => { ids.push(args.p_request_id); return gate.promise; }
+  });
+  const role = async (value, allowed) => {
+    org.current_role = value;
+    org.can_import = allowed;
+    f.controller.setOrganization(org);
+    await new Promise(ok => setImmediate(ok));
+  };
+  await role('owner',true);
+  await f.choose(csv('Пример'));
+  await role('owner',false);
+  assert.equal(f.$('#clientImportPanel').hidden, true);
+  assert.equal(f.$('#clientImportPreview').hidden, true);
+  await f.submit();
+  assert.equal(f.count('preview_'),0);
+  await role('owner',true);
+  const active = f.submit();
+  await role('specialist',false);
+  await role('owner',true);
+  gate.resolve({data:{status:'previewed',batch_id:'first'}});
+  await active;
+  assert.equal(f.count('apply_'),0);
+  assert.match(f.$('#clientImportPreviewList').innerHTML,/Пример/);
+  await f.submit();
+  assert.equal(f.count('apply_'),1);
+  assert.equal(ids.length,2);
+  assert.equal(ids[1],ids[0]);
+});
+
+test('role loss during apply keeps the unconfirmed batch id and skips confirmed batches', async () => {
+  const gate = deferred(), ids = [], sizes = [];
+  const f = await fixture({
+    preview_minuta_provider_transfer_v144:args => {
+      sizes.push(args.p_rows.length);
+      ids.push(args.p_request_id);
+      return { data:{status:'previewed', batch_id:String(ids.length)} };
+    },
+    apply_minuta_provider_transfer_v144:args => args.p_batch === '2' ?
+      gate.promise : {data:{status:'applied',created_count:500}}
+  });
+  const data = 'Имя;Телефон\n' + Array.from({length:1001},(_,i) => 'Имя ' + i + ';' + (70000000000+i)).join('\n');
+  await f.choose({ ...csv('Тест'), arrayBuffer:async () => new TextEncoder().encode(data).buffer });
+  const active = f.submit();
+  await new Promise(ok => setImmediate(ok));
+  f.controller.setOrganization({id:'A',current_role:'specialist'});
+  gate.resolve({data:{status:'applied',created_count:500}});
+  await active;
+  assert.equal(await f.controller.rollback('previous'), null);
+  f.controller.setOrganization({id:'A',current_role:'owner'});
+  await new Promise(ok => setImmediate(ok));
+  assert.equal(f.count('apply_'),2);
+  assert.match(f.$('#clientImportPreviewSummary').textContent,/501/);
+  await f.submit();
+  assert.deepEqual(sizes,[500,500,500,1]);
+  assert.equal(ids[1],ids[2]);
+  await f.choose(csv('Чужой'));
+  f.controller.setOrganization({id:'A',current_role:'specialist'});
+  await f.change('B');
+  await f.change('A');
+  await f.submit();
+  assert.equal(f.count('apply_'),4);
+});

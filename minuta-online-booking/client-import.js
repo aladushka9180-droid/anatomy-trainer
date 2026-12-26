@@ -433,6 +433,58 @@
     let organizationRevision = 0;
     let selection = null;
     let writeBusy = false;
+    let paused = null;
+    let confirmedRows = 0;
+
+    // Only the same organization may recover a draft. Never resume a write on role return.
+    function invalidateAccess(keepDraft) {
+      const file = $('#clientImportFile');
+      if (!keepDraft) paused = null;
+      else if (!paused && (preview || pendingTable || file?.files?.[0])) {
+        paused = {
+          file:file?.files?.[0], table:pendingTable, name:$('#clientImportNameColumn')?.value,
+          phone:$('#clientImportPhoneColumn')?.value, interrupted:writeBusy,
+          preview:confirmedRows && preview ? {
+            ...preview, rows:preview.rows.slice(confirmedRows),
+            transferBaseOffset:preview.transferBaseOffset + confirmedRows
+          } : preview
+        };
+      }
+      revision++;
+      organizationRevision++;
+      selection = null;
+      transferBusy = false;
+      confirmedRows = 0;
+      setTransferWriteBusy(false);
+      clearPreview();
+      if (file) file.value = '';
+      for (const id of ['#clientImportPreviewSummary','#clientImportPreviewList','#clientImportNameColumn',
+        '#clientImportPhoneColumn','#clientImportHistory','#clientTransferState','#clientTransferRollbackTitle']) {
+        const element = $(id);
+        if (element) element.textContent = '';
+      }
+      const rollback = $('#clientTransferRollbackButton');
+      if (rollback) rollback.dataset.batchId = '';
+    }
+
+    function restoreDraft() {
+      if (!supported() || !paused) return;
+      const draft = paused;
+      paused = null;
+      if (draft.file && global.DataTransfer) {
+        const transfer = new global.DataTransfer();
+        transfer.items.add(draft.file);
+        $('#clientImportFile').files = transfer.files;
+      }
+      pendingTable = draft.table;
+      if (draft.preview) renderPreview(draft.preview);
+      else if (pendingTable) {
+        showMapping(pendingTable);
+        $('#clientImportNameColumn').value = draft.name;
+        $('#clientImportPhoneColumn').value = draft.phone;
+      } else notify('Чтение прервано из-за смены прав. Для проверки выберите файл ещё раз.');
+      if (draft.interrupted) notify('Права изменились. Перед повторной отправкой проверьте историю переноса.');
+    }
 
     function syncRollbackButton() {
       const button = $('#clientTransferRollbackButton');
@@ -465,7 +517,10 @@
       return selection;
     }
 
-    function supported() { return Boolean(workspace && workspace.can_import); }
+    function supported() {
+      return Boolean(workspace?.can_import && organization?.can_import !== false &&
+        (!organization?.current_role || ['owner','admin'].includes(organization.current_role)));
+    }
     function contactsSupported() { return Boolean(navigator.contacts?.select && navigator.contacts?.getProperties); }
     function render() {
       const panel = $('#clientImportPanel');
@@ -593,7 +648,14 @@
         if (clients.length >= maxClients) { error = new Error('Слишком большой объём клиентской базы'); break; }
       }
       if (error && background && transient(error)) return { ok:false,optional:true };
-      if (error) { workspace = null; onLoaded?.([], []); render(); return { ok:false,optional:true }; }
+      if (error) { if (!transient(error)) invalidateAccess(true); workspace = null; onLoaded?.([], []); render(); return { ok:false,optional:true }; }
+      if (workspace?.can_import && !payload?.can_import) {
+        invalidateAccess(true);
+        workspace = null;
+        onLoaded?.([], []);
+        render();
+        return load();
+      }
       let historyPayload = null;
       const historyRows = [];
       let historyComplete = true;
@@ -622,6 +684,7 @@
       workspace = { ...(payload || {}), clients,history_rows:historyRows,history_summary:historyPayload?.summary || null,transfer_batches:transferBatches };
       onLoaded?.(clients, historyRows, workspace.history_summary, { complete:historyComplete });
       render();
+      restoreDraft();
       return { ok:true,optional:true };
     }
 
@@ -739,6 +802,7 @@
           if (!requestIsCurrent()) return;
           if (error) throw error;
           processedCount += batch.length;
+          confirmedRows = processedCount;
           createdCount += Number(data?.created_count || 0);
           updatedCount += Number(data?.updated_count || data?.duplicate_count || 0);
           unchangedCount += Number(data?.unchanged_count || 0);
@@ -761,13 +825,16 @@
         const prefix = processedCount ? `Успешно перенесено ${processedCount} из ${totalCount}. ` : '';
         notify(`${prefix}${error?.message || 'Импорт не выполнен'}`);
         if (retryPreview?.rows.length) {
+          paused = { preview:retryPreview,file:$('#clientImportFile')?.files?.[0] };
+          confirmedRows = 0;
           await load();
           if (organization?.id !== organizationId || scope !== organizationRevision) return;
-          renderPreview(retryPreview);
+          restoreDraft();
         }
       }
       finally {
         if (scope === organizationRevision) {
+          confirmedRows = 0;
           setTransferWriteBusy(false);
           button.textContent = originalCaption;
         }
@@ -775,7 +842,7 @@
     }
 
     async function exportTransfer(format, kind = 'clients') {
-      if (!organization?.id || workspace?.current_role !== 'owner' || transferBusy) return null;
+      if (!supported() || !organization?.id || (organization.current_role && organization.current_role !== 'owner') || workspace?.current_role !== 'owner' || transferBusy) return null;
       const organizationId = organization.id;
       const scope = organizationRevision;
       const isCurrent = () => scope === organizationRevision;
@@ -798,7 +865,7 @@
     }
 
     async function rollbackTransfer(batchId) {
-      if (!organization?.id || !batchId || transferBusy || writeBusy || selection || !requireWrites()) return null;
+      if (!supported() || !organization?.id || !batchId || transferBusy || writeBusy || selection || !requireWrites()) return null;
       if (typeof global.confirm === 'function'
         && !global.confirm('Отменить этот перенос? Более поздние изменения клиентов или истории не будут затронуты.')) return null;
       const organizationId = organization.id;
@@ -857,24 +924,19 @@
         return Array.isArray(workspace?.transfer_batches) ? [...workspace.transfer_batches] : [];
       },
       setOrganization(next) {
-        const normalized = next || null;
-        const currentOrganizationId = organization?.id || '';
-        const nextOrganizationId = normalized?.id || '';
-        organization = normalized;
-        if (currentOrganizationId && currentOrganizationId === nextOrganizationId &&
-            navigator.onLine && !refreshing && !importing() &&
-            (refreshedAt === null || Date.now() - refreshedAt >= 60000)) {
-          void load(true);
+        const sameOrganization = Boolean(next?.id && organization?.id === next.id);
+        const sameAccess = sameOrganization && organization.current_role === next.current_role &&
+          organization.can_import === next.can_import;
+        organization = next && { id:next.id,current_role:next.current_role,can_import:next.can_import };
+        if (sameAccess) {
+          if (navigator.onLine && !refreshing && !importing() &&
+              (refreshedAt === null || Date.now() - refreshedAt >= 60000)) void load(true);
+          return;
         }
-        if (currentOrganizationId && currentOrganizationId === nextOrganizationId) return;
+        invalidateAccess(sameOrganization);
         refreshedAt = null;
         workspace = null;
         onLoaded?.([], []);
-        organizationRevision++;
-        transferBusy = false;
-        setTransferWriteBusy(false);
-        const file = $('#clientImportFile');
-        if (file) file.value = '';
         render();
         void load();
       }
