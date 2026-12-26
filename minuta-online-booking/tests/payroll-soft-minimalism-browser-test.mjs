@@ -118,6 +118,8 @@ async function fixture({ width = 390, theme = 'pink-porcelain', state = 'empty',
   }, { state, role });
   if (enhance) await page.waitForFunction(() => document.querySelector('#payrollEnabledStatus').textContent.length > 0);
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.locator('#payrollStartDate').waitFor({ state: 'visible', timeout: 5000 });
+  await page.evaluate(() => document.fonts.ready.then(() => true));
   return page;
 }
 async function shot(page, name) {
@@ -167,7 +169,9 @@ try {
   for (const width of [390, 760, 1440]) {
     const warningPage = await fixture({ width, theme: 'sage', state: 'expired' });
     const notice = warningPage.locator('[data-payroll-plan-warning]');
-    assert.ok(await notice.isVisible());
+    await notice.scrollIntoViewIfNeeded({ timeout: 5000 });
+    await notice.waitFor({ state: 'visible', timeout: 5000 });
+    await warningPage.waitForFunction(() => document.querySelector('[data-payroll-plan-warning]')?.innerText.includes('Тестовый сотрудник'), null, { timeout: 5000 });
     assert.match(await notice.innerText(), /Тестовый сотрудник.*1 окт/);
     await invariants(warningPage, 'expired-' + width);
     await shot(warningPage, width + '-expired');
@@ -271,11 +275,16 @@ try {
   for (const role of ['admin', 'specialist']) {
     const draft = await fixture({ role, state: 'draft' });
     assert.equal(await draft.locator('[data-payroll-approve-accrue]').count(), 0);
-    if (role === 'admin') assert.match(await draft.locator('#payrollPeriodsList').innerText(), /утверждает владелец/);
+    if (role === 'admin') {
+      const status = draft.getByText('Черновик · утверждает владелец', { exact: true });
+      await status.scrollIntoViewIfNeeded({ timeout: 5000 });
+      await status.waitFor({ state: 'visible', timeout: 5000 });
+    }
     await invariants(draft, role + '-draft');
     await draft.close();
     const page = await fixture({ role, state: 'filled' });
     assert.equal(await page.locator('#payrollEnabled').isDisabled(), true, role + ': owner-only switch unchanged');
+    if (role === 'admin') await page.locator('.payroll-soft-prepare').waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.locator('.payroll-soft-prepare').isVisible(), role === 'admin');
     assert.equal(await page.locator('#payrollOperationsDisclosure').isVisible(), role === 'admin');
     await invariants(page, role);

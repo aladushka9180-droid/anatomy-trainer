@@ -404,7 +404,7 @@
         ? '<details><summary>Ещё ' + (gaps.length - 3) + '</summary><small>' + escapeHtml(gaps.slice(3).join(' · ')) + '</small></details>'
         : '';
       return '<div role="status" class="provider-empty compact-empty" data-payroll-plan-warning><strong>Есть дни без правила начисления</strong><small>Первый день без правила: ' +
-        names + '. Проверьте «Правила начисления» на даты визитов.</small>' + rest + '</div>';
+        names + '<br>Проверьте «Правила начисления» на даты визитов.</small>' + rest + '</div>';
     }
 
     function render(reconcile = true) {
