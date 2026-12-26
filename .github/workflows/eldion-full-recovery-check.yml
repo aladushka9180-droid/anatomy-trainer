@@ -5910,3 +5910,16 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 617c53a5e1671284df391b7c1ce391de812f62e6
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = 2a7f28559be7db0e1a34d44313efd8ca24e1d158bb5c2e75e44c80004c9c21d5
           bash "$script_path"
+      - name: Rehearse corrected PR70 sales catalog on the verified isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '4804205a83fb0699f70e8b8b493fc0ddd5ee292b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-sales70-r4-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 5a59fd761b8caa525cd079c6e1ba9fbdc310d2ac"
+          test "$(git rev-parse "HEAD:$script_path")" = 5a59fd761b8caa525cd079c6e1ba9fbdc310d2ac
+          test "$(git hash-object --no-filters "$script_path")" = 5a59fd761b8caa525cd079c6e1ba9fbdc310d2ac
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = 9d11a4a99f85ab093c43f1cb5f383155a7c565da56bf374e07b1667871ddb3e4
+          bash "$script_path"
