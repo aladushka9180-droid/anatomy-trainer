@@ -1,0 +1,35 @@
+name: Minuta loyalty audit hardening
+on:
+  pull_request:
+    paths:
+      - 'minuta-online-booking/tests/loyalty-audit-hardening-pglite-test.mjs'
+      - 'minuta-online-booking/recovery/loyalty-audit/**'
+      - 'minuta-online-booking/supabase-migration-v166.sql'
+      - 'minuta-online-booking/supabase-migration-v208-referrals.sql'
+      - 'supabase/migrations/*_loyalty_audit_hardening.sql'
+      - '.github/workflows/minuta-loyalty-audit-hardening.yml'
+  push:
+    paths:
+      - 'minuta-online-booking/tests/loyalty-audit-hardening-pglite-test.mjs'
+      - 'minuta-online-booking/recovery/loyalty-audit/**'
+      - 'minuta-online-booking/supabase-migration-v166.sql'
+      - 'minuta-online-booking/supabase-migration-v208-referrals.sql'
+      - 'supabase/migrations/*_loyalty_audit_hardening.sql'
+      - '.github/workflows/minuta-loyalty-audit-hardening.yml'
+permissions:
+  contents: read
+jobs:
+  loyalty-hardening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install isolated test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/loyalty-deps" --no-save --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.8
+          echo "MINUTA_PGLITE_MODULE=$RUNNER_TEMP/loyalty-deps/node_modules/@electric-sql/pglite/dist/index.js" >> "$GITHUB_ENV"
+      - name: Synthetic SQL, ACL and rollback proof on v166 + v208-referrals
+        run: node minuta-online-booking/tests/loyalty-audit-hardening-pglite-test.mjs

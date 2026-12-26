@@ -25,9 +25,11 @@
     let resourceMatchCount = 0;
     let groupsOpen = false;
     let writePending = false;
+    let writeOwner = null;
     let pendingOrganization;
     const drafts = new Map();
     let renderedScope = '';
+    let organizationScope = '';
 
     function scopeKey() {
       return `${getCurrentUser()?.id || ''}:${getSessionGeneration()}:${organization?.id || ''}`;
@@ -137,6 +139,7 @@
       requestRevision += 1;
       drafts.clear();
       renderedScope = '';
+      organizationScope = '';
       organization = null;
       payload = null;
       availability = null;
@@ -147,6 +150,8 @@
       resourceStatus = '';
       resourceLimit = 12;
       groupsOpen = false;
+      if (writeOwner?.button) writeOwner.button.textContent = writeOwner.caption;
+      writeOwner = null;
       writePending = false;
       pendingOrganization = undefined;
       $('#resourcesPanel').hidden = true;
@@ -159,6 +164,14 @@
     async function setOrganization(next) {
       const normalized = next?.id ? { ...next } : null;
       const nextScope = `${getCurrentUser()?.id || ''}:${getSessionGeneration()}:${normalized?.id || ''}`;
+      const sameAccess = normalized?.current_role === organization?.current_role
+        && normalized?.can_manage === organization?.can_manage;
+      // Routine synchronization emits the same organization again. Keep the
+      // current DOM (including focus and scroll) until an explicit refresh.
+      if (normalized && nextScope === organizationScope && sameAccess) {
+        organization = normalized;
+        return { ok: availability === 'ready', optional: true, skipped: true };
+      }
       const contextChanged = !normalized || nextScope !== renderedScope;
       if (contextChanged) { drafts.clear(); renderedScope = ''; }
       else { rememberForms(resourceForms()); rememberForms(otherForms()); }
@@ -178,6 +191,7 @@
       if (!normalized) { reset(); return { ok: false, optional: true }; }
       pendingOrganization = undefined;
       organization = normalized;
+      organizationScope = nextScope;
       payload = null;
       availability = null;
       if (contextChanged) {
@@ -514,6 +528,8 @@
       const submittedKey = formKey(form);
       const submittedFields = formFields(form);
       const revision = ++requestRevision;
+      const owner = { button, caption:button?.textContent };
+      writeOwner = owner;
       writePending = true;
       setResourceWritesDisabled(true);
       if (errorSelector) $(errorSelector).hidden = true;
@@ -526,6 +542,8 @@
       } catch (reason) {
         error = reason && typeof reason === 'object' ? reason : { message: String(reason || '') };
       }
+      if (writeOwner !== owner) return false;
+      writeOwner = null;
       if (button) button.textContent = oldText;
       const stale = !sessionIsCurrent(userId, generation) || organization?.id !== organizationId || revision !== requestRevision;
       writePending = false;
@@ -565,7 +583,8 @@
         return false;
       }
       if (String(data?.organization_id || '') !== String(organizationId)) {
-        await load();
+        const refreshed = await load();
+        if (!sessionIsCurrent(userId, generation) || organization?.id !== organizationId || refreshed?.stale) return false;
         notify('Ответ сервера не соответствует выбранной организации. Изменение перепроверено.');
         return false;
       }

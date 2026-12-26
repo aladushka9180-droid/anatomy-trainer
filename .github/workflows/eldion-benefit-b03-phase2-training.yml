@@ -1,0 +1,42 @@
+name: Eldion B03 phase 2 training acceptance
+on:
+  schedule:
+    - cron: '7 20 22 12 *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  accept:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: refs/tags/b03-phase2-retry-20261222
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this phase-2 training acceptance and the reviewed guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9438d07ebfb989406dcd3b55b26173b977312ee3
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b03-phase2-training.yml minuta-online-booking/scripts/benefit-b03-phase2-training.cjs)"
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b03-phase2-training.cjs)" = 05bb6651430c2e31b5058447da56d5f430f8f46f
+          command -v psql >/dev/null
+      - name: Run the one-pass B03 phase-2 training acceptance and seal the evidence
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export B03T_COMMIT="$(git rev-parse HEAD)"
+          node minuta-online-booking/scripts/benefit-b03-phase2-training.cjs

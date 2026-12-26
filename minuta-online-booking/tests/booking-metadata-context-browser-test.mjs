@@ -43,7 +43,11 @@ if(/^function captureBookingMetadataContext\(/m.test(source))functions.push('cap
 const operations=source.match(/^const bookingColorOperations = .*;$/m)?.[0]||'';
 if(operations)functions.push('beginBookingColorOperation');
 const metadataDependencies = source.includes('// Background replay') ? source.slice(source.indexOf('// Background replay'), source.indexOf('// Local completion ownership')) : '';
-const loader=[metadataDependencies,constants,revisions,resets,orgHook,operations,...functions.map(declaration),
+const historyStart=source.indexOf('const openHistoryViews =');
+const historyEnd=source.indexOf('function openBookingSheet(id)',historyStart);
+if(historyStart>=0)assert.ok(historyEnd>historyStart,'History lifecycle boundary');
+const historyDependencies=historyStart<0?'':source.slice(historyStart,historyEnd);
+const loader=[historyDependencies,metadataDependencies,constants,revisions,resets,orgHook,operations,...functions.map(declaration),
   listener("document.addEventListener('change', async event => {"),
   listener("document.addEventListener('click', async event => {"),
   listenerContaining("document.addEventListener('keydown', event => {","const profileTab = event.target.closest?.('[data-client-profile-jump][role=\"tab\"]');")].join('\n');
@@ -73,9 +77,10 @@ async function fixture(){
   },{html,ids});
   await page.addStyleTag({content:'[hidden]{display:none!important}svg{width:18px;height:18px}label{display:block}input,textarea,button{font:16px sans-serif}'});
   await page.addScriptTag({content:`
-    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A';
+    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A',providerFourController=null;
     var $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     var organizationFlowController=null;
+    var resetClientCertificates=()=>{},certificateController=null;
     var freeSlotsController={invalidateScope(){}},providerReadFetch={cancelPendingReads(){}};
     var gestureClickSuppressedUntil=0,writesAllowed=true,editingOfflineBookingId='',newBookingHistoricalMode=false;
     var trapPortfolioActionFocus=()=>false;

@@ -47,7 +47,7 @@
 .provider-body #dashboard .notification-soft .notification-mark-all { width:auto; }
 .provider-body #dashboard .notification-soft .notification-filters { display:flex; order:-1; flex:1; min-width:0; border:0!important; border-radius:0; background:transparent!important; gap:16px; }
 .provider-body #dashboard .notification-soft .notification-filters button { min-height:44px; min-width:44px; flex:none; padding:0 2px; border:0!important; border-bottom:2px solid transparent!important; border-radius:0; font-size:calc(14px + var(--provider-text-step,0px)); font-weight:500; background:transparent!important; color:var(--notification-muted)!important; }
-.provider-body #dashboard .notification-soft .notification-filters button.active { border-bottom-color:var(--theme-accent)!important; color:var(--theme-accent)!important; }
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard .notification-soft[data-provider-panel="notifications"] .notification-filters button.active { background:transparent!important; background-image:none!important; border-bottom-color:var(--theme-accent)!important; color:var(--theme-accent)!important; box-shadow:none!important; }
 .provider-body #dashboard .notification-soft .notification-card { display:grid; grid-template-columns:20px minmax(0,1fr); align-items:start; gap:5px 12px; padding:14px 0; opacity:1; content-visibility:visible; contain-intrinsic-size:none; }
 .provider-body #dashboard .notification-soft .notification-card-main { grid-column:2; grid-row:1; min-width:0; }
 .provider-body #dashboard .notification-soft .notification-card-icon { grid-column:1; grid-row:1; }
@@ -91,6 +91,13 @@
 .provider-body #dashboard .notification-soft .smart-event-row summary small { font-size:calc(14px + var(--provider-text-step,0px)); line-height:1.5; }
 .provider-body #dashboard .notification-soft .smart-event-row summary em { font-size:calc(12px + var(--provider-text-step,0px)); padding:3px 6px; white-space:normal; text-align:right; }
 .provider-body #dashboard .notification-soft .smart-delivery-savebar { position:static; padding:12px 0 0; background:transparent!important; border-top:1px solid var(--notification-rule); }
+.notification-soft #deliveryReportTools { min-width:0; }
+.notification-soft .delivery-report-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)); align-items:end; gap:10px; }
+.provider-body #dashboard .notification-soft .delivery-report-fields label { display:grid; min-width:0; gap:5px; margin:0; font-size:calc(13px + var(--provider-text-step,0px)); color:var(--notification-muted); }
+.notification-soft #deliveryReportTools :is(input, select, .pro-select-trigger, .secondary-button) { width:100%; min-width:0; min-height:44px; margin:0; padding:8px; font-size:calc(14px + var(--provider-text-step,0px)); }
+.notification-soft .delivery-report-footer { display:flex; gap:8px; align-items:center; margin-top:8px; }
+.notification-soft .delivery-report-footer small { color:var(--notification-muted); line-height:1.45; }
+.notification-soft #deliveryReportClear { width:auto; padding:0; min-height:44px; margin:0; border:0; background:transparent; color:var(--theme-accent); font-size:calc(13px + var(--provider-text-step,0px)); cursor:pointer; }
 .provider-body #dashboard .notification-soft .smart-channel-row,.provider-body #dashboard .notification-soft .smart-delivery-row { border-color:var(--notification-rule)!important; padding:14px 0; background:transparent!important; }
 .provider-body #dashboard .notification-soft .status-failed .notification-card-head b,.provider-body #dashboard .notification-soft #automaticNotificationCount { color:var(--notification-error); }
 .provider-body #dashboard .notification-soft .notification-errors-only { display:none; }

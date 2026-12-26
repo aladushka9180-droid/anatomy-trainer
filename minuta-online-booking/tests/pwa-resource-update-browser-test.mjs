@@ -50,7 +50,7 @@ const oldRelease = snapshot(oldFile, ['group-bookings.js', 'provider.js']);
 const newCoreModules = ['group-bookings.js', 'provider.js', 'report-reconciliation.js'];
 const offlineModules = [...new Set([...newCoreModules, ...executableModules])];
 const newRelease = snapshot(newFile, newCoreModules);
-const organizationRequests = providerOrganizationRequests(newRelease);
+const organizationRequests = { ...providerOrganizationRequests(newRelease), ...providerStatusThemeRequests(newRelease) };
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -106,8 +106,12 @@ function providerOrganizationRequests(release) {
   const providerAssetVersion = runInNewContext(versionExpression, { URL, document:{ currentScript:{ src:currentScript } }, location:{ href:currentScript } });
   assert.ok(providerAssetVersion, 'Provider header must supply the lazy asset version');
   const paths = [...definitions.matchAll(/\b(?:before|script)\s*:\s*'([^']+)'/g)].map(match => match[1]);
-  assert.equal(paths.length, 11, 'The agreed organization feature scope is eleven script/before paths');
-  assert.equal(new Set(paths).size, 11, 'Organization feature paths must be unique');
+  assert.deepEqual([...paths].sort(), [
+    'benefit-management.js', 'certificate-designer.js', 'certificate-renderer.js',
+    'commerce-management.js', 'four-provider-tools.js', 'inventory-management.js', 'inventory-soft-ui.js',
+    'loyalty-program-v166.js', 'org-plan-license-ui.js', 'payroll-management.js', 'resource-management.js',
+    'retention-management.js', 'retention-mobile-ui.js', 'shift-management.js', 'team-schedule-ui.js'
+  ], 'Organization features must retain every lazy script and dependency exactly once');
   assert.ok(paths.every(path => /^[a-z0-9][a-z0-9/-]*\.js$/.test(path)), 'Unexpected organization feature path');
   const requests = Object.fromEntries(paths.map(path => [path, `./${runInNewContext(loaderExpression, { path, providerAssetVersion, encodeURIComponent })}`]));
   for (const path of paths) if (!release.files.has(path)) release.files.set(path, newFile(path));
@@ -134,6 +138,61 @@ function providerOrganizationRequests(release) {
     if (!release.files.has(path)) release.files.set(path, newFile(path));
   }
   assert.deepEqual(stylePaths.sort(), ['loyalty-soft-ui.css', 'retention-mobile-ui.css', 'team-schedule-ui.css']);
+  return requests;
+}
+
+// Read presentation request keys from the actual HTML, independently of OPTIONAL_ASSETS.
+function providerStatusThemeRequests(release) {
+  const html = release.files.get('provider.html').toString('utf8');
+  const refs = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map(match => match[1]);
+  // Independent consumer contracts retain unchanged presentation bytes/queries.
+  // A worker release does not require every unchanged explicit consumer to change.
+  const contracts = [
+    {
+      "file": "client-profile-card.js",
+      "request": "client-profile-card.js?v=1112",
+      "bytes": 10565,
+      "sha256": "ebba18ecdcb96ac31588971a2df117b9567e896d94fb5ded4448b96b8d2f1cb9"
+    },
+    {
+      "file": "provider-status-theme.css",
+      "request": "provider-status-theme.css?v=1112",
+      "bytes": 1438,
+      "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
+    },
+    { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1149' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1112' },
+  ];
+  const optionalBlock = release.files.get('sw.js').toString('utf8')
+    .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
+  assert.ok(optionalBlock, 'Real worker optional request keys must be present');
+  const optionalRefs = [...optionalBlock.matchAll(/'([^']+)'/g)].map(match => match[1]);
+  const requests = {};
+  // These modules inherit the provider script query, including the stylesheet.
+  const [source, ...duplicates] = refs.filter(ref => ref.split('?')[0].replace(/^\.\//, '') === 'provider.js'); assert.ok(source && !duplicates.length, 'Expected one provider.js');
+  const query = new URL(source, 'https://pwa-source.invalid').search;
+  assert.equal(query, '?v=' + release.version);
+  for (const name of ['client-guests.js', 'four-provider-tools.js', 'four-provider-tools.css', 'referral-program-v208.js', 'journal-app-frames.js', 'journal-apps-ui.js', 'product-price-labels.js', 'product-price-labels-ui.js']) {
+    const request = './' + name + query;
+    assert.deepEqual(optionalRefs.filter(ref => ref.split('?')[0] === './' + name), [request]);
+    requests[name] = request;
+  }
+  for (const { file, request:expectedRequest, bytes, sha256 } of contracts) {
+    const matches = refs.filter(ref => ref.replace(/^\.\//, '').split('?')[0] === file);
+    assert.equal(matches.length, 1, 'Exactly one actual presentation consumer for ' + file);
+    const request = matches[0].replace(/^\.\//, '');
+    assert.equal(request, expectedRequest, 'Exact independent presentation consumer query for ' + file);
+    const workerMatches = optionalRefs.filter(ref => ref.replace(/^\.\//, '').split('?')[0] === file);
+    assert.deepEqual(workerMatches, ['./' + request], 'Real worker must warm exactly the actual presentation request key for ' + file);
+    if (!release.files.has(file)) release.files.set(file, newFile(file));
+    const currentBytes = Buffer.from(release.files.get(file).toString('utf8').replace(/\r\n/g, '\n'));
+    if (sha256) {
+      assert.equal(currentBytes.length, bytes, 'Pinned unchanged presentation byte length for ' + file);
+      assert.equal(sha(currentBytes), sha256, 'Pinned unchanged presentation SHA-256 for ' + file);
+    }
+    requests[file] = './' + request;
+  }
   return requests;
 }
 
@@ -287,9 +346,11 @@ try {
   }));
   assert.equal(degradedWarmup.ready, false, 'Incomplete precache must not unlock the client offline form');
   // The older shell remains available offline while the replacement precache is incomplete.
+  forceServerOffline = true;
   await context.setOffline(true);
   await page.reload();
   assert.equal(await page.locator('body').getAttribute('data-release'), oldRelease.version);
+  forceServerOffline = false;
   await context.setOffline(false);
   console.log('PASS: failed new precache replaces the broken worker and preserves old offline navigation');
 
@@ -352,7 +413,7 @@ try {
     throw new Error('Provider optional assets were not warmed by the service worker');
   }, { cacheName:newRelease.cache, assets:providerOptionalAssets });
   assert.deepEqual(await cacheHashes(newRelease, organizationModules, organizationRequests), expectedHashes(newRelease, organizationModules),
-    'Real provider eleven JS and three inherited CSS request keys must already exist exactly in the current warmed cache');
+    'Real provider modules and stylesheets request keys must already exist exactly in the current warmed cache');
 
   forceServerOffline = true;
   await context.setOffline(true);
@@ -408,7 +469,7 @@ try {
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(serverErrors, []);
   forceServerOffline = false;
-  console.log('PASS: real provider eleven JS and three inherited CSS URLs have exact warm-cache and offline SHA-256 hits');
+  console.log('PASS: real provider modules and stylesheets URLs have exact warm-cache and offline SHA-256 hits');
   console.log('PASS: offline new resources match checkout SHA-256 and are served by the actual service worker');
   console.log('Isolated real-SW resource update: 4/4 passed; installed-PWA and production E2E not exercised');
   } else {

@@ -137,6 +137,7 @@ function isMissingRpc(error, name) {
 }
 async function getProviderAvailableSlots({ p_service, p_start, p_end, p_ignore_booking = null }) {
   const parameters = { p_service, p_start, p_end, p_ignore_booking };
+  const dated=await globalThis.providerDayRuntime?.slots(parameters);if(dated)return dated;
   const protectedResult = await db.rpc('get_available_slots_v101', parameters);
   if (!isMissingRpc(protectedResult.error, 'get_available_slots_v101')) return protectedResult;
   return db.rpc('get_available_slots', parameters);
@@ -261,7 +262,7 @@ const PROVIDER_LAYOUT_LABELS = Object.freeze({
 const CLIENT_THEME_FILTER_KEYS = ['featured', 'light', 'dark', 'natural', 'all'];
 const PROVIDER_TEXT_SCALE_KEYS = ['default', 'comfortable', 'large'];
 const PROVIDER_MOBILE_NAV_ITEMS = Object.freeze([
-  { key:'bookings', label:'Записи', icon:'grid' },
+  { key:'bookings', label:'Записи', icon:'date' },
   { key:'messages', label:'Сообщения', icon:'external' },
   { key:'notifications', label:'Уведомления', icon:'bell' },
   { key:'analytics', label:'Статистика', icon:'chart' },
@@ -284,7 +285,7 @@ const PROVIDER_SECTION_STORAGE_PREFIX = 'minuta-provider-subsection-v1';
 const providerSectionMobileQuery = window.matchMedia('(max-width: 760px)');
 const providerColorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 const PROVIDER_SECTION_COMPANIONS = Object.freeze({
-  organizationPeopleSection:['invitationsPanel', 'organizationAuditPanel'],
+  organizationPeopleSection:['invitationsPanel', 'organizationAuditPanel', 'organizationNamedRoles'],
   telegramClientSettingsCard:['visitorAlertSettingsCard'],
   bookingRulesCard:['batchBookingSettingsCard', 'teamCalendarSettingsCard', 'groupBookingSettingsCard'],
   installAppCard:['appNavigationSettingsCard'],
@@ -344,10 +345,13 @@ const CLIENT_RENDER_PAGE_SIZE = 80;
 let currentUser = null;
 let providerMessagesController = null;
 let providerMessagesOrganizationId = '';
+let providerMessagesRequest = null;
 let providerLoginPhone = '';
 let providerLoginCodeRequested = false;
 let providerLinkPhone = '';
 let providerLinkCodeRequested = false;
+let providerLinkScope = null;
+let providerSocialLinkScope = '';
 let currentFilter = restoreScheduleFilter();
 let calendarView = currentFilter === 'day' ? restoreCalendarView() : 'day';
 let notificationFilter = 'pending';
@@ -359,6 +363,7 @@ let reportSubview = 'overview';
 let notificationTimer = null;
 let topbarClockTimer = null;
 let deferredInstallPrompt = window.MinutaPwaInstall?.currentPrompt?.() || null;
+let providerAppInstallObserved = false;
 let journalMode = restoreJournalMode();
 let selectedDate = restoreSelectedDate();
 let bookingSearchQuery = '';
@@ -375,6 +380,7 @@ let bookingsSnapshotFromCache = false;
 let waitlistRequests = [];
 let waitlistRemoteAvailable = false;
 let waitlistLoaded = false;
+let waitlistLoadRevision = 0;
 let bookingOutcomes = new Map();
 let bookingSessionItems = new Map();
 let sessionItemsRemoteAvailable = false;
@@ -482,6 +488,7 @@ let liveReconnectAttempt = 0;
 let lastLiveRecoveryAt = 0;
 let providerHiddenAt = 0;
 let sessionGeneration = 0;
+let telegramPairing;
 let bookingsRequestRevision = 0;
 let synchronizationPromise = null;
 let synchronizationGeneration = -1;
@@ -505,6 +512,7 @@ let manualSynchronizationPromise = null;
 let offlineBookingQueue = [];
 let offlineBookingFlushPromise = null;
 let offlineBookingSavePromise = Promise.resolve();
+const offlineBookingLocalSaves = new WeakMap();
 let offlineBookingCompletion = null;
 let providerBookingWritePromise = null;
 let offlineBookingInputsReady = false;
@@ -512,17 +520,20 @@ let offlineBookingAccessReady = false;
 let editingOfflineBookingId = '';
 let lastConnectionLogSignature = '';
 let teamCalendarController = null;
+let serviceOffersController = null;
 let batchBookingsController = null;
 let resourceController = null;
 let shiftController = null;
 let payrollController = null;
 let benefitController = null;
 let clientBenefitLifecycleController = null;
+let certificateController=null,clientCertificateController=null,clientCertificateRevision=0;
 let loyaltyController = null;
 let inventoryController = null;
 let retentionController = null;
 let commerceController = null;
 let financeController = null;
+let orgPlanLicenseController = null;
 const organizationFeatureRequests = new Map();
 let organizationFeatureContext = '';
 let organizationFeatureContextRevision = 0;
@@ -675,17 +686,18 @@ function renderTelegramClientSettings() {
 }
 
 async function saveTelegramClientSettings(event) {
-  event.preventDefault();
-  clearFormError('#telegramClientSettingsError');
-  if (!currentUser?.id) return;
-  const rawUsername = $('#telegramContactUsername').value.trim();
-  const contactUsername = normalizeTelegramContactUsername(rawUsername);
-  if (rawUsername && !contactUsername) {
-    showFormError('#telegramClientSettingsError', 'Укажите Telegram в формате @username: от 5 до 32 латинских букв, цифр или символов _.');
-    $('#telegramContactUsername').focus();
-    return;
+event.preventDefault();
+clearFormError('#telegramClientSettingsError');
+if (!currentUser?.id) return;
+const userId = currentUser.id, generation = sessionGeneration;
+const rawUsername = $('#telegramContactUsername').value.trim();
+const contactUsername = normalizeTelegramContactUsername(rawUsername);
+if (rawUsername && !contactUsername) {
+showFormError('#telegramClientSettingsError', 'Укажите Telegram в формате @username: от 5 до 32 латинских букв, цифр или символов _.');
+$('#telegramContactUsername').focus();
+return;
   }
-  const next = {
+const next = {
     contact_username:contactUsername,
     confirmation:$('#telegramNotifyConfirmation').checked,
     reminder:$('#telegramNotifyReminder').checked,
@@ -694,21 +706,22 @@ async function saveTelegramClientSettings(event) {
     version:1,
     updated_at:Date.now()
   };
-  const button = event.submitter || $('#telegramClientSettingsForm button[type="submit"]');
-  const status = $('#telegramClientSettingsStatus');
-  if (button) button.disabled = true;
-  if (status) status.textContent = 'Сохраняем…';
-  const { data, error } = await db.auth.updateUser({ data:{ telegram_client_settings:next } });
-  if (button) button.disabled = false;
-  if (error) {
-    showFormError('#telegramClientSettingsError', 'Не удалось сохранить настройки Telegram. Повторите позже.');
-    if (status) status.textContent = 'Изменения не сохранены';
-    return;
+const button = event.submitter || $('#telegramClientSettingsForm button[type="submit"]');
+const status = $('#telegramClientSettingsStatus');
+const operation = button ? beginClientProfileWrite(button) : null;
+if (status) status.textContent = 'Сохраняем…';
+const { data, error } = await db.auth.updateUser({ data:{ telegram_client_settings:next } });
+if (button && !releaseClientProfileWrite(button, operation)) return;
+if (!sessionIsCurrent(userId, generation)) return;
+if (error) {
+showFormError('#telegramClientSettingsError', 'Не удалось сохранить настройки Telegram. Повторите позже.');
+if (status) status.textContent = 'Изменения не сохранены';
+return;
   }
-  if (data?.user) currentUser = data.user;
-  telegramClientSettings = normalizeTelegramClientSettings(next);
-  renderTelegramClientSettings();
-  notify('Настройки Telegram сохранены');
+if (data?.user) currentUser = data.user;
+telegramClientSettings = normalizeTelegramClientSettings(next);
+renderTelegramClientSettings();
+notify('Настройки Telegram сохранены');
 }
 
 function providerCacheKey(name, userId = currentUser?.id) { return `provider:${userId || 'anonymous'}:${name === 'bookings' ? 'bookings-v3' : name}`; }
@@ -857,22 +870,6 @@ function applyCachedBookings(cached, render = true) {
   if (render) renderBookingData();
   return true;
 }
-function bookingDataSignature(items = allBookings) {
-  let hash = 2166136261;
-  const add = value => {
-    const text = String(value ?? '');
-    for (let index = 0; index < text.length; index += 1) {
-      hash ^= text.charCodeAt(index);
-      hash = Math.imul(hash, 16777619);
-    }
-  };
-  items.forEach(item => {
-    [item.id, item.booking_date, item.booking_time, item.status, item.duration_minutes, item.total_price_rub,
-      item.client_name, item.client_phone, item.services?.name, item.services?.price_rub, item.provider_note, bookingColors.get(item.id), item.booking_policy_snapshot?.stock_skipped]
-      .forEach(add);
-  });
-  return `${items.length}:${hash >>> 0}`;
-}
 async function hydrateOfflineBookingInputs(userId, generation, cachedBookings) {
   if (!userId) return false;
   const offlineSnapshot = await readProviderOfflineSnapshot(userId);
@@ -940,9 +937,42 @@ function clearProviderBookingAttempt(requestId = '', userId = currentUser?.id) {
     return sessionStorage.getItem(providerBookingAttemptKey(userId)) === null;
   } catch { return false; }
 }
+let providerFourController = null;
+let providerFourBookingRequest = null;
+function providerFourBookingIsCurrent(request) {
+  return request === providerFourBookingRequest && request?.form?.isConnected
+    && request.form === $('#newBookingForm') && $('#bookingSheet')?.hidden === false
+    && sessionIsCurrent(request.userId, request.generation)
+    && (!request.organizationId || request.organizationId === organizationController?.getActiveOrganization?.()?.id);
+}
+async function providerFour(method, ...args) {
+  const userId=currentUser?.id,generation=sessionGeneration,organizationId=organizationController?.getActiveOrganization?.()?.id;
+  const bookingRequest = method === 'booking' ? { form:args[0], draft:args[1], userId, generation, organizationId, started:false } : null;
+  if (bookingRequest) providerFourBookingRequest = bookingRequest;
+  if (providerFourBookingRequest && !providerFourBookingIsCurrent(providerFourBookingRequest)) providerFourBookingRequest = null;
+  if(!userId||!organizationId)return;
+  if (bookingRequest) {
+    if (!providerFourBookingIsCurrent(bookingRequest)) return;
+    bookingRequest.started = true;
+    bindNewBookingRecents(bookingRequest);
+  }
+  try {
+    await loadProviderFeatureScript('four-provider-tools.js');
+    if(!sessionIsCurrent(userId,generation)||organizationController?.getActiveOrganization?.()?.id!==organizationId)return;
+    if (bookingRequest && !providerFourBookingIsCurrent(bookingRequest)) return;
+    providerFourController ||= window.MinutaFourProviderTools.create({db,$,requireWrites,normalizePhone,getClients:buildClients,loadScript:loadProviderFeatureScript,saveDraft:saveNewBookingDraft,requestConfirmation:requestProviderConfirmation,
+      getScope:()=>({organizationId:organizationController?.getActiveOrganization?.()?.id,userId:currentUser?.id,generation:sessionGeneration,role:organizationController?.getActiveOrganization?.()?.current_role})});
+    await providerFourController[method](...args);
+    const pending = providerFourBookingRequest;
+    if (method === 'organization' && pending && !pending.started && providerFourBookingIsCurrent(pending)) {
+      await providerFour('booking', pending.form, pending.draft);
+    }
+  } catch { notify('Дополнительный инструмент не загрузился. Повторите открытие раздела.'); }
+}
 async function providerBookingFingerprint(payload) {
   const canonical = JSON.stringify([
     payload.surface,
+    ...(payload.guest ? ['guest-v207',payload.guest.organizationId,payload.guest.id,payload.guest.name] : []),
     payload.service,
     payload.date,
     String(payload.time || '').slice(0, 5),
@@ -954,7 +984,10 @@ async function providerBookingFingerprint(payload) {
     String(payload.repeatSourceId || ''),
     String(payload.repeatSourceSignature || ''),
     Number(payload.repeatTotalPrice || 0),
-    String(payload.repeatComment || '').trim()
+    String(payload.repeatComment || '').trim(),
+    ...(payload.visitTerms ? ['individual-rate-v198', payload.visitTerms.organizationId,
+      payload.visitTerms.locationId, payload.visitTerms.minuteRateRub] : []),
+    ...((payload.dayException||payload.dayContext)?['dated-day',(payload.dayException||payload.dayContext).organizationId,(payload.dayException||payload.dayContext).locationId]:[])
   ]);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -963,10 +996,10 @@ function providerBookingDefiniteRejection(error) {
   const code = String(error?.code || '');
   const message = String(error?.message || '');
   if (code === '23P01') return true;
-  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied'].includes(message);
-  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment'].includes(message);
+  if (code === '42501') return ['authentication_required', 'provider_service_access_denied', 'repeat_source_access_denied', 'day_scope_denied', 'guest_booking_access_denied', 'guest_booking_scope_unconfirmed', 'guest_contact_conflict'].includes(message);
+  if (code === '22023') return ['provider_request_id_required', 'request_id_required', 'invalid_booking_data', 'invalid_client_data', 'invalid_repeat_booking', 'invalid_repeat_price', 'invalid_repeat_comment', 'invalid_visit_creation_terms', 'day_exception_unavailable', 'invalid_guest_booking'].includes(message);
   return code === 'P0001' && [
-    'request_conflict', 'invalid_booking_data', 'invalid_client_data', 'service_unavailable',
+    'request_conflict', 'guest_booking_request_conflict', 'invalid_booking_data', 'invalid_client_data', 'service_unavailable',
     'slot_unavailable', 'resource_unavailable', 'booking_buffer_conflict',
     'booking_organization_required', 'booking_location_unavailable', 'booking_performer_unavailable',
     'repeat_source_unavailable', 'repeat_source_changed', 'repeat_service_unavailable', 'repeat_material_unavailable'
@@ -1017,10 +1050,21 @@ async function submitProviderBookingAttempt(payload) {
       p_client_name:String(payload.name || '').trim(),
       p_client_phone:String(payload.phone || '').trim()
     };
+    const bookingRpc=(name,args)=>{if(!payload.guest)return db.rpc(name,args);const call=window.MinutaClientGuests.fromRpc(payload.guest,name,args);return db.rpc(call.name,call.params);};
     let reply;
     try {
-      reply = payload.repeatSourceId
-        ? await db.rpc('provider_repeat_appointment_v164', {
+      reply = payload.visitTerms
+        ? await bookingRpc('create_provider_visit_v198', {
+          p_request_id:attempt.requestId, ...params,
+          p_organization:payload.visitTerms.organizationId,
+          p_location:payload.visitTerms.locationId,
+          p_minute_rate:payload.visitTerms.minuteRateRub,
+          p_duration_minutes:payload.visitTerms.durationMinutes
+        })
+        : payload.dayException || payload.dayContext
+        ? await globalThis.providerDayRuntime.book(payload.dayException||payload.dayContext,attempt.requestId,params,payload.durationMinutes,Number(ownServices.find(s=>s.id===payload.service)?.price_rub),Boolean(payload.dayException),payload.guest)
+        : payload.repeatSourceId
+        ? await bookingRpc('provider_repeat_appointment_v164', {
           p_request_id:attempt.requestId,
           p_source_booking:payload.repeatSourceId,
           p_source_signature:payload.repeatSourceSignature,
@@ -1031,12 +1075,12 @@ async function submitProviderBookingAttempt(payload) {
           p_total_price_rub:payload.repeatTotalPrice,
           p_comment:String(payload.repeatComment || '').trim()
         })
-        : await db.rpc('provider_book_appointment', { p_request_id:attempt.requestId, ...params });
+        : await bookingRpc('provider_book_appointment', { p_request_id:attempt.requestId, ...params });
     } catch (error) {
       reply = { data:null, error };
     }
     if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, attempt };
-    if (!payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
+    if (!payload.guest && !payload.visitTerms && !payload.dayException && !payload.dayContext && !payload.repeatSourceId && isMissingProviderBookingRequestRpc(reply?.error)) {
       // The legacy function has no request identity. Persist the one-shot latch
       // before the call so a lost response or tab crash can never auto-repeat it.
       attempt = { ...attempt, legacyFallback:true, legacyUncertain:true };
@@ -1064,13 +1108,26 @@ async function submitProviderBookingAttempt(payload) {
       return { ok:true, data:{ booking_code:attempt.legacyBookingCode }, attempt, legacy:true };
     }
     if (reply?.error) {
+      if (payload.visitTerms && reply.error.code === 'PGRST202'
+        && /create_provider_visit_v198/i.test(String(reply.error.message || ''))) {
+        clearProviderBookingAttempt(attempt.requestId, userId);
+        return { ok:false, definite:true, error:{ message:'individual_visit_rate_unavailable' } };
+      }
       if (providerBookingDefiniteRejection(reply.error)) {
         clearProviderBookingAttempt(attempt.requestId, userId);
         return { ok:false, error:reply.error, definite:true };
       }
       return { ok:false, error:reply.error, uncertain:true, attempt };
     }
-    if (!providerBookingReplyIsValid(reply?.data, attempt.requestId)) {
+    if (!providerBookingReplyIsValid(reply?.data, attempt.requestId)
+      || (payload.guest && (reply?.data?.guest_id!==payload.guest.id || reply?.data?.guest_name!==payload.guest.name))
+      || (payload.visitTerms && (
+        reply.data.organization_id !== payload.visitTerms.organizationId
+        || reply.data.location_id !== payload.visitTerms.locationId
+        || reply.data.minute_rate_rub !== payload.visitTerms.minuteRateRub
+        || reply.data.duration_minutes !== payload.visitTerms.durationMinutes
+        || reply.data.total_price_rub !== payload.visitTerms.primaryAmountRub
+      ))) {
       return { ok:false, uncertain:true, invalidReply:true, attempt };
     }
     return { ok:true, data:reply.data, attempt, legacy:false };
@@ -1119,10 +1176,13 @@ function saveNewBookingDraft() {
     newBookingModeState.block.durationMinutes = Number($('#newBookingBlockDuration')?.value || newBookingModeState.block.durationMinutes || 60);
   }
   const draft = {
+    guest:providerFourController?.snapshot() || null,
     savedAt:Date.now(), name:$('#newBookingName')?.value || '', phone:$('#newBookingPhone')?.value || '', note:$('#newBookingNote')?.value || '',
     blockTitle:$('#newBookingBlockTitle')?.value || '', blockNote:$('#newBookingBlockNote')?.value || '', blockRequestId:form.dataset.blockRequestId || '', locationId:$('#newBookingLocation')?.value || '', serviceId:newBookingModeState.client.serviceId || $('#newBookingService')?.value || '', durationMinutes:newBookingModeState.client.durationMinutes || newBookingDurationMinutes(), blockDurationMinutes:newBookingModeState.block.durationMinutes,
     occurrences:$('#newBookingOccurrences')?.value || '1', interval:$('#newBookingInterval')?.value || '1', color:$('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT,
     latestTime:$('#newBookingFlexibleEnd')?.value || '',
+    visitMinuteRate:$('#newBookingMinuteRate')?.value || '',
+    visitRateOrganization:$('#newBookingMinuteRate')?.value ? activeProviderBlockContext().organizationId : '',
     historicalPaymentMethod:$('#newBookingHistoricalPaymentMethod')?.value || '', historicalAmount:$('#newBookingHistoricalAmount')?.value || ''
   };
   try { sessionStorage.setItem(bookingDraftKey(), JSON.stringify(draft)); } catch {}
@@ -1167,9 +1227,18 @@ function offlineBookingStatusText() {
 async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = sessionGeneration, verify = false } = {}) {
   if (!userId || !reliability?.put || !reliability?.get || !sessionIsCurrent(userId, generation)) return false;
   const key = offlineBookingQueueKey(userId);
-  const payload = offlineBookingQueue.filter(item => item?.userId === userId);
+  // Freeze membership now so a later draft cannot ride along with this write.
+  // Earlier drafts are still tentative until their own read-back has finished.
+  const entries = offlineBookingQueue.filter(item => item?.userId === userId)
+    .map(item => [item, offlineBookingLocalSaves.get(item)]);
   const save = offlineBookingSavePromise.catch(() => {}).then(async () => {
     try {
+      if (!sessionIsCurrent(userId, generation)) return false;
+      const payload = [];
+      for (const [item, prior] of entries) {
+        if (!prior || await prior.pending) payload.push(item);
+        else if (prior.previousItem?.userId === userId) payload.push(prior.previousItem);
+      }
       if (!sessionIsCurrent(userId, generation)) return false;
       await reliability.put(key, payload);
       if (!sessionIsCurrent(userId, generation)) return false;
@@ -1331,11 +1400,17 @@ function renderOfflineBookingQueue() {
 }
 async function queueOfflineBooking(payload) {
   const userId = currentUser?.id;
+  const generation = sessionGeneration;
   const editingIndex = offlineBookingQueue.findIndex(item => item.id === editingOfflineBookingId && item.userId === userId && item.status === 'conflict');
-  if (!userId || (editingIndex < 0 && !canQueueOfflineBooking())) return { ok:false };
+  if (!userId || (editingIndex < 0 && (editingOfflineBookingId || !canQueueOfflineBooking()))) return { ok:false };
   const duplicate = offlineBookingQueue.find((item, index) => index !== editingIndex && item.serviceId === payload.serviceId && item.date === payload.date && item.time === payload.time && normalizePhone(item.clientPhone) === normalizePhone(payload.clientPhone));
-  if (duplicate) return { ok:editingIndex < 0, duplicate:true };
-  const previousQueue = offlineBookingQueue.map(item => ({ ...item }));
+  if (duplicate) {
+    if (editingIndex >= 0) return { ok:false, duplicate:true };
+    // A second form may open while the first write is still being verified.
+    const saved = await offlineBookingLocalSaves.get(duplicate)?.pending;
+    return { ok:saved !== false && sessionIsCurrent(userId, generation) && offlineBookingQueue.includes(duplicate), duplicate:true };
+  }
+  const previousItem = offlineBookingQueue[editingIndex];
   const nextItem = {
     id:editingIndex >= 0 && offlineBookingQueue[editingIndex].reason !== 'booking_deleted' ? offlineBookingQueue[editingIndex].id : createOfflineBookingId(), userId, createdAt:Date.now(), status:'pending', attempts:0,
     clientName:String(payload.clientName || '').slice(0, 80), clientPhone:String(payload.clientPhone || '').slice(0, 40),
@@ -1344,8 +1419,16 @@ async function queueOfflineBooking(payload) {
   };
   if (editingIndex >= 0) offlineBookingQueue[editingIndex] = nextItem;
   else offlineBookingQueue.push(nextItem);
-  const saved = await saveOfflineBookingQueue(userId, { verify:true });
-  if (!saved) { offlineBookingQueue = previousQueue; return { ok:false }; }
+  const pending = saveOfflineBookingQueue(userId, { generation, verify:true });
+  offlineBookingLocalSaves.set(nextItem, { pending, previousItem });
+  const saved = await pending;
+  offlineBookingLocalSaves.delete(nextItem);
+  if (!sessionIsCurrent(userId, generation)) return { ok:false };
+  if (!saved) {
+    const index = offlineBookingQueue.indexOf(nextItem);
+    if (index >= 0) offlineBookingQueue.splice(index, 1, ...(previousItem ? [previousItem] : []));
+    return { ok:false };
+  }
   renderOfflineBookingQueue();
   return { ok:true, edited:editingIndex >= 0 };
 }
@@ -1407,6 +1490,8 @@ async function flushOfflineBookings({ retryConflicts = false } = {}) {
   const generation = sessionGeneration;
   const run = (async () => {
     for (const item of [...offlineBookingQueue]) {
+      const localSave = offlineBookingLocalSaves.get(item)?.pending;
+      if (localSave && !(await localSave)) continue;
       if (!sessionIsCurrent(userId, generation) || providerSessionTrust !== 'verified' || !navigator.onLine) break;
       if (item.status === 'conflict' && !retryConflicts) continue;
       if (item.status === 'notification_pending' && !retryConflicts && Date.now() < Number(item.notificationNextAttemptAt || 0)) continue;
@@ -1563,7 +1648,10 @@ const writeSelectors = [
   ,'[data-release-automatic-break]'
 ];
 function applyWriteAvailability() {
-  $$(writeSelectors.join(',')).forEach(control => {
+  // Simple selectors take the fast path. Keep each matching control exactly once.
+  const controls = [...new Set(writeSelectors.flatMap($$))];
+  controls.sort((a,b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+  controls.forEach(control => {
     if (control.dataset.ownerOnly === 'true' && control.dataset.ownerAuthorized !== 'true') {
       control.disabled = true;
       delete control.dataset.reliabilityDisabled;
@@ -1582,6 +1670,14 @@ function applyWriteAvailability() {
 }
 function setWritesAllowed(value) {
   writesAllowed = Boolean(value);
+  if (!writesAllowed && $('.visit-materials-panel')?.open) {
+    $('.visit-materials-panel').open = false;
+    closeHistoryView('materials');
+  }
+  if (!writesAllowed && $('#organizationNamedRoles')?.open) {
+    $('#organizationNamedRoles').open = false;
+    closeHistoryView('roles');
+  }
   applyWriteAvailability();
   if ($('#newBookingForm')) updateNewBookingConnectivity();
 }
@@ -1692,7 +1788,7 @@ function finishConnectionGuidanceRecovery(bookingReady, complete) {
   }, 15000);
   return true;
 }
-function renderProviderConnectionGuidance() {
+function renderProviderConnectionGuidance(atPaint = false) {
   const panel = $('#providerConnectionGuidance');
   if (!panel) return;
   if (connectionGuidanceActor && connectionGuidanceActor !== currentUser?.id) {
@@ -1708,7 +1804,18 @@ function renderProviderConnectionGuidance() {
     canQueueBooking:canQueueOfflineBooking(), hasSavedSchedule,
     serverUnavailable:bookingReadConnectionUnavailable, recovery:connectionGuidanceRecovery
   });
-  panel.hidden = !state;
+  // The cached and verified sessions can arrive in one frame. Recheck the
+  // pending banner just before paint. Access gates and the sync label stay synchronous.
+  if (state?.kind === 'session' && panel.hidden && !atPaint && typeof requestAnimationFrame === 'function') {
+    if (!renderProviderConnectionGuidance.frame) {
+      renderProviderConnectionGuidance.frame = requestAnimationFrame(() => {
+        renderProviderConnectionGuidance.frame = 0;
+        renderProviderConnectionGuidance(true);
+      });
+    }
+    return;
+  }
+  if (panel.hidden !== !state) panel.hidden = !state;
   if (!state) return;
   $('#providerConnectionGuidanceTitle').textContent = state.title;
   $('#providerConnectionGuidanceDescription').textContent = state.description;
@@ -1763,13 +1870,13 @@ async function manualSynchronizeProvider() {
     const generation = sessionGeneration;
     if (synchronizationPromise) await synchronizationPromise;
     if (!sessionIsCurrent(userId, generation)) return false;
-    const complete = await synchronizeProvider();
+    const ok=(await Promise.all([synchronizeProvider(),resourceController?.load()])).every(r=>r?.ok??r??1);
     if (!sessionIsCurrent(userId, generation)) return false;
     if (navigator.onLine && bookingCreationReady) await flushOfflineBookings();
     if (!sessionIsCurrent(userId, generation)) return false;
     const pending = pendingBookingColors.size + pendingBookingNotes.size + pendingClientLabels.size + pendingClientNotes.size;
-    notify(complete ? (pending ? 'Данные обновлены · есть изменения, ожидающие отправки' : 'Все данные обновлены') : bookingCreationReady ? 'Записи и расписание обновлены' : 'Не удалось обновить данные · повторим автоматически');
-    return complete;
+    notify(ok ? (pending ? 'Данные обновлены · есть изменения, ожидающие отправки' : 'Все данные обновлены') : bookingCreationReady ? 'Записи и расписание обновлены' : 'Не удалось обновить данные · повторим автоматически');
+    return ok;
   } catch {
     recordConnectionEvent('error', 'Ручное обновление завершилось ошибкой');
     notify('Не удалось обновить данные · повторим автоматически');
@@ -1836,6 +1943,7 @@ function renderBookingData() {
     const startedAt = performance.now();
     providerBookingRenderFrame = 0;
     providerBookingRenderRevision += 1;
+    void globalThis.providerDayRuntime?.load();
     updateBookingStats();
     renderDayFocus();
     const activeView = $('#dashboard')?.dataset.activeView || 'bookings';
@@ -1844,8 +1952,8 @@ function renderBookingData() {
   });
 }
 
-function renderProviderBookingView(view) {
-  if (providerBookingViewRevisions.get(view) === providerBookingRenderRevision) return;
+function renderProviderBookingView(view, force = false) {
+  if (!force && providerBookingViewRevisions.get(view) === providerBookingRenderRevision) return;
   if (view === 'bookings') renderBookings();
   if (view === 'clients') {
     renderClients();
@@ -1863,16 +1971,18 @@ function localIsoDate(date) {
   return `${year}-${month}-${day}`;
 }
 function businessTodayIso(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
+  const formatter = businessTodayIso.formatter ??= new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Europe/Samara', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(date);
+  });
+  const parts = formatter.formatToParts(date);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}`;
 }
 function businessClock(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
+  const formatter = businessClock.formatter ??= new Intl.DateTimeFormat('en-GB', {
     timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
-  }).formatToParts(date);
+  });
+  const parts = formatter.formatToParts(date);
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const hour = String(values.hour || '00').padStart(2, '0');
   const minute = String(values.minute || '00').padStart(2, '0');
@@ -1888,12 +1998,16 @@ function updateScheduleNowMarkers(now = new Date()) {
     const start = +marker.dataset.start;
     const end = +marker.dataset.end;
     const hourHeight = +marker.dataset.hourHeight;
-    marker.hidden = !(clock.minutes >= start && clock.minutes <= end);
+    const hidden = !(clock.minutes >= start && clock.minutes <= end);
+    if (marker.hidden !== hidden) marker.hidden = hidden;
     if (marker.hidden) return;
+    const time = marker.querySelector('time');
+    if (time.textContent === clock.label) return;
     marker.style.top = `${((clock.minutes - start) / 60) * hourHeight}px`;
     marker.toggleAttribute('data-now-top', clock.minutes - start < 15);
     marker.setAttribute('aria-label', `Сейчас ${clock.label}`);
-    marker.querySelector('time').textContent = clock.label;
+    if (time.firstChild?.nodeType === 3 && !time.firstChild.nextSibling) time.firstChild.data = clock.label;
+    else time.textContent = clock.label;
   });
 }
 function renderTopbarDateTime() {
@@ -1901,9 +2015,17 @@ function renderTopbarDateTime() {
   if (businessTodayIso(now) !== renderedBusinessToday) refreshBusinessDay();
   const dateLabel = $('#todayLabel');
   const timeLabel = $('#currentTimeLabel');
-  if (dateLabel) dateLabel.textContent = new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' }).format(now);
+  if (dateLabel) {
+    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' });
+    const text = format.format(now);
+    if (dateLabel.textContent !== text) dateLabel.textContent = text;
+  }
   if (timeLabel) {
-      timeLabel.textContent = new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false }).format(now);
+    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+    // Keep the text node so the dashboard's childList observer only reacts to structural changes.
+    const text = format.format(now);
+    if (timeLabel.firstChild?.nodeType === 3 && !timeLabel.firstChild.nextSibling) timeLabel.firstChild.data = text;
+    else timeLabel.textContent = text;
     timeLabel.dateTime = now.toISOString();
   }
   if (typeof updateScheduleNowMarkers === 'function') updateScheduleNowMarkers(now);
@@ -1912,6 +2034,17 @@ function stopTopbarClock() {
   clearTimeout(topbarClockTimer);
   topbarClockTimer = null;
 }
+function syncProviderDisplayTimers() {
+  clearInterval(notificationTimer);
+  notificationTimer = null;
+  if (!currentUser || document.hidden) {
+    stopTopbarClock();
+    return;
+  }
+  notificationTimer = setInterval(renderNotifications, 60000);
+  startTopbarClock();
+}
+document.addEventListener('visibilitychange', syncProviderDisplayTimers);
 function startTopbarClock() {
   stopTopbarClock();
   const tick = () => {
@@ -2688,13 +2821,20 @@ function renderDisplayPreferencesForm() {
   if(roleSelect&&roleSelect.dataset.roleScope!==roleScope){roleSelect.value=currentRole;roleSelect.dataset.roleScope=roleScope;}
   const role=editedProviderRole();
   const selected = navigationForRole(role);
-  $$('[data-mobile-nav-slot]').forEach((select, index) => {
-    select.innerHTML = PROVIDER_MOBILE_NAV_ITEMS.map(item => `<option value="${item.key}">${item.label}</option>`).join('');
-    select.value = selected[index];
+  const slots = $$('[data-mobile-nav-slot]');
+  slots.forEach((select, index) => {
+    if (select.options.length !== PROVIDER_MOBILE_NAV_ITEMS.length || PROVIDER_MOBILE_NAV_ITEMS.some((item, i) =>
+      select.options[i].value !== item.key || select.options[i].text !== item.label)) {
+      select.innerHTML = PROVIDER_MOBILE_NAV_ITEMS.map(item => `<option value="${item.key}">${item.label}</option>`).join('');
+    }
+    if (select.value !== selected[index]) select.value = selected[index];
   });
-  $$('[data-mobile-nav-slot]').forEach(select => {
+  slots.forEach(select => {
     const current = select.value;
-    select.querySelectorAll('option').forEach(option => { option.disabled = option.value !== current && selected.includes(option.value); });
+    select.querySelectorAll('option').forEach(option => {
+      const disabled = option.value !== current && selected.includes(option.value);
+      if (option.disabled !== disabled) option.disabled = disabled;
+    });
   });
   renderMobileNavigationPreview(selected);
   const orderHolder=$('#providerRoleViewOrder');
@@ -2702,7 +2842,7 @@ function renderDisplayPreferencesForm() {
   if(orderHolder)orderHolder.innerHTML=moreOrder.map((key,index)=>{const item=PROVIDER_MOBILE_NAV_ITEMS.find(entry=>entry.key===key);return `<div data-role-view-order="${key}"><span>${uiIcon(item.icon)}<strong>${escapeHtml(item.label)}</strong></span><span><button type="button" data-move-role-view="up" aria-label="Поднять ${escapeHtml(item.label)}" ${index===0?'disabled':''}>↑</button><button type="button" data-move-role-view="down" aria-label="Опустить ${escapeHtml(item.label)}" ${index===moreOrder.length-1?'disabled':''}>↓</button></span></div>`;}).join('');
 }
 function providerAppIsInstalled() {
-  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  return providerAppInstallObserved || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 }
 function providerAppIsIos() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -2909,29 +3049,39 @@ function classifyVisitHistory(referenceTimestamp, completedTimestamps, currentCo
 function bookingCountsAsCompletedVisit(item) {
   return !isScheduleBlock(item) && item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'completed';
 }
-function bookingVisitContext(item) {
+function bookingVisitContext(item, visits = {}) {
   const phone = normalizePhone(item?.client_phone);
   if (!phone || isScheduleBlock(item)) return null;
   const reference = bookingStart(item).getTime();
-  const completedTimestamps = allBookings
-    .filter(other => other.id !== item.id && normalizePhone(other.client_phone) === phone && bookingCountsAsCompletedVisit(other))
+  // Owned by one render only. A changed outcome, phone or account must be reflected immediately.
+  if (!visits.byPhone) {
+    visits.byPhone = new Map();
+    for (const other of allBookings) {
+      if (!bookingCountsAsCompletedVisit(other)) continue;
+      const key = normalizePhone(other.client_phone);
+      if (!visits.byPhone.has(key)) visits.byPhone.set(key, []);
+      visits.byPhone.get(key).push(other);
+    }
+  }
+  const times = (visits.byPhone.get(phone) || []).filter(other => other.id !== item.id)
     .map(other => bookingStart(other).getTime());
-  const context = classifyVisitHistory(reference, completedTimestamps, bookingCountsAsCompletedVisit(item));
-  return context;
+  return classifyVisitHistory(reference, times, bookingCountsAsCompletedVisit(item));
 }
 function compactClientTypeLabel(value) {
   return String(value || '').replace(/ клиент$/u, '');
 }
-function bookingVisitSummaryMarkup(item, className = 'booking-client-visit') {
-  const context = bookingVisitContext(item);
+function bookingVisitSummaryMarkup(item, className = 'booking-client-visit', visits) {
+  if (!displayPreferences.show_client_type && !displayPreferences.show_visit_number) return '';
+  const context = bookingVisitContext(item, visits);
   if (!context) return '';
   const parts = [];
   if (displayPreferences.show_client_type) parts.push(compactClientTypeLabel(context.clientType));
   if (displayPreferences.show_visit_number) parts.push(`${context.visitNumber}-й визит`);
   return parts.length ? `<span class="${className} ${context.isRegular ? 'is-regular' : context.clientType === 'Новый клиент' ? 'is-new' : ''}">${escapeHtml(parts.join(' · '))}</span>` : '';
 }
-function bookingVisitSummaryText(item) {
-  const context = bookingVisitContext(item);
+function bookingVisitSummaryText(item, visits) {
+  if (!displayPreferences.show_client_type && !displayPreferences.show_visit_number) return '';
+  const context = bookingVisitContext(item, visits);
   if (!context) return '';
   return [displayPreferences.show_client_type ? compactClientTypeLabel(context.clientType) : '', displayPreferences.show_visit_number ? `${context.visitNumber}-й визит` : ''].filter(Boolean).join(' · ');
 }
@@ -3298,15 +3448,21 @@ async function flushPendingMetadata() {
   metadataFlush = flight;
   try { return await run; } finally { if (metadataFlush === flight) metadataFlush = null; }
 }
-async function loadRemoteBookingColors(userId, generation) {
+async function loadRemoteBookingColors(userId, generation, onChange) {
   const { data, error } = await db.from('bookings').select('id,color_key,provider_note').eq('performer_id', userId);
   if (error || !sessionIsCurrent(userId, generation)) return false;
+  let changed = false;
   (data || []).forEach(item => {
+    const watch = onChange && !changed;
+    const color = watch && bookingColors.get(item.id);
+    const note = watch && bookingNotes.get(item.id);
     if (!pendingBookingColors.has(item.id)) bookingColors.set(item.id, validBookingColor(item.color_key));
     if (!pendingBookingNotes.has(item.id)) bookingNotes.set(item.id, String(item.provider_note || '').slice(0, 1000));
+    if (watch && (color !== bookingColors.get(item.id) || note !== bookingNotes.get(item.id))) changed = true;
   });
   persistBookingColors(userId);
   persistBookingNotes(userId);
+  if (changed) onChange?.();
   return true;
 }
 function isScheduleBlock(item) {
@@ -3315,7 +3471,7 @@ function isScheduleBlock(item) {
 function escapeHtml(value) {
   return String(value || '').replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
 }
-function money(value) { return `${new Intl.NumberFormat('ru-RU').format(value)} ₽`; }
+function money(value) { return `${(money.formatter ??= new Intl.NumberFormat('ru-RU')).format(value)} ₽`; }
 function serviceName(value) { return value === 'Общий массаж задней поверхности' ? 'Массаж задней поверхности тела' : value; }
 function timelineServiceNameMarkup(value, serviceId = '') {
   const name = serviceScheduleName(value || 'Услуга', serviceId);
@@ -3875,6 +4031,12 @@ function previousReportRange(range) {
   const end = parseLocalIsoDate(range.end);
   const days = Math.max(1, Math.round((end - start) / 86400000) + 1);
   if (days * 2 > 3661) return null;
+  if (range.period === 'month' && start.getDate() === 1) {
+    const first = new Date(start.getFullYear(), start.getMonth() - 1, 1);
+    const last = new Date(first.getFullYear(), first.getMonth(), days);
+    if (last.getMonth() !== first.getMonth()) return null;
+    return { start:localIsoDate(first), end:localIsoDate(last), period:'previous' };
+  }
   const previousEnd = new Date(start.getTime() - 86400000);
   return { start:localIsoDate(new Date(previousEnd.getTime() - (days - 1) * 86400000)), end:localIsoDate(previousEnd), period:'previous' };
 }
@@ -4170,15 +4332,17 @@ async function loadReportAvailability(range, performerId) {
   const generation = sessionGeneration;
   const organizationId = reportOrganizationId();
   const key = reportSessionKey(organizationId, range.start, range.end, performerId);
-  if (!organizationId || reportAvailabilityState.key === key && ['loading','ready'].includes(reportAvailabilityState.status)) return;
-  reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
-  const { data, error } = await db.rpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId });
-  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState.key !== key) return;
+  if (!organizationId || reportAvailabilityState.key === key && (['loading','ready'].includes(reportAvailabilityState.status) || reportAvailabilityState.retryAfter > Date.now())) return;
+  const request = reportAvailabilityState = { key, status:'loading', availableMinutes:null, configured:0, total:0, complete:false };
+  let data, error;
+  try { ({ data, error } = await db.rpc('get_minuta_staff_report_availability', { p_organization:organizationId, p_start:range.start, p_end:range.end, p_performer:performerId === 'all' ? null : performerId })); }
+  catch (cause) { error = cause || true; }
+  if (!sessionIsCurrent(userId, generation) || reportAvailabilityState !== request) return;
   const configured = Number(data?.configured_performers || 0);
   const total = Number(data?.total_performers || 0);
   const complete = Number(data?.completeness_version || 0) >= 2 && data?.complete === true;
   reportAvailabilityState = error
-    ? { key, status:'failed', availableMinutes:null, configured:0, total:0, complete:false }
+    ? { key, status:'failed', retryAfter:Date.now()+15000, availableMinutes:null, configured:0, total:0, complete:false }
     : { key, status:'ready', availableMinutes:Number(data?.available_minutes || 0), configured, total, complete };
   renderAnalytics();
 }
@@ -4316,6 +4480,7 @@ function renderReportTeamRows(rows) {
   controls.forEach(button => {
     const active = button.dataset.reportTeamMetric === reportTeamMetric;
     button.classList.toggle('active', active);
+    button.classList.toggle('is-team-metric', active);
     button.setAttribute('aria-pressed', String(active));
     button.onclick = () => {
       reportTeamMetric = button.dataset.reportTeamMetric || 'revenue';
@@ -5446,15 +5611,19 @@ function renderReportEvents(rows) {
 async function loadReportEvents(range) {
   const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId(),key=reportSessionKey(organizationId,range.start,range.end);
   if(!organizationId||!currentUser||!navigator.onLine){renderReportEvents(reportEventState.key===key?reportEventState.rows:[]);return;}if(reportEventState.key===key&&reportEventState.status==='ready'){renderReportEvents(reportEventState.rows);return;}
-  reportEventState={key,rows:[],status:'loading'};
+  if (reportEventState.key===key && (reportEventState.status==='loading'||reportEventState.retryAfter>Date.now())) return;
+  const request=reportEventState={key,rows:[],status:'loading'};
   const rows=[];let error=null;const pageSize=500,maxRows=100000;
   for(let offset=0;offset<=maxRows;offset+=pageSize){
-    let response=await db.rpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
-    if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await db.rpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
-    if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;
+    let response;
+    try {
+      response=await db.rpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:pageSize,p_offset:offset});
+      if(offset===0&&response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await db.rpc('get_minuta_booking_events',{p_organization:organizationId,p_start:range.start,p_end:range.end,p_limit:100});
+    } catch (cause) { response={error:cause||true}; }
+    if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;
     const data=response.data;error=response.error;if(error)break;rows.push(...(Array.isArray(data?.events)?data.events:[]));if(!data?.has_more)break;if(rows.length>=maxRows){error=new Error('Слишком большой объём журнала');break;}
   }
-  if(!sessionIsCurrent(userId,generation)||reportEventState.key!==key)return;reportEventState=error?{key,rows:[],status:'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
+  if(!sessionIsCurrent(userId,generation)||reportEventState!==request)return;reportEventState=error?{key,rows:[],retryAfter:Date.now()+15000,status:'failed'}:{key,rows,status:'ready'};renderReportEvents(reportEventState.rows.slice(0,100));
 }
 
 function reportXmlText(value) {
@@ -5682,7 +5851,7 @@ function reportProfessionalWorkbook(sheets) {
 function reportExportSheets(data) {
   const period=`${reportExportDate(data.range.start)} — ${reportExportDate(data.range.end)}`, totalSources=data.sources.online+data.sources.manual+data.sources.unknown;
   const cancelled=data.items.filter(item=>item.status==='cancelled').length, noShow=data.items.filter(item=>bookingOutcome(item).visit_status==='no_show').length;
-  const summary=[[reportExportCell('ОТЧЁТ ELDION PRO',1)],[reportExportCell(`Период: ${period} · сформирован ${new Date().toLocaleString('ru-RU')}`,2)],[],[reportExportCell('ФИНАНСЫ',3)],[reportExportCell('Получено',5),reportExportCell(data.revenue,10),'','',reportExportCell('Оказано услуг на',5),reportExportCell(data.completedValue,10)],[reportExportCell('Подтверждённый долг',5),reportExportCell(data.debt,10),'','',reportExportCell('Средняя оплата',5),reportExportCell(data.average ?? 'Нет данных',10)],[],[reportExportCell('ВИЗИТЫ И КЛИЕНТЫ',3)],[reportExportCell('Состоялось',5),reportExportCell(data.completed.length,6),'','',reportExportCell('Уникальных клиентов',5),reportExportCell(data.clients.uniqueClients,6)],[reportExportCell('Отменено',5),reportExportCell(cancelled,6),'','',reportExportCell('Новых клиентов',5),reportExportCell(data.clients.newClients,6)],[reportExportCell('Не пришли',5),reportExportCell(noShow,6),'','',reportExportCell('Вернувшихся клиентов',5),reportExportCell(data.clients.returningClients,6)],[reportExportCell('Отработано',5),reportExportCell(reportHours(data.workedMinutes),6)],[],[reportExportCell('ИСТОЧНИК ВСЕХ ЗАПИСЕЙ',3)],[reportExportCell('Онлайн',5),reportExportCell(data.sources.online,6),reportExportCell(reportShare(data.sources.online,totalSources),8),'',reportExportCell('Создано вручную',5),reportExportCell(data.sources.manual,6),reportExportCell(reportShare(data.sources.manual,totalSources),8)],[reportExportCell('Не определено',5),reportExportCell(data.sources.unknown,6),reportExportCell(reportShare(data.sources.unknown,totalSources),8)],[],[reportExportCell('КОНТРОЛЬ',3)],[reportExportCell('Сверка денег',5),reportExportCell(`${data.completedValue.toLocaleString('ru-RU')} ₽ оказано → ${data.revenue.toLocaleString('ru-RU')} ₽ получено`,9)],[reportExportCell('Правило',5),reportExportCell('Получено и средняя оплата учитывают визиты с данными об оплате. Период — даты визитов, не банковских операций.',9)]];
+  const summary=[[reportExportCell('ОТЧЁТ ELDION PRO',1)],[reportExportCell(`Период: ${period} · сформирован ${new Date().toLocaleString('ru-RU')}`,2)],[],[reportExportCell('ОПЛАТЫ ПО ДАТЕ ВИЗИТА',3)],[reportExportCell('Отметки оплаты',5),reportExportCell(data.revenue,10),'','',reportExportCell('Оказано услуг на',5),reportExportCell(data.completedValue,10)],[reportExportCell('Подтверждённый долг',5),reportExportCell(data.debt,10),'','',reportExportCell('Средняя оплата',5),reportExportCell(data.average ?? 'Нет данных',10)],[],[reportExportCell('ВИЗИТЫ И КЛИЕНТЫ',3)],[reportExportCell('Состоялось',5),reportExportCell(data.completed.length,6),'','',reportExportCell('Уникальных клиентов',5),reportExportCell(data.clients.uniqueClients,6)],[reportExportCell('Отменено',5),reportExportCell(cancelled,6),'','',reportExportCell('Новых клиентов',5),reportExportCell(data.clients.newClients,6)],[reportExportCell('Не пришли',5),reportExportCell(noShow,6),'','',reportExportCell('Вернувшихся клиентов',5),reportExportCell(data.clients.returningClients,6)],[reportExportCell('Отработано',5),reportExportCell(reportHours(data.workedMinutes),6)],[],[reportExportCell('ИСТОЧНИК ВСЕХ ЗАПИСЕЙ',3)],[reportExportCell('Онлайн',5),reportExportCell(data.sources.online,6),reportExportCell(reportShare(data.sources.online,totalSources),8),'',reportExportCell('Создано вручную',5),reportExportCell(data.sources.manual,6),reportExportCell(reportShare(data.sources.manual,totalSources),8)],[reportExportCell('Не определено',5),reportExportCell(data.sources.unknown,6),reportExportCell(reportShare(data.sources.unknown,totalSources),8)],[],[reportExportCell('КОНТРОЛЬ',3)],[reportExportCell('Сверка денег',5),reportExportCell(`${data.completedValue.toLocaleString('ru-RU')} ₽ оказано → ${data.revenue.toLocaleString('ru-RU')} ₽ получено`,9)],[reportExportCell('Правило',5),reportExportCell('Получено и средняя оплата учитывают визиты с данными об оплате. Период — даты визитов, не банковских операций.',9)]];
   summary.push([reportExportCell('Оплата не указана',5),reportExportCell(data.importedValue,10)],
     [reportExportCell('Полнота оплаты',5),reportExportCell(`Визиты с отметкой: ${data.completed.length-data.unknownPaymentCount} из ${data.completed.length}; для ${data.unknownPaymentCount} нет отметки. Эта сумма не считается подтверждённым долгом и не входит в получено.`,9)]);
   const detail=[[reportExportCell('ДЕТАЛЬНЫЙ РЕЕСТР ЗАПИСЕЙ',1)],[reportExportCell(`Период: ${period}`,2)],[],data.headers.map(value=>reportExportCell(value,4)),...data.rows.map(row=>row.map((value,index)=>reportExportCell(value,index>=8&&index<=11?7:index===7?6:5)))];
@@ -6521,35 +6690,14 @@ function clientAppearanceDraftFromForm() {
 }
 function renderClientAppearancePreview(settings = clientAppearanceDraftFromForm()) {
   const catalog = window.MinutaThemeCatalog;
-  const preview = $('#clientAppearancePreview');
-  if (!catalog || !preview) return;
+  if (!catalog) return;
   const normalized = normalizeClientPageSettings(settings);
   const theme = catalog.theme(normalized.theme_key);
-  const headline = catalog.headline(normalized.headline_key);
-  if (!theme || !headline) return;
-  preview.dataset.previewTheme = theme.key;
-  if (normalized.porcelain) preview.dataset.previewCharacter = normalized.porcelain.character;
-  else delete preview.dataset.previewCharacter;
-  const palette = catalog.paletteForSettings(normalized);
-  Object.entries({
-    bg:palette.bg,
-    surface:palette.surface,
-    surfaceAlt:palette.surfaceAlt,
-    ink:palette.ink,
-    muted:palette.muted,
-    line:palette.line,
-    accent:palette.accent,
-    accentSoft:palette.accentSoft,
-    contrast:palette.contrast,
-    pattern:palette.pattern
-  }).forEach(([name,value]) => preview.style.setProperty(`--client-preview-${name}`, value));
+  if (!theme) return;
   $('#clientAppearanceThemeName').textContent = theme.label;
   const shade = normalized.porcelain && catalog.porcelainShades.find(item => item.key === normalized.porcelain.shade);
   const character = normalized.porcelain && catalog.porcelainCharacters.find(item => item.key === normalized.porcelain.character);
   $('#clientAppearanceThemeDescription').textContent = shade && character ? `${shade.label} · ${character.label}` : theme.description;
-  $('#clientAppearancePreviewHeadline').textContent = headline.label;
-  const tagline = $('#clientAppearancePreviewTagline');
-  if (tagline) { tagline.hidden = !character; tagline.textContent = character?.tagline || ''; }
   $('#porcelainCustomization').hidden = !normalized.porcelain;
   $('#resetPorcelainTheme').hidden = !normalized.porcelain;
   $('#applyClientAppearance').textContent = normalized.porcelain ? 'Применить тему' : 'Сохранить для клиентов';
@@ -6608,6 +6756,7 @@ function renderClientAppearanceForm() {
   }
 }
 async function loadClientAppearanceSettings(organization = organizationController?.getActiveOrganization?.() || null) {
+  if ($('#clientAppearanceSettingsCard')?.dataset.legacyClientEditor === 'retired') return;
   const loadRevision = ++clientPageSettingsLoadRevision;
   clientPageSettingsServerSupportsPorcelain = false;
   clientPageSettingsOrganizationId = organization?.id || '';
@@ -6622,7 +6771,7 @@ async function loadClientAppearanceSettings(organization = organizationControlle
   let { data, error } = await db.rpc('get_minuta_client_page_settings_v177', { p_organization:organization.id });
   const supportsPorcelain = !isMissingRpc(error,'get_minuta_client_page_settings_v177');
   if (!supportsPorcelain) ({ data, error } = await db.rpc('get_minuta_client_page_settings_v118', { p_organization:organization.id }));
-  if (loadRevision !== clientPageSettingsLoadRevision || !sessionIsCurrent(userId,generation) || organizationController.getActiveOrganization()?.id !== organization.id) return;
+  if ($('#clientAppearanceSettingsCard')?.dataset.legacyClientEditor === 'retired' || loadRevision !== clientPageSettingsLoadRevision || !sessionIsCurrent(userId,generation) || organizationController.getActiveOrganization()?.id !== organization.id) return;
   clientPageSettingsServerSupportsPorcelain = supportsPorcelain && !error;
   if (local && local.sync_status !== 'confirmed') {
     if (organization.current_role === 'owner') void enqueueClientAppearanceServerSave(organization, local, { silent:true });
@@ -6800,7 +6949,8 @@ function syncProviderSectionSelector(nav, selected = null) {
     if (option.hidden !== unavailable) option.hidden = unavailable;
   });
   const current = selected || preferredProviderSectionTarget(buttons, rememberedProviderSection(nav));
-  if (current) selector.value = current.dataset.sectionTarget;
+  // The enhanced select reads computed styles on every value assignment.
+  if (current && selector.value !== current.dataset.sectionTarget) selector.value = current.dataset.sectionTarget;
 }
 
 function preferredProviderSectionTarget(buttons, rememberedTarget = '') {
@@ -6834,16 +6984,17 @@ function setProviderSectionElementVisible(element, visible) {
   }
   const original = providerSectionPresentation.get(element);
   if (visible) {
-    element.style.display = original.display;
-    if (original.ariaHidden === null) element.removeAttribute('aria-hidden');
-    else element.setAttribute('aria-hidden', original.ariaHidden);
-    if (original.inert) element.setAttribute('inert', '');
-    else element.removeAttribute('inert');
+    if (element.style.display !== original.display) element.style.display = original.display;
+    if (element.getAttribute('aria-hidden') !== original.ariaHidden) {
+      if (original.ariaHidden === null) element.removeAttribute('aria-hidden');
+      else element.setAttribute('aria-hidden', original.ariaHidden);
+    }
+    if (original.inert !== element.hasAttribute('inert')) element.toggleAttribute('inert', original.inert);
     return;
   }
-  element.style.display = 'none';
-  element.setAttribute('aria-hidden', 'true');
-  element.setAttribute('inert', '');
+  if (element.style.display !== 'none') element.style.display = 'none';
+  if (element.getAttribute('aria-hidden') !== 'true') element.setAttribute('aria-hidden', 'true');
+  if (!element.hasAttribute('inert')) element.setAttribute('inert', '');
 }
 
 function restoreProviderSectionDisclosure(nav) {
@@ -6866,7 +7017,7 @@ function refreshProviderSectionDisclosure(nav) {
   const previousTarget = nav.dataset?.activeSectionTarget || '';
   const selectedTarget = selected?.dataset.sectionTarget || '';
   const selectionChanged = previousTarget !== selectedTarget;
-  if (nav.dataset) nav.dataset.activeSectionTarget = selectedTarget;
+  if (nav.dataset && selectionChanged) nav.dataset.activeSectionTarget = selectedTarget;
   buttons.forEach(button => {
     const active = button === selected;
     button.classList.toggle('active', active);
@@ -6880,8 +7031,9 @@ function refreshProviderSectionDisclosure(nav) {
     const accountDetails = document.getElementById('accountSettingsCard')?.nextElementSibling;
     if (accountDetails?.matches('details')) accountDetails.open = true;
   }
+  if (!selectionChanged || !selected) return;
   requestAnimationFrame(() => {
-    if (!selectionChanged || !selected || !nav.clientWidth) return;
+    if (!nav.clientWidth) return;
     const itemRect = selected.getBoundingClientRect();
     const navRect = nav.getBoundingClientRect();
     if (itemRect.left < navRect.left || itemRect.right > navRect.right) {
@@ -6895,7 +7047,7 @@ function refreshSectionNavigation() {
     const buttons = [...nav.querySelectorAll('[data-section-target]')];
     buttons.forEach(button => {
       const target = document.getElementById(button.dataset.sectionTarget);
-      if (target) button.setAttribute('aria-controls', target.id);
+      if (target && button.getAttribute('aria-controls') !== target.id) button.setAttribute('aria-controls', target.id);
       const shouldHide = !target || (target.hidden && !target.dataset.lazyOrganizationFeature);
       if (button.hidden !== shouldHide) button.hidden = shouldHide;
       if (shouldHide) {
@@ -7049,34 +7201,59 @@ function showRecoverySent() {
   $('#authDescription').textContent = 'Ссылка для восстановления доступа уже отправлена.';
 }
 function resetProviderMessagesCenter() {
-  providerMessagesController?.destroy?.();
-  providerMessagesController = null;
-  providerMessagesOrganizationId = '';
+const request = providerMessagesRequest;
+providerMessagesRequest = null;
+request?.abortController.abort();
+providerMessagesController?.destroy?.();
+providerMessagesController = null;
+providerMessagesOrganizationId = '';
 }
 async function loadProviderMessagesCenter() {
-  const root = $('#providerMessagesRoot');
-  const organization = organizationController?.getActiveOrganization?.();
-  if (!root || !currentUser || !organization?.id || !window.MinutaProviderMessages?.mount) return null;
-  if (providerMessagesController && providerMessagesOrganizationId === organization.id) {
-    await providerMessagesController.reload();
-    return providerMessagesController;
+const root = $('#providerMessagesRoot');
+const organization = organizationController?.getActiveOrganization?.();
+if (!root || !currentUser || !organization?.id || !window.MinutaProviderMessages?.mount) return null;
+const userId = currentUser.id, generation = sessionGeneration;
+const organizationId = organization.id, role = String(organization.current_role || '');
+const key = [userId, generation, organizationId, role].join(':');
+const existing = providerMessagesRequest;
+if (existing?.key === key) {
+if (providerMessagesController && providerMessagesController.isActive?.() !== false) {
+const controller = providerMessagesController;
+await controller.reload();
+return existing.isCurrent() ? controller : null;
+    }
+if (existing.pending) return existing.promise;
   }
-  resetProviderMessagesCenter();
-  providerMessagesOrganizationId = organization.id;
-  providerMessagesController = await window.MinutaProviderMessages.mount({
-    root,
-    db,
-    organizationId:organization.id,
-    renderClientAvatar:conversation => {
-      if (conversation.kind !== 'client') return '';
-      const booking = allBookings.find(item => item.id === conversation.booking?.booking_id
-        && belongsToActiveOrganization(item));
-      return booking ? clientFramedAvatarMarkup(booking.client_phone, booking.client_name) : '';
-    },
-    canManageSettings:['owner','admin'].includes(String(organization.current_role || ''))
-  });
-  return providerMessagesController;
+resetProviderMessagesCenter();
+const request = { key, pending:true, abortController:new AbortController(), promise:null, isCurrent:null };
+request.isCurrent = () => {
+const active = organizationController?.getActiveOrganization?.();
+return providerMessagesRequest === request && sessionIsCurrent(userId, generation)
+&& active?.id === organizationId && String(active.current_role || '') === role;
+  };
+providerMessagesRequest = request;
+providerMessagesOrganizationId = organizationId;
+request.promise = (async () => {
+try {
+const controller = await window.MinutaProviderMessages.mount({
+        root, db, organizationId,
+        signal:request.abortController.signal, isCurrent:request.isCurrent,
+        renderClientAvatar:conversation => {
+          if (conversation.kind !== 'client') return '';
+          const booking = allBookings.find(item => item.id === conversation.booking?.booking_id
+            && item.organization_id === organizationId);
+          return booking ? clientFramedAvatarMarkup(booking.client_phone, booking.client_name) : '';
+        },
+        canManageSettings:['owner','admin'].includes(role)
+      });
+if (!request.isCurrent()) { controller?.destroy?.(); return null; }
+providerMessagesController = controller;
+return controller;
+    } finally { request.pending = false; }
+  })();
+return request.promise;
 }
+
 async function openProviderMessageForBooking(bookingId) {
   if (!/^[0-9a-f-]{36}$/i.test(String(bookingId || ''))) return;
   closeBookingSheet();
@@ -7085,14 +7262,16 @@ async function openProviderMessageForBooking(bookingId) {
   const selected = await controller?.openBooking?.(String(bookingId)).catch(() => false);
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
-function setProviderViewImmediate(view, focusHeading = false) {
+function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
+  if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
   if (view === 'bookings' && bookingUsesDemoData()) {
     prepareDemoBookingContext();
     providerBookingViewRevisions.delete('bookings');
   }
-  renderProviderBookingView(view);
+  // Reports and notifications render after their panel is visible below.
+  if (view !== 'analytics' && view !== 'notifications') renderProviderBookingView(view);
   $$('[data-provider-view]').forEach(button => {
     const active = button.dataset.providerView === view;
     button.classList.toggle('active', active);
@@ -7115,9 +7294,10 @@ function setProviderViewImmediate(view, focusHeading = false) {
     mobileCreate.hidden = !['bookings', 'clients'].includes(view);
     if (bookingUsesDemoData()) mobileCreate.hidden = true;
   }
-  if (view === 'notifications') { renderNotificationTemplates(); renderNotifications(); void loadImportantNotificationEvents(); }
+  if (view === 'notifications') renderNotificationTemplates();
+  if (view === 'analytics' || view === 'notifications') renderProviderBookingView(view, true);
+  if (view === 'notifications') void loadImportantNotificationEvents();
   if (view === 'messages') void loadProviderMessagesCenter();
-  if (view === 'analytics') renderAnalytics();
   if (view === 'clients' && currentUser && navigator.onLine && !clientAvatarsLoaded) void loadClientAvatars();
   if (view === 'portfolio') { renderPortfolio(); renderProviderReviews(); }
   if (view === 'settings' && !document.querySelector('.settings-nav-scroll-shell')) {
@@ -7137,12 +7317,27 @@ function setProviderViewImmediate(view, focusHeading = false) {
   }
   renderBookingDataSourceNotice();
   refreshSectionNavigation();
-  window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  window.scrollTo({ top:returnTop, left:0, behavior:returnTop ? 'instant' : 'auto' });
   if (document.scrollingElement) document.scrollingElement.scrollLeft = 0;
   document.body.scrollLeft = 0;
   if (focusHeading) focusProviderViewHeading(view);
 }
-function setProviderView(view, { historyMode = 'push', focusHeading = true } = {}) {
+let scheduleScroll = null;
+function scheduleReturnTop(previous, next, navigation) {
+  if (previous !== 'bookings' && next !== 'bookings') return 0;
+  const saved = scheduleScroll;
+  scheduleScroll = null;
+  if (providerSectionMobileQuery.matches || !currentUser || $('#dashboard').hidden || previous === next) return 0;
+  if (next === 'bookings' && (!navigation || !saved)) return 0;
+  const context = [sessionGeneration, currentUser.id, organizationController?.getActiveOrganization?.()?.id,
+    reportDataSource, selectedDate, calendarView, journalMode, currentFilter, window.innerWidth];
+  if (previous === 'bookings' && window.scrollY > 0) {
+    scheduleScroll = { context, top:window.scrollY };
+  }
+  // Direct links to a record, explicit date changes and account switches keep their own targets.
+  return navigation && next === 'bookings' && saved && context.every((v, i) => v === saved.context[i]) ? saved.top : 0;
+}
+function setProviderView(view, { historyMode = 'push', focusHeading = true, returnToSchedule = false } = {}) {
   const nextView = PROVIDER_VIEW_ORDER.includes(view) ? view : 'bookings';
   if (nextView === 'more' && providerSectionMobileQuery.matches) {
     openProviderMobileMore({ historyMode });
@@ -7154,7 +7349,8 @@ function setProviderView(view, { historyMode = 'push', focusHeading = true } = {
   const currentPanel = $$('[data-provider-panel]').find(panel => !panel.hidden);
   const previousView = currentPanel?.dataset.providerPanel;
   const changed = previousView !== nextView;
-  const update = () => setProviderViewImmediate(nextView, focusHeading && changed);
+  const returnTop = scheduleReturnTop(previousView, nextView, returnToSchedule);
+  const update = () => setProviderViewImmediate(nextView, focusHeading && changed, returnTop);
   if (changed || effectiveHistoryMode === 'replace' || providerViewFromLocation() !== nextView) syncProviderViewHistory(nextView, effectiveHistoryMode);
   if (previousView && changed && !$('#dashboard').hidden) {
     const previousIndex = PROVIDER_VIEW_ORDER.indexOf(previousView);
@@ -7181,26 +7377,24 @@ function setFilter(filter, { render = true } = {}) {
     button.setAttribute('aria-pressed', String(active));
   });
   updateCalendarViewControls();
-  updateJournalModeButtons();
-  updateBookingQueryTools();
   syncScheduleContextHistory();
   if (render) renderBookings();
 }
 
 function setJournalMode(mode) {
-  journalMode = ['timeline', 'list'].includes(mode) ? mode : 'timeline';
-  if (journalMode === 'timeline') currentFilter = 'day';
-  localStorage.setItem(JOURNAL_MODE_KEY, journalMode);
-  try { localStorage.setItem(SCHEDULE_FILTER_KEY, currentFilter); } catch {}
-  $$('[data-filter]').forEach(button => {
-    const active = button.dataset.filter === currentFilter;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
+journalMode = ['timeline', 'list'].includes(mode) ? mode : 'timeline';
+if (journalMode === 'timeline') currentFilter = 'day';
+try { localStorage.setItem(JOURNAL_MODE_KEY, journalMode); } catch {}
+try { localStorage.setItem(SCHEDULE_FILTER_KEY, currentFilter); } catch {}
+$$('[data-filter]').forEach(button => {
+const active = button.dataset.filter === currentFilter;
+button.classList.toggle('active', active);
+button.setAttribute('aria-pressed', String(active));
   });
-  updateJournalModeButtons();
-  updateBookingQueryTools();
-  syncScheduleContextHistory();
-  renderBookings();
+updateJournalModeButtons();
+updateBookingQueryTools();
+syncScheduleContextHistory();
+renderBookings();
 }
 
 function restoreDefaultScheduleView() {
@@ -7232,8 +7426,6 @@ function restoreDefaultScheduleView() {
     button.setAttribute('aria-pressed', String(active));
   });
   updateCalendarViewControls();
-  updateJournalModeButtons();
-  updateBookingQueryTools();
   syncScheduleContextHistory();
   renderDateStrip({ forceCenter:true });
   renderBookings();
@@ -7241,13 +7433,13 @@ function restoreDefaultScheduleView() {
 
 function updateJournalModeButtons() {
   const hideModeToggle = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day';
-  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => { toggle.hidden = hideModeToggle; });
+  const setHidden = (el, hidden) => { if (el && el.hidden !== hidden) el.hidden = hidden; };
+  $$('.journal-mode-toggle, .schedule-menu-journal').forEach(toggle => setHidden(toggle, hideModeToggle));
   const viewLabel = $('#scheduleViewLabel');
-  if (viewLabel) viewLabel.textContent = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
-  const mobileSummary = $('#scheduleMobileSummary');
-  if (mobileSummary) mobileSummary.hidden = hideModeToggle || currentFilter !== 'day';
-  const filters = $('.booking-filters');
-  if (filters) filters.hidden = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  const label = ({day:'День',week:'Неделя',month:'Месяц'}[calendarView] || 'День') + (hideModeToggle ? '' : ` · ${journalMode === 'list' ? 'Список' : 'Лента'}`);
+  if (viewLabel && viewLabel.textContent !== label) viewLabel.textContent = label;
+  setHidden($('#scheduleMobileSummary'), hideModeToggle || currentFilter !== 'day');
+  setHidden($('.booking-filters'), hideModeToggle || journalMode === 'timeline');
   $$('[data-journal-mode]').forEach(button => {
     const active = button.dataset.journalMode === journalMode;
     button.classList.toggle('active', active);
@@ -7364,13 +7556,17 @@ function calendarRange(view = calendarView, value = selectedDate) {
 function updateCalendarViewControls() {
   $$('[data-calendar-view]').forEach(button => {
     const active = button.dataset.calendarView === calendarView;
+    // Keep :has() tied to the period controls, not each active date and menu item.
+    button.classList.toggle('is-calendar-period', active);
     button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
+    if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
   });
   const strip = $('#dateStrip');
-  if (strip) strip.hidden = calendarView !== 'day' || currentFilter !== 'day';
+  const hideStrip = calendarView !== 'day' || currentFilter !== 'day';
+  if (strip && strip.hidden !== hideStrip) strip.hidden = hideStrip;
   const filters = $('.booking-filters');
-  if (filters) filters.hidden = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  const hideFilters = Boolean(teamCalendarController?.isTeamMode) || calendarView !== 'day' || journalMode === 'timeline';
+  if (filters && filters.hidden !== hideFilters) filters.hidden = hideFilters;
   const labels = calendarView === 'day'
     ? ['Показать предыдущий день', 'Показать следующий день']
     : calendarView === 'week'
@@ -7408,6 +7604,7 @@ function setCalendarView(view) {
   renderBookings();
 }
 
+let dateSelectionRevision = 0;
 function selectScheduleDate(value) {
   const date = parseLocalIsoDate(value);
   if (!date) return;
@@ -7417,16 +7614,18 @@ function selectScheduleDate(value) {
   renderDateStrip({ instantCenter:true });
   setFilter('day', { render:false });
   renderSelectedDateTitle(calendarView);
-  requestAnimationFrame(() => {
-    if (selectedDate === nextDate) renderBookings();
-  });
+  const revision = ++dateSelectionRevision;
   const userId = currentUser?.id;
   const generation = sessionGeneration;
-  if (userId) void loadAutomaticBookingBreaks(nextDate, userId, generation).then(result => {
-    if (result.ok && selectedDate === nextDate && sessionIsCurrent(userId, generation)) {
-      renderBookings();
+  const current = () => revision === dateSelectionRevision && selectedDate === nextDate && generation === sessionGeneration;
+  requestAnimationFrame(() => {
+    if (!current()) return;
+    renderBookings();
+    if (userId) void loadAutomaticBookingBreaks(nextDate, userId, generation, current).then(result => {
+      if (!result.ok || !result.changed || !current()) return;
+      if (bookingPolicy.booking_buffer_enabled && calendarView === 'day' && currentFilter === 'day') renderBookings();
       void saveProviderOfflineSnapshot(userId, generation);
-    }
+    });
   });
 }
 
@@ -7473,12 +7672,13 @@ function updateDateStripEmphasis(dateStrip) {
   const activeIndex = buttons.findIndex(button => button.classList.contains('active'));
   buttons.forEach((button, index) => {
     const distance = activeIndex < 0 ? 3 : Math.min(3, Math.abs(index - activeIndex));
-    button.dataset.dateDistance = String(distance);
+    if (button.dataset.dateDistance !== String(distance)) button.dataset.dateDistance = String(distance);
   });
 }
 
 function centerDateStripSelection(dateStrip, options = {}) {
-  if (!dateStrip || dateStrip.scrollWidth <= dateStrip.clientWidth) return;
+  if (!dateStrip || dateStrip.hidden) return;
+  if (dateStrip.scrollWidth <= dateStrip.clientWidth) return updateDateStripTodayVisibility(dateStrip);
   if (dateStrip.dataset.mobileTouchGestureActive === 'true') return;
   const active = dateStrip.querySelector('[data-booking-date].active');
   if (!active) return;
@@ -7495,6 +7695,7 @@ function centerDateStripSelection(dateStrip, options = {}) {
     const inlineScrollBehavior = dateStrip.style.scrollBehavior;
     dateStrip.style.scrollBehavior = 'auto';
     dateStrip.scrollLeft = nextLeft;
+    dateStrip.dataset.centeredLeft = String(dateStrip.scrollLeft);
     dateStrip.style.scrollBehavior = inlineScrollBehavior;
   }
   updateDateStripTodayVisibility(dateStrip);
@@ -7526,11 +7727,12 @@ function dateStripRangeHasRunway(dateStrip, value, runwayDays = 28) {
 }
 
 function syncScheduleDateDisplay() {
-  const picker = $('#scheduleDatePicker');
-  const display = $('#scheduleDateDisplay');
-  if (!picker || !display) return;
-  display.textContent = picker.value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
-  picker.closest('.schedule-date-picker')?.classList.toggle('has-date-display', Boolean(picker.value));
+  const day=$('#scheduleDatePicker'),text=$('#scheduleDateDisplay');
+  if(!day||!text)return;
+  const format=syncScheduleDateDisplay.format??=new Intl.DateTimeFormat('ru',{month:'long',year:'numeric'});
+  const label=day.value?format.format(new Date(day.value+'T12:00')).slice(0,-3):'';
+  if(text.textContent!==label)text.textContent=label;
+  day.closest('.schedule-date-picker')?.classList.toggle('has-date-display',!!day.value);
 }
 
 function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
@@ -7564,13 +7766,15 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
   const selectionChanged = previousSelectedDate !== selectedDate;
   if (rebuildStrip) {
     const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'short' });
+    const full = new Intl.DateTimeFormat('ru-RU', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+    const month = new Intl.DateTimeFormat('ru-RU', { month:'short' });
     dateStrip.innerHTML = Array.from({ length: rangeDays }, (_, index) => {
       const date = new Date(rangeStart);
       date.setDate(rangeStart.getDate() + index);
       const iso = localIsoDate(date);
       const label = weekday.format(date).replace('.', '');
-      const fullDate = date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      return `<button type="button" data-booking-date="${iso}" aria-label="${fullDate}"><span>${label}</span><strong>${date.getDate()}</strong><small>${date.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '')}</small></button>`;
+      const fullDate = full.format(date);
+      return `<button type="button" data-booking-date="${iso}" aria-label="${fullDate}"><span>${label}</span><strong>${date.getDate()}</strong><small>${month.format(date).replace('.', '')}</small></button>`;
     }).join('');
     dateStrip.dataset.rangeMode = rangeMode;
     dateStrip.dataset.rangeStart = rangeStartIso;
@@ -7579,6 +7783,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
   }
   dateStrip.querySelectorAll('[data-booking-date]').forEach(button => {
     const active = button.dataset.bookingDate === selectedDate;
+    if (!rebuildStrip && !active && button.dataset.bookingDate !== previousSelectedDate) return;
     const isToday = button.dataset.bookingDate === todayIso;
     button.classList.toggle('active', active);
     button.classList.toggle('is-today', isToday);
@@ -7587,24 +7792,27 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     else button.removeAttribute('aria-current');
   });
   updateDateStripEmphasis(dateStrip);
-  updateDateStripTodayVisibility(dateStrip);
-  dateStrip.dataset.selectedDate = selectedDate;
+  if (selectionChanged) dateStrip.dataset.selectedDate = selectedDate;
   const picker = $('#scheduleDatePicker');
-  if (picker) picker.value = selectedDate;
+  if (picker && picker.value !== selectedDate) picker.value = selectedDate;
   syncScheduleDateDisplay();
   const todayButton = $('[data-date-today]');
   if (todayButton) {
     const current = selectedDate === todayIso && currentFilter === 'day';
-    todayButton.hidden = false;
+    if (todayButton.hidden) todayButton.hidden = false;
     todayButton.classList.toggle('is-current', current);
     todayButton.setAttribute('aria-pressed', String(current));
   }
-  if (rebuildStrip || selectionChanged || forceCenter) {
+  const needsCenter = rebuildStrip || selectionChanged || forceCenter;
+  if (!dateStrip.hidden && !(needsCenter && (instantCenter || mobileCenteredRange))) updateDateStripTodayVisibility(dateStrip);
+  if (needsCenter) {
     const fixedMobileCenter = mobileCenteredRange;
     const immediateCenter = instantCenter || fixedMobileCenter;
     const smoothSelection = !immediateCenter && selectionChanged && !rebuildStrip && Boolean(previousSelectedDate);
     const center = () => centerDateStripSelection(dateStrip, { smooth:smoothSelection, instant:immediateCenter });
-    if (immediateCenter) {
+    if (fixedMobileCenter && selectionChanged && !rebuildStrip && !forceCenter) {
+      requestAnimationFrame(center);
+    } else if (immediateCenter) {
       center();
       if (fixedMobileCenter) requestAnimationFrame(center);
     } else requestAnimationFrame(center);
@@ -7626,18 +7834,28 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     let mobileSettleTimer = 0;
     let mobileScrollFrame = 0;
     const nearestMobileDate = () => {
-      const buttons = [...dateStrip.querySelectorAll('[data-booking-date]')];
+      const buttons = dateStrip.children;
       const stripRect = dateStrip.getBoundingClientRect();
       const center = (stripRect.left + stripRect.right) / 2;
-      return buttons.reduce((closest, button) => {
-        const rect = button.getBoundingClientRect();
-        const distance = Math.abs((rect.left + rect.right) / 2 - center);
-        return !closest || distance < closest.distance ? { button, distance } : closest;
-      }, null)?.button || null;
+      // The strip is a single chronological row. Keep the earlier day on ties.
+      let lo = 0, hi = buttons.length - 1, closest = null, best = Infinity;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const rect = buttons[mid].getBoundingClientRect();
+        const offset = (rect.left + rect.right) / 2 - center;
+        if (Math.abs(offset) < best || (Math.abs(offset) === best && offset < 0)) {
+          closest = buttons[mid];
+          best = Math.abs(offset);
+        }
+        if (offset < 0) lo = mid + 1;
+        else hi = mid - 1;
+      }
+      return closest;
     };
     const previewMobileDate = () => {
       if (!window.matchMedia('(max-width: 760px)').matches) return null;
       const candidate = nearestMobileDate();
+      if (candidate?.classList.contains('is-swipe-candidate')) return candidate;
       dateStrip.classList.toggle('is-swipe-scrolling', Boolean(candidate));
       dateStrip.querySelectorAll('.is-swipe-candidate').forEach(button => button.classList.remove('is-swipe-candidate'));
       candidate?.classList.add('is-swipe-candidate');
@@ -7761,7 +7979,10 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     dateStrip.addEventListener('pointercancel', finishDrag);
     dateStrip.addEventListener('touchstart', event => {
       if (event.touches.length !== 1) return;
+      // Some browsers omit the synthetic click after a native swipe.
+      suppressClick = false;
       dateStrip.dataset.programmaticCenterUntil = '0';
+      delete dateStrip.dataset.centeredLeft;
       dateStrip.dataset.mobileTouchGestureActive = 'true';
       touchStartX = event.touches[0].clientX;
       touchStartY = event.touches[0].clientY;
@@ -7805,6 +8026,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
       clearMobileDatePreview();
     }, { passive:true });
     dateStrip.addEventListener('click', event => {
+      if (event.detail === 0) suppressClick = false;
       if (event.target.closest('[data-booking-date]') && !suppressClick) cancelMobileDateSettle();
       if (!suppressClick) return;
       suppressClick = false;
@@ -7814,6 +8036,8 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
     dateStrip.addEventListener('scroll', () => {
       updateDateStripTodayVisibility(dateStrip);
       if (!wheelFrame && dragPointerId === null) wheelTarget = dateStrip.scrollLeft;
+      if (dateStrip.scrollLeft === Number(dateStrip.dataset.centeredLeft)) return;
+      delete dateStrip.dataset.centeredLeft;
       if (!window.matchMedia('(max-width: 760px)').matches || Date.now() < Number(dateStrip.dataset.programmaticCenterUntil || 0)) return;
       if (!mobileScrollFrame) mobileScrollFrame = requestAnimationFrame(() => {
         mobileScrollFrame = 0;
@@ -7822,6 +8046,7 @@ function renderDateStrip({ forceCenter = false, instantCenter = false } = {}) {
       queueMobileDateSettle();
     }, { passive:true });
     dateStrip.addEventListener('scrollend', () => {
+      if (dateStrip.scrollLeft === Number(dateStrip.dataset.centeredLeft)) return;
       if (!window.matchMedia('(max-width: 760px)').matches || Date.now() < Number(dateStrip.dataset.programmaticCenterUntil || 0)) return;
       if (touchStartX !== null || dragPointerId !== null) return;
       commitMobileDateGesture();
@@ -7949,9 +8174,7 @@ function timeFromMinutes(value) {
 }
 
 function timelineBounds(items) {
-  const date = new Date(`${selectedDate}T12:00:00`);
-  const weekday = ((date.getDay() + 6) % 7) + 1;
-  const schedule = scheduleRows.find(row => Number(row.weekday) === weekday);
+  const schedule = scheduleStateForDate(selectedDate).weekly;
   let start = schedule?.enabled === false ? 10 * 60 : minutesFromTime(schedule?.start_time || '10:00');
   let end = schedule?.enabled === false ? 20 * 60 : minutesFromTime(schedule?.end_time || '20:00');
   items.forEach(item => {
@@ -7965,10 +8188,7 @@ function timelineBounds(items) {
 }
 
 function scheduleStepForDate(dateIso) {
-  const date = parseLocalIsoDate(dateIso);
-  if (!date) return 5;
-  const weekday = ((date.getDay() + 6) % 7) + 1;
-  const row = scheduleRows.find(item => Number(item.weekday) === weekday);
+  const row = scheduleStateForDate(dateIso).weekly;
   const step = Number(row?.slot_interval_minutes || 5);
   return Number.isInteger(step) && step >= 5 && step <= 60 ? step : 5;
 }
@@ -8115,8 +8335,7 @@ function bookingPlacementIssue(item, dateIso, startMinute, { allowPast = false, 
   if (!date) return 'Не удалось определить выбранную дату';
   if (startMinute < 0 || endMinute > 1440) return 'Запись должна завершиться в выбранную дату';
   if (!ignoreSchedule) {
-    const weekday = ((date.getDay() + 6) % 7) + 1;
-    const schedule = scheduleRows.find(row => Number(row.weekday) === weekday);
+    const schedule = scheduleStateForDate(dateIso).weekly;
     if (schedule?.enabled === false) return 'В этот день в расписании стоит выходной';
     const scheduleStart = minutesFromTime(schedule?.start_time || '10:00');
     const scheduleEnd = minutesFromTime(schedule?.end_time || '20:00');
@@ -8126,7 +8345,7 @@ function bookingPlacementIssue(item, dateIso, startMinute, { allowPast = false, 
       const breakEnd = minutesFromTime(schedule.break_end);
       if (startMinute < breakEnd && endMinute > breakStart) return 'Это время пересекается с перерывом в расписании';
     }
-    const dayOff = daysOff.find(entry => {
+    const dayOff = (globalThis.providerDayRuntime?.closures(dateIso,daysOff)||daysOff).find(entry => {
       if (entry.off_date !== dateIso) return false;
       if (entry.all_day) return true;
       const offStart = minutesFromTime(entry.start_time);
@@ -9012,10 +9231,10 @@ function automaticBookingBreaks(items, dateIso = selectedDate) {
   }));
 }
 
-async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = currentUser?.id, generation = sessionGeneration) {
+async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = currentUser?.id, generation = sessionGeneration, current = () => true) {
   if (!userId || !parseLocalIsoDate(dateIso)) return { ok:false };
   const result = await db.rpc('get_minuta_provider_automatic_breaks_v158', { p_date:dateIso });
-  if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true };
+  if (!sessionIsCurrent(userId, generation) || !current()) return { ok:false, stale:true };
   if (result.error) {
     const missing = isMissingRpc(result.error, 'get_minuta_provider_automatic_breaks_v158');
     if (missing) {
@@ -9024,9 +9243,12 @@ async function loadAutomaticBookingBreaks(dateIso = selectedDate, userId = curre
     }
     return { ok:false, missing, failure:providerCoreReadFailure(result.error) };
   }
-  automaticBookingBreakSegments.set(dateIso, Array.isArray(result.data) ? result.data : []);
+  const segments = Array.isArray(result.data) ? result.data : [];
+  const previous = automaticBookingBreakSegments.get(dateIso);
+  const changed = !automaticBookingBreaksRemoteAvailable || !previous || JSON.stringify(previous) !== JSON.stringify(segments);
+  if (changed) automaticBookingBreakSegments.set(dateIso, segments);
   automaticBookingBreaksRemoteAvailable = true;
-  return { ok:true };
+  return { ok:true, changed };
 }
 
 const SCHEDULE_CREATE_HINT_STORAGE_PREFIX = 'minuta-schedule-create-hint-v1';
@@ -9072,21 +9294,22 @@ function timelineEmptyHintOffsetMinutes(start, end, mobileTimeline) {
 }
 
 function renderTimeline(sourceItems) {
+  const visits = {};
   const operationalItems = sourceItems.filter(item => !item.is_imported_history);
   const items = [...sourceItems, ...automaticBookingBreaks(operationalItems)];
   const holder = $('#providerBookings');
   const closedLabel = scheduleEmptyDayLabel(selectedDate, '');
   if (closedLabel && !items.length) {
     holder.className = 'provider-bookings timeline-view';
-    holder.innerHTML = `<div class="provider-empty schedule-empty"><strong>${escapeHtml(closedLabel)}</strong><small>Запись на этот день закрыта.</small></div>`;
+    holder.innerHTML = globalThis.providerDayRuntime?.markup(selectedDate,closedLabel) || `<div class="provider-empty schedule-empty"><strong>${escapeHtml(closedLabel)}</strong><small>Запись на этот день закрыта.</small></div>`;
+    globalThis.providerDayRuntime?.attach(holder);
     return;
   }
   const mobileTimeline = window.matchMedia('(max-width: 760px)').matches;
   const fullBounds = timelineBounds(items);
   let { start, end } = fullBounds;
   const currentClock = selectedDate === businessTodayIso() ? businessClock() : null;
-  // 40 min: 46px for three lines; desktop unchanged.
-  const hourHeight = mobileTimeline ? 75 : 76;
+  const hourHeight = window.PrimeTimeScheduleGrid?.height(items, mobileTimeline) || (mobileTimeline ? 75 : 76);
   const naturalTimelineHeight = ((end - start) / 60) * hourHeight;
   const timelineItems = items.map((item, index) => {
     const itemStart = minutesFromTime(item.booking_time);
@@ -9094,9 +9317,7 @@ function renderTimeline(sourceItems) {
     const top = ((itemStart - start) / 60) * hourHeight;
     const naturalHeight = (duration / 60) * hourHeight;
     const minuteOnly = duration <= 1;
-    // Реальная высота одной минуты слишком мала для текста. Оставляем точные
-    // время и длительность, но даём такой записи безопасную визуальную карточку.
-    const height = minuteOnly ? (mobileTimeline ? 44 : 40) : mobileTimeline && duration < 30 ? 24 : Math.max(mobileTimeline ? 30 : 36, naturalHeight - 4);
+    const height = minuteOnly ? (mobileTimeline ? 44 : 40) : mobileTimeline && duration < 30 ? Math.max(24, naturalHeight - 4) : Math.max(mobileTimeline ? 30 : 36, naturalHeight - 4);
     return { item, index, duration, top, visualTop:top, height, minuteOnly };
   });
   stackMinuteTimelineItems(timelineItems);
@@ -9121,14 +9342,15 @@ function renderTimeline(sourceItems) {
     const timeRangeMarkup = `${startTime}<span class="timeline-range-separator">–</span>${endTime}`;
     const statusText = bookingStatus(item);
     const statusClass = bookingStatusClass(item);
-    const compactMobile = mobileTimeline && height < 54;
-    const compact = height < 54 ? ' compact' : '';
+    const layoutHeight = mobileTimeline ? duration / 60 * 75 - 4 : height;
+    const compactMobile = mobileTimeline && layoutHeight < 54;
+    const compact = layoutHeight < 54 ? ' compact' : '';
     const tightMobile = mobileTimeline && !minuteOnly && duration <= 60;
     const block = isScheduleBlock(item);
     const note = bookingDisplayNote(item);
     const notePresence = Boolean(note && (compactBookingCardsEnabled() || displayPreferences.show_notes));
-    const visitText = block ? '' : bookingVisitSummaryText(item);
-    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, 'timeline-client-visit');
+    const visitText = block ? '' : bookingVisitSummaryText(item, visits);
+    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, 'timeline-client-visit', visits);
     const clientDetails = block ? (item.automatic_break ? 'Автоматический перерыв' : 'Занятое время') : [item.client_name, visitText, `${duration} мин`].filter(Boolean).join(' · ');
     const timelinePhoneMarkup = block || !displayPreferences.show_phone || !item.client_phone
       ? ''
@@ -9186,7 +9408,7 @@ function renderTimeline(sourceItems) {
       <span class="timeline-booking-copy">${mobileBadgeMarkup}${block ? `<strong>${serviceTitleMarkup}</strong>${timelineClientRow}` : `${timelineClientRow}<strong>${serviceTitleMarkup}</strong>`}${desktopBadgeMarkup}${renderedNote}</span>
       ${renderedStatus}`;
     const dragHandle = movable ? '<span class="timeline-drag-handle" aria-hidden="true"></span>' : '';
-    const tight = tightMobile ? ' timeline-tight' : '';
+    const tight = (tightMobile ? ' timeline-tight' : '') + (mobileTimeline && !block && duration > 1 && duration <= 30 ? ' timeline-short-visit' : '');
     const className = `timeline-booking status-${statusClass} color-${bookingColor(item)}${compact}${tight}${minuteOnly ? ' minute-only' : ''}${item.automatic_break ? ` automatic-break${item.automatic_break_theme_color ? ' automatic-break-theme-color' : ''}` : ''}${imported ? ' is-imported-history' : ''}${notePresence ? ' has-note' : ''}${highlightClasses}${temporalClass}${item.id === recentlyCreatedBookingId ? ' booking-created-highlight' : ''}`;
     const ariaLabel = `${escapeHtml(block ? (item.client_name || 'Занятое время') : serviceName(item.services?.name || 'Услуга'))}, с ${startTime} до ${endTime}, ${escapeHtml(ariaDetails)}${badgeDetails ? `, метки клиента: ${escapeHtml(badgeDetails)}` : ''}, статус: ${escapeHtml(item.automatic_break ? 'автоматический перерыв' : statusText)}`;
     const timelineStyle = `top:${visualTop + 2}px;height:${height}px${block && duration === 30 ? ';overflow:hidden!important' : tightMobile ? ';padding:5px 9px!important;overflow:hidden!important' : ''}`;
@@ -9203,6 +9425,7 @@ function renderTimeline(sourceItems) {
 }
 
 function renderBookingList(items, emptyMessage = 'На выбранный период всё свободно.') {
+  const visits = {};
   const holder = $('#providerBookings');
   const mobileList = window.matchMedia('(max-width: 760px)').matches;
   holder.className = 'provider-bookings schedule-list';
@@ -9225,11 +9448,11 @@ function renderBookingList(items, emptyMessage = 'На выбранный пер
     const block = isScheduleBlock(item);
     const note = bookingDisplayNote(item);
     const notePresence = bookingNotePresenceMarkup(note, 'provider-booking-note-presence');
-    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item);
+    const visitMarkup = block ? '' : bookingVisitSummaryMarkup(item, undefined, visits);
     const fullTitle = block ? (item.client_name || 'Перерыв') : serviceName(item.services?.name || 'Услуга');
     const title = block ? fullTitle : bookingScheduleName(item, fullTitle);
     const breakOrigin = item.automatic_break ? 'Автоматический · по правилам' : 'Ручной';
-    const details = block ? `${breakOrigin} перерыв` : [item.client_name, displayPreferences.show_phone ? item.client_phone : '', bookingVisitSummaryText(item)].filter(Boolean).join(', ');
+    const details = block ? `${breakOrigin} перерыв` : [item.client_name, displayPreferences.show_phone ? item.client_phone : '', bookingVisitSummaryText(item, visits)].filter(Boolean).join(', ');
     const openAttributes = item.automatic_break
       ? `data-open-automatic-break data-automatic-break-date="${escapeHtml(item.booking_date)}" data-automatic-break-start="${time}" data-automatic-break-end="${endTime}" data-automatic-break-color="${escapeHtml(item.automatic_break_color || 'neutral')}" data-automatic-break-source-count="${Number(item.automatic_break_source_count) || 1}" data-automatic-break-fingerprint="${escapeHtml(item.automatic_break_fingerprint || '')}" data-booking-duration="${duration}" aria-haspopup="dialog" aria-controls="bookingSheet"`
       : `data-open-booking="${escapeHtml(item.id)}"`;
@@ -9392,7 +9615,100 @@ function focusCreatedBooking(id) {
   }, 4200);
 }
 
+// The team journal and visit timeline share one read-only renderer. Never retain one across scopes.
+const openHistoryViews = new Map();
+function closeHistoryView(key) {
+  const active = openHistoryViews.get(key);
+  if (!active) return;
+  openHistoryViews.delete(key);
+  active.view?.destroy();
+  active.host.replaceChildren();
+}
+function closeOrganizationHistory() {
+  closeHistoryView('all');
+  const panel = $('#organizationAuditPanel');
+  if (panel) {
+    panel.open = false;
+    panel.querySelector('[data-history-host]')?.replaceChildren();
+  }
+}
+function resetHistoryViews() {
+  for (const key of openHistoryViews.keys()) closeHistoryView(key);
+  closeOrganizationHistory();
+  const roles = $('#organizationNamedRoles');
+  if (roles) roles.open = false;
+}
+function attachHistoryView(panel,key,bookingId='') {
+  if (!panel) return;
+  const host = panel.querySelector('[data-history-host]');
+  if (!host) return;
+  panel.addEventListener('toggle',async () => {
+    closeHistoryView(key);
+    if (!panel.open || panel.hidden || !panel.isConnected) return;
+    const organization = organizationController?.getActiveOrganization?.();
+    const user = currentUser?.id, generation = sessionGeneration;
+    const orgId = organization?.id, role = organization?.current_role;
+    const scope = organizationFeatureContextRevision;
+    const named = key === 'roles', materials = key === 'materials';
+    if (materials && (!['owner','admin'].includes(role) || !navigator.onLine || !writesAllowed)) {
+      host.textContent='Дождитесь синхронизации и откройте материалы ещё раз.';return;
+    }
+    const branch = () => window.MinutaStatisticsBranchRuntime?.enabled
+      ? window.MinutaStatisticsBranchRuntime.locationId || 'all' : 'all';
+    if (!orgId || !user || (named ? role !== 'owner' : !bookingId && !['owner','admin'].includes(role))) return;
+    if (named && !writesAllowed) { host.textContent='Дождитесь синхронизации и откройте роли ещё раз.';return; }
+    const branchToken = () => {
+      try { return window.MinutaStatisticsBranchRuntime?.token || ''; } catch { return null; }
+    };
+    const openedAt = named || bookingId ? '' : branchToken();
+    if (!named && !bookingId && (organization.can_manage === false || openedAt === null || branch() !== 'all')) {
+      host.textContent='Для поиска по всей организации выберите все филиалы в статистике.';return;
+    }
+    const active = {host};
+    const isCurrent = () => {
+      const org = organizationController?.getActiveOrganization?.();
+      return openHistoryViews.get(key) === active && panel.open && panel.isConnected && !panel.hidden
+        && sessionIsCurrent(user,generation) && organizationFeatureContextRevision === scope
+        && org?.id === orgId && org.current_role === role
+        && (!materials || (navigator.onLine && writesAllowed && ['owner','admin'].includes(role)))
+        && (named ? writesAllowed : bookingId ? !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === bookingId : org.can_manage !== false && branch() === 'all' && branchToken() === openedAt);
+    };
+    openHistoryViews.set(key,active);
+    const file = materials ? 'visit-materials' : named ? 'organization-named-roles' : 'action-history';
+    const href = file+'.css?v=1140';
+    if (!document.querySelector('link[href="'+href+'"]')) {
+      const css = document.createElement('link');
+      css.rel='stylesheet';css.href=href;
+      css.addEventListener('error',()=>css.remove(),{once:true});
+      document.head.append(css);
+    }
+    host.textContent='Загружаем…';
+    try {
+      const module = materials ? await import('./visit-materials.mjs?v=1140')
+        : named ? await import('./organization-named-roles.mjs?v=1140') : await import('./action-history-ui.mjs?v=1140');
+      if (!isCurrent()) return;
+      const end = businessTodayIso(), start = parseLocalIsoDate(end);
+      start.setDate(start.getDate()-29);
+      const getOrganization = () => {
+        if (!isCurrent()) return null;
+        const latest = organizationController.getActiveOrganization();
+        if (key === 'all') latest.audit = organizationController.getAuditSnapshot?.(orgId);
+        return latest;
+      };
+      const opts = {db,organization,isCurrent,getOrganization};
+      active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
+        : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
+        ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
+      });
+      await active.view.ready;
+      if (!isCurrent()) active.view.destroy();
+    } catch { if (isCurrent()) host.textContent='Раздел не загрузился. Повторите после обновления.'; }
+  });
+}
+
 function openBookingSheet(id) {
+  closeHistoryView('visit');
+  closeHistoryView('materials');
   const item = bookingSourceItems().find(booking => booking.id === id);
   if (!item) return;
   $('#bookingSheet').classList.remove('booking-sheet-reference');
@@ -9411,7 +9727,7 @@ function openBookingSheet(id) {
   const minuteRate = bookingMinuteRate(item);
   const actualMinutes = Number(outcome.actual_duration_minutes || 0);
   const calculatedAmount = Number(outcome.calculated_amount_rub || (actualMinutes ? actualMinutes * minuteRate : bookingSessionTotal(item)));
-  const amount = Number(outcome.amount_rub || calculatedAmount);
+  const amount = outcome.visit_status === 'completed' ? +outcome.amount_rub : calculatedAmount;
   $('#bookingSheet').classList.remove('booking-sheet-wide', 'new-booking-sheet', 'new-booking-card', 'booking-sheet-detail');
   applyClientHighlightClasses($('#bookingSheet'), isScheduleBlock(item) ? '' : item.client_phone, 'booking-sheet-');
   if (item.is_imported_history) {
@@ -9484,6 +9800,25 @@ function openBookingSheet(id) {
     dateLabel:date.toLocaleDateString('ru-RU', { weekday:'short', day:'numeric', month:'long' }).replace(/^./, letter => letter.toLocaleUpperCase('ru-RU')),
     receivedLabel:money(Math.max(0, Number(outcome.amount_rub) || 0))
   });
+  if (item.organization_id && item.organization_id === organizationController?.getActiveOrganization?.()?.id) {
+    const timeline = document.createElement('details');
+    timeline.className = 'client-fields-settings visit-history-panel';
+    timeline.innerHTML = '<summary>История визита</summary><div data-history-host></div>';
+    const root = $('#bookingSheetContent');
+    root.insertBefore(timeline,root.querySelector(':scope > .booking-delete-zone'));
+    attachHistoryView(timeline,'visit',String(item.id));
+    if (navigator.onLine && !item.is_offline && !bookingsSnapshotFromCache &&
+        ['owner','admin'].includes(organizationController.getActiveOrganization().current_role)) {
+      const materials = document.createElement('details');
+      materials.className = 'client-fields-settings visit-materials-panel';
+      materials.innerHTML = '<summary>Материалы визита</summary><div data-history-host></div>';
+      root.insertBefore(materials,timeline);
+      attachHistoryView(materials,'materials',String(item.id));
+    }
+    batchBookingsController?.attachLinks?.(item,root);
+    clientFieldsController?.attachVisit?.(item,root);
+  }
+  void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
   $('#bookingVisitResultForm')?.addEventListener('submit', saveBookingVisitResult);
   $('#bookingOutcomeForm')?.addEventListener('submit', saveBookingOutcome);
@@ -9493,7 +9828,6 @@ function openBookingSheet(id) {
   $('#outcomeActualMinutes')?.addEventListener('input', updateOutcomeMinuteCalculation);
   $('#outcomePaymentMethod')?.addEventListener('change', () => { updateOutcomeMinuteCalculation(); toggleOutcomePaymentFields(); });
   toggleOutcomePaymentFields();
-  updateOutcomeMinuteCalculation();
 }
 
 function automaticBreakReleaseAttemptKey(userId = currentUser?.id) {
@@ -9910,9 +10244,16 @@ function updateNewBookingDurationControl({ reset = false } = {}) {
   const input = $('#newBookingDuration');
   const summary = $('#newBookingDurationSummary');
   const service = selectedNewBookingService();
+  const rate = $('#newBookingMinuteRate');
   const perMinute = newBookingMode === 'client' && Number(service?.duration_minutes) === 1;
   if (!holder || !input || !summary) return;
   holder.hidden = !perMinute;
+  if (rate) {
+    rate.disabled = !perMinute || Boolean(newBookingRepeatVisit);
+    rate.closest('label').hidden = rate.disabled;
+    if (reset) rate.value = '';
+    rate.placeholder = String(service?.price_rub ?? '');
+  }
   if (!perMinute) {
     updateNewBookingHistoricalPayment({ resetAmount:reset });
     return;
@@ -9920,11 +10261,16 @@ function updateNewBookingDurationControl({ reset = false } = {}) {
   if (reset) input.value = String(serviceDefaultDuration(service.id));
   const duration = normalizePerMinuteDuration(input.value);
   input.value = String(duration);
-  const total = Math.max(0, Math.round(duration * Number(service.price_rub || 0)));
+  const total = Math.max(0, Math.round(duration * newBookingMinuteRate(service)));
   const start = newBookingTime || newBookingPreferredTime;
   const end = start ? ` · ${start}–${timeFromMinutes(minutesFromTime(start) + duration)}` : '';
   summary.textContent = `${duration} мин · ${money(total)}${end}`;
   updateNewBookingHistoricalPayment({ resetAmount:reset });
+}
+
+function newBookingMinuteRate(service) {
+  const field = $('#newBookingMinuteRate');
+  return field && !field.disabled && field.value !== '' ? field.valueAsNumber : Number(service?.price_rub || 0);
 }
 
 function updateServiceDefaultDurationField(selectSelector, holderSelector, inputSelector) {
@@ -10877,33 +11223,33 @@ async function saveBookingChanges(event) {
 }
 
 function offlineCandidateSlots(serviceId, dateIso, requestedDuration = 0) {
-  const service = ownServices.find(item => item.id === serviceId && item.active);
-  const date = parseLocalIsoDate(dateIso);
-  if (!service || !date || dateIso < businessTodayIso()) return [];
-  const weekday = ((date.getDay() + 6) % 7) + 1;
-  const schedule = scheduleRows.find(row => Number(row.weekday) === weekday);
-  if (schedule?.enabled === false) return [];
-  const duration = Math.max(1, Number(requestedDuration || service.duration_minutes || 60));
-  const start = minutesFromTime(schedule?.start_time || '10:00');
-  const end = minutesFromTime(schedule?.end_time || '20:00');
-  const now = new Date();
-  const earliest = dateIso === businessTodayIso() ? (now.getHours() * 60) + now.getMinutes() : start;
-  const slots = [];
-  const firstSlot = Math.ceil(start / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
-  for (let minute = firstSlot; minute + duration <= end; minute += NEW_BOOKING_GRID_MINUTES) {
-    if (minute < earliest) continue;
-    const issue = bookingPlacementIssue({ id:'offline-candidate', duration_minutes:duration }, dateIso, minute);
-    const queuedConflict = offlineBookingQueue.some(item => {
-      if (item.id === editingOfflineBookingId) return false;
-      if (item.date !== dateIso) return false;
-      const queuedStart = minutesFromTime(item.time);
-      const queuedService = ownServices.find(entry => entry.id === item.serviceId);
-      const queuedEnd = queuedStart + Math.max(1, Number(item.durationMinutes || queuedService?.duration_minutes || 60));
-      return minute < queuedEnd && minute + duration > queuedStart;
+const service = ownServices.find(item => item.id === serviceId && item.active);
+const date = parseLocalIsoDate(dateIso);
+if (!service || !date || dateIso < businessTodayIso()) return [];
+const weekday = ((date.getDay() + 6) % 7) + 1;
+const schedule = scheduleRows.find(row => Number(row.weekday) === weekday);
+if (schedule?.enabled === false) return [];
+const duration = Math.max(1, Number(requestedDuration || service.duration_minutes || 60));
+const start = minutesFromTime(schedule?.start_time || '10:00');
+const end = minutesFromTime(schedule?.end_time || '20:00');
+const now = new Date();
+const earliest = dateIso === businessTodayIso() ? businessClock(now).minutes : start;
+const slots = [];
+const firstSlot = Math.ceil(start / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
+for (let minute = firstSlot; minute + duration <= end; minute += NEW_BOOKING_GRID_MINUTES) {
+if (minute < earliest) continue;
+const issue = bookingPlacementIssue({ id:'offline-candidate', duration_minutes:duration }, dateIso, minute);
+const queuedConflict = offlineBookingQueue.some(item => {
+if (item.id === editingOfflineBookingId) return false;
+if (item.date !== dateIso) return false;
+const queuedStart = minutesFromTime(item.time);
+const queuedService = ownServices.find(entry => entry.id === item.serviceId);
+const queuedEnd = queuedStart + Math.max(1, Number(item.durationMinutes || queuedService?.duration_minutes || 60));
+return minute < queuedEnd && minute + duration > queuedStart;
     });
-    if (!issue && !queuedConflict) slots.push(timeFromMinutes(minute));
+if (!issue && !queuedConflict) slots.push(timeFromMinutes(minute));
   }
-  return slots;
+return slots;
 }
 
 function newBookingOutsideScheduleLabel(dateIso) {
@@ -11025,7 +11371,10 @@ async function loadNewBookingSlots() {
     && newBookingMode === mode
     && newBookingDurationMinutes() === duration;
   let data, error;
-  if (newBookingMode === 'block') {
+  let dayException;
+  try{dayException=globalThis.providerDayRuntime?.exception($('#newBookingForm'));}catch{holder.textContent='Откройте день заново.';return;}
+  if(dayException){({data,error}=await globalThis.providerDayRuntime.slots(newBookingMode==='block'?{}:{p_service:service},$('#newBookingForm'),duration));}
+  else if (newBookingMode === 'block') {
     const context = activeProviderBlockContext($('#newBookingLocation')?.value || '');
     if (!context.organizationId || !context.locationId) {
       holder.innerHTML = '<div class="booking-time-warning">Не найден активный филиал. Настройте его в разделе «Организация».</div>';
@@ -11064,7 +11413,7 @@ async function loadNewBookingSlots() {
     : newBookingGridSlots(serverTimes)).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
     date,
     minutesFromTime(time),
-    { respectAutomaticBreakReleases:true }
+    { respectAutomaticBreakReleases:true,ignoreSchedule:Boolean(dayException) }
   ));
   if (!newBookingSlots.length) {
     renderNewBookingOutsideSchedulePrompt({ preferredTime });
@@ -11175,6 +11524,7 @@ function updateNewBookingHistoricalPayment({ resetAmount = false } = {}) {
 }
 
 function refreshNewBookingCard() {
+  $('#newBookingRecentClients')?.refreshAvailability?.();
   if (!window.PrimeTimeNewBookingCard || !$('#newBookingForm')) return;
   const service = selectedNewBookingService();
   const duration = newBookingDurationMinutes();
@@ -11183,7 +11533,9 @@ function refreshNewBookingCard() {
   const selected = $('#newBookingClientFields')?.dataset.clientLookupState === 'found' && Boolean(name && phone);
   const price = newBookingRepeatVisit
     ? Math.max(0, Number($('#repeatVisitTotalPrice')?.value ?? newBookingRepeatVisit.total_price_rub) || 0)
-    : Math.max(0, Number(service?.price_rub) || 0) * (Number(service?.duration_minutes) === 1 ? duration : 1);
+    : Number(service?.duration_minutes) === 1
+      ? newBookingMinuteRate(service) * duration
+      : Math.max(0, Number(service?.price_rub) || 0);
   window.PrimeTimeNewBookingCard.render({mode:newBookingMode, selected, clientExists:selected && buildClients().some(client => client.phone === normalizePhone(phone)), name, phone,
     avatar:selected ? clientFramedAvatarMarkup(phone, name, null, 88) : '',
     duration, price:money(price), date:$('#newBookingDate')?.value || '', time:newBookingTime,
@@ -11194,6 +11546,10 @@ function updateNewBookingSubmitCaption() {
   refreshNewBookingCard();
   const submit = $('#newBookingSubmit');
   if (!submit) return;
+  if ($('#newBookingForm')?.dataset.offlineSaving) {
+    submit.disabled = true;
+    return;
+  }
   const historicalState = $('#newBookingForm')?.dataset.historicalCreateState;
   if (historicalState) {
     submit.disabled = true;
@@ -11258,8 +11614,8 @@ function updateNewBookingConnectivity() {
     if (newBookingMode === 'block') setNewBookingMode('client');
     if (occurrences) occurrences.value = '1';
   }
-  if (occurrences) occurrences.disabled = offline || historical;
-  if (interval) interval.disabled = offline || historical;
+  if (occurrences) occurrences.disabled = offline || historical || Boolean($('#newBookingForm').dataset.dayException);
+  if (interval) interval.disabled = offline || historical || Boolean($('#newBookingForm').dataset.dayException);
   const recurrence = $('#newBookingRecurrence');
   if (recurrence) {
     recurrence.hidden = newBookingMode === 'block' || historical;
@@ -11458,18 +11814,106 @@ function newBookingClientCandidates(query) {
   }));
 }
 
+// allBookings is already scoped to the signed-in performer. Use creation time,
+// not the scheduled date, and never carry a visit or a guest into the new form.
+function recentBookingContacts(userId, organizationId) {
+  const recent = [];
+  for (const row of allBookings) {
+    if (!row.id || row.organization_id !== organizationId || (row.performer_id && row.performer_id !== userId)
+      || row.is_imported_history || !['new','confirmed','completed'].includes(row.status) || isScheduleBlock(row)) continue;
+    const time = Date.parse(row.created_at);
+    if (!Number.isFinite(time) || (recent.length === 5 && time < recent[4].time)) continue;
+    const phone = normalizePhone(row.client_phone);
+    const name = String(row.client_name || '').trim();
+    if (!phone || !name || name.length > 80) continue;
+    const index = recent.findIndex(item => item.phone === phone);
+    if (index >= 0) {
+      if (recent[index].time >= time) continue;
+      recent.splice(index, 1);
+    }
+    recent.push({ id:row.id, time, name, phone, displayPhone:newBookingClientPhoneLabel(phone) });
+    recent.sort((a,b) => b.time - a.time);
+    if (recent.length > 5) recent.pop();
+  }
+  return recent;
+}
+
+function bindNewBookingRecents(request) {
+  const { form, userId, organizationId } = request;
+  const button = form.querySelector('#newBookingRecentClients');
+  const panel = form.querySelector('#newBookingClientSuggestions');
+  const role = organizationController.getActiveOrganization()?.current_role;
+  const revision = bookingMetadataRevision;
+  const available = () => providerFourBookingIsCurrent(request)
+    && organizationId === activeClientOrganizationId && revision === bookingMetadataRevision
+    && ['owner','admin','specialist'].includes(role) && role === organizationController.getActiveOrganization()?.current_role
+    && (writesAllowed || bookingCreationReady) && bookingsSnapshotSavedAt && !bookingsSnapshotFromCache
+    && !bookingDeferredMode() && !bookingUsesDemoData() && newBookingMode === 'client'
+    && !newBookingHistoricalMode && !newBookingRepeatVisit && !editingOfflineBookingId
+    && !$('#newBookingName').value.trim() && !$('#newBookingPhone').value.trim() && !$('#newBookingNote').value.trim()
+    && form.dataset.guestExpected !== 'true' && form.dataset.guestContextInvalid !== 'true' && !providerFourController?.snapshot();
+  button.refreshAvailability = () => {
+    button.hidden = !available();
+    if (button.hidden && panel.dataset.recent) hideNewBookingClientSuggestions();
+  };
+  button.refreshAvailability();
+  button.addEventListener('click', () => {
+    clearTimeout(newBookingClientSuggestionTimer);
+    if (panel.dataset.recent || !available()) return hideNewBookingClientSuggestions();
+    const contacts = recentBookingContacts(userId, organizationId);
+    if (!contacts.length) return notify('Пока нет недавних клиентов');
+    const select = chosen => {
+      hideNewBookingClientSuggestions();
+      if (!available()) return;
+      const current = recentBookingContacts(userId, organizationId).find(item =>
+        item.id === chosen.id && item.phone === chosen.phone && item.name === chosen.name);
+      if (!current) return notify('Список изменился. Откройте недавних клиентов ещё раз.');
+      applyNewBookingClient(current);
+      // Sync the guest controller without triggering the phone lookup (it fills CRM notes).
+      $('#newBookingPhone').dispatchEvent(new Event('change', { bubbles:true }));
+      $('#newBookingSelectedClient button')?.focus({preventScroll:true});
+    };
+    renderNewBookingClientSuggestions('', contacts.map(item => ({ ...item, select })));
+    panel.dataset.recent = 'true';
+    button.setAttribute('aria-expanded','true');
+    panel.querySelector('button').focus();
+  });
+  panel.addEventListener('keydown', event => {
+    if (panel.dataset.recent && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      hideNewBookingClientSuggestions();
+      button.focus();
+    }
+  });
+  form.addEventListener('focusout', event => {
+    if (panel.dataset.recent && event.relatedTarget !== button && !panel.contains(event.relatedTarget)) hideNewBookingClientSuggestions();
+  });
+}
+
 function hideNewBookingClientSuggestions() {
   const panel = $('#newBookingClientSuggestions');
+  if (panel?.dataset.recent) {
+    delete panel.dataset.recent;
+    $('#newBookingRecentClients').setAttribute('aria-expanded','false');
+    newBookingClientSuggestionMap.clear();
+    panel.replaceChildren();
+  }
   if (panel) panel.hidden = true;
 }
 
-function renderNewBookingClientSuggestions(query) {
+function renderNewBookingClientSuggestions(query, clients = newBookingClientCandidates(query)) {
   const panel = $('#newBookingClientSuggestions');
   if (!panel) return;
-  const clients = newBookingClientCandidates(query);
+  if (panel.dataset.recent) hideNewBookingClientSuggestions();
   newBookingClientSuggestionMap = new Map(clients.map((client, index) => [String(index), client]));
   if (!clients.length) { panel.hidden = true; panel.innerHTML = ''; return; }
-  panel.innerHTML = clients.map((client, index) => `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name)}<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span><span aria-hidden="true">Выбрать</span></button>`).join('');
+  panel.innerHTML = clients.map((client, index) => {
+    const label = client.select
+      ? `<span style="display:grid;gap:3px"><strong style="font-size:14px">${escapeHtml(client.name)}</strong><small style="font-size:12px">••• ${escapeHtml(client.phone.slice(-4))}</small></span>`
+      : `<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span>`;
+    return `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name)}${label}<span aria-hidden="true">Выбрать</span></button>`;
+  }).join('');
   panel.hidden = false;
 }
 
@@ -11487,31 +11931,32 @@ function restoreNewBookingClientLookupStatus() {
   refreshNewBookingCard();
 }
 
-function applyNewBookingClient(client, { automatic = false } = {}) {
-  if (!client) return;
-  const nameInput = $('#newBookingName');
-  const currentName = nameInput.value.trim();
-  const canReplaceName = !currentName || currentName === newBookingAutoFilledName;
-  if (automatic && !canReplaceName) return false;
-  nameInput.value = client.name;
-  $('#newBookingPhone').value = client.displayPhone;
-  nameInput.required = true;
-  $('#newBookingPhone').required = true;
-  newBookingAutoFilledPhone = client.phone;
-  newBookingAutoFilledName = client.name;
-  const note = $('#newBookingNote');
-  if (note && !note.value.trim() && client.note) note.value = client.note;
-  $('#newBookingSheetTitle').textContent = 'Повторная запись';
-  $('#newBookingSectionSubtitle').textContent = 'Клиент найден в базе';
-  $('#newBookingClientFields').dataset.clientLookupState = 'found';
-  hideNewBookingClientSuggestions();
-  refreshNewBookingCard();
-  saveNewBookingDraft();
-  return true;
+function applyNewBookingClient(client, {automatic=false}={}) {
+if (!client) return;
+const nameInput=$('#newBookingName'),currentName=nameInput.value.trim(),canReplaceName=!currentName||currentName===newBookingAutoFilledName;
+if (automatic && !canReplaceName) return false;
+nameInput.value = client.name;
+$('#newBookingPhone').value = client.displayPhone;
+nameInput.required = true;
+$('#newBookingPhone').required = true;
+newBookingAutoFilledPhone = client.phone;
+newBookingAutoFilledName = client.name;
+const note = $('#newBookingNote');
+if (note && !note.value.trim() && client.note) note.value = client.note;
+$('#newBookingSheetTitle').textContent = 'Повторная запись';
+$('#newBookingSectionSubtitle').textContent = 'Клиент найден в базе';
+$('#newBookingClientFields').dataset.clientLookupState = 'found';
+hideNewBookingClientSuggestions();
+globalThis.PrimeTimeNewBookingCard?.clearPhoneError?.(normalizePhone(client.displayPhone));
+refreshNewBookingCard();
+saveNewBookingDraft();
+return true;
 }
 
 function selectNewBookingClient(key) {
-  applyNewBookingClient(newBookingClientSuggestionMap.get(String(key)));
+  const client = newBookingClientSuggestionMap.get(String(key));
+  if (client?.select) return client.select(client);
+  applyNewBookingClient(client);
 }
 
 function handleNewBookingPhoneInput() {
@@ -11738,7 +12183,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
   $('#bookingSheet').dataset.assistantContext = 'new-booking';
   const services = ownServices.filter(item => item.active);
   newBookingRepeatVisit = normalizeRepeatVisitPreview(preset.repeatVisit);
-  const draft = preset.clientName ? null : readNewBookingDraft();
+  const draft = preset.clientName || preset.dayException ? null : readNewBookingDraft();
   const blockContext = activeProviderBlockContext(draft?.locationId || '');
   const selectedService = services.find(item => item.id === (preset.serviceId || draft?.serviceId)) || services[0];
   const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(String(selectedDate || '')) ? selectedDate : businessTodayIso();
@@ -11771,7 +12216,8 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
       <p class="new-booking-readiness" id="newBookingReadiness" role="status" aria-live="polite" hidden></p>
       <div class="new-booking-mode-toggle" id="newBookingModeToggle" role="group" aria-label="Тип записи"><button class="active" type="button" data-new-booking-mode="client" aria-pressed="true">Клиент</button><button type="button" data-new-booking-mode="block" aria-pressed="false">Занять время</button></div>
       <div class="new-booking-layout">
-        <section class="new-booking-section"><div class="new-booking-section-title"><div><strong id="newBookingSectionTitle">Клиент</strong><small id="newBookingSectionSubtitle">Имя, номер целиком или последние 4 цифры</small></div></div>
+        <section class="new-booking-section"><div class="new-booking-section-title"><div style="display:flex;align-items:center;justify-content:space-between"><strong id="newBookingSectionTitle">Клиент</strong><small id="newBookingSectionSubtitle">Имя, номер целиком или последние 4 цифры</small>
+          <button type="button" id="newBookingRecentClients" aria-controls="newBookingClientSuggestions" aria-expanded="false" aria-haspopup="listbox" style="min-height:44px;margin:-10px 0;padding:0 4px;border:0;background:transparent;box-shadow:none;color:var(--card-accent,var(--theme-accent));font-size:14px;font-weight:600;cursor:pointer" hidden>Недавние</button></div></div>
           <div class="new-booking-client-lookup" id="newBookingClientFields"><div class="booking-client-fields" id="newBookingClientEntry"><label class="new-booking-name-field"><span class="sr-only">Имя клиента</span>${uiIcon('search')}<input id="newBookingName" maxlength="80" autocomplete="off" aria-autocomplete="list" aria-controls="newBookingClientSuggestions" placeholder="Например, Анна" required></label><label>Телефон<span class="new-booking-phone-control"><input id="newBookingPhone" type="tel" inputmode="tel" autocomplete="off" aria-autocomplete="list" aria-controls="newBookingClientSuggestions" placeholder="+7 (___) ___-__-__" required><span class="new-booking-phone-actions"><button id="newBookingContactPicker" type="button" aria-label="Выбрать из телефонной книги" title="Выбрать из телефонной книги">${uiIcon('users')}</button><button id="newBookingRecentCalls" type="button" aria-label="Выбрать из недавних входящих звонков" title="Недавние входящие" hidden>${uiIcon('clock')}<span>Звонки</span></button></span></span></label></div><div class="new-booking-client-suggestions" id="newBookingClientSuggestions" role="listbox" aria-label="Найденные клиенты" hidden></div></div>
           <details class="new-booking-block-fields new-booking-block-title" id="newBookingBlockFields" hidden><summary><span id="newBookingBlockTitleSummary">Добавить название</span></summary><label><span class="sr-only">Название перерыва</span><input id="newBookingBlockTitle" maxlength="80" placeholder="${matchMedia('(max-width:760px)').matches ? 'Например, Обед / Личное / Перерыв' : 'Например, обед или личное дело'}"></label></details>
           <label class="new-booking-service-field"><span class="sr-only" id="newBookingServiceCaption">Услуга</span><select id="newBookingService" required>${serviceOptions(selectedService?.id || '', true)}</select></label>
@@ -11783,6 +12229,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
             <div class="new-booking-minute-heading"><label for="newBookingDuration">Длительность, минут</label><strong id="newBookingDurationSummary" role="status" aria-live="polite"></strong></div>
             <div class="new-booking-minute-input"><button type="button" data-new-booking-duration-step="-1" aria-label="Уменьшить длительность на минуту">−</button><input id="newBookingDuration" type="number" inputmode="numeric" min="${PER_MINUTE_BOOKING_MIN}" max="${PER_MINUTE_BOOKING_MAX}" step="1" value="${initialDuration}" aria-describedby="newBookingDurationSummary" required><button type="button" data-new-booking-duration-step="1" aria-label="Увеличить длительность на минуту">+</button></div>
             <div class="new-booking-minute-presets" aria-label="Быстрый выбор длительности">${[15,30,45,60].map(value => `<button type="button" data-new-booking-duration="${value}">${value} мин</button>`).join('')}</div>
+            <label for="newBookingMinuteRate">Тариф визита, ₽/мин<input id="newBookingMinuteRate" type="number" inputmode="numeric" min="0" max="1000000" step="1" value="${draft?.serviceId === selectedService?.id && draft?.visitRateOrganization === blockContext.organizationId ? escapeHtml(draft.visitMinuteRate || '') : ''}"></label>
             <small>Можно указать любое точное время от 1 до 480 минут.</small>
           </div>
           <details class="new-booking-advanced" id="newBookingAdvanced"><summary><span>Дополнительно</span><small class="sr-only" id="newBookingAdvancedSummary">Заметка, цвет и серия</small></summary><div class="new-booking-advanced-content">
@@ -11856,6 +12303,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
   $('#newBookingService').addEventListener('change', () => { newBookingTime = ''; updateNewBookingDurationControl({ reset:true }); saveNewBookingDraft(); loadNewBookingSlots(); });
   $('#newBookingDuration').addEventListener('input', () => updateNewBookingDurationControl());
   $('#newBookingDuration').addEventListener('change', () => { updateNewBookingDurationControl(); saveNewBookingDraft(); loadNewBookingSlots(); });
+  $('#newBookingMinuteRate').addEventListener('input', () => { updateNewBookingDurationControl(); refreshNewBookingCard(); });
   $$('[data-new-booking-duration]').forEach(button => button.addEventListener('click', () => {
     $('#newBookingDuration').value = button.dataset.newBookingDuration;
     updateNewBookingDurationControl();
@@ -11878,6 +12326,8 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     saveNewBookingDraft();
   });
   $('#newBookingOccurrences').addEventListener('change', () => { updateNewBookingSubmitCaption(); saveNewBookingDraft(); });
+  $('#newBookingForm').dataset.guestExpected=draft?.guest?'true':'';
+  void providerFour('booking', $('#newBookingForm'), draft?.guest);
   $('#newBookingForm').addEventListener('submit', createNewBooking);
   $('#newBookingForm').addEventListener('input', saveNewBookingDraft);
   $('#newBookingForm').addEventListener('change', saveNewBookingDraft);
@@ -11908,7 +12358,8 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
       if (event.key === 'ArrowDown') { const first = $('#newBookingClientSuggestions button'); if (first) { event.preventDefault(); first.focus(); } }
     });
     input.addEventListener('blur', () => setTimeout(() => {
-      if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput) hideNewBookingClientSuggestions();
+      if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput
+        && !$('#newBookingClientSuggestions')?.contains(document.activeElement)) hideNewBookingClientSuggestions();
     }, 120));
   });
   $('#newBookingClientSuggestions').addEventListener('pointerdown', event => event.preventDefault());
@@ -11916,6 +12367,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     const button = event.target.closest('[data-new-booking-client]');
     if (button) selectNewBookingClient(button.dataset.newBookingClient);
   });
+  globalThis.providerDayRuntime?.prepare($('#newBookingForm'),preset.dayException);
   setNewBookingMode(newBookingMode);
   updateNewBookingDurationControl();
   updateNewBookingConnectivity();
@@ -12047,7 +12499,7 @@ async function ensureCreatedBookingVisible(criteria) {
 async function createNewBooking(event) {
   event.preventDefault();
   const submittedForm = event.currentTarget || $('#newBookingForm');
-  if (submittedForm?.dataset.historicalCreateState) return;
+  if (submittedForm?.dataset.historicalCreateState || submittedForm?.dataset.offlineSaving) return;
   if (submittedForm?.dataset.creationUncertain) {
     showFormError('#newBookingError', 'Проверьте созданные записи в журнале. Для следующей записи откройте новую форму.');
     return;
@@ -12055,6 +12507,9 @@ async function createNewBooking(event) {
   if (!requireBookingWrites()) return;
   const userId = currentUser.id;
   const generation = sessionGeneration;
+  let dayException;
+  try{dayException=globalThis.providerDayRuntime?.exception(submittedForm);}catch{showFormError('#newBookingError','Контекст изменился. Откройте день заново.');return;}
+  if(dayException&&bookingDeferredMode()){showFormError('#newBookingError','Для разовой записи в выходной нужен интернет.');return;}
   const repeatVisit = newBookingRepeatVisit;
   const block = newBookingMode === 'block';
   const name = block ? ($('#newBookingBlockTitle').value.trim() || 'Перерыв') : $('#newBookingName').value.trim();
@@ -12063,14 +12518,20 @@ async function createNewBooking(event) {
   const serviceModel = ownServices.find(item => item.id === service && item.active);
   const durationMinutes = newBookingDurationMinutes();
   const date = $('#newBookingDate').value;
+  const dayContext=!repeatVisit&&globalThis.providerDayRuntime?.bookingContext({service,date});
   const color = $('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT;
   const rememberBreakColor = block && $('#newBookingFutureBreakColor')?.checked;
   const occurrenceCount = block ? 1 : Math.max(1, Number($('#newBookingOccurrences')?.value || 1));
   const intervalWeeks = Math.max(1, Number($('#newBookingInterval')?.value || 1));
+  let guest;
+  try { if(!block&&submittedForm?.dataset.guestExpected==='true'&&!providerFourController)throw Error('guest_context_unavailable');guest=block?null:providerFourController?.selection(phone); }
+  catch { showFormError('#newBookingError','Откройте запись заново, выберите гостя и проверьте его имя.');return; }
+  if(guest&&(bookingDeferredMode()||editingOfflineBookingId||occurrenceCount>1||newBookingHistoricalMode||date<businessTodayIso())){showFormError('#newBookingError','Для гостя создайте один будущий визит при подключении к сети.');return;}
   const selectedButtonTime = $('[data-new-booking-time].active')?.dataset.newBookingTime || '';
   newBookingTime = newBookingTime || selectedButtonTime;
   const latestTime = bookingDeferredMode() ? ($('#newBookingFlexibleEnd')?.value || '') : '';
   const historical = newBookingHistoricalMode || date < businessTodayIso() || (date === businessTodayIso() && newBookingTime && new Date(`${date}T${newBookingTime}:00`) < new Date());
+  if(guest&&historical){showFormError('#newBookingError','Для гостя выберите будущий визит.');return;}
   const historicalPaymentMethod = ['cash','transfer','card','unpaid'].includes($('#newBookingHistoricalPaymentMethod')?.value)
     ? $('#newBookingHistoricalPaymentMethod').value
     : 'cash';
@@ -12079,6 +12540,25 @@ async function createNewBooking(event) {
   const repeatTotalPrice = repeatVisit ? Math.round(Number($('#repeatVisitTotalPrice')?.value)) : 0;
   const repeatComment = repeatVisit ? String($('#repeatVisitComment')?.value || '').trim() : '';
   const repeatAddonTotal = repeatVisit ? repeatVisit.items.filter(entry => entry.kind === 'addon').reduce((sum, entry) => sum + entry.price_rub, 0) : 0;
+  const rate = $('#newBookingMinuteRate');
+  let visitTerms;
+  if (!block && !repeatVisit && serviceModel && Number(serviceModel.duration_minutes) === 1
+    && rate && (rate.value !== '' || rate.validity.badInput)) {
+    const scope = dayContext || activeProviderBlockContext();
+    const minuteRateRub = rate.valueAsNumber;
+    const primaryAmountRub = minuteRateRub * durationMinutes;
+    const problem = historical || occurrenceCount > 1 || editingOfflineBookingId || dayException || bookingDeferredMode()
+      ? 'Индивидуальный тариф доступен онлайн для одной новой записи на будущее.'
+      : !scope.organizationId || !scope.locationId ? 'Для индивидуального тарифа нужен активный филиал.'
+        : !rate.validity.valid || !Number.isInteger(minuteRateRub) || primaryAmountRub > 1000000
+          ? 'Укажите тариф целым числом. Стоимость визита должна быть не больше 1 000 000 ₽.' : '';
+    if (problem) {
+      showFormError('#newBookingError', problem);
+      return;
+    }
+    visitTerms = Object.freeze({ organizationId:scope.organizationId, locationId:scope.locationId,
+      minuteRateRub, durationMinutes, primaryAmountRub });
+  }
   if (historical && (submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden)) return;
   const validationError = name.length < 2
     ? (block ? 'Укажите название перерыва.' : 'Укажите имя клиента.')
@@ -12159,24 +12639,6 @@ async function createNewBooking(event) {
       : 'Сначала подключитесь и завершите восстановление предыдущей записи с теми же данными. После этого откройте новую форму.');
     return;
   }
-  if (editingOfflineBookingId) {
-    const queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time:newBookingTime, latestTime, note, color });
-    button.disabled = false;
-    updateNewBookingSubmitCaption();
-    if (!queued.ok) {
-      showFormError('#newBookingError', queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Не удалось надёжно сохранить исправление. Данные остались в форме — попробуйте ещё раз.');
-      return;
-    }
-    clearNewBookingDraft(userId);
-    closeBookingSheet();
-    renderOfflineBookingQueue();
-    notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
-    if (!bookingDeferredMode()) {
-      await synchronizeProvider();
-      if (bookingCreationReady) await flushOfflineBookings();
-    }
-    return;
-  }
   if (bookingDeferredMode()) {
     if (block || occurrenceCount > 1) {
       button.disabled = false;
@@ -12184,17 +12646,40 @@ async function createNewBooking(event) {
       showFormError('#newBookingError', block ? 'Без интернета можно отложить только запись клиента, но не блокировку времени.' : 'Без интернета можно отложить одну запись. Серии создаются после подключения.');
       return;
     }
-    const queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time:newBookingTime, latestTime, note, color });
+  }
+  if (editingOfflineBookingId || bookingDeferredMode()) {
+    const editor = bookingEditorRevision;
+    const editing = editingOfflineBookingId;
+    const time = newBookingTime;
+    const isCurrent = () => sessionIsCurrent(userId, generation) && bookingEditorRevision === editor
+      && submittedForm === $('#newBookingForm') && !$('#bookingSheet').hidden;
+    if (!isCurrent()) return;
+    submittedForm.dataset.offlineSaving = 'true';
+    let queued;
+    try {
+      queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time, latestTime, note, color });
+    } finally {
+      delete submittedForm.dataset.offlineSaving;
+    }
+    if (!isCurrent()) return;
     button.disabled = false;
     updateNewBookingSubmitCaption();
     if (!queued.ok) {
-      showFormError('#newBookingError', 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.');
+      showFormError('#newBookingError', !editing ? 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.'
+        : queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Не удалось надёжно сохранить исправление. Данные остались в форме — попробуйте ещё раз.');
       return;
     }
     clearNewBookingDraft(userId);
     closeBookingSheet();
-    renderOfflineBookingQueue();
-    recordConnectionEvent('offline', `Запись на ${date} ${newBookingTime} сохранена до подключения`);
+    if (editing) {
+      notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
+      if (!bookingDeferredMode()) {
+        await synchronizeProvider();
+        if (sessionIsCurrent(userId, generation) && bookingCreationReady) await flushOfflineBookings();
+      }
+      return;
+    }
+    recordConnectionEvent('offline', `Запись на ${date} ${time} сохранена до подключения`);
     notify(queued.duplicate ? 'Такая запись уже ожидает подключения' : 'Запись сохранена на устройстве · при подключении проверим время и создадим её');
     return;
   }
@@ -12409,7 +12894,7 @@ async function createNewBooking(event) {
       return;
     }
     submittedForm.dataset.blockRequestPayload = payload;
-    ({ data:bookingRpcResult, error } = await db.rpc('create_provider_block_v141', {
+    ({ data:bookingRpcResult, error } = await db.rpc(dayException?'block_minuta_day_exception_v192':'create_provider_block_v141',{
       p_organization:context.organizationId,
       p_location:context.locationId,
       p_date:date,
@@ -12434,14 +12919,15 @@ async function createNewBooking(event) {
   } else {
     const write = await submitProviderBookingAttempt({
       surface:repeatVisit ? 'repeat-booking' : 'new-booking', service, date, time:newBookingTime, name, phone,
-      durationMinutes, note, color,
+      durationMinutes, note, color, dayException, dayContext, guest,
+      visitTerms,
       repeatSourceId:repeatVisit?.source_booking_id || '',
       repeatSourceSignature:repeatVisit?.source_signature || '',
       repeatTotalPrice,
       repeatComment
     });
     if (!sessionIsCurrent(userId, generation)) return;
-    const recoveredLegacyBooking = !write.ok && write.legacyUncertain
+    const recoveredLegacyBooking = !visitTerms && !write.ok && write.legacyUncertain
       ? findCreatedBooking({ service, date, time:newBookingTime, phone })
         || await ensureCreatedBookingVisible({ service, date, time:newBookingTime, phone })
       : null;
@@ -12500,6 +12986,8 @@ async function createNewBooking(event) {
         ? 'Сервер пока не поддерживает полный повтор визита. Обновите страницу или обратитесь к администратору.'
       : reason.includes('service_unavailable')
         ? 'Услуга недоступна для записи. Обновите список услуг.'
+        : reason === 'individual_visit_rate_unavailable'
+          ? 'Сервер пока не поддерживает индивидуальный тариф. Запись не создана.'
         : reason.includes('invalid_client_data')
         ? (block ? 'Не удалось занять время.' : 'Проверьте имя и номер телефона клиента.')
           : 'Не удалось создать запись. Обновите страницу и попробуйте ещё раз.';
@@ -12529,14 +13017,19 @@ async function createNewBooking(event) {
   if (!block) {
     createdBooking = findCreatedBooking(createdCriteria) || await ensureCreatedBookingVisible(createdCriteria);
     if (!sessionIsCurrent(userId, generation)) return;
-    if (!createdBooking) {
+    if (!createdBooking || (visitTerms && (
+      createdBooking.organization_id !== visitTerms.organizationId || createdBooking.location_id !== visitTerms.locationId
+      || Number(createdBooking.original_price_rub) !== visitTerms.minuteRateRub
+      || Number(createdBooking.duration_minutes) !== visitTerms.durationMinutes
+      || Number(createdBooking.total_price_rub) !== visitTerms.primaryAmountRub
+    ))) {
       button.disabled = false;
       updateNewBookingSubmitCaption();
       showFormError('#newBookingError', 'Сервер подтвердил запись, но точную строку журнала получить не удалось. Данные сохранены: повторите без изменений для безопасного восстановления.');
       return;
     }
   }
-  if (!block && !repeatVisit && Number(serviceModel?.duration_minutes) === 1 && durationMinutes > 1) {
+  if (!block && !repeatVisit && !visitTerms && !dayException && !dayContext && Number(serviceModel?.duration_minutes) === 1 && durationMinutes > 1) {
     const adjusted = await applyPerMinuteBookingTerms([createdBooking.id], serviceModel, durationMinutes);
     if (!adjusted.ok) {
       const rollback = await rollbackCreatedBookings([createdBooking.id]);
@@ -12588,6 +13081,11 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  closeHistoryView('visit');
+  closeHistoryView('materials');
+  providerFourBookingRequest = null;
+  $('#newBookingRecentClients')?.refreshAvailability?.();
+  providerFourController?.close();
   $('#bookingSheet').classList.remove('booking-sheet-reference');
   const returnFocus = $('#bookingSheet').dataset.assistantContext === 'automatic-break' ? automaticBreakSheetInvoker : null;
   automaticBreakSheetInvoker = null;
@@ -12652,22 +13150,28 @@ function renderSelectedDateTitle(view = calendarView) {
   if (!holder) return;
   const defaultTitle = calendarRangeTitle(view);
   if (view !== 'day') {
-    holder.textContent = defaultTitle;
+    if (holder.childElementCount || holder.textContent !== defaultTitle) holder.textContent = defaultTitle;
     return;
   }
   const weekday = parseLocalIsoDate(selectedDate).toLocaleDateString('ru-RU', { weekday:'long' });
   const mobileTitle = weekday ? `${weekday[0].toLocaleUpperCase('ru-RU')}${weekday.slice(1)}` : defaultTitle;
-  holder.replaceChildren();
-  const defaultLabel = document.createElement('span');
-  defaultLabel.className = 'selected-date-title-default';
-  defaultLabel.textContent = defaultTitle;
-  const mobileLabel = document.createElement('span');
-  mobileLabel.className = 'selected-date-title-mobile';
-  mobileLabel.textContent = mobileTitle;
-  holder.append(defaultLabel, mobileLabel);
+  let [normal, mobile] = holder.children;
+  if (holder.childNodes.length !== 2 || normal?.className !== 'selected-date-title-default' ||
+      mobile?.className !== 'selected-date-title-mobile') {
+    normal = document.createElement('span');
+    normal.className = 'selected-date-title-default';
+    mobile = document.createElement('span');
+    mobile.className = 'selected-date-title-mobile';
+    holder.replaceChildren(normal, mobile);
+  }
+  for (const [label, text] of [[normal, defaultTitle], [mobile, mobileTitle]]) {
+    if (label.textContent === text) continue;
+    if (label.childNodes.length === 1 && label.firstChild.nodeType === 3) label.firstChild.data = text;
+    else label.textContent = text;
+  }
 }
 
-function calendarOverviewBookingMarkup(item, compact) {
+function calendarOverviewBookingMarkup(item, compact, visits) {
   const time = String(item.booking_time || '').slice(0, 5);
   const block = isScheduleBlock(item);
   const fullTitle = block ? (item.client_name || 'Перерыв') : serviceName(item.services?.name || 'Услуга');
@@ -12675,7 +13179,7 @@ function calendarOverviewBookingMarkup(item, compact) {
   const client = block ? 'Занятое время' : item.client_name;
   const statusClass = bookingStatusClass(item);
   const phone = block || !displayPreferences.show_phone ? '' : String(item.client_phone || '');
-  const visitText = block ? '' : bookingVisitSummaryText(item);
+  const visitText = block ? '' : bookingVisitSummaryText(item, visits);
   const rawNote = block ? '' : bookingDisplayNote(item);
   const notePresence = bookingNotePresenceMarkup(rawNote, 'calendar-overview-note-presence');
   const badgeText = block || !displayPreferences.show_client_labels ? '' : clientBadgeText(item.client_phone);
@@ -12691,13 +13195,13 @@ function calendarOverviewBookingMarkup(item, compact) {
   return `<button class="calendar-overview-booking status-${statusClass} color-${bookingColor(item)}${item.is_imported_history ? ' is-imported-history' : ''}${item.id === recentlyCreatedBookingId ? ' booking-created-highlight' : ''}" type="button" data-open-booking="${escapeHtml(item.id)}" aria-label="${escapeHtml(details)}. Открыть запись"><time>${escapeHtml(time)}</time><span class="calendar-overview-booking-copy"><strong>${escapeHtml(title)}</strong>${cardDetails}</span></button>`;
 }
 
-function calendarMonthMobileAgendaMarkup(days, byDate) {
+function calendarMonthMobileAgendaMarkup(days, byDate, visits) {
   const groups = days.map(date => {
     const iso = localIsoDate(date);
     const items = byDate.get(iso) || [];
     if (!items.length) return '';
     const label = date.toLocaleDateString('ru-RU', { weekday:'long', day:'numeric', month:'long' });
-    return `<section class="calendar-month-agenda-day"><button class="calendar-month-agenda-date" type="button" data-calendar-open-date="${iso}">${escapeHtml(label)}</button><div>${items.map(item => calendarOverviewBookingMarkup(item, false)).join('')}</div></section>`;
+    return `<section class="calendar-month-agenda-day"><button class="calendar-month-agenda-date" type="button" data-calendar-open-date="${iso}">${escapeHtml(label)}</button><div>${items.map(item => calendarOverviewBookingMarkup(item, false, visits)).join('')}</div></section>`;
   }).filter(Boolean).join('');
   return groups ? `<div class="calendar-month-mobile-agenda" aria-label="Записи месяца">${groups}</div>` : '';
 }
@@ -12775,6 +13279,7 @@ function calendarWeekTimelineMarkup(days, byDate, today) {
 }
 
 function renderCalendarOverview(view) {
+  const visits = {};
   const holder = $('#providerBookings');
   const range = calendarRange(view);
   const start = parseLocalIsoDate(range.start);
@@ -12802,12 +13307,12 @@ function renderCalendarOverview(view) {
       const monthCount = [dayStatus, bookingCount].filter(Boolean).join(' · ') || 'Свободно';
       return `<article class="calendar-overview-day${iso === today ? ' is-today' : ''}${iso === selectedDate ? ' is-selected' : ''}" data-calendar-date="${iso}">
         <button class="calendar-overview-date" type="button" data-calendar-open-date="${iso}" ${iso === today ? 'aria-current="date"' : ''} aria-label="${escapeHtml(fullDate)}. ${view === 'month' ? `${escapeHtml(monthCount)}. ` : ''}Открыть день"><span>${view === 'week' ? escapeHtml(date.toLocaleDateString('ru-RU', { weekday:'short' }).replace('.', '')) : ''}</span><strong>${date.getDate()}</strong>${view === 'week' ? `<small>${escapeHtml(date.toLocaleDateString('ru-RU', { month:'short' }).replace('.', ''))}</small>` : `<small class="calendar-overview-count">${escapeHtml(monthCount)}</small>`}</button>
-        <div class="calendar-overview-items">${items.slice(0, limit).map(item => calendarOverviewBookingMarkup(item, view === 'month')).join('')}${hiddenCount ? `<button class="calendar-overview-more" type="button" data-calendar-open-date="${iso}">+ ещё ${seriesBookingCountLabel(hiddenCount)}</button>` : ''}</div>
+        <div class="calendar-overview-items">${items.slice(0, limit).map(item => calendarOverviewBookingMarkup(item, view === 'month', visits)).join('')}${hiddenCount ? `<button class="calendar-overview-more" type="button" data-calendar-open-date="${iso}">+ ещё ${seriesBookingCountLabel(hiddenCount)}</button>` : ''}</div>
       </article>`;
     })
   ];
   const weekdayHeader = view === 'month' ? `<div class="calendar-overview-weekdays" aria-hidden="true">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(day => `<span>${day}</span>`).join('')}</div>` : '';
-  const mobileMonthAgenda = view === 'month' ? calendarMonthMobileAgendaMarkup(days, byDate) : '';
+  const mobileMonthAgenda = view === 'month' ? calendarMonthMobileAgendaMarkup(days, byDate, visits) : '';
   holder.className = `provider-bookings calendar-overview calendar-overview-${view}`;
   holder.innerHTML = view === 'week'
     ? `${calendarWeekTimelineMarkup(days, byDate, today)}<div class="calendar-overview-grid calendar-week-mobile-list" role="grid" aria-label="${escapeHtml(calendarRangeTitle(view))}">${dayCells.join('')}</div>`
@@ -13062,6 +13567,7 @@ function renderClientFavoriteServices(bookings) {
 
 function setClientProfileDetailMode(active) {
   const enabled = active === true;
+  if(!enabled)resetClientCertificates();
   if (!enabled) closeClientProfileDialogs();
   $('#clientsLayout')?.classList.toggle('is-detail', enabled);
   document.body.classList.toggle('client-profile-detail-open', enabled);
@@ -13246,69 +13752,87 @@ function applyClientIdentityLocally(oldPhone, newPhone, newName) {
   renderClientDetail(newPhone, { preserveReturn:true });
 }
 
+const clientProfileWriteOwners = new WeakMap();
+function beginClientProfileWrite(button) {
+const operation = {};
+clientProfileWriteOwners.set(button, operation);
+button.disabled = true;
+return operation;
+}
+function releaseClientProfileWrite(button, operation) {
+if (clientProfileWriteOwners.get(button) !== operation) return false;
+clientProfileWriteOwners.delete(button);
+button.disabled = false;
+return true;
+}
+
 async function saveClientIdentity(event) {
-  event?.preventDefault?.();
-  if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
-  const oldPhone = selectedClientPhone;
-  const newPhone = normalizePhone($('#clientIdentityPhone').value);
-  const newName = $('#clientIdentityName').value.trim().replace(/\s+/g, ' ');
-  clearFormError('#clientIdentityError');
-  if (newName.length < 2 || newName.length > 80) {
-    showFormError('#clientIdentityError', 'Укажите имя от 2 до 80 символов.');
-    $('#clientIdentityName').focus();
-    return;
+event?.preventDefault?.();
+if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
+const oldPhone = selectedClientPhone;
+const userId = currentUser?.id, generation = sessionGeneration, organizationId = activeClientOrganizationId, profileRevision = clientProfileDetailsLoadRevision;
+const newPhone = normalizePhone($('#clientIdentityPhone').value);
+const newName = $('#clientIdentityName').value.trim().replace(/\s+/g, ' ');
+clearFormError('#clientIdentityError');
+if (newName.length < 2 || newName.length > 80) {
+showFormError('#clientIdentityError', 'Укажите имя от 2 до 80 символов.');
+$('#clientIdentityName').focus();
+return;
   }
-  if (!/^7\d{10}$/.test(newPhone)) {
-    showFormError('#clientIdentityError', 'Укажите российский номер телефона полностью.');
-    $('#clientIdentityPhone').focus();
-    return;
+if (!/^7\d{10}$/.test(newPhone)) {
+showFormError('#clientIdentityError', 'Укажите российский номер телефона полностью.');
+$('#clientIdentityPhone').focus();
+return;
   }
-  const button = $('#clientIdentityForm button[type="submit"]');
-  button.disabled = true;
-  const { data, error } = await db.rpc('save_minuta_client_identity_v134', {
-    p_organization:activeClientOrganizationId,
+const button = $('#clientIdentityForm button[type="submit"]');
+const operation = beginClientProfileWrite(button);
+const { data, error } = await db.rpc('save_minuta_client_identity_v134', {
+    p_organization:organizationId,
     p_client_phone:oldPhone,
     p_client_name:newName,
     p_new_client_phone:newPhone
   });
-  button.disabled = false;
-  if (error) {
-    const message = String(error.message || '');
-    if (message.includes('client_phone_conflict')) showFormError('#clientIdentityError', 'Этот номер уже принадлежит другому клиенту.');
-    else if (message.includes('client_metadata_conflict')) showFormError('#clientIdentityError', 'У нового номера уже есть личные данные. Проверьте карточку клиента.');
-    else if (isMissingRpc(error, 'save_minuta_client_identity_v134')) showFormError('#clientIdentityError', 'Редактирование пока недоступно. Обновите страницу и повторите.');
-    else showFormError('#clientIdentityError', 'Не удалось сохранить изменения. Повторите ещё раз.');
-    return;
+if (!releaseClientProfileWrite(button, operation)) return;
+if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId || selectedClientPhone !== oldPhone || clientProfileDetailsLoadRevision !== profileRevision) return;
+if (error) {
+const message = String(error.message || '');
+if (message.includes('client_phone_conflict')) showFormError('#clientIdentityError', 'Этот номер уже принадлежит другому клиенту.');
+else if (message.includes('client_metadata_conflict')) showFormError('#clientIdentityError', 'У нового номера уже есть личные данные. Проверьте карточку клиента.');
+else if (isMissingRpc(error, 'save_minuta_client_identity_v134')) showFormError('#clientIdentityError', 'Редактирование пока недоступно. Обновите страницу и повторите.');
+else showFormError('#clientIdentityError', 'Не удалось сохранить изменения. Повторите ещё раз.');
+return;
   }
-  const savedPhone = normalizePhone(data?.client_phone || newPhone);
-  const savedName = String(data?.client_name || newName).trim();
-  $('#clientIdentityDialog').close();
-  applyClientIdentityLocally(oldPhone, savedPhone, savedName);
-  notify('Данные клиента сохранены');
+const savedPhone = normalizePhone(data?.client_phone || newPhone);
+const savedName = String(data?.client_name || newName).trim();
+$('#clientIdentityDialog').close();
+applyClientIdentityLocally(oldPhone, savedPhone, savedName);
+notify('Данные клиента сохранены');
 }
 
 async function saveClientBirthday(event, clear = false) {
-  event?.preventDefault?.();
-  if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
-  const organizationId = activeClientOrganizationId;
-  const phone = selectedClientPhone;
-  const birthday = clear ? null : ($('#clientBirthdayInput').value || null);
-  if (birthday && (birthday > businessTodayIso() || birthday < '1900-01-01')) {
-    notify('Проверьте дату рождения');
-    return;
+event?.preventDefault?.();
+if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
+const organizationId = activeClientOrganizationId;
+const phone = selectedClientPhone;
+const userId = currentUser?.id, generation = sessionGeneration, profileRevision = clientProfileDetailsLoadRevision;
+const birthday = clear ? null : ($('#clientBirthdayInput').value || null);
+if (birthday && (birthday > businessTodayIso() || birthday < '1900-01-01')) {
+notify('Проверьте дату рождения');
+return;
   }
-  const submit = $('#clientBirthdayForm button[type="submit"]');
-  submit.disabled = true;
-  const { data, error } = await db.rpc('save_minuta_client_birthday_v119', {
+const submit = $('#clientBirthdayForm button[type="submit"]');
+const operation = beginClientProfileWrite(submit);
+const { data, error } = await db.rpc('save_minuta_client_birthday_v119', {
     p_organization:organizationId,p_client_phone:phone,p_birthday:birthday
   });
-  submit.disabled = false;
-  if (error) { notify('Не удалось сохранить дату рождения'); return; }
-  clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
-  const client = buildClients().find(item => item.phone === phone);
-  if (client) renderClientProfileDetails(client);
-  $('#clientBirthdayDialog').close();
-  notify(birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена');
+if (!releaseClientProfileWrite(submit, operation)) return;
+if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId || selectedClientPhone !== phone || clientProfileDetailsLoadRevision !== profileRevision) return;
+if (error) { notify('Не удалось сохранить дату рождения'); return; }
+clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
+const client = buildClients().find(item => item.phone === phone);
+if (client) renderClientProfileDetails(client);
+$('#clientBirthdayDialog').close();
+notify(birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена');
 }
 
 function openClientBlockConfirmation() {
@@ -13334,31 +13858,33 @@ function openClientBlockConfirmation() {
 }
 
 async function confirmClientOnlineBlock() {
-  if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canManageBlock) return;
-  const organizationId = activeClientOrganizationId;
-  const phone = selectedClientPhone;
-  const blocked = !clientProfileDetailsState.onlineBookingBlocked;
-  const button = $('#clientBlockConfirm');
-  button.disabled = true;
-  const reason = blocked ? String($('#clientBlockReason')?.value || '').trim() : '';
-  let data;
-  let error;
-  if (clientProfileDetailsState.supportsBlockReason) {
-    ({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v135', {
+if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canManageBlock) return;
+const organizationId = activeClientOrganizationId;
+const phone = selectedClientPhone;
+const userId = currentUser?.id, generation = sessionGeneration, profileRevision = clientProfileDetailsLoadRevision;
+const blocked = !clientProfileDetailsState.onlineBookingBlocked;
+const button = $('#clientBlockConfirm');
+const operation = beginClientProfileWrite(button);
+const reason = blocked ? String($('#clientBlockReason')?.value || '').trim() : '';
+let data;
+let error;
+if (clientProfileDetailsState.supportsBlockReason) {
+({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v135', {
       p_organization:organizationId,p_client_phone:phone,p_blocked:blocked,p_reason:reason || null
     }));
   } else {
-    ({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v119', {
+({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v119', {
       p_organization:organizationId,p_client_phone:phone,p_blocked:blocked
     }));
   }
-  button.disabled = false;
-  if (error) { notify('Не удалось изменить блокировку'); return; }
-  clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
-  const client = buildClients().find(item => item.phone === phone);
-  if (client) renderClientProfileDetails(client);
-  $('#clientBlockDialog').close();
-  notify(blocked ? 'Онлайн-запись для клиента заблокирована' : 'Онлайн-запись для клиента разблокирована');
+if (!releaseClientProfileWrite(button, operation)) return;
+if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId || selectedClientPhone !== phone || clientProfileDetailsLoadRevision !== profileRevision) return;
+if (error) { notify('Не удалось изменить блокировку'); return; }
+clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
+const client = buildClients().find(item => item.phone === phone);
+if (client) renderClientProfileDetails(client);
+$('#clientBlockDialog').close();
+notify(blocked ? 'Онлайн-запись для клиента заблокирована' : 'Онлайн-запись для клиента разблокирована');
 }
 
 function resetClientProfileReturnContext() {
@@ -13473,11 +13999,13 @@ async function loadClientCommerceHistory(client) {
 }
 
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
+  resetClientCertificates();
   const client = buildClients().find(item => item.phone === phone);
   if (!client) return;
   if (!preserveReturn) resetClientProfileReturnContext();
   const clientChanged = selectedClientPhone !== phone;
   selectedClientPhone = phone;
+  void providerFour('client',phone);
   renderClients();
   $('#clientProfileEmpty').hidden = true;
   $('#clientProfileContent').hidden = false;
@@ -13548,6 +14076,7 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   $('#clientLastVisit').textContent = lastVisitDate ? new Date(`${lastVisitDate}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric',month:'short',year:'numeric' }) : '—';
   void loadClientProfileDetails(client);
   void clientBenefitLifecycleController?.setClient(client, organizationController?.getActiveOrganization?.());
+  void loadClientCertificates(client).catch(()=>{});
   void loadClientCommerceHistory(client);
   void ensureOrganizationFeature('loyaltyPanel').then(controller => controller?.setClient?.(client)).catch(() => {
     milestoneCard.hidden = false;
@@ -13577,6 +14106,20 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
     outcome:bookingOutcome,status:bookingStatus,value:bookingCalculatedValue,money,serviceName});
 }
 
+let metadataRenderFrame = 0;
+function refreshBookingMetadataViews(labelsChanged = false) {
+  // Notes affect the schedule. Labels also affect directory filters and badges.
+  providerBookingViewRevisions.delete('bookings');
+  if (labelsChanged) providerBookingViewRevisions.delete('clients');
+  if (metadataRenderFrame || providerBookingRenderFrame) return;
+  metadataRenderFrame = requestAnimationFrame(() => {
+    metadataRenderFrame = 0;
+    if (providerBookingRenderFrame || !currentUser) return;
+    const view = $('#dashboard')?.dataset.activeView;
+    if (view === 'bookings' || view === 'clients') renderProviderBookingView(view);
+  });
+}
+
 async function loadClientNotes() {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
@@ -13586,8 +14129,7 @@ async function loadClientNotes() {
   if (error) return { ok: false };
   clientNotes = new Map((data || []).map(item => [normalizePhone(item.client_phone), item.note]));
   for (const [phone, note] of pendingClientNotes) clientNotes.set(phone, note);
-  renderBookings();
-  renderClients();
+  refreshBookingMetadataViews();
   return { ok: true };
 }
 
@@ -13726,9 +14268,7 @@ async function loadClientLabels() {
     });
     persistClientLabels(userId);
   }
-  renderBookings();
-  renderClients();
-  if (selectedClientPhone) renderClientDetail(selectedClientPhone);
+  refreshBookingMetadataViews(true);
   const unsupported = Boolean(error)
     && ['PGRST205', '42P01'].includes(String(error.code || ''))
     && /client_labels/i.test(`${error.message || ''} ${error.details || ''}`);
@@ -13875,41 +14415,19 @@ async function loadBookingOutcomes() {
   return { ok: !error, optional: true };
 }
 
-async function persistBookingOutcome(record) {
-  const clean = cleanOutcomeRecord(record);
-  let { data, error } = await db.rpc('save_minuta_booking_outcome_v106', {
-    p_booking:clean.booking_id,
-    p_visit_status:clean.visit_status,
-    p_payment_method:clean.payment_method,
-    p_amount_rub:clean.amount_rub,
-    p_actual_duration_minutes:clean.actual_duration_minutes ?? null,
-    p_completion_source:clean.completion_source || 'manual'
-  });
-  if (!error) {
-    outcomesRemoteAvailable = true;
-    return { ok:true, outcome:data && typeof data === 'object' ? data : clean };
-  }
-  if (!outcomeRpcMissing(error)) {
-    outcomesRemoteAvailable = false;
-    return { ok:false, error };
-  }
-  ({ error } = await db.from('booking_outcomes').upsert(clean, { onConflict:'booking_id' }));
-  if (error && (Object.hasOwn(record, 'actual_duration_minutes') || Object.hasOwn(record, 'calculated_amount_rub'))) {
-    const compatibleRecord = { ...clean };
-    delete compatibleRecord.actual_duration_minutes;
-    delete compatibleRecord.calculated_amount_rub;
-    ({ error } = await db.from('booking_outcomes').upsert(compatibleRecord, { onConflict:'booking_id' }));
-  }
-  if (error && Object.hasOwn(record, 'completion_source')) {
-    const compatibleRecord = { ...clean };
-    delete compatibleRecord.actual_duration_minutes;
-    delete compatibleRecord.calculated_amount_rub;
-    delete compatibleRecord.completion_source;
-    ({ error } = await db.from('booking_outcomes').upsert(compatibleRecord, { onConflict:'booking_id' }));
-  }
-  outcomesRemoteAvailable = !error;
-  return error ? { ok:false, error } : { ok:true, outcome:clean };
-}
+async function persistBookingOutcome(record,options={}){record._finance||=window.MinutaVisitPaymentRetries?.get(currentUser?.id+record.booking_id)||bookingOutcomes.get(record.booking_id)?._finance;if(!navigator.onLine)return{ok:false,error:{message:'offline'}};const finance=await(window.MinutaFinanceProvider?.persistVisitPayment?.({db,record,...options,
+getOrganization:()=>organizationController?.getActiveOrganization?.(),isCurrent:captureBookingMetadataContext()}));if(finance)return finance;if(record._finance)return{ok:false,cancelled:true}
+;const clean=cleanOutcomeRecord(record);delete clean._finance;let{data,error}=await db.rpc('save_minuta_booking_outcome_v106',{p_booking:clean.booking_id,
+p_visit_status:clean.visit_status,p_payment_method:clean.payment_method,p_amount_rub:clean.amount_rub,
+p_actual_duration_minutes:clean.actual_duration_minutes??null,p_completion_source:clean.completion_source||'manual'});if(!error){outcomesRemoteAvailable=true
+;return{ok:true,outcome:data&&typeof data==='object'?data:clean}}if(!outcomeRpcMissing(error)){outcomesRemoteAvailable=false;return{ok:false,error}}
+({error}=await db.from('booking_outcomes').upsert(clean,{onConflict:'booking_id'}))
+;if(error&&(Object.hasOwn(record,'actual_duration_minutes')||Object.hasOwn(record,'calculated_amount_rub'))){const compatibleRecord={...clean}
+;delete compatibleRecord.actual_duration_minutes;delete compatibleRecord.calculated_amount_rub
+;({error}=await db.from('booking_outcomes').upsert(compatibleRecord,{onConflict:'booking_id'}))}if(error&&Object.hasOwn(record,'completion_source')){
+const compatibleRecord={...clean};delete compatibleRecord.actual_duration_minutes;delete compatibleRecord.calculated_amount_rub
+;delete compatibleRecord.completion_source;({error}=await db.from('booking_outcomes').upsert(compatibleRecord,{onConflict:'booking_id'}))}
+outcomesRemoteAvailable=!error;return error?{ok:false,error}:{ok:true,outcome:clean}}
 
 async function syncPendingBookingOutcomes(userId = currentUser?.id, generation = sessionGeneration) {
   if (!userId || !writesAllowed) return 0;
@@ -14045,13 +14563,14 @@ async function loadBookingSettings() {
 }
 
 async function saveBookingPolicy(event) {
-  event.preventDefault();
-  if (!requireWrites()) return;
-  clearFormError('#bookingPolicyError');
-  const depositEnabled = $('#depositEnabled').checked;
-  const bookingBufferEnabled = $('#bookingBufferEnabled').checked;
-  const bookingBufferMinutes = Math.round(Number($('#bookingBufferMinutes').value) || 0);
-  const record = {
+event.preventDefault();
+if (!requireWrites()) return;
+const userId = currentUser.id, generation = sessionGeneration;
+clearFormError('#bookingPolicyError');
+const depositEnabled = $('#depositEnabled').checked;
+const bookingBufferEnabled = $('#bookingBufferEnabled').checked;
+const bookingBufferMinutes = Math.round(Number($('#bookingBufferMinutes').value) || 0);
+const record = {
     performer_id: currentUser.id,
     cancel_cutoff_hours: Math.round(Number($('#cancelCutoffHours').value)),
     reschedule_cutoff_hours: Math.round(Number($('#rescheduleCutoffHours').value)),
@@ -14064,34 +14583,37 @@ async function saveBookingPolicy(event) {
     booking_buffer_enabled: bookingBufferEnabled,
     booking_buffer_minutes: bookingBufferEnabled ? bookingBufferMinutes : (bookingBufferMinutes >= 1 && bookingBufferMinutes <= 1440 ? bookingBufferMinutes : 60)
   };
-  if (![record.cancel_cutoff_hours, record.reschedule_cutoff_hours].every(value => value >= 0 && value <= 168) || record.max_reschedules < 0 || record.max_reschedules > 20) {
-    showFormError('#bookingPolicyError', 'Проверьте ограничения отмены и переноса.');
-    return;
+if (![record.cancel_cutoff_hours, record.reschedule_cutoff_hours].every(value => value >= 0 && value <= 168) || record.max_reschedules < 0 || record.max_reschedules > 20) {
+showFormError('#bookingPolicyError', 'Проверьте ограничения отмены и переноса.');
+return;
   }
-  if (bookingBufferEnabled && (bookingBufferMinutes < 1 || bookingBufferMinutes > 1440)) {
-    showFormError('#bookingPolicyError', 'Укажите перерыв от 1 минуты до 24 часов.');
-    return;
+if (bookingBufferEnabled && (bookingBufferMinutes < 1 || bookingBufferMinutes > 1440)) {
+showFormError('#bookingPolicyError', 'Укажите перерыв от 1 минуты до 24 часов.');
+return;
   }
-  const managedCheckoutEnabled = paymentController?.isCheckoutEnabled?.() === true;
-  if (depositEnabled && (record.deposit_amount_rub <= 0 || (!/^https:\/\//i.test(record.payment_url_template) && !managedCheckoutEnabled))) {
-    showFormError('#bookingPolicyError', 'Для предоплаты укажите сумму и HTTPS-ссылку либо сначала включите ЮKassa в разделе «Приём оплаты».');
-    return;
+const managedCheckoutEnabled = paymentController?.isCheckoutEnabled?.() === true;
+if (depositEnabled && (record.deposit_amount_rub <= 0 || (!/^https:\/\//i.test(record.payment_url_template) && !managedCheckoutEnabled))) {
+showFormError('#bookingPolicyError', 'Для предоплаты укажите сумму и HTTPS-ссылку либо сначала включите ЮKassa в разделе «Приём оплаты».');
+return;
   }
-  const button = event.submitter;
-  const buttonLabel = button.textContent;
-  button.disabled = true;
-  button.textContent = 'Сохраняем…';
-  const { error } = await db.from('booking_policies').upsert(record, { onConflict: 'performer_id' });
-  button.disabled = false;
-  button.textContent = buttonLabel;
-  if (error) { showFormError('#bookingPolicyError', /booking_buffer/i.test(`${error.message || ''} ${error.details || ''}`) ? 'Автоматические перерывы ещё не установлены на сервере.' : /auto_complete/i.test(`${error.message || ''} ${error.details || ''}`) ? 'Автоучёт визитов ещё не обновлён на сервере.' : 'Не удалось сохранить правила.'); return; }
-  bookingPolicy = record;
-  localStorage.setItem(autoCompleteStorageKey(), String(record.auto_complete_visits));
-  renderBookingPolicyForm();
-  renderBookings();
-  await saveProviderOfflineSnapshot(currentUser.id, sessionGeneration);
-  await applyAutomaticVisitOutcomes();
-  notify('Правила онлайн-записи сохранены');
+const button = event.submitter;
+const buttonLabel = button.textContent;
+const operation = beginClientProfileWrite(button);
+button.textContent = 'Сохраняем…';
+const { error } = await db.from('booking_policies').upsert(record, { onConflict: 'performer_id' });
+if (!releaseClientProfileWrite(button, operation)) return;
+button.textContent = buttonLabel;
+if (!sessionIsCurrent(userId, generation)) return;
+if (error) { showFormError('#bookingPolicyError', /booking_buffer/i.test(`${error.message || ''} ${error.details || ''}`) ? 'Автоматические перерывы ещё не установлены на сервере.' : /auto_complete/i.test(`${error.message || ''} ${error.details || ''}`) ? 'Автоучёт визитов ещё не обновлён на сервере.' : 'Не удалось сохранить правила.'); return; }
+bookingPolicy = record;
+localStorage.setItem(autoCompleteStorageKey(userId), String(record.auto_complete_visits));
+renderBookingPolicyForm();
+renderBookings();
+await saveProviderOfflineSnapshot(userId, generation);
+if (!sessionIsCurrent(userId, generation)) return;
+await applyAutomaticVisitOutcomes();
+if (!sessionIsCurrent(userId, generation)) return;
+notify('Правила онлайн-записи сохранены');
 }
 
 async function savePrepaymentStatus(event) {
@@ -14158,63 +14680,29 @@ async function saveBookingVisitResult(event) {
   if (result.ok && result.skipped) notify('Добавьте фото или описание результата');
 }
 
-async function saveBookingOutcome(event) {
-  event.preventDefault();
-  if (!requireOutcomeWrites()) return;
-  const userId = currentUser.id;
-  const generation = sessionGeneration;
-  const form = event.currentTarget;
-  const item = allBookings.find(booking => booking.id === form.dataset.bookingId);
-  if (!item) return;
-  const visitStatus = $('#outcomeVisitStatus').value;
-  const completed = visitStatus === 'completed';
-  const paymentMethod = completed ? $('#outcomePaymentMethod').value : 'unpaid';
-  const actualMinutes = completed && isPerMinuteBooking(item) ? Math.max(0, Math.min(1440, Math.round(Number($('#outcomeActualMinutes')?.value) || 0))) : 0;
-  if (completed && isPerMinuteBooking(item) && actualMinutes < 1) {
-    notify('Укажите фактическое время процедуры');
-    return;
-  }
-  const calculatedAmount = actualMinutes * bookingMinuteRate(item);
-  const amount = completed && paymentMethod !== 'unpaid' ? Math.max(0, Math.round(Number($('#outcomeAmount').value) || 0)) : 0;
-  const record = { booking_id: item.id, performer_id: userId, visit_status: visitStatus, payment_method: paymentMethod, amount_rub: amount, completion_source:'manual', updated_at: new Date().toISOString() };
-  if (isPerMinuteBooking(item)) {
-    record.actual_duration_minutes = actualMinutes;
-    record.calculated_amount_rub = calculatedAmount;
-  }
-  const button = event.submitter || form.querySelector('button[type="submit"]');
-  if (button) {
-    button.disabled = true;
-    button.textContent = 'Сохраняем…';
-  }
-  let result;
-  if (!navigator.onLine) result = { ok:false, error:{ message:'offline' } };
-  else {
-    try { result = await persistBookingOutcome(record); }
-    catch (error) { result = { ok:false, error }; }
-  }
-  if (!sessionIsCurrent(userId, generation)) return;
-  const previousOutcome = bookingOutcomes.get(item.id);
-  bookingOutcomes.set(item.id, result.ok ? cleanOutcomeRecord({ ...record, ...(result.outcome || {}) }) : pendingOutcomeRecord(record, result.error));
-  const locallySaved = writeLocalOutcomes();
-  if (button?.isConnected !== false) {
-    button.disabled = false;
-    button.textContent = 'Сохранить результат';
-  }
-  if (!result.ok && !locallySaved) {
-    if (previousOutcome) bookingOutcomes.set(item.id, previousOutcome); else bookingOutcomes.delete(item.id);
-    let error = form.querySelector('[data-outcome-save-error]');
-    if (!error) { error = document.createElement('p'); error.dataset.outcomeSaveError = ''; error.className = 'form-error'; error.setAttribute('role', 'alert'); form.append(error); }
-    error.hidden = false;
-    error.textContent = 'Не удалось подтвердить сохранение на сервере или устройстве. Данные остались в форме — не закрывайте её и повторите после восстановления связи.';
-    notify('Результат не сохранён. Данные остались в форме.');
-    return;
-  }
-  notify(result.ok ? 'Результат визита сохранён' : 'Сохранено на устройстве · ожидает синхронизации');
-  renderBookings();
-  renderClients();
-  renderAnalytics();
-  openBookingSheet(item.id);
-}
+async function saveBookingOutcome(event){event.preventDefault();if(!requireOutcomeWrites())return;const userId=currentUser.id;const generation=sessionGeneration
+;const form=event.currentTarget;const item=allBookings.find(booking=>booking.id===form.dataset.bookingId);if(!item)return
+;const visitStatus=$('#outcomeVisitStatus').value;const completed=visitStatus==='completed'
+;const paymentMethod=completed?$('#outcomePaymentMethod').value:'unpaid'
+;const actualMinutes=completed&&isPerMinuteBooking(item)?Math.max(0,Math.min(1440,Math.round(Number($('#outcomeActualMinutes')?.value)||0))):0
+;if(completed&&isPerMinuteBooking(item)&&actualMinutes<1){notify('Укажите фактическое время процедуры');return}
+const calculatedAmount=actualMinutes * bookingMinuteRate(item)
+;const amount=completed&&paymentMethod!=='unpaid'?Math.max(0,Math.round(Number($('#outcomeAmount').value)||0)):0;const record={booking_id:item.id,
+performer_id:userId,visit_status:visitStatus,payment_method:paymentMethod,amount_rub:amount,completion_source:'manual',updated_at:(new Date).toISOString()}
+;if(isPerMinuteBooking(item)){record.actual_duration_minutes=actualMinutes;record.calculated_amount_rub=calculatedAmount}
+const button=event.submitter||form.querySelector('button[type="submit"]');if(button){button.disabled=true;button.textContent='Сохраняем…'}let result
+;try{result=await persistBookingOutcome(record,{interactive:true})}catch(error){result={
+ok:false,error}}if(!sessionIsCurrent(userId,generation))return;if(window.MinutaFinanceProvider?.finishVisitPaymentSave?.(result,button,notify))return
+;const previousOutcome=bookingOutcomes.get(item.id);bookingOutcomes.set(item.id,result.ok?cleanOutcomeRecord({...record,...result.outcome||{}
+}):pendingOutcomeRecord(record,result.error));const locallySaved=writeLocalOutcomes();if(button?.isConnected!==false){button.disabled=false
+;button.textContent='Сохранить результат'}if(!result.ok&&!locallySaved){
+if(previousOutcome)bookingOutcomes.set(item.id,previousOutcome);else bookingOutcomes.delete(item.id);let error=form.querySelector('[data-outcome-save-error]')
+;if(!error){error=document.createElement('p');error.dataset.outcomeSaveError='';error.className='form-error';error.setAttribute('role','alert')
+;form.append(error)}error.hidden=false
+;error.textContent='Не удалось подтвердить сохранение на сервере или устройстве. Данные остались в форме — не закрывайте её и повторите после восстановления связи.'
+;notify('Результат не сохранён. Данные остались в форме.');return}
+notify(result.ok?'Результат визита сохранён':'Сохранено на устройстве · ожидает синхронизации');renderBookings();renderClients();renderAnalytics()
+;openBookingSheet(item.id)}
 
 async function quickCompleteBookingOutcome(button) {
   if (!requireWrites()) return;
@@ -14238,7 +14726,7 @@ async function quickCompleteBookingOutcome(button) {
     notify('Результат не сохранён. Повторите после восстановления связи.');
     return;
   }
-  notify(result.ok ? 'Визит и оплата учтены' : 'Сохранено на устройстве · ожидает синхронизации');
+  notify(result.ok ? 'Результат визита сохранён' : 'Сохранено на устройстве · ожидает синхронизации');
   renderBookings();
   renderClients();
   renderAnalytics();
@@ -14312,7 +14800,9 @@ async function synchronizeProviderTables(tables, userId, generation) {
     ['client_avatars', loadClientAvatars], ['booking_outcomes', loadBookingOutcomes],
     ['booking_session_items', loadBookingSessionItems], ['booking_waitlist_requests', loadWaitlist], ['organization_waitlist_requests', loadWaitlist]
   ]);
-  const tasks = tables.filter(table => loaders.has(table)).map(table => Promise.resolve().then(loaders.get(table)));
+  // Both waitlist tables use the same loader. Collapse only this event batch.
+  const reads = new Set(tables.map(table => loaders.get(table)).filter(Boolean));
+  const tasks = Array.from(reads, load => Promise.resolve().then(load));
   if (tables.some(table => table === 'portfolio_items' || table === 'portfolio_photos')) {
     // Item changes affect the sidebar count; photo-only updates can wait until the section opens.
     tasks.push(synchronizePortfolio({ force:tables.includes('portfolio_items') }));
@@ -14590,6 +15080,7 @@ function scheduleSynchronizationRetry() {
 
 async function refreshAfterWrite() {
   if (synchronizationPromise) await synchronizationPromise;
+  globalThis.providerDayRuntime?.invalidate();
   return synchronizeProvider();
 }
 
@@ -14661,6 +15152,7 @@ if (readProviderBookingAttempt(userId)) logoutWarnings.push('Результат 
 if (logoutWarnings.length && !confirm(`${logoutWarnings.join('\n')} При выходе защитные данные будут удалены. Всё равно выйти?`)) return;
 providerSessionTrust='none';offlineBookingInputsReady=false;offlineBookingAccessReady=false;
 ++sessionGeneration;clientResultsController.reset();clientRecordsController.reset();clientBenefitLifecycleController?.reset();
+resetClientCertificates();void certificateController?.setOrganization(null);
 window.dispatchEvent(new CustomEvent('minuta:provider-session-reset'));bookingsSnapshotSavedAt='';bookingsSnapshotFromCache=false;offlineBookingInputsReady=false;offlineBookingAccessReady=false;clearTimeout(displayPreferencesSaveTimer);++displayPreferencesSaveRevision;synchronizationQueued=false;clearTimeout(synchronizationRetryTimer);synchronizationRetryTimer=null;
 stopLiveUpdates();stopReportDemoUpdates();
 setWritesAllowed(false);setBookingCreationReady(false);
@@ -14676,6 +15168,7 @@ finally { await handleSession(null); }
 }
 
 async function handleSession(session) {
+  resetHistoryViews();
   const { cachedOnly=false, accessVerified=false } = arguments[1] || {};
   const sameUser = session?.user?.id && session.user.id === currentUser?.id;
   const recoveringCachedSession = window.MinutaProviderConnectionGuidance?.shouldRecoverCachedSession?.({
@@ -14706,6 +15199,7 @@ async function handleSession(session) {
   clientResultsController.reset();
   clientRecordsController.reset();
   clientBenefitLifecycleController?.reset();
+  resetClientCertificates();void certificateController?.setOrganization(null);
   resetReportSessionState();
   window.dispatchEvent(new CustomEvent('minuta:provider-session-reset'));
   window.MinutaProviderOnboarding?.reset();
@@ -14733,6 +15227,8 @@ async function handleSession(session) {
   groupBookingsController.reset();
   paymentController.reset();
   integrationController.reset();
+  providerFourBookingRequest = null;
+  providerFourController?.reset();
   notificationCenterController.reset();
   if (typeof commerceController !== 'undefined') commerceController?.reset();
   if (typeof financeController !== 'undefined') financeController?.reset();
@@ -14820,10 +15316,7 @@ async function handleSession(session) {
   if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId);
   else if (!currentUser && previousUserId) await clearProviderDeviceData(previousUserId, { preserveOfflineBookings:true });
   if (generation !== sessionGeneration) return;
-  clearInterval(notificationTimer);
-  notificationTimer = currentUser ? setInterval(renderNotifications, 60000) : null;
-  if (currentUser) startTopbarClock();
-  else stopTopbarClock();
+  syncProviderDisplayTimers();
   if (recoveryMode) { showRecoveryReset(); return; }
   $('#authCard').hidden = Boolean(currentUser);
   $('#dashboard').hidden = !currentUser;
@@ -14943,19 +15436,24 @@ async function providerAccessAllowed(userId) {
 }
 
 function renderProviderSocialState() {
-  const auth = window.MinutaSocialAuth;
-  if (!auth) return;
-  auth.render(document);
-  const loginButtons = $$('#loginForm [data-social-auth-login]');
-  loginButtons.forEach(button => { button.hidden = button.disabled; });
-  const available = loginButtons.some(button => !button.hidden);
-  $('#providerSocialOptions').hidden = !available;
-  $$('[data-social-auth-link]').forEach(button => {
-    const linked = Boolean(currentUser) && auth.isLinked(currentUser, button.dataset.socialAuthProvider);
-    button.classList.toggle('is-linked', linked);
-    if (linked) button.disabled = true;
-    const state = button.querySelector('[data-social-auth-state]');
-    if (state && linked) state.textContent = 'Привязан';
+const auth = window.MinutaSocialAuth;
+if (!auth) return;
+const scope = (currentUser?.id || '') + ':' + sessionGeneration;
+if (providerSocialLinkScope !== scope) {
+providerSocialLinkScope = scope;
+$$('[data-social-auth-link]').forEach(button => clientProfileWriteOwners.delete(button));
+  }
+auth.render(document);
+const loginButtons = $$('#loginForm [data-social-auth-login]');
+loginButtons.forEach(button => { button.hidden = button.disabled; });
+const available = loginButtons.some(button => !button.hidden);
+$('#providerSocialOptions').hidden = !available;
+$$('[data-social-auth-link]').forEach(button => {
+const linked = Boolean(currentUser) && auth.isLinked(currentUser, button.dataset.socialAuthProvider);
+button.classList.toggle('is-linked', linked);
+if (linked || clientProfileWriteOwners.has(button)) button.disabled = true;
+const state = button.querySelector('[data-social-auth-state]');
+if (state && linked) state.textContent = 'Привязан';
   });
 }
 
@@ -14971,14 +15469,16 @@ async function startProviderSocialLogin(button) {
 }
 
 async function startProviderSocialLink(button) {
-  clearFormError('#providerSocialLinkError');
-  if (!currentUser) return;
-  button.disabled = true;
-  try {
-    await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'provider-link', 'provider.html?view=settings');
+if (!currentUser || clientProfileWriteOwners.has(button)) return;
+const userId = currentUser.id, generation = sessionGeneration;
+clearFormError('#providerSocialLinkError');
+const operation = beginClientProfileWrite(button);
+try {
+await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'provider-link', 'provider.html?view=settings');
   } catch (error) {
-    showFormError('#providerSocialLinkError', window.MinutaSocialAuth?.message(error) || 'Не удалось привязать аккаунт.');
-    renderProviderSocialState();
+if (!releaseClientProfileWrite(button, operation) || !sessionIsCurrent(userId, generation)) return;
+showFormError('#providerSocialLinkError', window.MinutaSocialAuth?.message(error) || 'Не удалось привязать аккаунт.');
+renderProviderSocialState();
   }
 }
 
@@ -15062,48 +15562,76 @@ async function submitProviderPhoneLogin(event) {
 }
 
 function renderProviderPhoneState() {
-  const label = $('#providerLinkedPhone');
-  if (!label) return;
-  const phone = currentUser?.phone || '';
-  label.textContent = phone ? `Подтверждён: ${window.MinutaPhoneAuth?.formatPhone(phone) || phone}` : 'Телефон не привязан';
-  if (phone && !providerLinkCodeRequested) $('#providerPhoneLinkInput').value = window.MinutaPhoneAuth?.formatPhone(phone) || phone;
+const label = $('#providerLinkedPhone');
+if (!label) return;
+const scope = (currentUser?.id || '') + ':' + sessionGeneration;
+const changed = providerLinkScope !== null && providerLinkScope !== scope;
+providerLinkScope = scope;
+if (changed) {
+providerLinkPhone = '';
+providerLinkCodeRequested = false;
+$('#providerPhoneLinkInput').readOnly = false;
+$('#providerPhoneLinkInput').value = '';
+$('#providerPhoneLinkCodeStep').hidden = true;
+$('#providerPhoneLinkCode').value = '';
+$('#providerPhoneLinkError').hidden = true;
+const button = $('#providerPhoneLinkSubmit');
+const pending = clientProfileWriteOwners.has(button);
+if (pending) {
+clientProfileWriteOwners.delete(button);
+button.disabled = $('#showPhoneLoginButton').disabled;
+    }
+if (pending || !$('#showPhoneLoginButton').disabled) $('#providerPhoneLinkHint').textContent = '1. Введите номер. 2. Получите SMS. 3. Введите шестизначный код. После подтверждения по этому номеру можно будет входить без пароля.';
+if (!button.disabled) button.textContent = currentUser?.phone ? 'Изменить телефон' : 'Привязать телефон';
+  }
+const phone = currentUser?.phone || '';
+label.textContent = phone ? 'Подтверждён: ' + (window.MinutaPhoneAuth?.formatPhone(phone) || phone) : 'Телефон не привязан';
+if (phone && !providerLinkCodeRequested) $('#providerPhoneLinkInput').value = window.MinutaPhoneAuth?.formatPhone(phone) || phone;
 }
 
 async function submitProviderPhoneLink(event) {
-  event.preventDefault();
-  const auth = window.MinutaPhoneAuth;
-  const button = $('#providerPhoneLinkSubmit');
-  $('#providerPhoneLinkError').hidden = true;
-  button.disabled = true;
-  try {
-    if (!providerLinkCodeRequested) {
-      providerLinkPhone = auth.toE164($('#providerPhoneLinkInput').value);
-      button.textContent = 'Отправляем…';
-      const { error } = await db.auth.updateUser({ phone:providerLinkPhone });
-      if (error) throw error;
-      providerLinkCodeRequested = true;
-      $('#providerPhoneLinkInput').readOnly = true;
-      $('#providerPhoneLinkCodeStep').hidden = false;
-      $('#providerPhoneLinkHint').textContent = `Код отправлен на ${auth.formatPhone(providerLinkPhone)}`;
-      setTimeout(() => $('#providerPhoneLinkCode').focus(), 0);
+event.preventDefault();
+const userId = currentUser?.id, generation = sessionGeneration;
+if (!userId) return;
+const auth = window.MinutaPhoneAuth;
+const button = $('#providerPhoneLinkSubmit');
+if (clientProfileWriteOwners.has(button)) return;
+const operation = beginClientProfileWrite(button);
+const isCurrent = () => sessionIsCurrent(userId, generation) && clientProfileWriteOwners.get(button) === operation;
+const verifying = providerLinkCodeRequested;
+$('#providerPhoneLinkError').hidden = true;
+try {
+if (!verifying) {
+const phone = auth.toE164($('#providerPhoneLinkInput').value);
+providerLinkPhone = phone;
+button.textContent = 'Отправляем…';
+const { error } = await db.auth.updateUser({ phone });
+if (!isCurrent()) return;
+if (error) throw error;
+providerLinkCodeRequested = true;
+$('#providerPhoneLinkInput').readOnly = true;
+$('#providerPhoneLinkCodeStep').hidden = false;
+$('#providerPhoneLinkHint').textContent = 'Код отправлен на ' + auth.formatPhone(phone);
+setTimeout(() => { if (isCurrent() || !clientProfileWriteOwners.has(button) && sessionIsCurrent(userId, generation) && providerLinkCodeRequested && providerLinkPhone === phone) $('#providerPhoneLinkCode').focus(); }, 0);
     } else {
-      button.textContent = 'Проверяем…';
-      await auth.verify(db, providerLinkPhone, $('#providerPhoneLinkCode').value, 'phone_change');
-      providerLinkCodeRequested = false;
-      $('#providerPhoneLinkInput').readOnly = false;
-      $('#providerPhoneLinkCodeStep').hidden = true;
-      $('#providerPhoneLinkCode').value = '';
-      $('#providerPhoneLinkHint').textContent = 'Телефон подтверждён. Теперь по нему можно входить без пароля.';
-      const { data } = await db.auth.getUser();
-      if (data?.user) currentUser = data.user;
-      renderProviderPhoneState();
-      notify('Телефон подтверждён');
+button.textContent = 'Проверяем…';
+await auth.verify(db, providerLinkPhone, $('#providerPhoneLinkCode').value, 'phone_change');
+if (!isCurrent()) return;
+providerLinkCodeRequested = false;
+$('#providerPhoneLinkInput').readOnly = false;
+$('#providerPhoneLinkCodeStep').hidden = true;
+$('#providerPhoneLinkCode').value = '';
+$('#providerPhoneLinkHint').textContent = 'Телефон подтверждён. Теперь по нему можно входить без пароля.';
+const { data } = await db.auth.getUser();
+if (!isCurrent() || data?.user && data.user.id !== userId) return;
+if (data?.user) currentUser = data.user;
+renderProviderPhoneState();
+notify('Телефон подтверждён');
     }
   } catch (error) {
-    showFormError('#providerPhoneLinkError', auth.message(error, providerLinkCodeRequested ? 'verify' : 'request'));
+if (isCurrent()) showFormError('#providerPhoneLinkError', auth.message(error, verifying ? 'verify' : 'request'));
   } finally {
-    button.disabled = false;
-    button.textContent = providerLinkCodeRequested ? 'Подтвердить код' : currentUser?.phone ? 'Изменить телефон' : 'Привязать телефон';
+if (releaseClientProfileWrite(button, operation) && sessionIsCurrent(userId, generation)) button.textContent = providerLinkCodeRequested ? 'Подтвердить код' : currentUser?.phone ? 'Изменить телефон' : 'Привязать телефон';
   }
 }
 
@@ -15393,43 +15921,55 @@ async function addService(event) {
 }
 
 async function changePassword(event) {
-  event.preventDefault();
-  clearFormError('#passwordError');
-  const currentPassword = $('#currentPassword').value;
-  const newPassword = $('#newPassword').value;
-  const confirmPassword = $('#confirmPassword').value;
-  if (newPassword.length < 8) {
-    showFormError('#passwordError', 'Новый пароль должен содержать не менее 8 символов.');
-    return;
+event.preventDefault();
+clearFormError('#passwordError');
+const currentPassword = $('#currentPassword').value;
+const newPassword = $('#newPassword').value;
+const confirmPassword = $('#confirmPassword').value;
+if (newPassword.length < 8) {
+showFormError('#passwordError', 'Новый пароль должен содержать не менее 8 символов.');
+return;
   }
-  if (newPassword !== confirmPassword) {
-    showFormError('#passwordError', 'Новые пароли не совпадают.');
-    return;
+if (newPassword !== confirmPassword) {
+showFormError('#passwordError', 'Новые пароли не совпадают.');
+return;
   }
-  if (currentPassword === newPassword) {
-    showFormError('#passwordError', 'Новый пароль должен отличаться от текущего.');
-    return;
+if (currentPassword === newPassword) {
+showFormError('#passwordError', 'Новый пароль должен отличаться от текущего.');
+return;
   }
-  const button = event.submitter;
-  button.disabled = true;
-  button.textContent = 'Проверяем…';
-  const { error: signInError } = await db.auth.signInWithPassword({ email: currentUser.email, password: currentPassword });
-  if (signInError) {
-    button.disabled = false;
-    button.textContent = 'Сохранить новый пароль';
-    showFormError('#passwordError', 'Текущий пароль указан неверно.');
-    return;
+const userId = currentUser?.id;
+const generation = sessionGeneration;
+if (!userId) return;
+const button = event.submitter;
+const owner = {};
+button.minutaPasswordChangeOwner = owner;
+const isCurrent = () => sessionIsCurrent(userId, generation) && button.minutaPasswordChangeOwner === owner;
+const releaseButton = () => {
+if (button.minutaPasswordChangeOwner !== owner) return;
+delete button.minutaPasswordChangeOwner;
+button.disabled = false;
+button.textContent = 'Сохранить новый пароль';
+  };
+button.disabled = true;
+button.textContent = 'Проверяем…';
+const { error: signInError } = await db.auth.signInWithPassword({ email: currentUser.email, password: currentPassword });
+if (!isCurrent()) { releaseButton(); return; }
+if (signInError) {
+releaseButton();
+showFormError('#passwordError', 'Текущий пароль указан неверно.');
+return;
   }
-  button.textContent = 'Сохраняем…';
-  const { error } = await db.auth.updateUser({ password: newPassword });
-  button.disabled = false;
-  button.textContent = 'Сохранить новый пароль';
-  if (error) {
-    showFormError('#passwordError', 'Не удалось сменить пароль. Попробуйте другой пароль.');
-    return;
+button.textContent = 'Сохраняем…';
+const { error } = await db.auth.updateUser({ password: newPassword });
+if (!isCurrent()) { releaseButton(); return; }
+releaseButton();
+if (error) {
+showFormError('#passwordError', 'Не удалось сменить пароль. Попробуйте другой пароль.');
+return;
   }
-  event.target.reset();
-  notify('Пароль успешно изменён');
+event.target.reset();
+notify('Пароль успешно изменён');
 }
 
 function shortTime(value, fallback) { return value ? String(value).slice(0, 5) : fallback; }
@@ -15526,7 +16066,8 @@ function scheduleStateForDate(dateIso) {
   const weekly = (scheduleDirty ? scheduleRowsFromForm() : scheduleRows).find(row => Number(row.weekday) === weekday);
   const fullDayOff = daysOff.find(item => item.off_date === dateIso && item.all_day);
   const partialDayOff = daysOff.some(item => item.off_date === dateIso && !item.all_day);
-  return { weekly, fullDayOff, partialDayOff, working:Boolean(weekly?.enabled) && !fullDayOff };
+  const base={weekly,fullDayOff,partialDayOff,working:Boolean(weekly?.enabled)&&!fullDayOff};
+  return globalThis.providerDayRuntime?.state(dateIso,base)||base;
 }
 function scheduleEmptyDayLabel(dateIso, fallback) {
   const state = scheduleStateForDate(dateIso);
@@ -15672,55 +16213,57 @@ function renderMonthlySchedule() {
   renderMonthlyScheduleDetails();
 }
 async function toggleMonthlyScheduleDay(dateIso, button) {
-  if (!requireWrites()) return;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  if (!userId) return;
-  const state = scheduleStateForDate(dateIso);
-  if (!state.weekly?.enabled) {
-    notify(`Сначала включите ${weekdayNames[Number(state.weekly?.weekday || 1) - 1] || 'этот день'} в обычной неделе`);
-    return;
+if (!requireWrites()) return;
+if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
+const userId = currentUser?.id;
+const generation = sessionGeneration;
+if (!userId) return;
+const state = scheduleStateForDate(dateIso);
+if (!state.weekly?.enabled) {
+notify(`Сначала включите ${weekdayNames[Number(state.weekly?.weekday || 1) - 1] || 'этот день'} в обычной неделе`);
+return;
   }
-  const status = $('#monthlyScheduleStatus');
-  button.disabled = true;
-  if (status) status.textContent = state.fullDayOff ? 'Открываем день…' : 'Закрываем день…';
-  const request = state.fullDayOff
-    ? db.from('provider_days_off').delete().eq('id', state.fullDayOff.id).eq('performer_id', userId)
-    : db.from('provider_days_off').insert({ performer_id:userId, off_date:dateIso, all_day:true, start_time:null, end_time:null, note:'Месячный график' });
-  const { error } = await request;
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (error) {
-    button.disabled = false;
-    if (status) status.textContent = 'Не удалось изменить день. Попробуйте ещё раз.';
-    return;
+const status = $('#monthlyScheduleStatus');
+button.disabled = true;
+if (status) status.textContent = state.fullDayOff ? 'Открываем день…' : 'Закрываем день…';
+const request = state.fullDayOff
+? db.from('provider_days_off').delete().eq('id', state.fullDayOff.id).eq('performer_id', userId)
+: db.from('provider_days_off').insert({ performer_id:userId, off_date:dateIso, all_day:true, start_time:null, end_time:null, note:'Месячный график' });
+const { error } = await request;
+if (!sessionIsCurrent(userId, generation)) return;
+if (error) {
+button.disabled = false;
+if (status) status.textContent = 'Не удалось изменить день. Попробуйте ещё раз.';
+return;
   }
-  await loadDaysOff();
-  renderBookings();
-  freeSlotsController.refresh();
-  if (status) status.textContent = state.fullDayOff ? 'День снова открыт для записи.' : 'День закрыт.';
+await loadDaysOff();
+if (!sessionIsCurrent(userId, generation)) return;
+renderBookings();
+freeSlotsController.refresh();
+if (status) status.textContent = state.fullDayOff ? 'День снова открыт для записи.' : 'День закрыт.';
 }
 
 async function restoreMonthlyScheduleDate(dateIso, button) {
-  if (!requireWrites()) return;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  if (!userId) return;
-  const status = $('#monthlyScheduleStatus');
-  button.disabled = true;
-  if (status) status.textContent = 'Возвращаем обычный график…';
-  const { error } = await db.from('provider_days_off').delete().eq('performer_id', userId).eq('off_date', dateIso);
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (error) {
-    button.disabled = false;
-    if (status) status.textContent = 'Не удалось вернуть обычный график. Попробуйте ещё раз.';
-    return;
+if (!requireWrites()) return;
+if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
+const userId = currentUser?.id;
+const generation = sessionGeneration;
+if (!userId) return;
+const status = $('#monthlyScheduleStatus');
+button.disabled = true;
+if (status) status.textContent = 'Возвращаем обычный график…';
+const { error } = await db.from('provider_days_off').delete().eq('performer_id', userId).eq('off_date', dateIso);
+if (!sessionIsCurrent(userId, generation)) return;
+if (error) {
+button.disabled = false;
+if (status) status.textContent = 'Не удалось вернуть обычный график. Попробуйте ещё раз.';
+return;
   }
-  await loadDaysOff();
-  renderBookings();
-  freeSlotsController.refresh();
-  if (status) status.textContent = 'Обычный график восстановлен.';
+await loadDaysOff();
+if (!sessionIsCurrent(userId, generation)) return;
+renderBookings();
+freeSlotsController.refresh();
+if (status) status.textContent = 'Обычный график восстановлен.';
 }
 
 function renderSchedule() {
@@ -15775,53 +16318,54 @@ async function loadSchedule() {
 }
 
 async function saveSchedule() {
-  if (!requireWrites()) return;
-  const userId = currentUser.id;
-  const generation = sessionGeneration;
-  clearFormError('#scheduleError');
-  const rows = scheduleRowsFromForm().map(row => ({ ...row, performer_id:userId }));
-  const invalid = rows.find(row => row.enabled && (row.end_time <= row.start_time || (row.break_start && (row.break_end <= row.break_start || row.break_start < row.start_time || row.break_end > row.end_time))));
-  if (invalid) { $('#scheduleWeekEditor').open = true; $('#weeklyScheduleDetails').open = true; setScheduleSaveError('Проверьте расписание'); showFormError('#scheduleError', 'Проверьте рабочие часы и время перерыва.'); return; }
-  const button = $('#saveSchedule');
-  button.dataset.operationDisabled = 'true';
-  button.textContent = 'Проверяем…';
-  updateScheduleSaveState();
-  const { data: serverSchedule, error: checkError } = await db.from('provider_schedule').select('*').eq('performer_id', userId).order('weekday');
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (checkError) {
-    delete button.dataset.operationDisabled;
-    button.textContent = 'Сохранить';
-    updateScheduleSaveState();
-    setScheduleSaveError();
-    showFormError('#scheduleError', 'Не удалось проверить актуальность расписания. Изменения не сохранены.');
-    return;
+if (!requireWrites()) return;
+const userId = currentUser.id;
+const generation = sessionGeneration;
+clearFormError('#scheduleError');
+const rows = scheduleRowsFromForm().map(row => ({ ...row, performer_id:userId }));
+const invalid = rows.find(row => row.enabled && (row.end_time <= row.start_time || (row.break_start && (row.break_end <= row.break_start || row.break_start < row.start_time || row.break_end > row.end_time))));
+if (invalid) { $('#scheduleWeekEditor').open = true; $('#weeklyScheduleDetails').open = true; setScheduleSaveError('Проверьте расписание'); showFormError('#scheduleError', 'Проверьте рабочие часы и время перерыва.'); return; }
+const button = $('#saveSchedule');
+button.dataset.operationDisabled = 'true';
+button.textContent = 'Проверяем…';
+updateScheduleSaveState();
+const { data: serverSchedule, error: checkError } = await db.from('provider_schedule').select('*').eq('performer_id', userId).order('weekday');
+if (!sessionIsCurrent(userId, generation)) return;
+if (checkError) {
+delete button.dataset.operationDisabled;
+button.textContent = 'Сохранить';
+updateScheduleSaveState();
+setScheduleSaveError();
+showFormError('#scheduleError', 'Не удалось проверить актуальность расписания. Изменения не сохранены.');
+return;
   }
-  const serverRows = serverSchedule?.length ? serverSchedule : defaultScheduleRows(userId);
-  if (JSON.stringify(comparableSchedule(serverRows)) !== JSON.stringify(comparableSchedule(scheduleRows))) {
-    delete button.dataset.operationDisabled;
-    button.textContent = 'Сохранить';
-    updateScheduleSaveState();
-    setScheduleSaveError('Изменено на другом устройстве');
-    showFormError('#scheduleError', 'Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
-    return;
+const serverRows = serverSchedule?.length ? serverSchedule : defaultScheduleRows(userId);
+if (JSON.stringify(comparableSchedule(serverRows)) !== JSON.stringify(comparableSchedule(scheduleRows))) {
+delete button.dataset.operationDisabled;
+button.textContent = 'Сохранить';
+updateScheduleSaveState();
+setScheduleSaveError('Изменено на другом устройстве');
+showFormError('#scheduleError', 'Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
+return;
   }
-  button.textContent = 'Сохраняем…';
-  const { error } = await db.from('provider_schedule').upsert(rows, { onConflict: 'performer_id,weekday' });
-  if (!sessionIsCurrent(userId, generation)) return;
-  delete button.dataset.operationDisabled;
-  button.textContent = 'Сохранить';
-  if (error) { updateScheduleSaveState(); setScheduleSaveError(); showFormError('#scheduleError', 'Не удалось сохранить расписание.'); return; }
-  scheduleRows = rows;
-  setScheduleDirty(false);
-  await saveProviderCache('schedule', scheduleRows, userId);
-  const quickStatus = $('#scheduleQuickStatus');
-  if (quickStatus) {
-    quickStatus.textContent = 'Расписание сохранено.';
-    quickStatus.dataset.state = 'saved';
+button.textContent = 'Сохраняем…';
+const { error } = await db.from('provider_schedule').upsert(rows, { onConflict: 'performer_id,weekday' });
+if (!sessionIsCurrent(userId, generation)) return;
+delete button.dataset.operationDisabled;
+button.textContent = 'Сохранить';
+if (error) { updateScheduleSaveState(); setScheduleSaveError(); showFormError('#scheduleError', 'Не удалось сохранить расписание.'); return; }
+scheduleRows = rows;
+setScheduleDirty(false);
+await saveProviderCache('schedule', scheduleRows, userId);
+if (!sessionIsCurrent(userId, generation)) return;
+const quickStatus = $('#scheduleQuickStatus');
+if (quickStatus) {
+quickStatus.textContent = 'Расписание сохранено.';
+quickStatus.dataset.state = 'saved';
   }
-  renderMonthlySchedule();
-  if (!sessionIsCurrent(userId, generation)) return;
-  notify('Расписание сохранено');
+renderMonthlySchedule();
+if (!sessionIsCurrent(userId, generation)) return;
+notify('Расписание сохранено');
 }
 
 function renderDaysOff() {
@@ -15873,26 +16417,29 @@ async function loadDaysOff() {
 }
 
 async function addDayOff(event) {
-  event.preventDefault();
-  if (!requireWrites()) return;
-  clearFormError('#dayOffError');
-  const allDay = $('#dayOffAllDay').checked;
-  const date = $('#dayOffDate').value;
-  const start = $('#dayOffStart').value;
-  const end = $('#dayOffEnd').value;
-  if (!date || (!allDay && (!start || !end || end <= start))) { showFormError('#dayOffError', 'Укажите корректную дату и время.'); return; }
-  const button = event.submitter;
-  button.disabled = true;
-  const { error } = await db.from('provider_days_off').insert({ performer_id: currentUser.id, off_date: date, all_day: allDay, start_time: allDay ? null : start, end_time: allDay ? null : end, note: $('#dayOffNote').value.trim() });
-  button.disabled = false;
-  if (error) { showFormError('#dayOffError', 'Не удалось закрыть выбранное время.'); return; }
-  event.target.reset();
-  $('#dayOffAllDay').checked = true;
-  $('#dayOffTime').hidden = true;
-  $('#dayOffDate').min = businessTodayIso();
-  $('#dayOffEditor').hidden = true;
-  notify('Исключение добавлено');
-  await refreshAfterWrite();
+event.preventDefault();
+if (!requireWrites()) return;
+const userId = currentUser?.id, generation = sessionGeneration;
+if (!userId) return;
+clearFormError('#dayOffError');
+const allDay = $('#dayOffAllDay').checked;
+const date = $('#dayOffDate').value;
+const start = $('#dayOffStart').value;
+const end = $('#dayOffEnd').value;
+if (!date || (!allDay && (!start || !end || end <= start))) { showFormError('#dayOffError', 'Укажите корректную дату и время.'); return; }
+const button = event.submitter;
+button.disabled = true;
+const { error } = await db.from('provider_days_off').insert({ performer_id: userId, off_date: date, all_day: allDay, start_time: allDay ? null : start, end_time: allDay ? null : end, note: $('#dayOffNote').value.trim() });
+if (!sessionIsCurrent(userId, generation)) return;
+button.disabled = false;
+if (error) { showFormError('#dayOffError', 'Не удалось закрыть выбранное время.'); return; }
+event.target.reset();
+$('#dayOffAllDay').checked = true;
+$('#dayOffTime').hidden = true;
+$('#dayOffDate').min = businessTodayIso();
+$('#dayOffEditor').hidden = true;
+notify('Исключение добавлено');
+await refreshAfterWrite();
 }
 
 function portfolioPhoto(item, type) { return (item.photos || []).find(photo => photo.photo_type === type); }
@@ -16056,6 +16603,7 @@ async function loadPortfolio() {
 }
 
 function renderProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.render();
   const list = $('#providerReviewsList');
   if (!list) return;
   $('#providerReviewsCount').textContent = providerReviewsState === 'error' && !providerReviews.length ? 'Не загружены' : `${providerReviews.length} ${portfolioCountLabel(providerReviews.length, 'отзыв', 'отзыва', 'отзывов')}`;
@@ -16078,6 +16626,7 @@ function renderProviderReviews() {
 }
 
 async function loadProviderReviews() {
+  if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) return portfolioReviewsController.load();
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok:false, optional:true };
@@ -16374,24 +16923,30 @@ async function savePortfolioItem(event) {
 }
 
 async function deletePortfolioItem(id) {
-  if (!requireWrites()) return false;
-  const item = portfolioItems.find(entry => entry.id === id);
-  if (!item || !confirm('Удалить эту работу и связанные фотографии?')) return false;
-  const paths = (item.photos || []).map(photo => photo.storage_path).filter(Boolean);
-  let deleted = false;
-  try {
-    const { data, error } = await db.from('portfolio_items').delete().eq('id', id).eq('performer_id', currentUser.id).select('id');
-    deleted = !error && data?.length === 1 && data[0].id === id;
-    if (!deleted) {
-      const check = await db.from('portfolio_items').select('id').eq('id', id).eq('performer_id', currentUser.id).maybeSingle();
-      deleted = !check.error && !check.data;
+if (!requireWrites()) return false;
+const userId = currentUser?.id, generation = sessionGeneration;
+if (!userId) return false;
+const item = portfolioItems.find(entry => entry.id === id);
+if (!item || !confirm('Удалить эту работу и связанные фотографии?')) return false;
+const paths = (item.photos || []).map(photo => photo.storage_path).filter(Boolean);
+let deleted = false;
+try {
+const { data, error } = await db.from('portfolio_items').delete().eq('id', id).eq('performer_id', userId).select('id');
+if (!sessionIsCurrent(userId, generation)) return false;
+deleted = !error && data?.length === 1 && data[0].id === id;
+if (!deleted) {
+const check = await db.from('portfolio_items').select('id').eq('id', id).eq('performer_id', userId).maybeSingle();
+if (!sessionIsCurrent(userId, generation)) return false;
+deleted = !check.error && !check.data;
     }
   } catch { /* Keep Storage intact until removal from the catalog is confirmed. */ }
-  if (!deleted) { notify('Удаление не подтверждено. Исходные фотографии не удалены. Обновите портфолио и повторите.'); return false; }
-  const cleaned = await removePortfolioStorage(paths);
-  notify(cleaned ? 'Работа удалена' : 'Работа удалена из портфолио. Файлы пока остались в хранилище — очистка не подтверждена.');
-  await loadPortfolio();
-  return true;
+if (!sessionIsCurrent(userId, generation)) return false;
+if (!deleted) { notify('Удаление не подтверждено. Исходные фотографии не удалены. Обновите портфолио и повторите.'); return false; }
+const cleaned = await removePortfolioStorage(paths);
+if (!sessionIsCurrent(userId, generation)) return false;
+notify(cleaned ? 'Работа удалена' : 'Работа удалена из портфолио. Файлы пока остались в хранилище — очистка не подтверждена.');
+await loadPortfolio();
+return true;
 }
 
 function focusAfterPortfolioDelete(previousIndex) {
@@ -16477,6 +17032,7 @@ async function movePortfolioItem(id, direction) {
 }
 
 function renderOwnServices() {
+  serviceOffersController?.setServices();
   const list = $('#serviceManageList');
   refreshSettingsQuickStart();
   $('#servicesCount').textContent = String(ownServices.length);
@@ -16646,7 +17202,7 @@ async function toggleServiceVisibility(button) {
 function refreshSettingsQuickStart() {
   const quickStart = $('#settingsQuickStart');
   if (!quickStart) return;
-  quickStart.hidden = ownServices.some(item => item.active) && scheduleRows.some(item => item.enabled);
+  quickStart.hidden = false;
 }
 
 async function loadOwnServices(options = {}) {
@@ -16715,60 +17271,68 @@ function providerCoreReadOutage(results) {
   return failures.includes('connection') && failures.every(failure => failure === 'connection');
 }
 
+// Compare the entire JSON response, including joined services, series and payment fields.
+function sameBookingData(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (!sameBookingData(left[i], right[i])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameBookingData(left[key], right[key])) return false;
+  }
+  return true;
+}
+
 async function loadBookings(options = {}) {
   const holder = $('#providerBookings');
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   const revision = ++bookingsRequestRevision;
   if (!userId) return { ok: false };
-  const cachePromise = readProviderCache('bookings', userId);
-  let cached = null;
-  let cacheShown = false;
-  let networkFinished = false;
-  const showCached = async () => {
-    const candidate = await cachePromise;
-    if (networkFinished || !candidate?.data || !sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return null;
-    cached = candidate;
-    if (bookingDataSignature(candidate.data) !== bookingDataSignature()) {
-      applyCachedBookings(candidate);
-      cacheShown = true;
-    }
-    return candidate;
-  };
+  const isCurrent = () => sessionIsCurrent(userId, generation) && revision === bookingsRequestRevision;
   if (!options.silent) holder.innerHTML = '<div class="loading-state"><i></i><span>Загружаем записи…</span></div>';
   if (!navigator.onLine) {
-    const offlineCache = await showCached();
-    return offlineCache ? { ok: false, cached: true, savedAt: offlineCache.savedAt } : { ok: false };
+    const cached = await readProviderCache('bookings', userId);
+    if (!isCurrent()) return { ok:false, stale:true };
+    if (!cached?.data) return { ok:false };
+    applyCachedBookings(cached, !options.silent || !sameBookingData(allBookings, cached.data));
+    return { ok:false, cached:true, savedAt:cached.savedAt };
   }
   let { data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,series_id,series_occurrence,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,provider_note,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_series(occurrence_count),booking_policy_snapshot');
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_policy_snapshot'));
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
   if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
-  networkFinished = true;
-  if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
+  if (!isCurrent()) return { ok:false, stale:true };
   if (error) {
-    cached ||= await cachePromise;
-    if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok:false, stale:true };
+    const cached = await readProviderCache('bookings', userId);
+    if (!isCurrent()) return { ok:false, stale:true };
     if (cached?.data) {
-      if (!cacheShown) applyCachedBookings(cached);
+      applyCachedBookings(cached);
       return { ok: false, cached: true, savedAt:cached.savedAt, failure:providerCoreReadFailure(error) };
     }
     holder.innerHTML = '<div class="provider-empty"><strong>Не удалось загрузить записи</strong><small>Соединение с сервером не установлено. Попробуйте ещё раз.</small></div>';
     return { ok: false, failure:providerCoreReadFailure(error) };
   }
-  const previousSignature = bookingDataSignature();
+  const automaticBreakResult = await loadAutomaticBookingBreaks(selectedDate, userId, generation, isCurrent);
+  if (!isCurrent()) return { ok:false, stale:true };
+  let changed = !options.silent || !providerBookingRenderRevision || automaticBreakResult.changed || automaticBreakResult.missing
+    || !sameBookingData(allBookings, data || []);
   allBookings = data || [];
-  const automaticBreakResult = await loadAutomaticBookingBreaks(selectedDate, userId, generation);
-  if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   if (!automaticBreakResult.ok && !automaticBreakResult.missing)
     return { ok:false, failure:automaticBreakResult.failure || 'other' };
-  if (!options.deferPresentation) await loadRemoteBookingColors(userId, generation);
+  if (!options.deferPresentation) await loadRemoteBookingColors(userId, generation, () => { changed = true; });
   if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   const savedSnapshot = await saveProviderCache('bookings', allBookings, userId);
   if (!sessionIsCurrent(userId, generation) || revision !== bookingsRequestRevision) return { ok: false, stale: true };
   bookingsSnapshotSavedAt = String(savedSnapshot?.savedAt || new Date().toISOString());
   bookingsSnapshotFromCache = false;
-  if (!providerBookingRenderRevision || previousSignature !== bookingDataSignature()) renderBookingData();
+  if (changed) renderBookingData();
   if (!options.skipTimelineMoveRecovery) {
     const recover = () => { void recoverPendingTimelineBookingMove(); };
     if (typeof queueMicrotask === 'function') queueMicrotask(recover);
@@ -16809,36 +17373,39 @@ function renderWaitlist() {
     const date = new Date(`${item.desired_date}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
     const phone = String(item.client_phone || '');
     const whatsapp = phone.replace(/\D/g, '') ? `https://wa.me/${phone.replace(/\D/g, '')}` : '';
-    return `<article class="waitlist-provider-card" data-waitlist-scope="${item.organization_id ? 'organization' : 'personal'}"><div class="waitlist-provider-date"><strong>${escapeHtml(date)}</strong><span>${escapeHtml(waitlistPeriodLabel(item.time_period))}</span></div><div class="waitlist-provider-client"><small>${escapeHtml([item.services?.name || 'Услуга',item.locations?.name,item.performer_profiles?.display_name].filter(Boolean).join(' · '))}</small><strong>${escapeHtml(item.client_name)}</strong><a href="tel:+${escapeHtml(phone)}">+${escapeHtml(phone)}</a></div><span class="waitlist-status status-${escapeHtml(item.status)}">${statusLabels[item.status] || escapeHtml(item.status)}</span><div class="waitlist-provider-actions">${whatsapp ? `<a class="secondary-button" href="${whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}${item.status === 'waiting' ? `<button class="secondary-button" type="button" data-waitlist-status="contacted" data-waitlist-id="${item.id}">Связались</button>` : ''}<button class="primary compact-button" type="button" data-waitlist-status="booked" data-waitlist-id="${item.id}">Записан</button><button class="booking-cancel-action" type="button" data-waitlist-status="closed" data-waitlist-id="${item.id}">Закрыть</button></div></article>`;
+    return `<article class="waitlist-provider-card" data-waitlist-scope="${item.organization_id ? 'organization' : 'personal'}"><div class="waitlist-provider-date"><strong>${escapeHtml(date)}</strong><span>${escapeHtml(waitlistPeriodLabel(item.time_period))}</span></div><div class="waitlist-provider-client"><small>${escapeHtml([item.services?.name || 'Услуга',item.locations?.name,item.performer_profiles?.display_name].filter(Boolean).join(' · '))}</small><strong>${escapeHtml(item.client_name)}</strong><a href="tel:+${escapeHtml(phone)}">+${escapeHtml(phone)}</a></div><span class="waitlist-status status-${escapeHtml(item.status)}">${statusLabels[item.status] || escapeHtml(item.status)}</span><div class="waitlist-provider-actions">${item.organization_id ? `<a class="secondary-button" href="waitlist-offer-provider.html#request=${encodeURIComponent(item.id)}" target="_blank" rel="noopener noreferrer">Предложить время</a>` : ''}${whatsapp ? `<a class="secondary-button" href="${whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}${item.status === 'waiting' ? `<button class="secondary-button" type="button" data-waitlist-status="contacted" data-waitlist-id="${item.id}">Связались</button>` : ''}<button class="primary compact-button" type="button" data-waitlist-status="booked" data-waitlist-id="${item.id}">Записан</button><button class="booking-cancel-action" type="button" data-waitlist-status="closed" data-waitlist-id="${item.id}">Закрыть</button></div></article>`;
   }).join('');
   applyWriteAvailability();
 }
 
 async function loadWaitlist() {
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  const organizationId = organizationController.getActiveOrganization()?.id || null;
-  if (!userId) return { ok: false, optional: true };
-  const { data, error } = await db.from('booking_waitlist_requests')
+const loadRevision = ++waitlistLoadRevision;
+const userId = currentUser?.id;
+const generation = sessionGeneration;
+const organizationId = organizationController.getActiveOrganization()?.id || null;
+if (!userId) return { ok: false, optional: true };
+const personal = db.from('booking_waitlist_requests')
     .select('id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name)')
     .eq('performer_id', userId)
     .in('status', ['waiting', 'contacted'])
     .order('desired_date', { ascending: true })
     .order('created_at', { ascending: true });
-  let scoped = { data:[],error:null };
-  if (organizationId && !bookingUsesDemoData()) {
-    scoped = await db.from('organization_waitlist_requests')
+const includeOrganization = Boolean(organizationId && !bookingUsesDemoData());
+const organization = includeOrganization
+  ? db.from('organization_waitlist_requests')
       .select('id,organization_id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name),locations(name),performer_profiles(display_name)')
       .eq('organization_id',organizationId).in('status',['waiting','contacted'])
-      .order('desired_date',{ascending:true}).order('created_at',{ascending:true});
-  }
-  if (!sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId) return { ok:false,optional:true,stale:true };
-  waitlistRemoteAvailable = !error && !scoped.error;
-  waitlistLoaded = true;
-  waitlistRequests = waitlistRemoteAvailable ? [...(data || []),...(scoped.data || [])]
-    .sort((a,b)=>a.desired_date.localeCompare(b.desired_date) || a.created_at.localeCompare(b.created_at)) : [];
-  renderWaitlist();
-  return { ok:waitlistRemoteAvailable,optional:true };
+      .order('desired_date',{ascending:true}).order('created_at',{ascending:true})
+  : { data:[],error:null };
+const [{ data, error }, scoped] = await Promise.all([personal, organization]);
+if (loadRevision !== waitlistLoadRevision || !sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId
+    || includeOrganization !== Boolean(organizationId && !bookingUsesDemoData())) return { ok:false,optional:true,stale:true };
+waitlistRemoteAvailable = !error && !scoped.error;
+waitlistLoaded = true;
+waitlistRequests = waitlistRemoteAvailable ? [...(data || []),...(scoped.data || [])]
+.sort((a,b)=>a.desired_date.localeCompare(b.desired_date) || a.created_at.localeCompare(b.created_at)) : [];
+renderWaitlist();
+return { ok:waitlistRemoteAvailable,optional:true };
 }
 
 document.addEventListener('pointerdown', event => {
@@ -17144,7 +17711,7 @@ document.addEventListener('click', async event => {
       dismissProviderMobileMore();
       return;
     }
-    const transition = setProviderView(view.dataset.providerView);
+    const transition = setProviderView(view.dataset.providerView, { returnToSchedule:!!view.closest('.provider-nav') });
     if (view.matches('[data-edit-provider-business]')) {
       Promise.resolve(transition).then(() => requestAnimationFrame(() => {
         const overviewButton = $('[data-provider-panel="organization"] .provider-section-nav [data-section-target="organizationOverviewSection"]');
@@ -17587,10 +18154,12 @@ document.addEventListener('click', async event => {
   }
   if (waitlistStatus) {
     const button = waitlistStatus;
+    const userId = currentUser?.id, generation = sessionGeneration, organizationId = organizationController.getActiveOrganization()?.id || null;
     button.disabled = true;
     const scoped = button.closest('[data-waitlist-scope]')?.dataset.waitlistScope === 'organization';
     const { error } = await db.rpc(scoped ? 'set_minuta_waitlist_status_v111' : 'set_waitlist_request_status', { p_request: button.dataset.waitlistId, p_status: button.dataset.waitlistStatus });
     button.disabled = false;
+    if (!sessionIsCurrent(userId, generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId) return;
     if (error) { notify('Не удалось обновить заявку'); return; }
     notify(button.dataset.waitlistStatus === 'booked' ? 'Клиент отмечен записанным' : button.dataset.waitlistStatus === 'contacted' ? 'Контакт отмечен' : 'Заявка закрыта');
     await loadWaitlist();
@@ -17783,11 +18352,15 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
   const item = offlineBookingQueue.find(entry => entry.id === button.dataset.removeOfflineBooking);
   if (item?.status === 'syncing' || item?.status === 'server_check_pending') { notify('Запись уже проверяется на сервере · дождитесь результата'); return; }
   if (!item || !confirm(`Удалить отложенную запись ${item.clientName} на ${item.date} в ${item.time}?`)) return;
-  const previousQueue = offlineBookingQueue;
-  offlineBookingQueue = offlineBookingQueue.filter(entry => entry.id !== item.id);
-  const saved = await saveOfflineBookingQueue(currentUser?.id, { verify:true });
+  const userId = currentUser?.id;
+  const generation = sessionGeneration;
+  const index = offlineBookingQueue.indexOf(item);
+  const remaining = offlineBookingQueue.filter(entry => entry.id !== item.id);
+  offlineBookingQueue = remaining;
+  const saved = await saveOfflineBookingQueue(userId, { generation, verify:true });
+  if (!sessionIsCurrent(userId, generation) || offlineBookingQueue !== remaining) return;
   if (!saved) {
-    offlineBookingQueue = previousQueue;
+    if (!remaining.some(entry => entry.id === item.id)) remaining.splice(index, 0, item);
     renderOfflineBookingQueue();
     notify('Не удалось надёжно удалить запись с устройства · попробуйте ещё раз');
     return;
@@ -17797,6 +18370,29 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
 });
 new MutationObserver(() => applyWriteAvailability()).observe($('#dashboard'), { childList: true, subtree: true });
 updateJournalModeButtons();
+
+$('#openServiceOffers').addEventListener('click', async event => {
+  const entry = event.currentTarget;
+  if (entry.disabled) return;
+  entry.disabled = true;
+  const actor = currentUser?.id, generation = sessionGeneration;
+  try {
+    await window.MinutaProviderFeatureAssets.ensure('service-offers');
+    if (!sessionIsCurrent(actor, generation)) return;
+    serviceOffersController ||= window.MinutaServiceOffers.createController({
+      db, $, escapeHtml, notify, requireWrites,
+      getCurrentUser: () => currentUser,
+      getSessionGeneration: () => sessionGeneration,
+      sessionIsCurrent,
+      getServices: () => ownServices.filter(item => item.name !== SCHEDULE_BLOCK_SERVICE_NAME),
+      getDefaultDuration: serviceDefaultDuration,
+    });
+    entry.remove();
+    await serviceOffersController.open();
+  } catch {
+    notify('Не удалось загрузить предложения. Проверьте подключение и повторите.');
+  } finally { entry.disabled = false; }
+});
 
 teamCalendarController = window.MinutaTeamCalendar.createController({
   db,
@@ -17810,6 +18406,40 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
   getCalendarRange: () => calendarRange(),
   getCalendarView: () => calendarView,
   getHolder: () => $('#providerBookings'),
+  normalizePhone,
+  canOpenClient:(item,orgId) => activeClientOrganizationId === orgId
+    && allBookings.some(row => row.id === item.id && row.organization_id === orgId
+      && row.performer_id === item.performer_id && normalizePhone(row.client_phone) === normalizePhone(item.client_phone)),
+  onTeamProfile:item => openClientProfileFromBooking(item.id,item.client_phone),
+  attachVisitLinks:(item,orgId,root) => batchBookingsController?.attachLinks?.({...item,organization_id:orgId},root),
+  onTeamSale:async (item,orgId,role,current) => {
+    const {data:stores,error} = await db.from('inventory_warehouses')
+      .select('id,organization_id,location_id,active').eq('organization_id',orgId)
+      .eq('location_id',item.location_id).eq('active',true).limit(2);
+    if (!current()) return;
+    const store = stores?.[0];
+    if (error || stores?.length !== 1 || !store?.active || store.organization_id !== orgId
+        || !item.location_id || store.location_id !== item.location_id) {
+      notify('Не найден активный склад филиала записи. Проверьте склады и доступ.');
+      return;
+    }
+    const controller = await ensureOrganizationFeature('commercePanel');
+    const active = organizationController?.getActiveOrganization?.();
+    if (!current() || !controller || active?.id !== orgId || active.current_role !== role) return;
+    if (!controller.startTeamSale?.(item,orgId,role,store)) {
+      notify('Не удалось связать продажу с записью. Проверьте раздел продаж и доступ к складу.');
+      return;
+    }
+    closeBookingSheet();
+    const screen = setProviderView('organization');
+    await screen?.updateCallbackDone;
+    if (organizationController?.getActiveOrganization?.()?.id !== orgId) return;
+    const section = $('#commercePanel');
+    if (section) section.hidden = false;
+    const button = $('[data-section-target="commercePanel"]');
+    if (button) scrollToProviderSection(button);
+    $('#commerceItem')?.focus({preventScroll:true});
+  },
   onModeChange: setTeamCalendarMode,
   renderLegacy: renderBookings,
   notify,
@@ -17821,14 +18451,16 @@ teamCalendarController = window.MinutaTeamCalendar.createController({
 teamCalendarController.bind();
 
 const organizationFeatureDefinitions = new Map([
+  ['certificateDesignerPanel',{style:'certificates',before:'certificate-renderer.js',script:'certificate-designer.js',api:()=>window.MinutaCertificateDesigner,get:()=>certificateController,set:v=>{certificateController=v},admin:false}],
   ['resourcesPanel', { script:'resource-management.js', api:() => window.MinutaResources, get:() => resourceController, set:value => { resourceController = value; }, admin:false }],
 ['shiftsPanel',{before:'team-schedule-ui.js',script:'shift-management.js',api:()=>window.MinutaShifts,get:()=>shiftController,set:v=>{shiftController=v},admin:false}],
   ['payrollPanel', { script:'payroll-management.js', api:() => window.MinutaPayroll, get:() => payrollController, set:value => { payrollController = value; }, admin:false }],
-  ['commercePanel', { script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
+  ['commercePanel', { before:['four-provider-tools.js','product-price-labels.js','product-price-labels-ui.js'], script:'commerce-management.js', api:() => window.MinutaCommerce, get:() => commerceController, set:value => { commerceController = value; }, admin:true }],
   ['benefitsPanel', { script:'benefit-management.js', api:() => window.MinutaBenefits, get:() => benefitController, set:value => { benefitController = value; }, admin:true }],
-  ['loyaltyPanel', { script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
+  ['loyaltyPanel', { before:['four-provider-tools.js','referral-program-v208.js'], script:'loyalty-program-v166.js', api:() => window.MinutaLoyalty, get:() => loyaltyController, set:value => { loyaltyController = value; }, admin:true }],
   ['inventoryPanel', { before:'inventory-soft-ui.js', script:'inventory-management.js', api:() => window.MinutaInventory, get:() => inventoryController, set:value => { inventoryController = value; }, admin:true }],
-['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}]
+['retentionPanel',{before:'retention-mobile-ui.js',script:'retention-management.js',api:()=>window.MinutaRetention,get:()=>retentionController,set:v=>{retentionController=v;},admin:true}],
+  ['subscriptionSettingsCard',{before:'four-provider-tools.js',script:'org-plan-license-ui.js',api:()=>window.MinutaOrgPlanLicenseUI,get:()=>orgPlanLicenseController,set:v=>{orgPlanLicenseController=v;},admin:false}]
 ]);
 
 function organizationFeatureOptions() {
@@ -17838,15 +18470,18 @@ function organizationFeatureOptions() {
     getSessionGeneration: () => sessionGeneration,
     sessionIsCurrent,
     applyWriteAvailability,
-    requestConfirmation:requestProviderConfirmation
+    requestConfirmation:requestProviderConfirmation,
+    onIssued:()=>clientCertificateController?.reload()
   };
 }
 
 function prepareOrganizationFeatures(organization) {
+  if(organization?.id)void providerFour('organization');else providerFourController?.reset();
   const context = `${currentUser?.id || ''}:${sessionGeneration}:${organization?.id || ''}:${organization?.current_role || ''}`;
   if (organizationFeatureContext !== context) {
     organizationFeatureContext = context;
     organizationFeatureContextRevision += 1;
+    resetHistoryViews();
     organizationFeatureRequests.clear();
   }
   const allowedAdmin = ['owner', 'admin'].includes(organization?.current_role);
@@ -17899,7 +18534,8 @@ async function ensureOrganizationFeature(sectionId) {
     || (definition.admin && !['owner', 'admin'].includes(organization.current_role))) return null;
   let controller = definition.get();
   if (!controller) {
-    if (definition.before) await loadProviderFeatureScript(definition.before);
+    if(definition.style)await window.MinutaProviderFeatureAssets?.ensure(definition.style);
+    for(const path of [definition.before].flat().filter(Boolean))await loadProviderFeatureScript(path);
     await loadProviderFeatureScript(definition.script);
     if (!sessionIsCurrent(userId, generation) || revision !== organizationFeatureContextRevision
       || organizationController.getActiveOrganization()?.id !== organization.id) return null;
@@ -18016,6 +18652,32 @@ clientBenefitLifecycleController = window.MinutaBenefitLifecycle?.createClientCo
 }) || { bind() {}, load() { return Promise.resolve({ ok:false, optional:true }); }, setClient() {}, reset() {} };
 clientBenefitLifecycleController.bind();
 
+function resetClientCertificates(){++clientCertificateRevision;clientCertificateController?.reset();}
+async function loadClientCertificates(client){
+  const revision=++clientCertificateRevision,userId=currentUser?.id,generation=sessionGeneration;
+  const organization=organizationController?.getActiveOrganization?.();
+  if(!userId||!client?.phone||!organization?.id)return;
+  const current=()=>revision===clientCertificateRevision&&sessionIsCurrent(userId,generation)&&organizationController?.getActiveOrganization?.()?.id===organization.id;
+  await window.MinutaProviderFeatureAssets?.ensure('certificates');
+  await loadProviderFeatureScript('certificate-renderer.js');
+  await loadProviderFeatureScript('certificate-client-card.js');
+  if(!current())return;
+  if(!clientCertificateController)clientCertificateController=window.MinutaCertificateClientCard.createController({...organizationFeatureOptions(),onOpen:openClientCertificate});
+  await clientCertificateController.setClient(client,organization);
+}
+async function openClientCertificate(item,organization){
+  const userId=currentUser?.id,generation=sessionGeneration,phone=selectedClientPhone;
+  const current=()=>selectedClientPhone===phone&&sessionIsCurrent(userId,generation)&&organization?.id===organizationController?.getActiveOrganization?.()?.id;
+  try{
+    if(!userId||!organization?.id||!current())return;
+    await setProviderView('organization')?.updateCallbackDone;
+    if(!current())return;
+    scrollToProviderSection($('[data-section-target="certificateDesignerPanel"]'));
+    await activateOrganizationSectionFeature($('#certificateDesignerPanel'),{retry:true});
+    if(current())await certificateController?.openIssued(item,current);
+  }catch{if(current())notify('Не удалось открыть сертификат. Попробуйте ещё раз.');}
+}
+
 const clientRecordsController = window.MinutaClientRecords?.createController({
   db, requireWrites, getContext:() => ({userId:currentUser?.id,sessionGeneration})
 }) || {bind() {},reset() {},setOrganization() {},setClient() {}};
@@ -18071,6 +18733,16 @@ const organizationFlowController = window.MinutaOrganizationFlow?.createControll
 });
 organizationFlowController?.bind();
 
+attachHistoryView($('#organizationAuditPanel'),'all');
+attachHistoryView($('#organizationNamedRoles'),'roles');
+const portfolioReviewsController = window.MinutaPortfolioReviews?.connect({
+  db, escapeHtml, notify, canWrite:requireWrites, confirm:requestProviderConfirmation, download:reportExportDownload,
+  scope:()=>{
+    const org=organizationController?.getActiveOrganization?.();
+    return {actor:currentUser?.id,org:org?.id,role:org?.current_role,generation:sessionGeneration,demo:bookingUsesDemoData()};
+  }
+});
+
 const organizationController = window.MinutaOrganization.createController({
   db,
   $,
@@ -18083,6 +18755,13 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    if (organization?.can_manage === false) closeOrganizationHistory();
+    if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) {
+      portfolioReviewsController.clear();
+      if (organization && $('#dashboard')?.dataset.activeView === 'portfolio')
+        queueMicrotask(() => { void portfolioReviewsController.load(); });
+    }
+    resetClientCertificates();
     organizationFlowController?.setOrganization(organization);
     const nextClientOrganizationId = organization?.id || '';
     const clientOrganizationChanged = nextClientOrganizationId !== activeClientOrganizationId;
@@ -18092,7 +18771,9 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) bookingSeriesCancellationRevision += 1;
     if (clientOrganizationChanged) bookingEditorRevision += 1;
     if (clientOrganizationChanged) bookingMetadataRevision += 1;
+    $('#newBookingRecentClients')?.refreshAvailability?.();
     if (clientOrganizationChanged) {
+      if (typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
       importedClients = [];
       importedBookingHistory = [];
       importantNotificationState = { key:'', rows:[], status:'idle' };
@@ -18121,11 +18802,13 @@ const organizationController = window.MinutaOrganization.createController({
     shiftController?.setOrganization(organization);
     payrollController?.setOrganization(organization);
     benefitController?.setOrganization(organization);
+    void certificateController?.setOrganization(organization);
     loyaltyController?.setOrganization(organization);
     inventoryController?.setOrganization(organization);
     retentionController?.setOrganization(organization);
     if (typeof commerceController !== 'undefined') commerceController?.setOrganization(organization);
     if (typeof financeController !== 'undefined') financeController?.setOrganization(organization);
+    void orgPlanLicenseController?.setOrganization(organization);
     batchBookingsController.setOrganization(organization);
     bookingPolicyController.setOrganization(organization);
     groupBookingsController.setOrganization(organization);
@@ -18145,6 +18828,11 @@ const organizationController = window.MinutaOrganization.createController({
   }
 });
 organizationController.bind();
+globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
+ read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
+ today:businessTodayIso,render:renderBookingData,refresh:refreshAfterWrite,
+ openBooking:(c,block)=>openNewBookingSheet('',{date:c.date,mode:block?'block':'client',dayException:c})
+});
 window.MinutaClientMessaging?.configure({
   db,
   getOrganization:() => organizationController.getActiveOrganization(),
@@ -18840,6 +19528,34 @@ $$('[data-booking-buffer-minutes]').forEach(button => button.addEventListener('c
 $('#visitorNotificationForm').addEventListener('submit', saveVisitorNotificationSettings);
 $('#visitorNotificationsEnabled').addEventListener('change', saveVisitorNotificationSettings);
 $('#visitorNotificationTestButton').addEventListener('click', testVisitorSystemNotification);
+function telegramPairContext() {
+  const org = organizationController.getActiveOrganization?.();
+  const user = currentUser?.id;
+  if (!user || !org?.id || org.public_slug === REPORT_DEMO_SLUG || providerSessionTrust !== 'verified'
+      || $('#dashboard').dataset.activeView !== 'settings') return null;
+  return { user, org:org.id, scope:[user,org.id,sessionGeneration].join('/') };
+}
+$('#tgPairOpen')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  if (button.hasAttribute('aria-busy')) return;
+  if (!navigator.onLine) { notify('Для подключения Telegram нужен интернет'); return; }
+  const scope = telegramPairContext()?.scope;
+  if (!scope) { notify('Войдите в рабочий профиль мастера'); return; }
+  button.setAttribute('aria-busy','true');
+  try {
+    await loadProviderFeatureScript('telegram-account-qr.js');
+    if (scope !== telegramPairContext()?.scope || document.hidden || !button.getClientRects().length) return;
+    telegramPairing ??= window.EldionTelegramQR.bind({
+      context:telegramPairContext,
+      rpc:async params => {
+        const request = db.rpc('provider_telegram_pair_v206',params);
+        return typeof AbortSignal.timeout === 'function' ? request.abortSignal(AbortSignal.timeout(10000)) : request;
+      }
+    });
+    telegramPairing.start();
+  } catch { notify('Не удалось открыть подключение Telegram. Обновите страницу.'); }
+  finally { button.removeAttribute('aria-busy'); }
+});
 $('#telegramClientSettingsForm').addEventListener('submit', saveTelegramClientSettings);
 document.addEventListener('pointerdown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); }, { passive:true });
 document.addEventListener('keydown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); });
@@ -19285,6 +20001,7 @@ window.addEventListener('minuta-install-ready', () => {
   refreshInstallAppCard();
 });
 window.addEventListener('appinstalled', () => {
+  providerAppInstallObserved = true;
   deferredInstallPrompt = null;
   window.MinutaPwaInstall?.clearPrompt?.();
   refreshInstallAppCard();
@@ -19323,7 +20040,7 @@ window.addEventListener('popstate', event => {
   });
   const historyView = providerViewFromLocation();
   if (!(preserveMobileMoreScroll && $('#dashboard').dataset.activeView === historyView)) {
-    setProviderView(historyView, { historyMode:'none', focusHeading:true });
+    setProviderView(historyView, { historyMode:'none', focusHeading:true, returnToSchedule:true });
   }
   updateCalendarViewControls();
   renderDateStrip();
@@ -19334,42 +20051,54 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   if (event.data?.type === 'open-provider-view' && PROVIDER_VIEW_ORDER.includes(event.data.view) && currentUser) setProviderView(event.data.view);
 });
 function initializeProviderUx() {
-  setInventorySection('balances');
-  const layout = $('#clientsLayout');
-  const search = $('#clientSearch')?.closest('label');
-  if (layout && search) {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'clients-search-tools';
-    const tools = document.createElement('details');
-    tools.id = 'clientDirectoryTools';
-    tools.className = 'clients-tools ux-disclosure';
-    tools.innerHTML = '<summary>Ещё</summary><div aria-label="Импорт и поля клиента"></div>';
-    const panels = [$('#clientImportPanel'), $('#clientFieldsSettings')].filter(Boolean);
-    panels.forEach(panel => tools.lastElementChild.append(panel));
-    const filters = $('#clientDirectoryFilters');
-    toolbar.append(search);
-    if (filters) toolbar.append(filters);
-    toolbar.append(tools);
-    layout.before(toolbar);
-    const syncTools = () => {
-      const hidden = panels.every(panel => panel.hidden);
-      if (tools.hidden !== hidden) tools.hidden = hidden;
-      if (panels.some(panel => !panel.hidden && panel.open)) tools.open = true;
+setInventorySection('balances');
+const layout=$('#clientsLayout');
+const search=$('#clientSearch')?.closest('label');
+if (layout && search) {
+const toolbar=document.createElement('div');
+toolbar.className='clients-search-tools';
+const tools=document.createElement('details');
+tools.id='clientDirectoryTools';
+tools.className='clients-tools ux-disclosure';
+tools.innerHTML='<summary>Ещё</summary><div aria-label="Импорт и поля клиента"></div>';
+tools.onkeydown=e=>{if(e.key==='Escape'&&tools.open&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();tools.open=false;tools.firstElementChild.focus();}};
+const panels=[$('#clientImportPanel'), $('#clientFieldsSettings')].filter(Boolean);
+panels.forEach(panel => tools.lastElementChild.append(panel));
+const filters=$('#clientDirectoryFilters');
+toolbar.append(search);
+if(filters) toolbar.append(filters);
+toolbar.append(tools);
+layout.before(toolbar);
+const syncTools=() => {
+const hidden=panels.every(panel => panel.hidden);
+if (tools.hidden !== hidden) tools.hidden=hidden;
+if (panels.some(panel => !panel.hidden && panel.open)) tools.open = true;
     };
-    panels.forEach(panel => new MutationObserver(syncTools).observe(panel, { attributes:true, attributeFilter:['hidden','open'] }));
-    syncTools();
+panels.forEach(panel => new MutationObserver(syncTools).observe(panel, { attributes:true, attributeFilter:['hidden','open'] }));
+syncTools();
   }
-  const evidence = document.createElement('details');
-  evidence.id = 'reportPaymentEvidence';
-  evidence.className = 'report-payment-evidence';
-  evidence.hidden = true;
-  $('#reportCommandCenter')?.before(evidence);
+const evidence = document.createElement('details');
+evidence.id = 'reportPaymentEvidence';
+evidence.className = 'report-payment-evidence';
+evidence.hidden = true;
+$('#reportCommandCenter')?.before(evidence);
   // Secondary starter commands stay reachable without filling the first screen.
-  const examples = $('.voice-assistant-examples');
-  $$('#voiceAssistantStarters>button:nth-child(n+5)').forEach(button => examples?.append(button));
+const examples = $('.voice-assistant-examples');
+$$('#voiceAssistantStarters>button:nth-child(n+5)').forEach(button => examples?.append(button));
 }
 initializeProviderUx();
-new MutationObserver(refreshSectionNavigation).observe($('#dashboard'), { attributes:true, subtree:true, attributeFilter:['hidden'] });
+// Only disclosure targets and their navigation buttons drive this menu. Calendar
+// controls change their hidden state on every date selection.
+function refreshChangedSectionNavigation(records) {
+  const targets = new Set();
+  for (const {target, oldValue} of records) {
+    if ((oldValue !== null) === target.hasAttribute('hidden')) continue;
+    if (target.matches('[data-section-target]')) return refreshSectionNavigation();
+    if (target.id) targets.add(target.id);
+  }
+  if (targets.size && $$('.provider-section-nav [data-section-target]').some(button => targets.has(button.dataset.sectionTarget))) refreshSectionNavigation();
+}
+new MutationObserver(refreshChangedSectionNavigation).observe($('#dashboard'), { attributes:true, subtree:true, attributeFilter:['hidden'], attributeOldValue:true });
 updateProviderClientLinks();
 refreshSectionNavigation();
 refreshInstallAppCard();

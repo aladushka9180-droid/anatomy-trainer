@@ -3,8 +3,14 @@ project_id = "cawexmmrqjvothcbgjxr"
 [functions.telegram-client-notify]
 verify_jwt = false
 
+[functions.vk-client-session]
+verify_jwt = false
+
 [functions.assistant-understand]
 verify_jwt = true
 
 [functions.assistant-speech]
+verify_jwt = true
+
+[functions.journal-app-events]
 verify_jwt = true

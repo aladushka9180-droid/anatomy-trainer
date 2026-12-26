@@ -215,7 +215,7 @@ await test('retry is single-flight and requires the exact pending acknowledgemen
 await test('retry without an exact acknowledgement never reports success', async () => {
   const f = fixture(name => name === 'retry_notification_outbox'
     ? { data:null, error:null }
-    : { data:workspace('organization-a'), error:null });
+    : { data:workspace('organization-a',{outbox:[{id:'failed-a',kind:'booking_reminder',performer_id:'owner-a',audience:'client',channel:'sms',status:'failed',attempts:1}]}), error:null });
   f.controller.bind();
   await f.controller.setOrganization({ id:'organization-a' });
   await f.listeners.get('click')({
@@ -245,3 +245,16 @@ await test('specialist workspace rejects another recipient or performer', async 
 });
 
 console.log('Notification center context, schema fallback and retry recovery checks passed.');
+
+await test('group retry uses its protected RPC and ambiguous delivery has no retry path', async()=>{
+ const item={id:'group-a',performer_id:'owner-a',kind:'group_reminder',audience:'client',channel:'sms',status:'failed',attempts:1,subject_kind:'group_participant',dispatcher:'group_candidate',booking_id:null,group_participant_id:'participant-a'};
+ for(const code of ['temporary','group_delivery_unknown','email_delivery_unknown']){
+  const f=fixture(name=>name.startsWith('retry_')?{data:'pending',error:null}:{data:workspace('organization-a',{outbox:[{...item,last_error_code:code}]}),error:null});
+  f.controller.bind();await f.controller.setOrganization({id:'organization-a'});
+  await f.listeners.get('click')({target:{closest:s=>s==='[data-unified-retry]'?{dataset:{unifiedRetry:item.id}}:null}});
+  const retries=f.rpcCalls.filter(c=>c.name.startsWith('retry_'));
+  assert.equal(retries.length,code==='temporary'?1:0);
+  if(retries.length)assert.equal(retries[0].name,'retry_group_reminder_candidate');
+  else assert.doesNotMatch(f.elements.unifiedNotificationDeliveries.innerHTML,/data-unified-retry/);
+ }
+});

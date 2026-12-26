@@ -48,10 +48,9 @@ never create negative balances. No blanket bypass for ordinary/future visits.
   The actual outcome-summary fragment and hint/label helpers are rendered with
   the saved marker at 390/760/1440 using existing sage styles. This isolated
   fragment is NOT the full live booking renderer, authenticated creation or Android.
-- Both organization-aware loader projections include booking_policy_snapshot;
-  the cache signature includes stock_skipped, so a marker-only network change
-  invalidates an older cached rendering. The two legacy organization-less read
-  fallbacks stay unchanged. Projection and actual signature are regression-tested.
+- Both organization-aware reads include booking_policy_snapshot. The current
+  sameBookingData comparator detects marker-only changes during silent refresh.
+  Legacy organization-less reads remain unchanged.
 
 ## Release gates / ownership
 
@@ -62,19 +61,13 @@ Fresh protected full backup, isolated restore and exact same-copy apply/read/
 rollback/reapply remain mandatory BEFORE production SQL. Embedded fixtures do not
 satisfy those gates. No production SQL was applied by this task.
 
-The candidate at e3ccf44f passes its local startup core budget at
-3799093/3799094 bytes (63 files), based on a5a842a5. CI checks the merge with
-new main 1929921f, which alone uses all 3799094 bytes: the combined tree is
-3799139 bytes, an exact 45-byte overrun. This is a real shared-budget HOLD,
-not an EOL discrepancy. The owner must qualify this exact measured increment
-or a compatible in-scope reduction; no cap increase is hidden in this candidate.
-The earlier redundant block/API response and legacy error mapping are removed.
-PG CI on e3ccf44f and docs-only 97d436fb passed at 16 cases; the newer rollback
-guard and 21-case engine suite require their own final-head CI. Shared smoke
-and service-delete jobs fail at this
-same CORE gate (their actual service tests pass). A separate card CI stopped
-while installing Chrome, before running its browser tests. Those failures are
-not waived. Recheck the owner's final combined tree and its CI.
+With main e28a1662 the measured core is 3890781/3890781 bytes (62 assets).
+The old signature function was superseded by the deep comparator in main.
+The 21 isolated SQL and 59 form/cache/readiness checks passed locally.
+The historical v98 function sets its snapshot after INSERT. Outbox cleanup
+does not establish suppression for an independent AFTER INSERT HTTP trigger.
+Verify the deployed trigger condition without exposing its arguments before
+enabling this path. Do not repeat the completed November credential rotation.
 Run combined CI, publish SQL then compatible UI, verify actual bytes/cache and
 the allowed test-account past visit, payment, persisted marker after reload,
 unchanged stock and ordinary/future refusal. Browser access stopped on Windows

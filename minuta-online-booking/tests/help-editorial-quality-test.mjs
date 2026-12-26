@@ -91,7 +91,8 @@ assert.equal(refund.refundAmount(sale(3, 1), 3), 1, 'Full remaining quantity ret
 const text = slug => [article(slug).intro, article(slug).note, ...article(slug).steps.flatMap(step => [step.text, ...(step.explanation?.paragraphs || [])])].join(' ');
 assert.match(text('statistics-overview'), /не рассчитано/i, 'Current UI does not establish net profit');
 assert.match(text('statistics-overview'), /не означает нулевую прибыль/i, 'Unavailable profit must not be interpreted as zero');
-assert.match(text('find-booking'), /после успешного входа/i, 'Code rotation is available after authentication');
+assert.match(text('find-booking'), /Telegram или Gmail/i, 'Client sign-in is offered through Telegram and Gmail');
+assert.doesNotMatch(text('find-booking'), /личн(?:ый|ого) код/i, 'Personal code sign-in is no longer described');
 assert.doesNotMatch(text('find-booking'), /новая запись.*восстановит/i, 'Creating a booking must not be offered as access recovery');
 assert.ok(article('reschedule').chooseAction.includes('только нужное действие'));
 assert.equal(article('reschedule').steps.filter(step => step.alternative).length, 3);
@@ -106,8 +107,7 @@ for (const [slug, screen, topic] of [
   ['statistics-sections', 'statistics-team', /команда/i],
   ['statistics-sections', 'statistics-money', /деньги.*поступления/i],
   ['settings-batch-bookings', 'client-batch-form', /клиента/i],
-  ['settings-group-sessions', 'group-session-create-form', /создайте событие/i],
-  ['find-booking', 'client-login', /запасной вход/i]
+  ['settings-group-sessions', 'group-session-create-form', /создайте событие/i]
 ]) {
   const guide = article(slug);
   const visual = guide.visuals.find(visual => visual.src.includes(`/${screen}-`));

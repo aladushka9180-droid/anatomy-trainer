@@ -4,6 +4,9 @@ const yookassaPaymentEndpoint = `${window.MINUTA_CONFIG.supabaseUrl}/functions/v
 const $ = selector => document.querySelector(selector);
 const token = new URLSearchParams(location.search).get('token') || new URLSearchParams(location.hash.slice(1)).get('token') || '';
 if (new URLSearchParams(location.search).has('token')) history.replaceState({}, '', `booking.html#token=${encodeURIComponent(token)}`);
+if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
+  document.querySelector('.manage-header-actions a[href="my-bookings.html"]')?.setAttribute('href', `my-bookings.html?link=${encodeURIComponent(token)}`);
+}
 applyStoredClientTheme();
 document.querySelector('#clientDataRights')?.addEventListener('click',async event=>{const button=event.target.closest('[data-client-data-request]');if(!button||!token)return;const status=document.querySelector('#clientDataRequestStatus');button.disabled=true;if(status)status.textContent='Отправляем запрос...';try{const{data,error}=await db.rpc('submit_minuta_client_data_request_v108',{p_token:token,p_request_type:button.dataset.clientDataRequest});if(error)throw error;if(status)status.textContent=`Запрос принят. Номер: ${data}`}catch(error){if(status)status.textContent=error?.message||'Не удалось отправить запрос.'}finally{button.disabled=false}});
 const state = { booking: null, paymentCapability: null, dates: [], availability: new Map(), date: '', time: '' };
@@ -12,6 +15,21 @@ let mutationBusy = false;
 let rescheduleAttempt = null;
 let rescheduleStorageKey = '';
 let uncertainAction = '';
+let clientTimeZoneSent = false;
+
+function clientTimeZone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    return /^[A-Za-z][A-Za-z0-9_+.-]*(\/[A-Za-z0-9_+.-]+)*$/.test(zone) && zone.length <= 64 ? zone : '';
+  } catch { return ''; }
+}
+function recordClientTimeZone() {
+  const timeZone = clientTimeZone();
+  if (!timeZone || !/^[0-9a-f-]{36}$/i.test(token)) return;
+  db.rpc('set_minuta_booking_client_timezone', { p_token: token, p_timezone: timeZone }).then(({ error }) => {
+    if (error) console.warn('Client timezone was not recorded:', error.message);
+  }).catch(() => {});
+}
 
 function mutationLocked() { return mutationBusy || Boolean(rescheduleAttempt) || Boolean(uncertainAction); }
 function applyMutationLock() {
@@ -60,11 +78,7 @@ async function checkManagementResult() {
 function applyStoredClientTheme() {
   const catalog = window.MinutaThemeCatalog;
   if (!catalog) return;
-  let settings = catalog.settingsFromSearch(location.search);
-  try {
-    const saved = JSON.parse(localStorage.getItem('minuta-client-active-presentation-v1') || 'null');
-    if (!new URLSearchParams(location.search).has('theme') && saved?.theme && Date.now() - Number(saved.savedAt || 0) < 30 * 24 * 60 * 60 * 1000) settings = catalog.normalizeSettings({ theme_key:saved.theme, porcelain:saved.porcelain });
-  } catch {}
+  const settings = catalog.readPersonalSettings();
   catalog.applyClientTheme(document.body, settings.theme_key, settings);
 }
 
@@ -306,6 +320,7 @@ async function loadBooking(options = {}) {
   state.paymentCapability = paymentCapability;
   $('#manageLoading').hidden = true;
   $('#manageContent').hidden = false;
+  if (!clientTimeZoneSent) { clientTimeZoneSent = true; recordClientTimeZone(); }
   void prepareTelegramAuthorization();
   renderBooking();
   return true;

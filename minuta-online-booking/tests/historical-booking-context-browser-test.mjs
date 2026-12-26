@@ -36,7 +36,11 @@ const revisions=['bookingSeriesCancellationRevision','bookingEditorRevision','bo
 const operations=source.match(/^const bookingColorOperations = .*;$/m)?.[0]||'';if(operations)functions.push('beginBookingColorOperation');
 const opening=source.match(/^\$\('#newBookingButton'\)\.addEventListener\('click',[^\n]+/m)?.[0];assert.ok(opening,'Actual opening click handler');
 const metadataDependencies = source.includes('// Background replay') ? source.slice(source.indexOf('// Background replay'), source.indexOf('// Local completion ownership')) : '';
-const loader=[metadataDependencies,constants,bookingGridConstant,revisions,operations,...functions.map(declaration),opening,
+const historyStart=source.indexOf('const openHistoryViews =');
+const historyEnd=source.indexOf('function openBookingSheet(id)',historyStart);
+if(historyStart>=0)assert.ok(historyEnd>historyStart,'History lifecycle boundary');
+const historyDependencies=historyStart<0?'':source.slice(historyStart,historyEnd);
+const loader=[historyDependencies,metadataDependencies,constants,bookingGridConstant,revisions,operations,...functions.map(declaration),opening,
   listener("document.addEventListener('click', async event => {"),
   listenerContaining("document.addEventListener('keydown', event => {","const profileTab = event.target.closest?.('[data-client-profile-jump][role=\"tab\"]');")].join('\n');
 const ids={booking:'11111111-1111-4111-8111-111111111111',service:'22222222-2222-4222-8222-222222222222'};
@@ -109,7 +113,8 @@ async function fixture(){
   },html);
   await page.addStyleTag({content:'[hidden]{display:none!important}svg{width:18px;height:18px}label{display:block}input,button,textarea,select{font:16px sans-serif}'});
   await page.addScriptTag({content:`
-    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A';
+    var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A',providerFourController=null;
+    function providerFour(){return Promise.resolve();}
     var $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     var writesAllowed=true,bookingCreationReady=true,selectedDate='2020-01-05',editingOfflineBookingId='';
     var bookingDeferredMode=()=>false;

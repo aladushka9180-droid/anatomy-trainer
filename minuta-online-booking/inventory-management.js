@@ -13,7 +13,9 @@
     let payload = null;
     let availability = null;
     let revision = 0;
+    let scopeRevision = 0;
     let writing = false;
+    let mutationOwner = null;
     let confirming = false;
     let pendingOrganization;
     // Persist BEFORE sending. An unresolved request survives reload/close and
@@ -151,9 +153,11 @@
     }
 
     function reset() {
+      scopeRevision += 1;
+      if (mutationOwner?.button) mutationOwner.button.textContent = mutationOwner.caption;
       stockSubmission = null;
       rememberMovementDraft(); movementFormScope = null;
-      revision += 1; organization = null; payload = null; availability = null; writing = false; pendingOrganization = undefined; movementOperation = null;
+      revision += 1; organization = null; payload = null; availability = null; writing = false; mutationOwner = null; pendingOrganization = undefined; movementOperation = null;
       movementErrorScope = null; $('#inventoryMovementError').hidden = true; $('#inventoryMovementError').textContent = '';
       $('#inventoryTransferError').hidden = true; $('#inventoryTransferError').textContent = '';
       movementReadRecovery = null;
@@ -163,6 +167,7 @@
 
     async function setOrganization(next) {
       const normalized = next?.id ? { ...next } : null;
+      if (normalized?.id !== organization?.id || normalized?.current_role !== organization?.current_role) scopeRevision += 1;
       window.MinutaInventorySoftUI?.setScope(normalized?.id || null);
       // Returning to A after queued B is a new choice, not a same-scope no-op.
       if (pendingOrganization === undefined && movementOperation && sessionIsCurrent(movementOperation.userId, movementOperation.generation)
@@ -415,15 +420,20 @@
     async function mutate(rpc, parameters, button, success, errorHolder) {
       if (!requireWrites() || writing || availability !== 'ready' || !scopeMatches(payload, organization?.id)) return false;
       const userId = getCurrentUser()?.id, generation = getSessionGeneration(), organizationId = organization.id, current = ++revision;
-      writing = true; setBusy(true); if (errorHolder) { $(errorHolder).hidden = true; $(errorHolder).textContent = ''; }
+      const scope = scopeRevision, role = organization.current_role;
+      const isContextCurrent = () => scope === scopeRevision && sessionIsCurrent(userId,generation) && organization?.id === organizationId && organization?.current_role === role;
+      const owner = { button, caption:button?.textContent }; mutationOwner = owner; writing = true; setBusy(true); if (errorHolder) { $(errorHolder).hidden = true; $(errorHolder).textContent = ''; }
       const old = button?.textContent; if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
-      const { data, error } = await db.rpc(rpc, parameters);
-      if (button) button.textContent = old;
-      const stale = !sessionIsCurrent(userId, generation) || current !== revision || organization?.id !== organizationId; writing = false;
+      let data = null, error = null, responseMissing = false;
+      try { ({ data, error } = await db.rpc(rpc, parameters)); }
+      catch (reason) { responseMissing = true; error = reason && typeof reason === 'object' ? reason : { message: String(reason || '') }; }
+      if (mutationOwner !== owner) return false;
+      mutationOwner = null; if (button) button.textContent = old;
+      const stale = !isContextCurrent() || current !== revision; writing = false;
       if (stale) { const next = pendingOrganization; pendingOrganization = undefined; if (next !== undefined) await setOrganization(next); return false; }
-      if (error) { const message = messageFor(error); if (errorHolder) { $(errorHolder).textContent = message; $(errorHolder).hidden = false; } else notify(message); await load(); return false; }
+      if (error) { const message = responseMissing ? 'Не удалось подтвердить сохранение. Проверьте обновлённый список перед повтором.' : messageFor(error); if (!errorHolder) notify(message); await load(); if (!isContextCurrent()) return false; if (errorHolder) { $(errorHolder).textContent = message; $(errorHolder).hidden = false; } return false; }
       if (!scopeMatches(data, organizationId)) { notify('Ответ другой организации заблокирован.'); await load(); return false; }
-      notify(success); await load(); return true;
+      notify(success); await load(); return isContextCurrent();
     }
 
     function updateMovementKind() {
@@ -445,7 +455,7 @@
       }[kind] || 'Провести операцию';
       if ($('#inventoryMovementScan')) {
         $('#inventoryMovementScan').textContent = 'Сканировать товар';
-        $('#inventoryMovementScan').dataset.codeScanMode = transfer ? 'inventory' : 'sale';
+        $('#inventoryMovementScan').dataset.codeScanMode = 'inventory';
         $('#inventoryMovementScan').dataset.codeScanTitle = transfer ? 'Позиция для перемещения' : 'Товар для операции';
       }
       if (transfer) updateTransferBalance();
@@ -740,7 +750,23 @@
     async function submit(event) {
       if (!event.target.closest('#inventoryPanel')) return;
       if (event.target.id === 'inventoryItemForm') {
-        event.preventDefault(); const ok = await mutate('upsert_minuta_inventory_item', { p_organization:organization.id,p_item:$('#inventoryItemId').value || null,p_name:$('#inventoryItemName').value.trim(),p_sku:$('#inventoryItemSku').value.trim(),p_unit:$('#inventoryItemUnit').value,p_low_stock:Number($('#inventoryItemLow').value || 0),p_active:$('#inventoryItemActive').checked }, event.submitter, 'Складская позиция сохранена', '#inventoryItemError'); if (ok) clearItemForm(); return;
+        event.preventDefault();
+        const metadata = Number(payload?.item_metadata_version) === 193;
+        if (metadata && (!$('#inventoryItemCategory') || !$('#inventoryItemIcon'))) {
+          $('#inventoryItemError').textContent = 'Не удалось полностью загрузить форму. Обновите страницу перед сохранением.';
+          $('#inventoryItemError').hidden = false;
+          return;
+        }
+        if (!metadata && $('#inventoryItemForm')?.dataset?.itemMetadata === '193') {
+          $('#inventoryItemError').textContent = 'Категория и иконка ещё не сохранены. Повторите загрузку склада перед сохранением.';
+          $('#inventoryItemError').hidden = false;
+          return;
+        }
+        const parameters = { p_organization:organization.id,p_item:$('#inventoryItemId').value || null,p_name:$('#inventoryItemName').value.trim(),p_sku:$('#inventoryItemSku').value.trim(),p_unit:$('#inventoryItemUnit').value,p_low_stock:Number($('#inventoryItemLow').value || 0),p_active:$('#inventoryItemActive').checked };
+        if (metadata) Object.assign(parameters, { p_category:$('#inventoryItemCategory')?.value.trim() || '',p_icon_key:$('#inventoryItemIcon')?.value || '' });
+        // A failed v193 write must never fall back and silently discard metadata.
+        const ok = await mutate(metadata ? 'upsert_minuta_inventory_item_v193' : 'upsert_minuta_inventory_item', parameters, event.submitter, 'Складская позиция сохранена', '#inventoryItemError');
+        if (ok) clearItemForm(); return;
       }
       if (event.target.id === 'inventoryWarehouseForm') {
         event.preventDefault(); const ok = await mutate('upsert_minuta_inventory_warehouse', { p_organization:organization.id,p_warehouse:$('#inventoryWarehouseId').value || null,p_location:$('#inventoryWarehouseLocation').value,p_name:$('#inventoryWarehouseName').value.trim(),p_active:$('#inventoryWarehouseActive').checked }, event.submitter, 'Склад сохранён', '#inventoryWarehouseError'); if (ok) clearWarehouseForm(); return;
@@ -807,7 +833,7 @@
       }
       if (event.target.closest('#reloadInventory')) { await load(); return; }
       const editItem = event.target.closest('[data-inventory-edit-item]');
-      if (editItem) { const row = item(editItem.dataset.inventoryEditItem); if (!row) return; $('#inventoryItemId').value=row.id; $('#inventoryItemName').value=row.name; $('#inventoryItemSku').value=row.sku || ''; $('#inventoryItemUnit').value=row.unit; $('#inventoryItemLow').value=row.low_stock_threshold; $('#inventoryItemActive').checked=Boolean(row.active); $('#inventoryItemCreator').open=true; $('#inventoryItemName').focus(); window.MinutaInventorySoftUI?.openEditor('item', editItem); return; }
+      if (editItem) { const row = item(editItem.dataset.inventoryEditItem); if (!row) return; $('#inventoryItemId').value=row.id; $('#inventoryItemName').value=row.name; $('#inventoryItemSku').value=row.sku || ''; $('#inventoryItemUnit').value=row.unit; $('#inventoryItemLow').value=row.low_stock_threshold; $('#inventoryItemActive').checked=Boolean(row.active); if ($('#inventoryItemCategory')) $('#inventoryItemCategory').value=row.category || ''; if ($('#inventoryItemIcon')) $('#inventoryItemIcon').value=row.icon_key || ''; $('#inventoryItemCreator').open=true; $('#inventoryItemName').focus(); window.MinutaInventorySoftUI?.openEditor('item', editItem); return; }
       const editWarehouse = event.target.closest('[data-inventory-edit-warehouse]');
       if (editWarehouse) { const row=warehouse(editWarehouse.dataset.inventoryEditWarehouse); if (!row) return; $('#inventoryWarehouseId').value=row.id; $('#inventoryWarehouseLocation').value=row.location_id; $('#inventoryWarehouseName').value=row.name; $('#inventoryWarehouseActive').checked=Boolean(row.active); $('#inventoryWarehouseCreator').open=true; $('#inventoryWarehouseName').focus(); window.MinutaInventorySoftUI?.openEditor('warehouse', editWarehouse); return; }
       if (event.target.closest('[data-inventory-cancel-item]')) { clearItemForm(); return; }

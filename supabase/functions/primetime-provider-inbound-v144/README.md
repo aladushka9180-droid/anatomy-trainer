@@ -1,4 +1,4 @@
-# PrimeTime provider inbound v144
+# Eldion provider inbound v144
 
 Private testing-only Edge endpoint for normalized booking events. The deployed
 v144 entrypoint is disabled and code-locked to `NOT_CONFIGURED`; environment
@@ -30,10 +30,10 @@ the same event ID with another payload is rejected by SQL.
 Per the [YCLIENTS webhook reference](https://support.yclients.com/993), record
 create/update webhooks are intentionally normalized to
 `refresh_booking`: the documented event can be partial and its `date` has no
-timezone or duration. PrimeTime therefore does not guess a local slot from it.
+timezone or duration. Eldion therefore does not guess a local slot from it.
 Deletions become `cancel_booking`.
 
 No public DIKIDI webhook-signature contract was assumed. DIKIDI is accepted only
 through the explicit gateway schema `primetime.dikidi.booking.v1`, signed with
-the PrimeTime connection secret. This function does not call either vendor and
+the Eldion connection secret. This function does not call either vendor and
 does not create, charge or refund payments.
