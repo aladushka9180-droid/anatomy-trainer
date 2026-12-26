@@ -1,6 +1,6 @@
 export function catalogModuleUrl(file,base=import.meta.url){const url=new URL(file,base),version=new URL(base).searchParams.get('v');if(version)url.searchParams.set('v',version);return url.href;}
 const [data,drafts,imports]=await Promise.all(['./commerce-catalog-data.js','./commerce-catalog-draft.js','./commerce-catalog-import.js'].map(file=>import(catalogModuleUrl(file))));
-const {PURPOSES,ICONS,UNITS,PROFESSION_TEMPLATES,decimal,scaled,quantityText,moneyMinor,safePhotoUrl,itemStock,itemProblem,addLines,bundleLine,detachBundle,evaluateCart,buildIntent,repeatPurchase,filterItems,lineErrors,friendlyError}=data;
+const {PURPOSES,ICONS,UNITS,PROFESSION_TEMPLATES,decimal,scaled,quantityText,moneyMinor,safePhotoUrl,validConversion,itemStock,itemProblem,addLines,bundleLine,detachBundle,evaluateCart,buildIntent,repeatPurchase,filterItems,lineErrors,friendlyError}=data;
 const positionRules=new Intl.PluralRules('ru');
 function positionCount(n){
  const form=positionRules.select(n);
@@ -67,10 +67,46 @@ export function attachCommerceCatalog(container,options={}){
   const client=(rows.clients||[]).find(x=>x.id===context.clientId)?.name;settings.querySelector('summary').textContent=[client|| (context.clientId?'Клиент недоступен':'Без клиента'),(state.warehouses||[]).find(x=>x.id===context.warehouseId)?.name||'Выберите склад','Детали продажи'].join(' · ');
  }
  function choose(item){selected=item.id;editor=null;renderDialog(item);dialog.showModal();}
+ function saleHint(item,reason,stock){
+  if(!reason||item.active!==true||item.purpose==='consumable')return {text:reason};
+  const hints=[];
+  if(!['both','retail'].includes(item.purpose))hints.push('Выберите назначение');
+  if(!UNITS[item.sale_unit])hints.push('Укажите единицу продажи');
+  else if(!validConversion(item.unit,item.sale_unit,item.stock_per_sale_unit))hints.push('Проверьте объём списания');
+  const missingPrice=!Number.isSafeInteger(item.sale_price_minor)||item.sale_price_minor<=0;
+  const edit=item.catalog_ready!==true||missingPrice||hints.length>0;
+  if(item.catalog_ready!==true&&!hints.length&&!missingPrice)hints.push('Проверьте единицы и сохраните карточку');
+  if(!edit&&stock!==0)return {text:reason};
+  const store=state.warehouses?.find(w=>w.id===context.warehouseId&&w.active!==false);
+  if(!store)hints.push('Выберите действующий склад');
+  else if(stock===0){
+   const balance=state.balances.find(b=>b.warehouse_id===store.id&&b.inventory_item_id===item.id);
+   if(scaled(balance.quantity)===0n)hints.push('Оформите приход на склад');
+   else hints.push('Недостаточно для одной единицы продажи');
+  }
+  // Price and stock are already displayed in the product metadata.
+  return {edit,text:hints.join(' · ')||(edit?'':reason)};
+ }
  function renderCatalog(){list.replaceChildren();const items=filterItems(state.items||[],filters);const count=node('p','cc-muted',positionCount(items.length));list.append(count);
   for(const item of items.slice(0,visibleLimit)){const row=node('article','cc-product');const open=button('','cc-product-open');open.dataset.catalogOpen=item.id;open.append(image(item));const copy=node('span','cc-product-copy');copy.append(node('strong','',item.name),node('small','cc-muted',[item.variant_label,item.sku,UNITS[item.sale_unit]].filter(Boolean).join(' · ')));open.append(copy);open.addEventListener('click',()=>choose(item));const meta=node('div','cc-product-meta');meta.append(node('strong','',money(item.sale_price_minor)));const stock=itemStock(item,state.balances,context.warehouseId);meta.append(node('small','cc-muted',stock===null?'Остаток неизвестен':'В наличии '+stock+' '+(UNITS[item.sale_unit]||'')));
    const add=button('+','cc-add');add.setAttribute('aria-label','Добавить '+item.name);const reason=itemProblem(item,'1',fullState());add.disabled=Boolean(!canWrite()||reason||state.capabilities?.atomic_cart!==true);add.title=reason||'Добавить в корзину';add.addEventListener('click',()=>{lines=addLines(lines,[{itemId:item.id,quantity:'1'}]);serverErrors={};persist();render();});
-   const star=button(item.favorite?'★':'☆','cc-favorite');star.setAttribute('aria-label',(item.favorite?'Убрать из избранного: ':'В избранное: ')+item.name);star.setAttribute('aria-pressed',String(item.favorite===true));star.disabled=Boolean(!canWrite()||!options.onFavoriteChange);star.addEventListener('click',()=>void changeFavorite(item));row.append(open,meta,star,add);if(reason)row.append(node('small','cc-product-warning',reason));list.append(row);
+   const star=button(item.favorite?'★':'☆','cc-favorite');star.setAttribute('aria-label',(item.favorite?'Убрать из избранного: ':'В избранное: ')+item.name);star.setAttribute('aria-pressed',String(item.favorite===true));star.disabled=Boolean(!canWrite()||!options.onFavoriteChange);star.addEventListener('click',()=>void changeFavorite(item));row.append(open,meta,star,add);
+   if(reason){
+    const hint=saleHint(item,reason,stock);
+    const canFill=hint.edit&&canWrite()&&options.onSaveCatalog;
+    if(hint.text||canFill){
+     const info=node('div','cc-product-warning');
+     if(hint.text)info.append(node('span','',hint.text));
+     if(canFill){
+      const fill=button('Заполнить','cc-text-button');
+      fill.setAttribute('aria-label','Заполнить карточку: '+item.name);
+      fill.addEventListener('click',()=>openEditor(item));
+      info.append(fill);
+     }
+     row.append(info);
+    }
+   }
+   list.append(row);
   }
   if(!items.length)list.append(node('p','cc-empty',(state.items||[]).length?'Подходящих позиций нет. Измените поиск или фильтры.':'Каталог пока пуст. Добавьте свою позицию или выберите пример из библиотеки.'));
   if(items.length>visibleLimit){const more=button('Показать ещё '+Math.min(60,items.length-visibleLimit));more.addEventListener('click',()=>{visibleLimit+=60;renderCatalog();});list.append(more);}
@@ -99,8 +135,12 @@ export function attachCommerceCatalog(container,options={}){
  function renderDialog(item){dialogHead(item.name);const content=node('div','cc-detail');content.append(image(item));const variants=item.group_key?(state.items||[]).filter(x=>x.group_key===item.group_key):[];
   if(variants.length>1){const select=selector('Вариант',variants.map(x=>({id:x.id,name:x.variant_label||x.name})),item.id);select.addEventListener('change',()=>{const next=state.items.find(x=>x.id===select.value);selected=next.id;renderDialog(next);});content.append(field('Вариант',select));}
   content.append(node('p','',item.description||'Описание пока не добавлено.'),node('p','cc-muted',[item.category,PURPOSES[item.purpose],item.sku?'Артикул '+item.sku:''].filter(Boolean).join(' · ')),node('strong','',money(item.sale_price_minor)));
-  const qty=input('Количество','1');qty.inputMode='decimal';content.append(field('Количество, '+(UNITS[item.sale_unit]||''),qty));const errorEl=node('p','cc-line-error'),add=button('Добавить в корзину','cc-primary');const refresh=()=>{errorEl.textContent=itemProblem(item,qty.value,fullState());add.disabled=!canWrite()||Boolean(errorEl.textContent);};qty.addEventListener('input',refresh);add.addEventListener('click',()=>{if(add.disabled)return;lines=addLines(lines,[{itemId:item.id,quantity:qty.value}]);persist();closeDialog();render();});content.append(errorEl,add);
-  if(canManage()){const edit=button('Изменить карточку');edit.disabled=!canWrite();edit.addEventListener('click',()=>openEditor(item));content.append(edit);}dialog.append(content);refresh();
+  const qty=input('Количество','1');qty.inputMode='decimal';content.append(field('Количество, '+(UNITS[item.sale_unit]||''),qty));const errorEl=node('p','cc-line-error'),add=button('Добавить в корзину','cc-primary');const refresh=()=>{
+   const reason=itemProblem(item,qty.value,fullState());
+   errorEl.textContent=saleHint(item,reason,itemStock(item,state.balances,context.warehouseId)).text;
+   add.disabled=!canWrite()||Boolean(reason);
+  };qty.addEventListener('input',refresh);add.addEventListener('click',()=>{if(add.disabled)return;lines=addLines(lines,[{itemId:item.id,quantity:qty.value}]);persist();closeDialog();render();});content.append(errorEl,add);
+  if(canManage()){const edit=button(options.onSaveCatalog&&saleHint(item,itemProblem(item,'1',fullState()),null).edit?'Заполнить':'Изменить карточку');edit.disabled=!canWrite()||!options.onSaveCatalog;edit.addEventListener('click',()=>openEditor(item));content.append(edit);}dialog.append(content);refresh();
  }
  async function repeatLast(){const t=token();busy=true;error='';render();try{const result=await options.onRepeat({scope:scope(),clientId:context.clientId});if(!current(t))return;if(result?.error)throw result.error;if(result?.organization_id!==state.orgId||result?.client_account_id!==context.clientId)throw new Error('commercial_client_mismatch');if(result.found!==true){notice='У выбранного клиента пока нет покупок товаров.';return;}
    // Use current catalog. Archived/missing items remain visible and block submission.
@@ -122,7 +162,7 @@ export function attachCommerceCatalog(container,options={}){
  async function resolvePending(mode){if(!pending||busy||!options.onResolvePending)return;const t=token(),original=pending;busy=true;render();try{const result=await options.onResolvePending({scope:scope(),kind:original.kind,intent:clone(original.payload),requestId:original.requestId,mode});if(!current(t,false)||pending?.requestId!==original.requestId)return;acceptOutcome(result);persist();}catch(e){if(current(t,false))report(e);}finally{if(current(t,false)){busy=false;render();}}}
  function openEditor(item=null){if(!canWrite())return;editor=clone(item?{...item,inventory_item_id:item.id}:{inventory_item_id:null,metadata_version:0,name:'',sku:'',unit:'piece',sale_unit:'piece',stock_per_sale_unit:1,sale_price_minor:null,purpose:'retail',category:'',group_key:'',variant_label:'',icon:'box',photo_url:'',description:'',active:true});dialogHead(item?'Изменить карточку':'Добавить товар');const form=node('form','cc-editor');const controls={};
   const definitions=[['name','Название'],['sku','Артикул'],['category','Категория'],['group_key','Группа вариантов'],['variant_label','Название варианта'],['price','Цена, ₽'],['stock_per_sale_unit','Списываемый объём за одну единицу продажи'],['photo_url','Фото (HTTPS)']];
-  for(const [key,label]of definitions){const control=input(label,key==='price'?editor.sale_price_minor===null?'':minorText(editor.sale_price_minor):editor[key]);if(key==='price'||key==='stock_per_sale_unit')control.inputMode='decimal';if(key==='name')control.required=true;if(['category','group_key'].includes(key))control.maxLength=80;controls[key]=control;form.append(field(label,control));}
+  for(const [key,label]of definitions){const control=input(label,key==='price'?editor.sale_price_minor==null?'':minorText(editor.sale_price_minor):editor[key]??'');if(key==='price'||key==='stock_per_sale_unit')control.inputMode='decimal';if(key==='name')control.required=true;if(['category','group_key'].includes(key))control.maxLength=80;controls[key]=control;form.append(field(label,control));}
   for(const [key,label,values]of [['purpose','Назначение',PURPOSES],['unit','Единица склада',UNITS],['sale_unit','Единица продажи',UNITS],['icon','Контурная иконка',ICONS]]){const control=selector(label,Object.entries(values).map(([id,name])=>({id,name})),editor[key]);if(key==='unit'&&editor.inventory_item_id)control.disabled=true;controls[key]=control;form.append(field(label,control));}
   const description=node('textarea');description.value=editor.description||'';description.maxLength=2000;description.rows=3;controls.description=description;form.append(field('Описание',description));const active=input('Активная позиция','','checkbox');active.checked=editor.active!==false;controls.active=active;form.append(field('Активная позиция',active));
   form.append(node('p','cc-muted','Остатки оформляются в складском учёте. Вариант — отдельная позиция со своим артикулом.'));const validation=node('p','cc-line-error');const save=button('Сохранить карточку','cc-primary');save.type='submit';save.disabled=!options.onSaveCatalog;form.append(validation,save);form.addEventListener('submit',event=>{event.preventDefault();if(!canWrite())return;const value={inventory_item_id:editor.inventory_item_id,metadata_version:editor.metadata_version};for(const [key,control]of Object.entries(controls)){if(key==='price')value.sale_price_minor=control.value.trim()?moneyMinor(control.value):null;else if(key==='stock_per_sale_unit')value[key]=decimal(control.value);else if(key==='active')value[key]=control.checked;else value[key]=control.value.trim();}const errors=validateItem(value,state.items||[]);if(controls.price.value.trim()&&value.sale_price_minor===null)errors.push('Цена: положительное число, до двух знаков после запятой.');validation.textContent=errors.join(' ');if(!errors.length)void beginWrite('item',{item:value},options.onSaveCatalog);});dialog.append(form);if(!dialog.open)dialog.showModal();}

@@ -120,7 +120,17 @@ function providerOrganizationRequests(release) {
     'retention-management.js', 'retention-mobile-ui.js', 'shift-management.js', 'team-schedule-ui.js'
   ], 'Organization features must retain every lazy script and dependency exactly once');
   assert.ok(paths.every(path => /^[a-z0-9][a-z0-9/-]*\.js$/.test(path)), 'Unexpected organization feature path');
+  // Check the series loader independently of the worker's warmup manifest.
+  const adapter = newFile('repeat-series-provider.js').toString('utf8');
+  assert.ok(provider.includes("loadProviderFeatureScript('repeat-series-provider.js')"));
+  assert.ok(adapter.includes("['repeat-series-plan.js','repeat-series-submit.js'].map(loadProviderFeatureScript)"));
+  const seriesStyle = adapter.match(/style\.href=([^;]+);/)?.[1];
+  assert.ok(seriesStyle, 'The series style URL must be identifiable');
+  paths.push('repeat-series-provider.js', 'repeat-series-plan.js', 'repeat-series-submit.js');
   const requests = Object.fromEntries(paths.map(path => [path, `./${runInNewContext(loaderExpression, { path, providerAssetVersion, encodeURIComponent })}`]));
+  const seriesCSS = runInNewContext(seriesStyle, { providerAssetVersion, encodeURIComponent });
+  assert.equal(seriesCSS, 'repeat-series-plan.css?v=' + release.version);
+  requests['repeat-series-plan.css'] = './' + seriesCSS;
   for (const path of paths) if (!release.files.has(path)) release.files.set(path, newFile(path));
   const team = release.files.get('team-schedule-ui.js').toString('utf8');
   const retention = release.files.get('retention-mobile-ui.js').toString('utf8');
@@ -168,8 +178,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1157' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1157' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1158' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1158' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
