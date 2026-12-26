@@ -146,7 +146,7 @@ test('manual check is single-flight and never claims a missing offline copy', as
     $:() => button, manualSynchronizationPromise:null, synchronizationPromise:null,
     resourceController:{load:async () => { resourceCalls++; return {ok:true}; }},
     synchronizeProvider:() => { calls++; return waiting; }, bookingCreationReady:false,
-    pendingBookingColors:new Set(), pendingBookingNotes:new Set(), pendingClientLabels:new Set(), pendingClientNotes:new Map()
+    bookingOutcomes:new Map(), pendingBookingColors:new Set(), pendingBookingNotes:new Set(), pendingClientLabels:new Set(), pendingClientNotes:new Map()
   });
   vm.runInContext(providerSource.slice(start, end), context);
   assert.equal(await context.manualSynchronizeProvider(), false);

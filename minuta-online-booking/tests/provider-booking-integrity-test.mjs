@@ -143,7 +143,7 @@ for (const storage of ['available','quota','mismatch']) for (const mode of ['ret
       allBookings:[{...booking,id,performer_id:actor}],$:selector=>fields[selector],isPerMinuteBooking:()=>false,bookingMinuteRate:()=>0,
       captureBookingMetadataContext:()=>()=>true,organizationController:{getActiveOrganization:()=>active},outcomesRemoteAvailable:false,
       requireWrites:()=>true,writesAllowed:true,isScheduleBlock:()=>false,bookingSessionEnd:()=>new Date('2020-01-01'),bookingCalculatedValue:()=>1000,autoCompletePaymentMethod:()=> 'cash',bookingPolicy:{auto_complete_visits:true},
-      bookingOutcomes:new Map([[id,old]]),outcomeStorageKey:()=>`outcomes-${actor}`,notify:message=>notices.push(message),
+      setSyncState(){},bookingOutcomes:new Map([[id,old]]),outcomeStorageKey:()=>`outcomes-${actor}`,notify:message=>notices.push(message),
       localStorage:{setItem(_key,value){if(storage==='quota')throw new DOMException('Quota','QuotaExceededError');serialized=value;},getItem(){return storage==='mismatch'?'{}':serialized;}},
       document:{createElement:()=>({dataset:{},setAttribute(){}})},renderBookings(){},renderClients(){},renderAnalytics(){},openBookingSheet(){},
       db:{rpc:async(name,params)=>{
@@ -291,6 +291,53 @@ test('a queued outcome is sent and cleared after synchronization returns',async(
   assert.equal(synced._sync_pending,undefined);
   assert.equal(synced.updated_at,'server-time');
   assert.equal(saved.length,1);
+});
+
+test('global online label never hides pending visits and recovers after acknowledgement',()=>{
+  const label={}, element={querySelector:()=>label,setAttribute(){}};
+  const box=context(['setSyncState','compactSyncLabel'],{
+    pendingBookingColors:new Set(),pendingBookingNotes:new Set(),pendingClientLabels:new Set(),pendingClientNotes:new Set(),
+    bookingOutcomes:new Map([['b',{_sync_pending:true}]]),$:()=>element,
+    renderProviderVerification(){},recordConnectionEvent(){},applyWriteAvailability(){}
+  });
+  box.setSyncState('online','Синхронизировано');
+  assert.equal(label.textContent,'Визиты не отправлены');
+  assert.match(element.title,/Визитов в очереди на отправку: 1/);
+  box.bookingOutcomes.clear();
+  box.setSyncState('online','Синхронизировано');
+  assert.equal(label.textContent,'Синхронизировано');
+});
+
+test('deferred outcomes retry after writes resume, retaining failures and skipping confirmed rows', async () => {
+  const outcome = id => ({ booking_id:id, performer_id:'owner', visit_status:'completed',
+    completion_source:'auto', payment_method:'transfer', amount_rub:2500 });
+  const local = Object.fromEntries(['confirmed','retry','failed','manual','finance'].map(id =>
+    [id,{...outcome(id),_sync_pending:true}]));
+  local.finance._finance={requestId:'same-request'};
+  const sent=[];
+  let saved;
+  const box=context(['loadBookingOutcomes','syncPendingBookingOutcomes','cleanOutcomeRecord'],{
+    currentUser:{id:'owner'},sessionGeneration:1,writesAllowed:false,bookingOutcomes:new Map(),
+    readLocalOutcomes:()=>local, queryAllProviderRows:async()=>({data:[outcome('confirmed'),outcome('finance'),
+      {...outcome('manual'),completion_source:'manual',amount_rub:3000}],error:null}),
+    sessionIsCurrent:()=>true, renderBookingData(){},
+    persistBookingOutcome:async record=>{
+      sent.push(record.booking_id);
+      if(record.booking_id==='failed')throw Error('insufficient_inventory_stock_for_completed_visit');
+      if(record.booking_id==='finance')assert.equal(record._finance.requestId,'same-request');
+      return {ok:true,outcome:outcome(record.booking_id)};
+    },writeLocalOutcomes:()=>{saved=Object.fromEntries(box.bookingOutcomes)}
+  });
+  assert.equal((await box.loadBookingOutcomes({deferSync:true})).outcomesLoaded,true);
+  assert.equal(saved.confirmed._sync_pending,undefined);
+  assert.deepEqual(sent,[]);
+  box.writesAllowed=true;
+  assert.equal(await box.syncPendingBookingOutcomes(),2);
+  assert.deepEqual(sent,['finance','retry','failed']);
+  assert.equal(saved.retry._sync_pending,undefined);
+  assert.equal(saved.failed._sync_pending,true);
+  assert.equal(saved.failed._sync_error,'insufficient_inventory_stock_for_completed_visit');
+  assert.equal(saved.manual._sync_error,'manual_outcome_conflict');
 });
 test('block duration does not depend on service duration',()=>{
   const box=context(['newBookingDurationMinutes','blockDurationChoices'],{newBookingMode:'block',$:()=>({value:'45'}),selectedNewBookingService:()=>({duration_minutes:120})});

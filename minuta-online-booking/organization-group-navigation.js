@@ -65,11 +65,18 @@
 
     const revealSelectedSection = (selected = null) => {
       if (nav.dataset.activeOrganizationGroup !== 'sales' || !window.matchMedia('(max-width:760px)').matches) return;
-      const button = selected || sections().find(item => item.dataset.sectionTarget === nav.dataset.activeSectionTarget);
+      const button = selected || sections().find(item => item.dataset.sectionTarget === nav.dataset.activeSectionTarget)
+        || nav.querySelector('[aria-current="location"],button.active');
       if (!button || !permitted(button)) return;
       const bounds = button.getBoundingClientRect(), viewport = nav.getBoundingClientRect();
       if (bounds.left < viewport.left + 4) nav.scrollLeft += bounds.left - viewport.left - 4;
-      else if (bounds.right > viewport.right - 4) nav.scrollLeft += bounds.right - viewport.right + 4;
+      else if (bounds.right > viewport.right - 4) {
+        // Start at a whole tab when the selected section moves past the right edge.
+        const minimum = bounds.right - viewport.width + 8;
+        const first = sections().map(item => item.getBoundingClientRect())
+          .find(rect => rect.width && rect.left >= minimum && rect.left <= bounds.left);
+        nav.scrollLeft += first ? first.left - viewport.left - 4 : bounds.right - viewport.right + 4;
+      }
     };
 
     const refresh = (preferred = null) => {
@@ -143,6 +150,7 @@
     if (typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver(() => { updateScrollOffset(); revealSelectedSection(); });
       resizeObserver.observe(shell);
+      resizeObserver.observe(nav);
     }
     refresh();
   } catch {
