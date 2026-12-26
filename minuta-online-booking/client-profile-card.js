@@ -62,8 +62,10 @@
     const label=cancelled?status(item):imported?'Импортировано':result.visit_status==='completed'?'Состоялся':status(item);
     const tone=cancelled||result.visit_status==='no_show'?'muted':imported?'imported':result.visit_status==='completed'?'success':item.status==='confirmed'?'confirmed':'pending';
     const received=Math.max(0,Number(result.amount_rub)||0);
-    const payment=received ? `Получено ${money(received)}` : 'Оплата пока не получена';
-    const debt=!cancelled&&result.visit_status==='completed'&&current.value ? Math.max(0,current.value(item)-received) : 0;
+    const unknown = window.MinutaReportReconciliation?.paymentUnknown(item, result)
+      ?? (result.payment_method === 'imported' || (imported && !result.payment_method));
+    const payment=unknown ? 'Оплата неизвестна' : received ? `Получено ${money(received)}` : 'Оплата пока не получена';
+    const debt=!unknown&&!cancelled&&result.visit_status==='completed'&&current.value ? Math.max(0,current.value(item)-received) : 0;
     const duration=Number(item.duration_minutes || item.services?.duration_minutes || 0);
     const title=serviceName(item.services?.name || 'Услуга');
     const durationText=duration && !/\d+\s*мин/.test(title) ? `${duration} мин` : '';

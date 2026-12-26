@@ -19,7 +19,6 @@ assert.match(source, /save_minuta_client_result_v120/);
 assert.match(source, /p_request:\s*pendingSubmit\.request/);
 assert.match(source, /create_minuta_client_result_media_v120/);
 assert.match(source, /complete_minuta_client_result_media_v120/);
-assert.match(source, /maxlength="\$\{MAX_TEXT\}"/);
 assert.match(source, /storage\.from\(BUCKET\)\.download/);
 assert.match(source, /URL\.revokeObjectURL/);
 assert.doesNotMatch(source, /create_minuta_client_record/);
@@ -61,6 +60,17 @@ try {
     .client-profile{width:min(720px,100%);margin:0 auto;padding:16px;min-width:0}.client-disclosure{border-top:1px solid var(--theme-line)}.client-disclosure>summary{min-height:56px;padding:12px 0;cursor:pointer}.booking-sheet-disclosure,.booking-outcome-form{width:min(680px,100%);margin:20px auto;padding:16px;min-width:0}.booking-outcome-form>.primary{width:100%;min-height:44px;margin-top:14px}
   ${css}` });
   await page.addScriptTag({ content: source });
+  const limits = await page.evaluate(() => [0, 499, 500, 501, 2000].map(length => {
+    const root = document.createElement('div');
+    const text = 'я'.repeat(length);
+    root.innerHTML = window.MinutaClientResults.bookingFieldsMarkup({
+      enabled:true, result:{ id:'existing', before_session:text }
+    });
+    const field = root.querySelector('[name="client_result_before_session"]');
+    return [field.maxLength, field.value === text];
+  }));
+  assert.deepEqual(limits, [[500,true], [500,true], [500,true], [501,true], [2000,true]],
+    'Keep the default limit but never truncate an existing server result when reopening it');
   await page.evaluate(({ resultId, bookingId, mediaId, organizationId }) => {
     const privateResult = {
       id: resultId,

@@ -5,6 +5,12 @@
   const labels = { favorite:'Любимый', vip:'VIP', attention:'Внимание' };
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const stamp = booking => `${booking.booking_date || ''}T${String(booking.booking_time || '00:00').slice(0,8)}`;
+  function searchPredicate(query) {
+    const digits = /^[+()\d\s.-]+$/.test(query) ? query.replace(/\D/g, '') : '';
+    const number = /^8\d{10}$/.test(digits) ? '7' + digits.slice(1) : digits;
+    return client => !query || (number && client.phone.includes(number))
+      || `${client.name} ${client.displayPhone} ${client.phone}`.toLowerCase().includes(query);
+  }
   // Build once per refresh. Names that match several services remain ambiguous.
   function serviceIndex(services, nameKey) {
     const ids = new Map(), names = new Map();
@@ -55,7 +61,8 @@
       const form = root.querySelector('form');
       const filtered = draft => {
         const date = draft.absent === '' ? null : today();
-        return rows.filter(row => `${row.client.name} ${row.client.displayPhone} ${row.client.phone}`.toLowerCase().includes(query) && matches(row,draft,getLabels,date));
+        const accepts = searchPredicate(query);
+        return rows.filter(row => accepts(row.client) && matches(row,draft,getLabels,date));
       };
       function draft() {
         const result = { ...state, services:[], labels:[] };

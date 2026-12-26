@@ -89,6 +89,8 @@
     let api = null;
     let workspace = null;
     let selectedPhone = '';
+    let clientRevision = 0;
+    let savingRevision = null;
     let bound = false;
     let definitionEditorOpen = false;
 
@@ -258,8 +260,13 @@
     }
 
     async function loadConfiguration() {
-      if (!api) return;
-      workspace = await api.loadConfiguration();
+      const owner = api;
+      if (!owner) return;
+      if (selectedPhone) return setClient(selectedPhone);
+      const revision = ++clientRevision;
+      const data = await owner.loadConfiguration();
+      if (revision !== clientRevision || owner !== api) return;
+      workspace = data;
       render();
     }
 
@@ -272,17 +279,29 @@
       api = organization ? createClientFieldsController({ db:options.db, organizationId:organization.id, notify }) : null;
       workspace = null;
       selectedPhone = '';
+      clientRevision++;
       displayVisitDefinitions();
-      if (!api) { render(); return; }
+      render();
+      if (!api) return;
       try { await loadConfiguration(); }
       catch { render(); }
     }
 
     async function setClient(phone) {
-      selectedPhone = String(phone || '');
-      if (!api || !selectedPhone) { render(); return; }
-      try { workspace = await api.load(selectedPhone); }
-      catch { /* Optional layer stays hidden when unavailable. */ }
+      const nextPhone = String(phone || '');
+      if (nextPhone === selectedPhone && savingRevision === clientRevision) return;
+      const revision = ++clientRevision;
+      if (selectedPhone !== nextPhone || !nextPhone) {
+        selectedPhone = nextPhone;
+        workspace = null;
+        render();
+      }
+      if (!api || !nextPhone) return;
+      let data = null;
+      try { data = await api.load(nextPhone); }
+      catch { /* Never display the previous client's values after a failed read. */ }
+      if (revision !== clientRevision) return;
+      workspace = data;
       render();
     }
 
@@ -300,9 +319,10 @@
       }
       if (event.target.id !== 'clientFieldsEnabled' || !api || !requireWrites()) return;
       event.target.disabled = true;
-      try { await api.setEnabled(event.target.checked); workspace = await api.loadConfiguration(); }
-      catch { event.target.checked = !event.target.checked; notify('Не удалось изменить дополнительные поля'); }
-      finally { event.target.disabled = false; render(); }
+      const owner = api;
+      try { await owner.setEnabled(event.target.checked); if (api === owner) await loadConfiguration(); }
+      catch { if (api === owner) { event.target.checked = !event.target.checked; notify('Не удалось изменить дополнительные поля'); } }
+      finally { event.target.disabled = false; }
     }
 
     async function handleSubmit(event) {
@@ -328,12 +348,14 @@
           } catch { notify('Не удалось сохранить поле визита. Проверьте название, ключ и тип.'); }
           return;
         }
+        const owner = api;
         try {
-          await api.saveDefinition({
+          await owner.saveDefinition({
             fieldKey:$('#clientFieldKey').value.trim().toLowerCase(), label:$('#clientFieldLabel').value.trim(),
             fieldType:type, options:optionsList, required:$('#clientFieldRequired').checked,
             sortOrder:Number($('#clientFieldSort').value || 0)
           });
+          if (owner !== api) return;
           event.target.reset();
           definitionEditorOpen = false;
           await loadConfiguration();
@@ -343,7 +365,10 @@
       }
       if (event.target.id !== 'clientCustomFieldsForm') return;
       event.preventDefault();
-      if (!api || !selectedPhone || !requireWrites()) return;
+      if (!api || !selectedPhone || !workspace?.enabled || savingRevision === clientRevision || !requireWrites()) return;
+      const owner = api, phone = selectedPhone, revision = clientRevision;
+      const changes = [];
+      const controls = [...event.target.querySelectorAll('input,textarea,select,button')].filter(el => !el.disabled);
       const definitions = (workspace?.definitions || []).filter((item) => item.active);
       const error = $('#clientCustomFieldsError');
       if (error) error.hidden = true;
@@ -354,14 +379,31 @@
           const value = readValue(definition, input);
           const empty = value === null || value === '';
           if (empty && definition.required) throw new Error('required');
-          if (empty) await api.clearValue(definition.id, selectedPhone);
-          else await api.saveValue(definition.id, selectedPhone, value);
+          changes.push({ id:definition.id, value, empty });
         }
-        workspace = await api.load(selectedPhone);
+        savingRevision = revision;
+        controls.forEach(el => { el.disabled = true; });
+        for (const change of changes) {
+          if (api !== owner || !requireWrites()) return;
+          if (change.empty) await owner.clearValue(change.id, phone);
+          else await owner.saveValue(change.id, phone, change.value);
+        }
+        if (revision !== clientRevision) return;
+        const data = await owner.load(phone);
+        if (revision !== clientRevision) return;
+        workspace = data;
         render();
         notify('Дополнительные данные сохранены');
-      } catch {
-        if (error) { error.textContent = 'Заполните обязательные поля и проверьте значения.'; error.hidden = false; }
+      } catch (cause) {
+        if (error && revision === clientRevision) {
+          error.textContent = cause?.message === 'required'
+            ? 'Заполните обязательные поля.'
+            : 'Не удалось подтвердить сохранение всех полей. Проверьте значения и повторите.';
+          error.hidden = false;
+        }
+      } finally {
+        if (savingRevision === revision) savingRevision = null;
+        controls.forEach(el => { el.disabled = false; });
       }
     }
 

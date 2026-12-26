@@ -471,6 +471,7 @@
         const phone = normalizePhone(rawPhone);
         if (!name || !phone) { invalidCount += 1; continue; }
         if (existing.has(phone)) { existingCount += 1; continue; }
+        if (rows.has(phone)) invalidCount += 1;
         rows.set(phone, { phone, display_phone:String(rawPhone).slice(0,24), name, email:'', note:'', birthday:'', visit_count:0,
           total_spent_rub:0, last_visit_on:'', external_id:'', marketing_consent:null, personal_data_consent:null });
       }

@@ -34,7 +34,8 @@
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
   };
   const rpcMissing = error => /PGRST202|schema cache|does not exist|undefined function/i.test(`${error?.code || ''} ${error?.message || ''}`);
-  const visibleText = value => String(value ?? '').trim().slice(0, MAX_TEXT);
+  // The server may hold longer notes. The 500-character limit applies to new input.
+  const visibleText = value => String(value ?? '').trim();
   const mediaPurpose = value => value === 'after' ? 'after' : 'before';
 
   function normalizeMedia(value) {
@@ -136,7 +137,7 @@
         <details class="booking-result-description">
           <summary><span>${filled ? 'Описание сеанса' : 'Добавить описание'}</span><small data-client-result-description-summary>${filled ? `${filled} из 4` : 'Необязательно'}</small></summary>
           <div class="booking-visit-result-grid">
-            ${FIELD_DEFINITIONS.map(([key, label, placeholder]) => `<label class="booking-visit-result-field"><span>${label}</span><textarea name="client_result_${key}" rows="2" maxlength="${MAX_TEXT}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(result[key])}</textarea></label>`).join('')}
+            ${FIELD_DEFINITIONS.map(([key, label, placeholder]) => `<label class="booking-visit-result-field"><span>${label}</span><textarea name="client_result_${key}" rows="2" maxlength="${Math.max(MAX_TEXT, result[key].length)}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(result[key])}</textarea></label>`).join('')}
           </div>
         </details>
         <label class="booking-result-private-consent"><input type="checkbox" name="client_result_private_consent" ${result.private_storage_consent ? 'checked' : ''} ${hasPrivatePayload ? 'required' : ''}><span><strong>Сохранить результат в карточке клиента</strong><small>Фото и описание доступны только сотрудникам организации.</small></span></label>
