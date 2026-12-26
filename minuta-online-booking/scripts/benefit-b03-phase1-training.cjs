@@ -1,11 +1,23 @@
 'use strict';
 // Phase 1 (day D) of the B03 working acceptance on isolated synthetic training data in the production contour.
-// Repeat cohort (attempt 2, 2026-12-21): per-run synthetic phone derived from the run hash; read-only preflight requires exactly one prior training cohort (2026-12-17) and leaves it untouched.
+// Attempt 3: fixed UTC window, one dispatch, two untouched earlier cohorts.
 // Runs only inside the 20:00-24:00 UTC window (organization date = UTC date + 1); otherwise aborts read-only.
 // Logs and sealed evidence carry no secrets: no JWT, password, database URL, public_code, client name or phone.
 
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
+
+const EXPECTED_TAG = 'b03-phase1-a3-20261226';
+const EXPECTED_DATE = '2026-12-26';
+function cohortHex(commit) {
+  return crypto.createHash('sha256').update('B03/attempt3/' + commit).digest('hex').slice(0, 16);
+}
+function identityReceipt(commit, runId, ids) {
+  const fields = ['B03/attempt3', commit, runId, ids.slug, ids.org, ids.owner, ids.loc,
+    ids.client, ids.product, ids.instrument, ids.b1, ids.b2, ids.b3];
+  if (!fields.every(v => typeof v === 'string' && v.length)) throw new Error('incomplete_identity');
+  return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}
 
 const EXPECTED_REF = 'cawexmmrqjvothcbgjxr';
 const SEAL_INFO = 'B03T';
@@ -95,7 +107,8 @@ function openSealed(b64, context, privateKey) {
   return JSON.parse(plain.subarray(0, end).toString('utf8'));
 }
 
-function preflightSql() {
+function preflightSql(runHex) {
+  const phone = syntheticPhoneFor(runHex);
   return [
     'begin;',
     'set local row_security=off;',
@@ -135,6 +148,8 @@ function preflightSql() {
     " 'lifecycle_calls_sync',(select position('sync_minuta_benefit_expiry_v150' in p.prosrc)>0 from pg_proc p where p.oid=to_regprocedure('public.get_minuta_benefit_lifecycle_v150(uuid,uuid)')),",
     " 'stub_failclosed',(select position('benefit_not_available' in p.prosrc)>0 and p.prosrc not like '%book_minuta_appointment%' and p.prosrc not like '%insert into%' and p.prosrc not like '%update %' and p.prosrc not like '%benefit_redemptions%' and p.prosrc not like '%benefit_ledger%' and p.prosrc not like '%reserve_minuta%' from pg_proc p where p.oid=to_regprocedure('public.book_minuta_appointment_with_benefit_v115(uuid,text,uuid,uuid,date,time without time zone,text,text,text)')),",
     " 'tables_present',(select count(*) from (values ('organizations'),('organization_memberships'),('performer_profiles'),('locations'),('services'),('client_accounts'),('bookings'),('booking_outcomes'),('booking_events'),('benefit_products'),('benefit_product_services'),('organization_benefit_settings'),('client_benefit_instruments'),('benefit_instrument_service_balances'),('benefit_redemptions'),('benefit_ledger'),('benefit_audit_log'),('benefit_application_requests')) as expected(name) where to_regclass('public.'||expected.name) is not null),",
+    " 'prior_days',(select count(distinct (created_at at time zone 'UTC')::date) from public.organizations where public_slug like 'b03-training-%' and name='УЧЕБНАЯ ПРИЁМКА B03 (не клиент)' and (created_at at time zone 'UTC')::date in (date '2026-12-17',date '2026-12-21')),",
+    " 'unused',not exists(select 1 from public.client_accounts where normalized_phone='"+phone+"') and not exists(select 1 from auth.users where email='b03-training-"+runHex+"@example.invalid'),",
     " 'prior_cohort_phone',(select count(*) from public.client_accounts where normalized_phone='" + SYNTHETIC_PHONE + "'),",
     " 'prior_cohort_orgs',(select count(*) from public.organizations where public_slug like '" + SYNTHETIC_SLUG_PREFIX + "%')",
     ')::text;',
@@ -349,10 +364,10 @@ async function main(deps) {
     repository: null,
     runId: null,
     runUrl: null,
-    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC). Repeat cohort (attempt 2): after the 2026-12-18 phase-2 failure caused by a harness expectation bug (expired ledger row deltas are 0, not NULL), owner message 2026-12-21 ("ок сделай если можешь") approving a fresh phase-1+phase-2 cohort pair under the same contour, actor, objects, limits and settlement; the 2026-12-17 training organization stays untouched.',
-    attempt: 2,
-    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): one new isolated synthetic training organization for the repeat cohort (attempt 2); the 2026-12-17 training organization and everything else existing is left untouched; phase 1 executed once from the pinned tag commit by a one-time workflow inside the 20:00-24:00 UTC window.',
-    trigger: 'GitHub schedule (cron in the 20:00-24:00 UTC window; workflow_dispatch allowed as fallback) + read-only preflight window guard: Europe/Samara date = UTC date + 1 and UTC hour 20..23, otherwise abort before any mutation',
+    authorization: 'Owner approved attempt 3 on 2026-12-26 under PACKAGE-B03, isolated training data only.',
+    attempt: 3,
+    contour: 'Production '+EXPECTED_REF+' / minuta-production: attempt 3 only, no changes to earlier cohorts.',
+    trigger: 'Single workflow_dispatch b03-phase1-a3-20261226 20:00-24:00 UTC',
     actorRole: 'owner',
     productKind: 'certificate',
     entrypoint: 'public.apply_minuta_benefit_v149, public.issue_minuta_benefit, public.get_minuta_benefit_workspace, public.get_minuta_benefit_lifecycle_v150, public.set_minuta_benefits_enabled, public.upsert_minuta_benefit_product (staff cabinet path over PostgREST with the owner password-grant JWT); public.book_minuta_appointment_with_benefit_v115 with the publishable anon key; private public.apply_minuta_benefit is never called directly',
@@ -455,10 +470,13 @@ async function main(deps) {
   try {
     state.stage = 'env';
     startedMs = now().getTime();
-    sha = String(env.B03T_COMMIT || env.GITHUB_SHA || '');
+    sha = String(env.B03T_COMMIT || '');
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new StageError('env', 'bad_commit_sha');
     const eventName = String(env.GITHUB_EVENT_NAME || '');
-    if (eventName !== 'schedule' && eventName !== 'workflow_dispatch') throw new StageError('env', 'bad_event_name');
+    if (eventName !== 'workflow_dispatch') throw new StageError('env', 'bad_event_name');
+    if (env.GITHUB_RUN_ATTEMPT !== '1' || env.B03T_TAG !== EXPECTED_TAG ||
+        env.GITHUB_REPOSITORY !== 'aladushka9180-droid/anatomy-trainer' ||
+        !/^[1-9]\d{0,14}$/.test(env.GITHUB_RUN_ID || '')) throw new StageError('env', 'dispatch_binding');
     const ref = String(env.MINUTA_PRODUCTION_PROJECT_REF || '').trim().toLowerCase();
     if (ref !== EXPECTED_REF) throw new StageError('env', 'bad_project_ref');
     const srk = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -498,15 +516,19 @@ async function main(deps) {
     ev.eventName = eventName;
 
     state.stage = 'preflight';
-    const pf = lastJson(psql('preflight', preflightSql(), state.dbEnv.read));
+    const runHex = cohortHex(sha);
+    const phone = syntheticPhoneFor(runHex);
+    const pf = lastJson(psql('preflight', preflightSql(runHex), state.dbEnv.read));
     requireCheck(Number.isInteger(pf.server_major) && pf.server_major >= 15, 'server_major');
     for (const k of ['fn_v149', 'fn_private_apply', 'fn_issue', 'fn_upsert_product', 'fn_enable', 'fn_helper', 'fn_timezone', 'fn_workspace', 'fn_lifecycle', 'fn_sync', 'fn_stub']) requireCheck(pf[k] === true, k);
     for (const k of ['acl_authenticated_v149', 'acl_authenticated_issue', 'acl_authenticated_workspace', 'acl_authenticated_lifecycle', 'acl_anon_stub', 'r3_uses_business_date', 'r3_cert_cap', 'issue_uses_business_date', 'wrapper_uses_requests', 'workspace_uses_tz', 'sync_uses_org_clock', 'lifecycle_calls_sync', 'stub_failclosed']) requireCheck(pf[k] === true, k);
     for (const k of ['acl_anon_v149', 'acl_authenticated_private_apply']) requireCheck(pf[k] === false, k);
     requireCheck(pf.tables_present === 18, 'tables_present');
-    requireCheck(pf.prior_cohort_orgs === 1, 'prior_cohort_single');
+    requireCheck(pf.prior_cohort_orgs === 2 && pf.prior_days === 2, 'two_prior_cohorts');
+    requireCheck(pf.unused === true, 'unused_identity');
     requireCheck(pf.prior_cohort_phone === 1, 'prior_cohort_phone_single');
     requireCheck(DATE_RE.test(String(pf.utc_date)) && DATE_RE.test(String(pf.samara_date)) && Number.isInteger(pf.utc_hour), 'window_values');
+    requireCheck(pf.utc_date === EXPECTED_DATE, 'window_date');
     requireCheck(pf.utc_hour >= 20 && pf.utc_hour <= 23, 'window_hour');
     requireCheck(pf.samara_date === addDays(pf.utc_date, 1), 'window_samara_ahead');
     const D = String(pf.samara_date);
@@ -518,8 +540,6 @@ async function main(deps) {
     log('B03T_STAGE preflight ok server_major=' + pf.server_major + ' tables=18 utc_date=' + utcDate + ' samara_date=' + D + ' utc_hour=' + pf.utc_hour);
 
     state.stage = 'auth';
-    const runHex = randomBytes(8).toString('hex');
-    const phone = syntheticPhoneFor(runHex);
     email = 'b03-training-' + runHex + '@example.invalid';
     password = randomBytes(24).toString('base64url');
     const created = await adminCall('auth', 'POST', '/users', { email, password, email_confirm: true, user_metadata: { synthetic_training: 'B03' }, app_metadata: { synthetic_training: true } });
@@ -730,7 +750,9 @@ async function main(deps) {
     ev.limits = { cohorts: 1, rpcDispatches: dispatches, rpcLimit: RPC_LIMIT, snapshots: state.snapshotsTaken, snapshotsLimit: SNAPSHOT_LIMIT, windowSeconds: Math.round((now().getTime() - startedMs) / 1000) };
     ev.checkCount = checks.length;
     ev.checks = checks;
+    const receipt = identityReceipt(sha, env.GITHUB_RUN_ID, ids);
     sealAndPrint();
+    log('B03T_RECEIPT ' + receipt);
     log('B03T_OK phase=1 stage=done checks=' + checks.length + ' dispatches=' + dispatches + ' snapshots=' + state.snapshotsTaken + ' owner_not_banned=true');
     return { ok: true, evidence: ev };
   } catch (error) {
