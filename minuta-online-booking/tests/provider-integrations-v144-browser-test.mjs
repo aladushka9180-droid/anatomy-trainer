@@ -419,6 +419,8 @@ try {
       assert.equal(await page.locator('#providerIntegrationsUnavailable').isVisible(), true);
       assert.equal(await page.locator('#providerIntegrationsWorkspace').isVisible(), false);
       assert.equal(await page.locator('#providerIntegrationsState').textContent(), 'Статус не проверен');
+      assert.equal(await dikidiDraftButton.isDisabled(), false, 'Failed verification must release the completed write');
+      assert.equal(await dikidiAccount.isDisabled(), false);
       await page.locator('#reloadProviderIntegrations').click();
       await page.locator('#providerIntegrationsWorkspace').waitFor({ state:'visible' });
       assert.equal(await dikidiAccount.inputValue(),'studio-lost-readback');

@@ -637,7 +637,13 @@
           ? 'Соединение включено вне стенда — не изменяется.'
           : `Черновик ${provider === 'dikidi' ? 'календаря 1' : 'календаря 2'} сохранён`;
       }
-      renderProvider(provider);
+      if (payload) renderProvider(provider);
+      else {
+        // Failed readback hides the workspace. Release only this draft's pending state.
+        const submit = form.querySelector('button[type="submit"]');
+        if (submit) { submit.disabled = lockedFor(provider); submit.textContent = 'Сохранить черновик'; }
+        if (input) input.disabled = lockedFor(provider);
+      }
       notify(message);
     }
 
