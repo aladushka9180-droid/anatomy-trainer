@@ -24,10 +24,13 @@ const required = [
   'client-files-and-visit-notes', 'client-private-results', 'client-retention',
   'client-page-appearance', 'operation-result-uncertain'
 ];
+const revisedInDecember = new Set([
+  'client-files-and-visit-notes', 'client-private-results', 'client-retention', 'operation-result-uncertain'
+]);
 for (const slug of required) {
   const article = articles.find(item => item.slug === slug);
   assert.ok(article, `Нет новой статьи ${slug}`);
-  assert.equal(article.updatedAt, '5 октября 2026', `${slug}: нет даты редакции`);
+  assert.equal(article.updatedAt, revisedInDecember.has(slug) ? '26 декабря 2026' : '5 октября 2026', `${slug}: нет даты редакции`);
   assert.equal(article.reviewedAt, undefined, `${slug}: редакция не должна подменять живую проверку`);
 }
 

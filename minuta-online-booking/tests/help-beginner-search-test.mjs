@@ -10,12 +10,20 @@ const score = vm.runInNewContext(source.slice(source.indexOf('function normalize
 const articles = ctx.window.MINUTA_HELP_ARTICLES;
 const cases = {
   specialist:{
+    'как начать':'first-booking','закрыть завтра':'schedule-date-exceptions','ушла в отпуск':'add-staff-absence',
+    'клиент передумал':'confirm-or-delete-booking','отменить одну запись':'confirm-or-delete-booking',
+    'где взять ссылку':'booking-widget','как удалить запись':'confirm-or-delete-booking','как добавить услугу':'add-service',
+    'клиент не пришел':'record-visit-result-and-payment','нет свободных окон':'booking-visibility-diagnostics',
     'мои записи':'personal-calendar','чат с клиентом':'messages-inbox','обращения':'feedback-status','поддержка':'contact-support',
     'как написать клиенту':'message-booking','внешние календари':'external-calendars',
     'нет свободного времени':'booking-visibility-diagnostics','не видно услугу':'booking-visibility-diagnostics',
     'первый клиент':'first-booking','журнал обмена':'test-exchange','как сделать выходной':'schedule-date-exceptions'
   },
   client:{
+    'потерял ссылку':'find-booking','забыл время записи':'find-booking','когда я записана':'find-booking',
+    'деньги списались':'client-prepayment','оплата не прошла':'client-prepayment','не пришло напоминание':'client-reminder',
+    'как перенести визит':'reschedule','нет интернета':'client-offline-request','как написать мастеру':'contact-specialist',
+    'записаться на массаж':'book-online',
     'где моя запись':'find-booking','не могу войти':'client-login-help','нет мест':'client-no-slots',
     'не пришло уведомление':'client-reminder','хочу отменить запись':'reschedule','как записаться':'book-online',
     'расписание':'book-online','свободные окна':'book-online','как получить напоминание':'connect-telegram',
