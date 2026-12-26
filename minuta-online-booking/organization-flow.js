@@ -18,11 +18,23 @@
     const locations = (organization?.locations || []).filter(item => item.active === true && String(item.address || '').trim());
     const members = (organization?.members || []).filter(item => item.active === true && item.is_bookable === true);
     const scoped = state === 'ready' && String(response?.organization_id || '') === String(organization?.id || '');
-    const limited = scoped && !['owner', 'admin'].includes(organization.current_role);
-    const services = scoped ? (response.services || []).filter(item => item.active !== false && members.some(member => member.user_id === item.performer_id) && Number(item.duration_minutes) > 0 && String(item.name || '').trim()) : [];
-    const shifts = scoped ? (response.shifts || []).filter(item => item.active === true && item.shift_date >= start && item.shift_date <= end && locations.some(location => location.id === item.location_id) && members.some(member => member.user_id === item.performer_id) && clock(item.start_time) && clock(item.end_time) && timeMinutes(item.end_time) > timeMinutes(item.start_time) && !(response.absences || []).some(absence => absence.active === true && absence.performer_id === item.performer_id && item.shift_date >= absence.starts_on && item.shift_date <= absence.ends_on)) : [];
-    const servicesMissing = members.filter(member => !services.some(service => service.performer_id === member.user_id)).length;
-    const shiftsMissing = members.filter(member => !shifts.some(shift => shift.performer_id === member.user_id)).length;
+    const manager = role => ['owner', 'admin'].includes(role);
+    const limited = scoped && (!manager(organization.current_role) || response.can_manage_team === false
+      || (response.current_role != null && !manager(response.current_role)));
+    const memberIds = new Set(members.map(member => member.user_id));
+    const locationIds = new Set(locations.map(location => location.id));
+    const absences = new Map();
+    for (const absence of scoped ? response.absences || [] : []) {
+      if (absence.active !== true || !memberIds.has(absence.performer_id)) continue;
+      if (!absences.has(absence.performer_id)) absences.set(absence.performer_id, []);
+      absences.get(absence.performer_id).push(absence);
+    }
+    const services = scoped ? (response.services || []).filter(item => item.active !== false && memberIds.has(item.performer_id) && Number(item.duration_minutes) > 0 && String(item.name || '').trim()) : [];
+    const shifts = scoped ? (response.shifts || []).filter(item => item.active === true && item.shift_date >= start && item.shift_date <= end && locationIds.has(item.location_id) && memberIds.has(item.performer_id) && clock(item.start_time) && clock(item.end_time) && timeMinutes(item.end_time) > timeMinutes(item.start_time) && !absences.get(item.performer_id)?.some(absence => item.shift_date >= absence.starts_on && item.shift_date <= absence.ends_on)) : [];
+    const withService = new Set(services.map(item => item.performer_id));
+    const withShift = new Set(shifts.map(item => item.performer_id));
+    const servicesMissing = members.length - withService.size;
+    const shiftsMissing = members.length - withShift.size;
     return [
       { done: locations.length > 0, detail: locations.length ? `${locations[0].name} · ${locations[0].address}` : 'Активный филиал с адресом', id: locations[0]?.id },
       { done: members.length > 0, detail: members.length ? members.map(item => item.display_name || 'Сотрудник').join(', ') : 'Действующий сотрудник, принимающий клиентов', id: members[0]?.user_id },
@@ -36,7 +48,8 @@
     const root = document.getElementById('organizationOverviewSection');
     let organization = null, payload = null, state = 'idle', revision = 0, selected = null, expanded = false, wasVisible = false, disposed = false, hadComplete = false;
     let request = null, form, observer, draft = null, submitted = null, scopeId = '', sessionKey = '';
-    let start = '', end = '';
+    let start = '', end = '', dayTimer, copyRevision = 0;
+    const drafts = new Map();
     const find = selector => root?.querySelector(selector);
     const visible = () => Boolean(root && !root.closest('[hidden]') && root.getAttribute('aria-hidden') !== 'true');
 
@@ -62,18 +75,38 @@
       root.addEventListener('click', handleClick);
       form.addEventListener('input', () => { draft = find('#organizationName').value; });
       form.addEventListener('submit', event => {
-        if (saveButton.disabled) { event.preventDefault(); event.stopPropagation(); return; }
+        if (saveButton.disabled || !organization?.can_manage) { event.preventDefault(); event.stopPropagation(); return; }
         submitted = { id: organization?.id, name: find('#organizationName').value.trim() };
       }, true);
       document.addEventListener('click', handleBrandClick, true);
+      document.addEventListener('visibilitychange', checkDay);
       observer = new MutationObserver(checkVisibility);
       [root, root.closest('[data-provider-panel]'), document.getElementById('organizationWorkspace'), document.getElementById('dashboard')].filter(Boolean).forEach(node => observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'class'] }));
     }
 
     function checkVisibility() {
       const shown = visible();
-      if (shown && !wasVisible && organization?.id) void load();
+      if (!shown) clearTimeout(dayTimer);
+      if (shown && !wasVisible && organization?.id) {
+        // The shift RPC alone cannot refresh the address, role or public booking flag.
+        const refresh = new Event('minuta:refresh-organization', { cancelable: true });
+        if (root.dispatchEvent(refresh)) void load();
+        else {
+          revision++; request = null; payload = null; state = 'loading'; render();
+        }
+      }
       wasVisible = shown;
+    }
+    function checkDay() {
+      if (!organization || disposed || document.hidden || !visible()) return;
+      if (day(now()) !== start) void load();
+      else scheduleDayCheck();
+    }
+    function scheduleDayCheck() {
+      clearTimeout(dayTimer);
+      // Project calendar: midnight in Samara (UTC+4).
+      const midnight = Date.parse(addDays(start, 1) + 'T00:00:00+04:00');
+      dayTimer = setTimeout(checkDay, Math.max(100, midnight - now().getTime() + 50));
     }
     function handleBrandClick(event) {
       if (event.target.closest('[data-edit-provider-business]') && organization?.can_manage) openRename();
@@ -118,9 +151,10 @@
 
     async function load() {
       if (disposed || !organization?.id || !getCurrentUser()?.id) return { ok: false };
-      if (request) return request;
+      if (request && start === day(now())) return request;
+      if (find('.of-notice').textContent === 'Настройки проверены') find('.of-notice').textContent = '';
       const id = organization.id, user = getCurrentUser().id, generation = getSessionGeneration(), token = ++revision;
-      start = day(now()); end = addDays(start, 13); payload = null; state = 'loading'; render();
+      start = day(now()); end = addDays(start, 13); scheduleDayCheck(); payload = null; state = 'loading'; render();
       const operation = (async () => {
         let timer, response;
         try {
@@ -129,7 +163,7 @@
         finally { clearTimeout(timer); }
         if (disposed || token !== revision || organization?.id !== id || !sessionIsCurrent(user, generation)) return { ok: false, stale: true };
         const data = response?.data;
-        if (response?.error || String(data?.organization_id || '') !== String(id) || !['services', 'shifts', 'absences'].every(key => Array.isArray(data?.[key]))) { state = 'error'; payload = null; }
+        if (response?.error || String(data?.organization_id || '') !== String(id) || !['services', 'shifts', 'absences'].every(key => Array.isArray(data?.[key]) && data[key].every(item => item && typeof item === 'object' && !Array.isArray(item)))) { state = 'error'; payload = null; }
         else { state = 'ready'; payload = data; }
         render(); return { ok: state === 'ready' };
       })();
@@ -139,14 +173,30 @@
 
     function setOrganization(next) {
       const nextSessionKey = `${getCurrentUser()?.id || ''}:${getSessionGeneration()}`;
-      if (sessionKey !== nextSessionKey) { scopeId = ''; draft = null; submitted = null; if (form) form.hidden = true; }
+      if (sessionKey !== nextSessionKey || !next) { drafts.clear(); clearTimeout(dayTimer); scopeId = ''; draft = null; submitted = null; if (form) form.hidden = true; }
       sessionKey = nextSessionKey;
       const changed = Boolean(next && scopeId !== next.id);
+      if (changed && scopeId && draft !== null && draft !== organization?.name) drafts.set(scopeId, draft);
+      if (changed || !next?.can_manage) {
+        copyRevision++;
+        find('.of-notice').textContent = '';
+        find('#organizationError').hidden = true;
+        find('#organizationError').textContent = '';
+      }
       revision += 1; request = null; payload = null; state = 'idle';
       organization = next ? { ...next, locations: (next.locations || []).map(item => ({ ...item })), members: (next.members || []).map(item => ({ ...item })) } : null;
       if (changed) { selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; if (form) form.hidden = true; }
-      if (!next) return;
+      if (!next) { wasVisible = false; return; }
       scopeId = next.id;
+      if (!next.can_manage) {
+        draft = null; submitted = null; form.hidden = true;
+      } else if (changed && drafts.has(scopeId)) {
+        draft = drafts.get(scopeId);
+        find('#organizationName').value = draft;
+        form.hidden = false;
+      }
+      drafts.delete(scopeId);
+      find('[data-org-action="copy"]').disabled = !next.public_slug;
       if (submitted?.id === next.id) {
         if (next.name === submitted.name) {
           const changedWhileSaving = draft !== null && draft.trim() !== submitted.name;
@@ -158,7 +208,8 @@
         else if (draft !== null) find('#organizationName').value = draft;
       } else if (!changed && !form.hidden && draft !== null) find('#organizationName').value = draft;
       render();
-      if (visible()) return load();
+      wasVisible = visible();
+      if (wasVisible) return load();
       return Promise.resolve({ ok: false, pending: true });
     }
 
@@ -170,9 +221,23 @@
       document.querySelector(`#organizationSectionNav [data-section-target="${step.section}"]`)?.click();
       let target = document.getElementById(step.target || step.section);
       const id = configuration(organization, payload, state, start, end)[index]?.id;
-      if (index === 0 && id) target = Array.from(document.querySelectorAll('[data-location-card]')).find(node => node.dataset.locationCard === id) || target;
-      if (index === 1 && id) target = Array.from(document.querySelectorAll('[data-member-card]')).find(node => node.dataset.memberCard === id) || target;
+      if (index === 0 && id) target = Array.from(document.querySelectorAll('[data-location-card], [data-people-location]')).find(node => (node.dataset.locationCard || node.dataset.peopleLocation) === id) || target;
+      if (index === 1 && id) target = Array.from(document.querySelectorAll('[data-member-card], [data-people-member]')).find(node => (node.dataset.memberCard || node.dataset.peopleMember) === id) || target;
       if (target?.tagName === 'DETAILS') target.open = true;
+      if (index < 2 && target) {
+        const targetOrg = organization.id;
+        // Let the host navigation focus its section and mobile details finish closing.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (disposed || targetOrg !== organization?.id || !target.isConnected || target.closest('[hidden]')) return;
+          const field = target.querySelector('input:not([type="hidden"]):not(:disabled),select:not(:disabled),button:not(:disabled)');
+          const nav = document.getElementById('organizationSectionNav');
+          const bar = nav?.closest('.organization-group-navigation') || nav;
+          const top = (bar?.getBoundingClientRect().height || 0) + 24;
+          window.scrollBy({ top: target.getBoundingClientRect().top - top, behavior: 'instant' });
+          field?.focus({ preventScroll: true });
+        }));
+        return;
+      }
       target?.scrollIntoView({ block: 'start', behavior: 'auto' });
       target?.querySelector('input:not([type="hidden"]),select,button')?.focus({ preventScroll: true });
     }
@@ -188,12 +253,18 @@
       if (action === 'open') navigate(Number(button.dataset.orgIndex));
       if (action === 'retry') { const result = await load(); if (result.ok) find('.of-notice').textContent = 'Настройки проверены'; }
       if (action === 'copy') {
-        try { await navigator.clipboard.writeText(String(organization.public_slug || '')); find('.of-notice').textContent = 'Код скопирован'; }
-        catch { notify('Не удалось скопировать код. Его можно выделить в данных для поддержки.'); }
+        const token = ++copyRevision;
+        find('.of-notice').textContent = '';
+        if (!organization?.public_slug) return;
+        try {
+          await navigator.clipboard.writeText(String(organization.public_slug));
+          if (token === copyRevision) find('.of-notice').textContent = 'Код скопирован';
+        }
+        catch { if (token === copyRevision) notify('Не удалось скопировать код. Его можно выделить в данных для поддержки.'); }
       }
     }
-    function reset() { revision += 1; request = null; organization = null; payload = null; state = 'idle'; selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; scopeId = ''; if (form) form.hidden = true; }
-    function dispose() { reset(); disposed = true; observer?.disconnect(); root?.removeEventListener('click', handleClick); document.removeEventListener('click', handleBrandClick, true); }
+    function reset() { clearTimeout(dayTimer); drafts.clear(); copyRevision++; revision += 1; request = null; organization = null; payload = null; state = 'idle'; selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; scopeId = ''; if (form) form.hidden = true; }
+    function dispose() { reset(); disposed = true; document.removeEventListener('visibilitychange', checkDay); observer?.disconnect(); root?.removeEventListener('click', handleClick); document.removeEventListener('click', handleBrandClick, true); }
     return { bind: mount, setOrganization, load, reset, dispose };
   }
   window.MinutaOrganizationFlow = { createController, configuration };

@@ -203,8 +203,10 @@
       $('#organizationRoleBadge').textContent = roleLabels[organization.current_role] || 'Участник';
       if ($('#teamBadge')) $('#teamBadge').textContent = String(members.filter(item => item.active).length || 1);
       $('#organizationTitle').textContent = organization.name;
-      $('#organizationAvatar').textContent = organization.name.slice(0, 1).toUpperCase();
-      $('#organizationSlug').textContent = `Код организации: ${organization.public_slug}`;
+      $('#organizationAvatar').textContent = (typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter('ru').segment(organization.name).containing(0)?.segment
+        : Array.from(organization.name)[0])?.toUpperCase() || '';
+      $('#organizationSlug').textContent = `Код организации: ${organization.public_slug || 'не указан'}`;
       $('#organizationPublicState').textContent = organization.public_booking_enabled
         ? 'Онлайн-запись команды включена'
         : 'Онлайн-запись команды пока выключена';
@@ -212,7 +214,14 @@
       $('#organizationName').disabled = !canManage;
       $('#organizationForm').querySelector('button').hidden = !canManage;
       $('#organizationSwitcherField').hidden = availableOrganizations.length < 2;
-      switcher.innerHTML = availableOrganizations.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === organization.id ? 'selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(roleLabels[item.current_role] || item.current_role)}</option>`).join('');
+      const labels = availableOrganizations.map(item => `${item.name} · ${roleLabels[item.current_role] || item.current_role}`);
+      const occurrences = new Map();
+      for (const label of labels) occurrences.set(label, (occurrences.get(label) || 0) + 1);
+      switcher.innerHTML = availableOrganizations.map((item, index) => {
+        const label = labels[index];
+        const suffix = occurrences.get(label) > 1 && item.public_slug ? ' · ' + item.public_slug : '';
+        return `<option value="${escapeHtml(item.id)}" ${item.id === organization.id ? 'selected' : ''}>${escapeHtml(label + suffix)}</option>`;
+      }).join('');
 
       $('#locationsCount').textContent = String(locations.filter(item => item.active).length);
       $('#locationsList').innerHTML = locations.length ? locations.map(location => locationCard(location, canManage)).join('') : emptyState('Филиалов пока нет', 'Добавьте первое место работы.');
@@ -417,6 +426,11 @@
 
     function bind() {
       people?.bind();
+      $('#organizationOverviewSection')?.addEventListener('minuta:refresh-organization', event => {
+        if (write || availability !== 'ready') return;
+        event.preventDefault();
+        void load();
+      });
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', handleClick);
       document.addEventListener('change', handleChange);
