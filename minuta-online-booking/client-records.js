@@ -43,7 +43,7 @@
     let organization = null, client = null, rows = [], remote = null;
     let generation = 0, loading = false, busy = false, more = false, offset = 0, historyLimit = 8;
     let currentView = 'history';
-    let host = null, errorText = '', pending = null;
+    let host = null, errorText = '', pendingNote = null, pendingFile = null, interrupted = false;
     const $ = selector => host?.querySelector(selector);
     function token() { return {generation, ...getContext(), organizationId:organization?.id, phone:client?.phone}; }
     function current(t) {
@@ -56,7 +56,7 @@
         [error?.code,error?.message].join(' ')) || Number(error?.statusCode || error?.status) === 403;
     }
     function clearMaterials() {
-      rows=[]; offset=0; more=false; pending=null; remote=null;
+      rows=[]; offset=0; more=false; pendingNote=null; pendingFile=null; remote=null;
     }
     function message(error) {
       const code = String(error?.message || '');
@@ -118,7 +118,7 @@
       const notes = timeline('notes');
       const enabled = remote?.enabled===true;
       const gate = !remote ? '' : enabled ? '' : `<div class="cr-gate"><p>Файлы и заметки к визитам хранятся в закрытом разделе организации.</p>${remote.can_enable?'<button type="button" class="cr-button" data-cr-enable>Включить файлы и заметки</button>':'<span class="cr-meta">Включить этот раздел может владелец или администратор.</span>'}</div>`;
-      const status = `<div class="cr-status" role="status" aria-live="polite">${escape(errorText || (loading?'Загружаем материалы…':''))}${errorText?'<button type="button" class="cr-link" data-cr-reload>Повторить загрузку</button>':''}</div>`;
+      const status = `<div class="cr-status" role="status" aria-live="polite">${escape(errorText || (loading?'Загружаем материалы…':interrupted?'Права изменились. Перед повтором проверьте, сохранились ли материалы.':''))}${errorText?'<button type="button" class="cr-link" data-cr-reload>Повторить загрузку</button>':''}</div>`;
       host.innerHTML = `<section class="cr-view" data-cr-view="history">
         <div class="cr-timeline">${history.slice(0,historyLimit).map(entryMarkup).join('') || '<p class="cr-empty">История появится после первой записи.</p>'}</div>
         ${history.length>historyLimit?'<button type="button" class="cr-link" data-cr-history-more>Показать ещё</button>':''}<p class="cr-meta cr-history-note">Оплаты показаны по текущему итогу каждого визита.</p></section>
@@ -166,8 +166,8 @@
     async function mutate(action) {
       if(busy || loading || !requireWrites() || !client || !organization?.id) return;
       const t=token(); setBusy(true); errorText='';
-      try { await action(t); if(current(t)){pending=null;await load();} }
-      catch(error) { if(current(t)){if(/client_record_upload_expired/.test(String(error?.message)))pending=null;showActionError(error);} }
+      try { await action(t); if(current(t))await load(); }
+      catch(error) { if(current(t)){if(/client_record_upload_expired/.test(String(error?.message)))pendingFile=null;showActionError(error);} }
       finally { if(current(t))setBusy(false); }
     }
     async function saveNote(form) {
@@ -175,26 +175,26 @@
       if(!body) return;
       await mutate(async t=>{
         const key=JSON.stringify(['note',booking,body]);
-        if(pending?.key!==key)pending={key,id:global.crypto.randomUUID()};
-        await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:pending.id,p_booking:booking,p_kind:'note',p_body:body});
-        if(current(t)){form.reset();$('.cr-composer')?.removeAttribute('open');}
+        if(pendingNote?.key!==key)pendingNote={key,id:global.crypto.randomUUID()};
+        await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:pendingNote.id,p_booking:booking,p_kind:'note',p_body:body});
+        if(current(t)){pendingNote=null;form.reset();$('.cr-composer')?.removeAttribute('open');}
       });
     }
     async function upload(form) {
       const file=form.elements.file.files[0],booking=form.elements.file_booking.value||null;
       if(!file) return;
       await mutate(async t=>{
-        if(pending?.file!==file || pending.booking!==booking){
+        if(pendingFile?.file!==file || pendingFile.booking!==booking){
           const prepared=await prepareFile(file);
           if(!current(t))return;
-          pending={file,booking,id:global.crypto.randomUUID(),prepared};
+          pendingFile={file,booking,id:global.crypto.randomUUID(),prepared};
         }
         if(!current(t))return;
-        const attempt=pending, prepared=attempt.prepared;
+        const attempt=pendingFile, prepared=attempt.prepared;
         const record=await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:attempt.id,p_booking:booking,
           p_kind:'file',p_body:'',p_file_name:prepared.name.slice(0,180),p_mime_type:prepared.type,p_byte_size:prepared.blob.size});
         if(!current(t))return;
-        if(record.ready){form.reset();return;}
+        if(record.ready){pendingFile=null;form.reset();return;}
         if(!attempt.uploaded){
           const result=await db.storage.from(BUCKET).upload(record.object_path,prepared.blob,{contentType:prepared.type,cacheControl:'0',upsert:false});
           // A lost upload response is safe to retry with the same opaque path.
@@ -203,7 +203,7 @@
         }
         if(!current(t))return;
         await rpc('complete_minuta_client_file',{p_id:record.id});
-        if(current(t))form.reset();
+        if(current(t)){pendingFile=null;form.reset();}
       });
     }
     async function download(id) {
@@ -247,11 +247,21 @@
       host.dataset.crView = currentView;
       host.querySelectorAll('[data-cr-view]').forEach(view=>{ view.hidden = view.dataset.crView !== currentView; });
     }
-    function reset(){generation++;client=null;rows=[];remote=null;pending=null;loading=false;busy=false;more=false;offset=0;historyLimit=8;errorText='';currentView='history';if(host){host.replaceChildren();host.hidden=true;}}
+    function reset(){generation++;client=null;clearMaterials();interrupted=false;loading=false;busy=false;historyLimit=8;errorText='';currentView='history';if(host){host.replaceChildren();host.hidden=true;}}
     return {bind,reset,setView,
       setOrganization(value){
-        if(organization?.id===value?.id){organization=value;return;}
-        reset();organization=value;
+        const sameOrganization=organization?.id===value?.id;
+        if(sameOrganization && organization?.current_role===value?.current_role)return;
+        const previous=sameOrganization && client, view=currentView;
+        const uncertain=Boolean(interrupted || busy || pendingNote || pendingFile);
+        reset();
+        // Keep a snapshot even when the caller updates the same object in place.
+        organization=value && {id:value.id,current_role:value.current_role};
+        if(previous){
+          interrupted=uncertain;
+          client=previous;currentView=view;host.hidden=false;
+          render();void load();
+        }
       },
       setClient(value){
         if(!host)return;

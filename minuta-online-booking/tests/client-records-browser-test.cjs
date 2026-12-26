@@ -134,9 +134,48 @@ const root = path.resolve(__dirname,'..');
         await new Promise(ok=>setTimeout(ok,0));
         cleared.push(!one('.cr-file')&&!one('[data-cr-upload]')&&!one('#clientRecords').textContent.includes('private note'));
       }
-      return {bodies,draft,invalid,retained,blocked,unlinked,cleared};
+      const attempts=[], offsets=[], committed=new Set();
+      const org={id:'same',current_role:'admin'};
+      const tick=()=>new Promise(ok=>setTimeout(ok,0));
+      let release, completes=0, loseNote=false;
+      db.rpc=async(name,p)=>{
+        if(name==='get_minuta_client_records'){
+          offsets.push(p.p_offset);
+          const entries=org.current_role==='admin'?Array.from({length:31},(_,i)=>({
+            id:String(i+p.p_offset),kind:'file',file_name:'restricted.pdf',byte_size:10
+          })):[];
+          if(p.p_offset)await new Promise(ok=>{release=ok;});
+          return {data:{enabled:true,entries}};
+        }
+        if(name==='complete_minuta_client_file'){
+          completes++;committed.add(p.p_id);return {error:{message:'offline'}};
+        }
+        attempts.push(p.p_id);
+        const ready=committed.has(p.p_id);
+        if(p.p_kind==='note'){
+          committed.add(p.p_id);
+          if(loseNote){loseNote=false;return {error:{message:'offline'}};}
+        }
+        return {data:{id:p.p_id,ready,object_path:'synthetic'}};
+      };
+      controller.setOrganization(org);controller.setClient(client);await tick();
+      db.storage.from=()=>({upload:async()=>({data:{}})});
+      const note=async text=>{
+        const form=one('[data-cr-note]');form.elements.note.value=text;form.requestSubmit();await done();
+      };
+      selected('D');upload().elements.file_booking.value=booking;upload().requestSubmit();await done();
+      await note('one');upload().requestSubmit();await done();
+      loseNote=true;await note('two');selected('E');upload().requestSubmit();await done();await note('two');
+      const stable=attempts.length===6 && attempts[0]===attempts[2] && attempts[3]===attempts[5] && completes===2;
+      offsets.length=0;
+      one('[data-cr-view="files"] [data-cr-more]').click();
+      org.current_role='specialist';controller.setOrganization(org);
+      const immediate=!one('.cr-file')&&!one('[data-cr-upload]');
+      release();await tick();
+      const scoped=immediate&&!one('.cr-file')&&Boolean(upload())&&upload().elements.file.files.length===0;
+      return {bodies,draft,invalid,retained,blocked,unlinked,cleared,stable,scoped,offsets};
     });
-    assert.deepEqual(checks,{bodies:['%PDF-A','%PDF-B'],draft:'Draft',invalid:true,retained:'%PDF-C',blocked:true,unlinked:true,cleared:[true,true]});
+    assert.deepEqual(checks,{bodies:['%PDF-A','%PDF-B'],draft:'Draft',invalid:true,retained:'%PDF-C',blocked:true,unlinked:true,cleared:[true,true],stable:true,scoped:true,offsets:[30,0]});
     await page.evaluate(rpc=>{db.rpc=rpc;},originalRpc);
     await originalRpc.dispose();
     // Delayed reads cannot repopulate a signed-out user's DOM.
