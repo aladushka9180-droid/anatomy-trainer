@@ -875,7 +875,10 @@
             ? 'зарезервировано ' + moneyMinor(item.reserved_refund_amount_minor)
             : remaining >= 100 ? 'доступно к возврату ' + moneyMinor(remaining)
             : remaining > 0 ? 'остаток ' + moneyMinor(remaining) + ' · минимум для возврата 1 ₽' : '';
-          return row(item.created_at, 'Платёж · ' + moneyMinor(item.amount_minor), statusLabel(item.status) + ' · ' + storeLabel(item.environment), balance);
+          const returned = remaining === null ? 0 : minorInteger(item.refunded_amount_minor);
+          const refundInfo = !returned ? '' : returned === minorInteger(item.captured_amount_minor)
+            ? ' · возвращено полностью' : ' · частично возвращено ' + moneyMinor(returned);
+          return row(item.created_at, 'Платёж · ' + moneyMinor(item.amount_minor), statusLabel(item.status) + refundInfo + ' · ' + storeLabel(item.environment), balance);
         }),
         ...refunds.map(item => row(item.created_at, 'Возврат · ' + moneyMinor(item.amount_minor),
           refundStatusLabel(item.status) + ' · ' + (item.reason || 'Без пояснения'),

@@ -150,27 +150,27 @@ function reportAvailableScheduleMinutes(range) {
     const dayStart = minutesFromTime(row.start_time);
     const dayEnd = minutesFromTime(row.end_time);
     if (!/^\d{2}:\d{2}/.test(String(row.start_time || '')) || !/^\d{2}:\d{2}/.test(String(row.end_time || '')) || dayEnd <= dayStart) return null;
-    let dayMinutes = dayEnd - dayStart;
+    const blocked = [];
     if (row.break_enabled) {
       const breakStartValue = row.break_start_time || row.break_start;
       const breakEndValue = row.break_end_time || row.break_end;
       const breakStart = minutesFromTime(breakStartValue);
       const breakEnd = minutesFromTime(breakEndValue);
       if (!/^\d{2}:\d{2}/.test(String(breakStartValue || '')) || !/^\d{2}:\d{2}/.test(String(breakEndValue || '')) || breakEnd <= breakStart) return null;
-      dayMinutes -= Math.max(0, Math.min(dayEnd, breakEnd) - Math.max(dayStart, breakStart));
+      blocked.push([breakStart, breakEnd]);
     }
     const exceptions = daysOff.filter(item => String(item.date || item.day_off_date || '') === dateIso);
     for (const exception of exceptions) {
       if (exception.all_day === true || exception.is_all_day === true) {
-        dayMinutes = 0;
+        blocked.push([dayStart, dayEnd]);
         break;
       }
       const exceptionStartValue = exception.start_time;
       const exceptionEndValue = exception.end_time;
       if (!/^\d{2}:\d{2}/.test(String(exceptionStartValue || '')) || !/^\d{2}:\d{2}/.test(String(exceptionEndValue || ''))) return null;
-      dayMinutes -= Math.max(0, Math.min(dayEnd, minutesFromTime(exceptionEndValue)) - Math.max(dayStart, minutesFromTime(exceptionStartValue)));
+      blocked.push([minutesFromTime(exceptionStartValue), minutesFromTime(exceptionEndValue)]);
     }
-    available += Math.max(0, dayMinutes);
+    available += reportOpenMinutes(dayStart, dayEnd, blocked);
   }
   return available;
 }
@@ -460,13 +460,11 @@ function reportHeatmapAvailability(range, bands) {
     if (dayEnd <= dayStart) continue;
     const exceptions = daysOff.filter(item => String(item.date || item.day_off_date || '') === dateIso);
     if (exceptions.some(item => item.all_day === true || item.is_all_day === true)) continue;
+    const blocked = exceptions.filter(item => item.start_time && item.end_time)
+      .map(item => [minutesFromTime(item.start_time), minutesFromTime(item.end_time)]);
+    if (row.break_enabled) blocked.push([minutesFromTime(row.break_start_time || row.break_start), minutesFromTime(row.break_end_time || row.break_end)]);
     bands.forEach((band, bandIndex) => {
-      let minutes = Math.max(0, Math.min(dayEnd, band.to) - Math.max(dayStart, band.from));
-      if (row.break_enabled) minutes -= Math.max(0, Math.min(band.to, minutesFromTime(row.break_end_time || row.break_end), dayEnd) - Math.max(band.from, minutesFromTime(row.break_start_time || row.break_start), dayStart));
-      exceptions.filter(item => item.start_time && item.end_time).forEach(item => {
-        minutes -= Math.max(0, Math.min(band.to, minutesFromTime(item.end_time), dayEnd) - Math.max(band.from, minutesFromTime(item.start_time), dayStart));
-      });
-      result[bandIndex][weekday] += Math.max(0, minutes);
+      result[bandIndex][weekday] += reportOpenMinutes(Math.max(dayStart, band.from), Math.min(dayEnd, band.to), blocked);
     });
   }
   return { minutes:result };

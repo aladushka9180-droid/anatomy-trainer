@@ -8,7 +8,7 @@
   "reportRange": "a38848754810679f19c42e256239f73da706b951305d39e1bc28e1c7941f350c",
   "reportBookings": "3583111ece2698001d9121b0317a31da16a5fe59f6221097fde46d932d58543c",
   "reportClientMetrics": "99f7fc050af67d440f0d0de0bdc02cc98a2c07d4db4470d6013306db020267a6",
-  "reportAvailableScheduleMinutes": "49d6196fb3a8de5c821590d66b2476cbf92f8758f806871bcaae810244ae75b4",
+  "reportAvailableScheduleMinutes": "3ba1f8bc3b8aa77f75e62b6db9b1a7d1cc359574b01317a623da22b3b7019973",
   "ensureReportRetention": "1bde1af45b6a9bb7d93b1ec41f34b9f8ec9d2464a0ca9c997202eca56b03a83b",
   "loadReportAvailability": "c75e521ba94cae394c50a964b9100ca795533cb76e61478c05e8f47c04e39c8d",
   "loadReportScopedBookings": "3ea88c44b99a5880fc88c559bb4a37b0ef5d8d3ba7e76ac5d4d21fb8934c5591",
@@ -16,6 +16,6 @@
   "renderReportUtmFunnel": "dd8a709da82ea890884295d5908cfd5cf0cbf081d02b51bbb7432b4bdca396f1",
   "loadReportUtmFunnel": "0dac77e125a55809f86584bf77f5bec9cca3838bb0dd1f6a91bb8caf5291087e",
   "reportBookingPool": "b4431163035c289dd47e95a6c6a3371604eaac5d909005b4ef142a2f0ff5bf19",
-  "reportHeatmapAvailability": "30dba0ccf8d7853d14c61538ff7bfb2bcbf8311a7514ccab9581912be95341cc",
+  "reportHeatmapAvailability": "5aebf3e9ad88f4c7b52b66a59f3a6a6f6bb76328f5135e9cbd00a53c468ef1d8",
   "loadReportEvents": "76eb32b53daac6f4013deec054843d74a0c61924515e8d11ba4043342742802f"
 }
