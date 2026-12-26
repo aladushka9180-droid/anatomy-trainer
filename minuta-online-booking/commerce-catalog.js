@@ -181,14 +181,27 @@ export function attachCommerceCatalog(container,options={}){
    if(!active())return;
    importState={sheets,sheetIndex:0,mapping:guessColumns(sheets[0]?.matrix[0]||[]),server:null};
    renderImport(body);
-  }catch(e){if(active())body.textContent=e.message;}
+  }catch(e){if(active()){file.value='';body.textContent=e.message;}}
  });dialog.showModal();}
+ function refreshImport(body){
+  // A new catalogue revision invalidates both the preview hash and the old row versions.
+  if(importState){
+   importState.server=null;
+   renderImport(body);
+   return;
+  }
+  const file=dialog.querySelector('input[type=file]');
+  if(file?.files?.length){
+   file.value='';
+   body.textContent='Каталог обновился. Выберите файл ещё раз.';
+  }
+ }
  function renderImport(body){if(!importState)return;body.replaceChildren();const currentSheet=importState.sheets[importState.sheetIndex],matrix=currentSheet.matrix;if(importState.sheets.length>1){const sheet=selector('Лист',importState.sheets.map((x,i)=>({id:String(i),name:x.name})),String(importState.sheetIndex));sheet.addEventListener('change',()=>{importState.sheetIndex=Number(sheet.value);importState.mapping=guessColumns(importState.sheets[importState.sheetIndex].matrix[0]||[]);importState.server=null;renderImport(body);});body.append(field('Лист',sheet));}
   const mapping=node('details','cc-mapping');mapping.append(node('summary','','Сопоставить колонки'));const mappingFields=node('div','cc-context');for(const [key,label]of Object.entries(IMPORT_FIELDS)){const select=selector(label,(matrix[0]||[]).map((name,i)=>({id:String(i),name:String(name)})),String(importState.mapping[key]??-1),'Не импортировать');select.value=importState.mapping[key]>=0?String(importState.mapping[key]):'';select.addEventListener('change',()=>{importState.mapping[key]=select.value===''?-1:Number(select.value);importState.server=null;renderImport(body);});mappingFields.append(field(label,select));}mapping.append(mappingFields);body.append(mapping);
   const preview=previewImport(matrix,importState.mapping,state.items||[]);body.append(node('p','cc-muted',preview.rows.length+' строк · пустая цена остаётся неизвестной'));for(const message of preview.errors)body.append(node('p','cc-line-error',message));const table=node('div','cc-import-preview');for(const row of preview.rows){const block=node('div','cc-import-row');block.append(node('strong','',row.line+'. '+row.item.name),node('small','cc-muted',[row.operation,row.item.sku,money(row.item.sale_price_minor)].filter(Boolean).join(' · ')));for(const message of row.errors)block.append(node('p','cc-line-error',message));for(const e of importState.server?.errors||[])if(e.index===preview.rows.indexOf(row)+1)block.append(node('p','cc-line-error',friendlyError(e)));table.append(block);}body.append(table);
-  const check=button('Проверить импорт');check.disabled=!preview.valid||busy||!options.onPreviewImport;const confirm=input('Подтверждаю сохранение карточек','','checkbox');const save=button('Сохранить импорт','cc-primary');save.disabled=true;const confirmedLabel=field('Я проверил строки и подтверждаю сохранение',confirm);confirm.addEventListener('change',()=>{save.disabled=!confirm.checked||state.role!=='owner'||!importState.server?.preview_hash||Boolean(importState.server?.errors?.length)||!canWrite();});
+  const check=button('Проверить импорт');check.disabled=!preview.valid||!canWrite()||!options.onPreviewImport;const confirm=input('Подтверждаю сохранение карточек','','checkbox');const save=button('Сохранить импорт','cc-primary');save.disabled=true;const confirmedLabel=field('Я проверил строки и подтверждаю сохранение',confirm);confirm.addEventListener('change',()=>{save.disabled=!confirm.checked||state.role!=='owner'||!importState.server?.preview_hash||Boolean(importState.server?.errors?.length)||!canWrite();});
   check.addEventListener('click',async()=>{
-   if(!preview.valid||check.disabled)return;
+   if(!preview.valid||check.disabled||!canWrite()||!dialog.contains(check))return;
    const t=token();
    // A different file, worksheet or mapping replaces the check button.
    const active=()=>current(t)&&dialog.open&&dialog.contains(check);
@@ -201,11 +214,17 @@ export function attachCommerceCatalog(container,options={}){
     importState.server=clone(result);renderImport(body);
    }catch(e){if(active())report(e);}finally{if(active())check.disabled=false;}
   });
-  save.addEventListener('click',()=>{if(save.disabled||!confirm.checked||state.role!=='owner')return;void beginWrite('import',{rows:clone(preview.rows.map(x=>x.item)),previewHash:importState.server.preview_hash,confirmed:true},options.onCommitImport);});body.append(check);if(importState.server&&!importState.server.errors.length){body.append(node('p','cc-muted','Проверка сервера пройдена.'),confirmedLabel,save);}if(state.role!=='owner')body.append(node('p','cc-muted','Сохранить пакет импорта может только владелец.'));
+  save.addEventListener('click',()=>{if(save.disabled||!confirm.checked||state.role!=='owner'||!dialog.open||!dialog.contains(save))return;void beginWrite('import',{rows:clone(preview.rows.map(x=>x.item)),previewHash:importState.server.preview_hash,confirmed:true},options.onCommitImport);});body.append(check);if(importState.server&&!importState.server.errors.length){body.append(node('p','cc-muted','Проверка сервера пройдена.'),confirmedLabel,save);}if(state.role!=='owner')body.append(node('p','cc-muted','Сохранить пакет импорта может только владелец.'));
  }
  render();
  return {
-  update(next){if(!alive||next?.orgId!==state.orgId||next?.actorId!==state.actorId||next?.sessionKey!==state.sessionKey||!Number.isSafeInteger(next.revision)||next.revision<(state.revision||0))return false;state=clone(next);if(!pending&&next.context){if(Object.hasOwn(next.context,'clientId')&&(next.context.clientId||null)!==context.clientId){lines=[];context.bookingId=null;serverErrors={};}for(const key of CONTEXT_FIELDS)if(Object.hasOwn(next.context,key))context[key]=next.context[key]||null;}render();if(dialog.open&&selected&&!editor){const item=state.items?.find(x=>x.id===selected);if(item)renderDialog(item);else closeDialog();}return true;},
+  update(next){if(!alive||next?.orgId!==state.orgId||next?.actorId!==state.actorId||next?.sessionKey!==state.sessionKey||!Number.isSafeInteger(next.revision)||next.revision<(state.revision||0))return false;
+   const previous=token();
+   state=clone(next);if(!pending&&next.context){if(Object.hasOwn(next.context,'clientId')&&(next.context.clientId||null)!==context.clientId){lines=[];context.bookingId=null;serverErrors={};}for(const key of CONTEXT_FIELDS)if(Object.hasOwn(next.context,key))context[key]=next.context[key]||null;}
+   render();
+   const body=dialog.open&&dialog.querySelector('.cc-import');
+   if(body){if(!current(previous))refreshImport(body);}
+   else if(dialog.open&&selected&&!editor){const item=state.items?.find(x=>x.id===selected);if(item)renderDialog(item);else closeDialog();}return true;},
   destroy(){if(!alive)return;alive=false;epoch++;if(dialog.open)dialog.close();container.replaceChildren();},
   clearDraft({confirmedReceipt}={}){if(pending){if(!receiptMatches(pending,confirmedReceipt,state.orgId))return false;pending=null;}if(storageCorrupt)return false;lines=[];const ok=store.clear({confirmed:true});render();return ok;},
   getDraft:()=>clone({context,lines}),getPending:()=>pending?clone(pending):null,
