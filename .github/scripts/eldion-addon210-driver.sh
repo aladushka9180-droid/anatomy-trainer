@@ -561,6 +561,106 @@ else
  stage=inventory-before-branch
  false
 fi
+if [[ "$inv_branch" == portable ]]; then
+ stage=inventory-before
+ test -f "$private/inventory210-source.json" && test ! -L "$private/inventory210-source.json" || exit 1
+ test "$(stat -c '%a:%h:%u' "$private/inventory210-source.json")" = "600:1:$(id -u)"
+ test "$(sha256sum "$private/inventory210-source.json" | cut -d' ' -f1)" = 5fa2cbbaabd68c692a0c2a7563582f0fcb6c560c10b9a015ffe038dd7d3fc86d
+ (set -C; cat > "$private/repair210.sql" <<'PORTABLE210_FIXED_SQL'
+\set ON_ERROR_STOP on
+\set VERBOSITY sqlstate
+\set SHOW_CONTEXT never
+BEGIN;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '2s';
+SELECT 1/coalesce((current_database()='eldion_rehearsal' AND inet_server_addr() IS NULL
+ AND current_user='supabase_admin' AND session_user=current_user
+ AND current_setting('server_version_num')::integer / 10000=17
+ AND current_setting('max_worker_processes')='0'
+ AND :'isolated210'='portable_verified_source'
+ AND (SELECT datdba='postgres'::regrole FROM pg_database WHERE datname=current_database())
+ AND (SELECT relrowsecurity AND NOT relispartition AND relkind='r' FROM pg_class
+       WHERE oid='minuta_offer_private.booking_requests'::regclass)
+ AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='minuta_offer_private.booking_requests'::regclass AND attacl IS NOT NULL)
+ AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent='minuta_offer_private.booking_requests'::regclass OR inhrelid='minuta_offer_private.booking_requests'::regclass)
+ ),false)::int;
+LOCK TABLE ONLY minuta_offer_private.booking_requests IN ACCESS EXCLUSIVE MODE;
+CREATE TEMP VIEW portable210_snapshot AS
+WITH ns AS (
+ SELECT oid,nspowner,nspacl FROM pg_namespace
+ WHERE nspname='minuta_offer_private'
+), objects(kind,identity_text,owner_id,acl,acl_kind) AS (
+ SELECT 'schema'::text,'minuta_offer_private'::text,nspowner,nspacl,'n'::"char" FROM ns
+ UNION ALL
+ SELECT 'routine:'::text||p.prokind::text,p.oid::regprocedure::text,p.proowner,p.proacl,'f'::"char"
+ FROM pg_proc p JOIN ns ON ns.oid=p.pronamespace
+ UNION ALL
+ SELECT 'relation:'||c.relkind::text,c.oid::regclass::text,c.relowner,c.relacl,
+        (CASE WHEN c.relkind='S' THEN 's' ELSE 'r' END)::"char"
+ FROM pg_class c JOIN ns ON ns.oid=c.relnamespace WHERE c.relkind IN ('r','p','S','v','m','f')
+), normalized AS (
+ SELECT kind,identity_text,pg_get_userbyid(owner_id) AS owner_name,acl IS NULL AS implicit_acl,
+   CASE WHEN kind LIKE 'routine:%' THEN acl::text END AS ordered_proacl,
+   (SELECT coalesce(jsonb_agg(jsonb_build_array(pg_get_userbyid(a.grantor),
+       CASE WHEN a.grantee=0 THEN NULL ELSE pg_get_userbyid(a.grantee) END,
+       a.privilege_type,a.is_grantable) ORDER BY pg_get_userbyid(a.grantor)::text COLLATE "C",
+       (CASE WHEN a.grantee=0 THEN NULL ELSE pg_get_userbyid(a.grantee)::text END) COLLATE "C" NULLS FIRST,
+       a.privilege_type COLLATE "C",a.is_grantable),'[]'::jsonb)
+    FROM aclexplode(coalesce(acl,acldefault(acl_kind,owner_id))) a) AS entries
+ FROM objects
+), target AS (
+ SELECT p.proowner,p.proacl FROM pg_proc p JOIN ns ON ns.oid=p.pronamespace
+ WHERE p.oid=to_regprocedure('minuta_offer_private.interval_allowed(text,uuid,uuid,date,time,integer,uuid[])')
+)
+SELECT jsonb_build_object(
+ 'format','private210-v1',
+ 'schema_owner_postgres',pg_get_userbyid(ns.nspowner)='postgres',
+ 'postgres_usage',has_schema_privilege('postgres',ns.oid,'USAGE'),
+ 'postgres_create',has_schema_privilege('postgres',ns.oid,'CREATE'),
+ 'target_owner_postgres',pg_get_userbyid(target.proowner)='postgres',
+ 'target_acl_pin',coalesce(encode(sha256(convert_to(target.proacl::text,'UTF8')),'hex')=
+   'c027e95beca64045f15d2075c66162eeeeb192e6756be61c73f91c7ce14dd4f3',false),
+ 'inventory',(SELECT jsonb_agg(to_jsonb(n) ORDER BY kind COLLATE "C",identity_text COLLATE "C") FROM normalized n)
+)::text
+AS payload FROM ns CROSS JOIN target;
+-- Pin immutable synthetic PG17.6 fixtures including the newline added by psql.
+SELECT 1/(count(*)=1 AND bool_and(encode(sha256(convert_to(payload||chr(10),'UTF8')),'hex')=
+ '8f9399ae06a8255ffaf3475817ea159d954901d954c65607797e79027eae8911'))::int
+ FROM pg_temp.portable210_snapshot;
+ALTER SCHEMA minuta_offer_private OWNER TO postgres;
+ALTER TABLE ONLY minuta_offer_private.booking_requests OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.context(text,uuid,uuid) OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.terms(text,uuid,uuid,jsonb) OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.interval_allowed(text,uuid,uuid,date,time without time zone,integer,uuid[]) OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.sync_resources() OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.allocate_original_resources(uuid) OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.allocate_addon_resources(uuid) OWNER TO postgres;
+ALTER FUNCTION minuta_offer_private.refresh_requirement_visits() OWNER TO postgres;
+SET LOCAL ROLE postgres;
+REVOKE ALL ON SCHEMA minuta_offer_private FROM PUBLIC;
+REVOKE ALL ON TABLE minuta_offer_private.booking_requests FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.context(text,uuid,uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.terms(text,uuid,uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.interval_allowed(text,uuid,uuid,date,time without time zone,integer,uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.sync_resources() FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.allocate_original_resources(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.allocate_addon_resources(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION minuta_offer_private.refresh_requirement_visits() FROM PUBLIC;
+RESET ROLE;
+SELECT 1/(count(*)=1 AND bool_and(encode(sha256(convert_to(payload||chr(10),'UTF8')),'hex')=
+ '5fa2cbbaabd68c692a0c2a7563582f0fcb6c560c10b9a015ffe038dd7d3fc86d'))::int
+ FROM pg_temp.portable210_snapshot;
+DROP VIEW pg_temp.portable210_snapshot;
+COMMIT;
+SELECT 'ADDON210_PORTABLE_MATCH';
+PORTABLE210_FIXED_SQL
+ )
+ test "$(sha256sum "$private/repair210.sql" | cut -d' ' -f1)" = ce92e524d461c74669256977294e7d950d0313edf4034993d24acd114da4a85d
+ (set -C; sql -v isolated210=portable_verified_source -f - < "$private/repair210.sql" > "$private/repair210.out" 2> "$private/repair210.err")
+ test ! -s "$private/repair210.err"
+ printf '%s\n' 1 1 1 ADDON210_PORTABLE_MATCH | cmp -s - "$private/repair210.out"
+fi
 inv_rc=0
 (inventory210_check before) || inv_rc=$?
 if (( inv_rc != 0 )); then
@@ -636,7 +736,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 ADDON210_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 68c3e1ac86a2428e7ba50d41fb228f2a8a5372febd048680d036d735780d01ae
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = d99984b27f9fa9098006f90fe39ff52c4f297b1bdb2096f1c0ec88daf7babb84
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$addon210_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset addon210_backup
