@@ -411,10 +411,33 @@ try {
     await page.locator('.article-visual[data-kind="screenshot"]:has(img[src*="team-calendar-"]) button').click();
     verify(await page.locator('#articleVisualFull').getAttribute('src') === displayedTeamPhoto, `${width}: увеличение фильтров команды открывает их показанную версию`);
     await page.keyboard.press('Escape');
+    await page.goto(`${base}article.html?slug=messages-inbox`);
+    await page.getByRole('button', {name:'ПК',exact:true}).click();
+    await page.locator('.article-visual img').first().evaluate(img => img.decode());
+    await page.locator('.article-visual button').first().click();
+    const viewer = page.locator('.visual-viewport');
+    const scaleButton = page.locator('#visualScale');
+    await page.locator('#articleVisualFull').evaluate(img => img.decode());
+    if (width === 390) {
+      await scaleButton.click({timeout:4000});
+      verify(await viewer.evaluate(el => el.scrollWidth > el.clientWidth * 1.5), 'ПК на телефоне можно увеличить и прокрутить');
+      if (screenshotRoot) await capturePage('original-390.png');
+      await scaleButton.click();
+      verify(await viewer.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Возврат к ширине экрана');
+    }
+    await page.locator('#closeVisualDialog').click();
     await page.goto(`${origin}/minuta-online-booking/__help-host.html?section=organization`);
     await page.getByRole('link', { name:'База знаний', exact:true }).click();
     const frame = page.frameLocator('#providerHelpWorkspace iframe');
     await frame.locator('.quick-start-card').first().waitFor();
+    await page.evaluate(() => {
+      const notice = document.createElement('aside');
+      notice.id = 'siteUpdateNotice';
+      notice.style.display = 'flex';
+      notice.textContent = 'Доступно обновление интерфейса';
+      document.body.append(notice);
+    });
+    verify(await page.locator('#siteUpdateNotice').isHidden(), 'Баннер не закрывает справку');
     await frame.getByRole('button', { name:'Для специалиста', exact:true }).click();
     verify(await page.locator('.provider-help-workspace-bar').evaluate(element => getComputedStyle(element).backgroundColor) === 'rgb(255, 247, 250)', `${width}: розовая оболочка кабинета`);
     verify(await frame.locator('body').evaluate(element => getComputedStyle(element).backgroundColor) === 'rgb(255, 247, 250)', `${width}: розовая база внутри кабинета`);
@@ -424,6 +447,7 @@ try {
     await page.locator('body').evaluate(element => { element.dataset.providerTheme = 'sage'; });
     if (screenshotRoot) await capturePage(`embedded-${width}.png`);
     await page.getByRole('button', { name:'Назад в Eldion Pro', exact:true }).click();
+    verify(await page.locator('#siteUpdateNotice').isVisible(), 'Обновление доступно после возврата');
     verify(await page.locator('#draft').inputValue() === 'Локальный черновик', `${width}: возврат сохраняет состояние кабинета`);
   }
   await page.goto(`${base}article.html?slug=set-regular-workweek`);

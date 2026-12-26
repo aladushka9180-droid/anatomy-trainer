@@ -145,7 +145,10 @@ main { width: min(1060px, calc(100% - 48px)); margin: 0 auto; }
 .article-visual-dialog-head strong { font-size: .86rem; }
 .article-visual-dialog-head button { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--text); cursor: pointer; }
 .article-visual-dialog-head button:hover { background: var(--accent-soft); }
-.article-visual-dialog > img { width: auto; max-width: 100%; height: auto; display: block; margin-inline: auto; border-radius: 14px; background: #fff7fa; }
+#visualScale { min-height:44px; margin-bottom:8px; padding:0 16px; border:0; border-radius:14px; background:var(--accent-soft); color:var(--accent); font:inherit; font-weight:600; cursor:pointer; }
+.visual-viewport { overflow:auto; max-height:calc(100dvh - 180px); overscroll-behavior:contain; border-radius:14px; }
+.visual-viewport.original img { max-width:none; }
+.visual-viewport img { width: auto; max-width: 100%; height: auto; display: block; margin-inline: auto; border-radius: 14px; background: #fff7fa; }
 .article-step { padding: 24px 0; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 16px; border-bottom: 1px solid var(--line); scroll-margin-top: 24px; }
 .article-step-number { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; background: var(--accent-soft); color: var(--accent-strong); font-size: .875rem; font-weight: 750; }
 .article-step h2 { margin: 2px 0 8px; font-size: 1.25rem; line-height: 1.4; letter-spacing: -.025em; }
@@ -244,6 +247,7 @@ main { width: min(1060px, calc(100% - 48px)); margin: 0 auto; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+body[data-provider-embedded="true"] #siteUpdateNotice,
 body[data-provider-embedded="true"] .help-header,
 body[data-provider-embedded="true"] .help-footer,
 body[data-provider-embedded="true"] > .skip-link { display:none!important; }
