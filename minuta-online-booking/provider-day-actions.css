@@ -46,8 +46,8 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:no
   border-radius:12px!important;
   box-shadow:none!important;
 }
-html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card .date-strip-frame>#dateStrip.date-strip>button.active :is(span,small,strong) { position:relative; color:var(--theme-ink)!important; }
-html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card .date-strip-frame>#dateStrip.date-strip>button.active::before {
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card:has(#dateStrip) .date-strip-frame>#dateStrip.date-strip>button.active :is(span,small,strong) { position:relative; color:var(--theme-ink)!important; }
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card:has(#dateStrip) .date-strip-frame>#dateStrip.date-strip>button.active::before {
   content:"";
   position:absolute;
   inset:4px auto;
@@ -59,7 +59,7 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:no
   background:color-mix(in srgb,var(--theme-accent) 8%,var(--theme-surface));
   pointer-events:none;
 }
-html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card .date-strip-frame>#dateStrip.date-strip>button.active::after {
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card:has(#dateStrip) .date-strip-frame>#dateStrip.date-strip>button.active::after {
   content:none!important;
   display:none!important;
 }
