@@ -5923,3 +5923,16 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 5a59fd761b8caa525cd079c6e1ba9fbdc310d2ac
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = 9d11a4a99f85ab093c43f1cb5f383155a7c565da56bf374e07b1667871ddb3e4
           bash "$script_path"
+      - name: Rehearse PR119 historical notification and stock guards on the verified isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '81374903c9d59988c48d7421ee93b8314b08ac0b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-hist119-v2-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 35db18c92665bcb754faf0280105fa204d256fb6"
+          test "$(git rev-parse "HEAD:$script_path")" = 35db18c92665bcb754faf0280105fa204d256fb6
+          test "$(git hash-object --no-filters "$script_path")" = 35db18c92665bcb754faf0280105fa204d256fb6
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = 7e1610383159e8270fba3ed2143c02ec4cd14502fddc9f2889a483bd7931a090
+          bash "$script_path"
