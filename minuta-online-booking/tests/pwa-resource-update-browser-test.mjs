@@ -51,6 +51,13 @@ const newCoreModules = ['group-bookings.js', 'provider.js', 'report-reconciliati
 const offlineModules = [...new Set([...newCoreModules, ...executableModules])];
 const newRelease = snapshot(newFile, newCoreModules);
 const organizationRequests = { ...providerOrganizationRequests(newRelease), ...providerStatusThemeRequests(newRelease) };
+const salesVersion = newRelease.files.get('provider.html').toString('utf8').match(/commerce-management\.js\?v=(\d+)/)?.[1];
+assert.equal(salesVersion, newRelease.version);
+for (const name of ['adapter','data','draft','import','view','style']) {
+  const file = name === 'view' ? 'commerce-catalog.js' : name === 'style' ? 'commerce-catalog.css' : `commerce-catalog-${name}.js`;
+  assert.ok(!newRelease.assets.some(asset => asset.split('?')[0] === './'+file));
+  organizationRequests[file] = `./${file}?v=${salesVersion}`;
+}
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -161,8 +168,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1151' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1151' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1152' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1152' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
@@ -426,6 +433,12 @@ try {
   });
   await page.reload();
   const offlineRequests = { ...Object.fromEntries(offlineModules.map(module => [module, moduleRequest(newRelease, module)])), ...organizationRequests };
+  // First import in this page, offline after the normal optional warmup.
+  assert.deepEqual(await page.evaluate(async version => {
+    const adapter = await import('./commerce-catalog-adapter.js?v='+version);
+    const view = await import(adapter.resourceUrl('./commerce-catalog.js'));
+    return [typeof adapter.createCatalogAdapter, typeof view.attachCommerceCatalog];
+  }, salesVersion), ['function','function']);
   const clientStylesheets = clientFlexibleAssets.filter(asset => asset.split('?')[0].endsWith('.css'));
   for (const asset of clientStylesheets) offlineRequests[asset.split('?')[0].replace(/^\.\//, '')] = asset;
   const iconUrl = newFile('provider.html').toString('utf8').match(/href="(ui-icons\.svg\?v=\d+)#icon-org"/)?.[1];
