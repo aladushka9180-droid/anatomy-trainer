@@ -81,3 +81,84 @@
   .service-presets-shell > footer .primary { width:100%; min-width:0; }
 }
 @media (prefers-reduced-motion:reduce) { .service-presets-dialog * { scroll-behavior:auto !important; } }
+
+/* First step only. Keep the other steps and the custom form in their original layout. */
+.profession-picker {
+  --picker-accent:var(--theme-accent,#bc2767);
+  --picker-line:var(--theme-line,#ece3e8);
+  --picker-muted:var(--theme-muted,#716973);
+  --picker-icon:var(--picker-accent);
+  --picker-pad:36px;
+  box-sizing:border-box; width:min(940px,calc(100vw - 32px)); max-width:100vw;
+  border:0; border-radius:23px; font-family:"Segoe UI",sans-serif;
+}
+[data-provider-theme="pink-porcelain"] .profession-picker {
+  --picker-accent:#bc2767; --picker-line:#ece3e8; --picker-muted:#716973; --picker-icon:#a74a71;
+}
+.profession-picker svg { width:24px; height:24px; flex:none; stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.7; }
+.profession-picker :is(.profession-head,.profession-tools,.profession-tools label,.profession-tools button,.profession-results,.service-profession-chip,footer,footer .primary) { display:flex; align-items:center; margin:0; }
+.profession-picker :is(.profession-head,.profession-results,footer) { justify-content:space-between; }
+.profession-picker .profession-head { padding:0 var(--picker-pad); min-height:76px; border-bottom:1px solid var(--picker-line); font-size:18px; }
+.profession-head ol { display:flex; padding:0; margin:0; list-style:none; counter-reset:stage; width:57%; }
+.profession-head li { flex:1; display:flex; align-items:center; gap:10px; color:var(--picker-muted); font-size:15px; font-weight:600; counter-increment:stage; }
+.profession-head li::before { content:counter(stage); display:grid; place-items:center; width:26px; height:26px; border-radius:50%; font-size:13px; background:color-mix(in srgb,currentColor 9%,transparent); }
+.profession-head li[aria-current] { color:var(--picker-accent); }
+.profession-head li[aria-current]::before { color:var(--theme-accent-contrast,#fff); background:var(--picker-accent); }
+.profession-head button { display:grid; place-items:center; width:44px; height:44px; margin-right:-22px; }
+.profession-picker :is(.profession-head button,.profession-tools button) { background:transparent; color:inherit; border:0; padding:0; cursor:pointer; box-shadow:none; }
+.profession-picker main { display:flex; flex-direction:column; min-height:0; padding:24px var(--picker-pad) 0; }
+.profession-picker main > * { flex:none; }
+.profession-picker #servicePresetsTitle { font:700 33px/40px "Segoe UI",sans-serif; letter-spacing:-.7px; margin:0; }
+.profession-picker main > p { margin:0 0 19px; color:var(--picker-muted); font:400 16px/23px "Segoe UI",sans-serif; }
+.profession-picker .profession-tools { gap:14px; }
+.profession-picker .profession-tools label { flex:1; min-width:0; gap:6px; padding:0 10px; border:1px solid var(--picker-line); color:var(--picker-muted); }
+.profession-picker .profession-tools :is(label,button) { min-height:52px; border-radius:14px; }
+.profession-picker .profession-tools input { background:transparent; color:var(--theme-ink,#302b31); font:400 16px "Segoe UI",sans-serif; min-width:0; width:100%; height:44px; border:0; padding:0; margin:0; outline:none; box-shadow:none; }
+.profession-picker .profession-tools input::placeholder { color:var(--picker-muted); opacity:1; font-weight:400; }
+.profession-picker .profession-tools label:focus-within { outline:2px solid var(--picker-accent); }
+.profession-picker .profession-tools button { width:190px; justify-content:center; gap:7px; font:700 16px "Segoe UI",sans-serif; color:var(--picker-accent); background:color-mix(in srgb,var(--picker-accent) 9%,transparent); }
+[data-provider-theme="pink-porcelain"] .profession-tools button { background:#ffedf4; color:#ac1f5c; }
+.profession-picker .profession-results { margin:26px 0 10px; font-size:15px; line-height:20px; }
+.profession-results span,.profession-picker footer span { font:400 14px "Segoe UI",sans-serif; color:var(--picker-muted); }
+.profession-picker .service-profession-grid { flex:1 1 auto; min-height:0; min-width:0; overflow:auto; align-content:start; scrollbar-width:thin; }
+.profession-picker .service-profession-chip { padding:0 13px; min-height:62px; gap:9px; border-color:var(--picker-line); border-radius:15px; }
+.profession-picker .service-profession-chip svg { color:var(--picker-icon); }
+.profession-picker .service-profession-chip span { font:600 14px/18px "Segoe UI",sans-serif; overflow-wrap:anywhere; }
+.profession-picker .service-profession-chip i { margin-left:auto; flex:none; width:21px; height:21px; border-radius:7px; border-color:color-mix(in srgb,var(--picker-muted) 34%,transparent); }
+.profession-picker .service-profession-chip.is-selected { border-color:var(--picker-accent); }
+.profession-picker .service-profession-chip:focus-within { outline-offset:-2px; }
+.profession-picker .service-profession-grid:has(+ p) { flex:none; }
+.profession-picker .service-presets-shell footer { padding:16px var(--picker-pad) max(16px,env(safe-area-inset-bottom)); gap:8px; border-color:var(--picker-line); }
+.profession-picker .service-presets-shell footer .primary { justify-content:space-between; gap:10px; min-width:204px; width:auto; min-height:50px; padding:0 18px 0 30px; border-radius:30px; font:700 16px "Segoe UI",sans-serif; background:var(--picker-accent); color:var(--theme-accent-contrast,#fff); box-shadow:none; }
+@media(max-width:760px) {
+  .profession-picker { --picker-pad:18px; width:100vw; max-width:100vw; border-radius:0; }
+  .profession-head button { margin-right:-8px; }
+  .profession-head li { font-size:13px; gap:4px; }
+}
+@media(max-width:640px) {
+  .profession-picker .profession-head { flex-wrap:wrap; min-height:97px; font-size:18px; border:0; }
+  .profession-head button { height:56px; }
+  .profession-head ol { order:3; width:100%; gap:8px; }
+  .profession-head li { justify-content:center; min-height:41px; border-bottom:3px solid var(--picker-line); }
+  .profession-head li[aria-current] { border-color:currentColor; }
+  .profession-head li::before { display:none; }
+  .profession-picker main { padding-top:14px; }
+  .profession-picker #servicePresetsTitle { font-size:25px; line-height:32px; }
+  .profession-picker main > p { font-size:14px; line-height:22px; margin-bottom:16px; }
+  .profession-picker .profession-tools { gap:8px; }
+  .profession-picker .profession-tools :is(label,button) { min-height:48px; }
+  .profession-picker .profession-tools button { width:143px; font-size:14px; gap:3px; }
+  .profession-picker .profession-tools input { font-size:14px; }
+  .profession-picker .profession-results { margin:19px 0 8px; }
+  .profession-picker .service-profession-grid { grid-template-columns:1fr; gap:0; }
+  .profession-picker .service-profession-chip { min-height:54px; padding:0 5px; border-radius:0; border-width:0 0 1px; gap:16px; }
+  .profession-picker .service-profession-chip span { font-size:16px; }
+  .profession-picker .service-presets-shell footer { position:static; }
+  .profession-picker .service-presets-shell footer .primary { min-width:164px; padding:0 14px 0 20px; gap:5px; }
+}
+@media(max-width:365px),(max-height:530px) {
+  .profession-picker .profession-tools { flex-wrap:wrap; }
+  .profession-picker .profession-tools label { flex-basis:100%; }
+  .profession-picker main .service-profession-grid { flex:none; overflow:visible; }
+  .profession-picker footer { flex-wrap:wrap; }
+}
