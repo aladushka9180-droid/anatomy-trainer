@@ -32,6 +32,7 @@ function fixture() {
     if (name === 'create_minuta_batch_bookings') { sent.push(args); return state.reply(args); }
     if (name === 'set_minuta_batch_bookings_enabled') { saves.push(args); return state.save?.() || {data:true}; }
     assert.equal(name,'get_minuta_batch_booking_workspace');
+    if (state.load) return state.load();
     return {data:{enabled:true,current_role:'owner',locations:[{id:'l'}],services:[{id:'s'}],recent_batches:[]}};
   }};
   const controller = window.MinutaBatchBookings.createController({
@@ -42,7 +43,7 @@ function fixture() {
   });
   controller.bind();
   const org = id => controller.setOrganization({id,current_role:'owner'});
-  const client = phone => controller.setClient({name:'Тест',phone});
+  const client = (phone,name='Тест',displayPhone) => controller.setClient({name,phone,displayPhone});
   const submit = () => $('#batchBookingForm').handlers.submit({preventDefault() {}});
   const edit = () => $('#batchBookingsMaxItems').handlers.change();
   const tick = async () => { for (const fn of [...timers.keys()]) { timers.delete(fn); await fn(); } };
@@ -138,6 +139,8 @@ test('unknown outcome never reports rollback, retry preserves request and item i
   f.$('#batchBookingComment').value = 'Повтор';
   for (const fail of [
     () => {throw Error('connection lost');}, () => ({error:{message:'Failed to fetch'}}),
+    () => {throw Error('slot_unavailable');},
+    () => ({error:{message:'slot_unavailable',code:'',status:0}}),
     () => ({data:{created_count:2,created:[]}}), args => {
       const r = receipt(args);
       r.data.created[0].date = '2031-01-01';
@@ -162,4 +165,216 @@ test('unknown outcome never reports rollback, retry preserves request and item i
   assert.equal(f.notices.length,1);
   assert.equal(f.$('#batchBookingComment').value,'');
   assert.match(f.$('#batchBookingError').textContent,/Пакет создан/);
+});
+
+function typeComment(f, text) {
+  f.$('#batchBookingComment').value = text;
+  f.$('#batchBookingForm').handlers.input();
+}
+
+test('lost response after edit and undo still shows the warning and replays every original ID', async () => {
+  const f = fixture();
+  await flush();
+  let release;
+  f.state.reply = () => new Promise(resolve => { release = resolve; });
+  typeComment(f,'До');
+  const sending = f.submit();
+  typeComment(f,'До+');
+  typeComment(f,'До');
+  release({error:{message:'Failed to fetch'}});
+  await sending;
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  assert.match(f.$('#batchBookingError').textContent,/подтвердить/);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
+  assert.equal(f.notices.length,1);
+  await f.submit();
+  assert.notEqual(f.sent[2].p_request_id,f.sent[0].p_request_id);
+});
+
+test('refreshing the same contact never substitutes a new name or number formatting on replay', async () => {
+  const f = fixture();
+  await flush();
+  f.state.reply = () => ({data:null});
+  await f.submit();
+  f.client('A','Новое имя','Новый формат');
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
+  await f.submit();
+  assert.equal(f.sent[2].p_client_name,'Новое имя');
+});
+
+test('changed draft is never submitted over an unresolved intent, even after another load', async () => {
+  const f = fixture();
+  await flush();
+  let release;
+  f.state.reply = () => new Promise(resolve => {release = resolve;});
+  typeComment(f,'До');
+  const sending = f.submit();
+  typeComment(f,'После');
+  release({data:{created:[]}});
+  await sending;
+  f.org('one');
+  await flush();
+  f.state.reply = receipt;
+  await f.submit();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.$('#batchBookingComment').value,'После');
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  typeComment(f,'До');
+  f.$('#batchBookingService').value = 'another';
+  await f.submit();
+  assert.equal(f.sent.length,1);
+  f.$('#batchBookingService').value = f.sent[0].p_service;
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
+});
+
+test('unknown outcomes remain private on navigation and are discarded on a new session', async () => {
+  const f = fixture();
+  await flush();
+  f.state.reply = () => ({error:{message:'Failed to fetch'}});
+  typeComment(f,'Приватный');
+  await f.submit();
+  f.client('B');
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#batchBookingError').hidden,true);
+  f.org('two');
+  f.client('A');
+  await flush();
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#batchBookingError').hidden,true);
+  f.org('one');
+  f.client('A');
+  await flush();
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
+  f.state.generation++;
+  f.org('one');
+  f.client('A');
+  await flush();
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#batchBookingError').hidden,true);
+  await f.submit();
+  assert.notEqual(f.sent[2].p_request_id,f.sent[0].p_request_id);
+});
+
+test('a same-organization load cannot substitute its limit before the debounce fires', async () => {
+  const f = fixture();
+  await flush();
+  f.$('#batchBookingsMaxItems').value = '7';
+  f.edit();
+  f.org('one');
+  await flush();
+  await f.tick();
+  assert.deepEqual(f.saves.map(x => x.p_max_items),[7]);
+  f.$('#batchBookingsMaxItems').value = '8';
+  f.edit();
+  f.client('B');
+  await f.tick();
+  assert.deepEqual(f.saves.map(x => x.p_max_items),[7,8]);
+});
+
+test('late load spanning the timer cannot replace the saved value or cross tenants', async () => {
+  const f = fixture();
+  await flush();
+  let release;
+  f.state.load = () => new Promise(resolve => {release = () => resolve({data:{current_role:'owner',enabled:true,max_items:12}});});
+  f.$('#batchBookingsMaxItems').value = '7';
+  f.edit();
+  f.org('one');
+  await f.tick();
+  assert.equal(f.saves.length,0);
+  f.state.load = null;
+  release();
+  await flush();
+  await f.tick();
+  assert.deepEqual(f.saves.map(x => x.p_max_items),[7]);
+  f.$('#batchBookingsMaxItems').value = '8';
+  f.edit();
+  f.org('one');
+  f.org('two');
+  await flush();
+  await f.tick();
+  assert.equal(f.saves.length,1);
+});
+
+test('definitive rejection unlocks a corrected draft, success does not discard later edits', async () => {
+  const f = fixture();
+  await flush();
+  await f.submit();
+  typeComment(f,'Исправление');
+  let release;
+  f.state.reply = args => new Promise(resolve => { release = () => resolve(receipt(args)); });
+  const sent = f.submit();
+  typeComment(f,'Следующий');
+  release();
+  await sent;
+  assert.equal(f.notices.length,1);
+  assert.equal(f.$('#batchBookingComment').value,'Следующий');
+  assert.notEqual(f.sent[1].p_request_id,f.sent[0].p_request_id);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.notEqual(f.sent[2].p_request_id,f.sent[1].p_request_id);
+});
+
+test('return during the post-create workspace load must not revive a successful request', async () => {
+  const f = fixture();
+  await flush();
+  f.state.reply = receipt;
+  let release;
+  f.state.load = () => new Promise(resolve => {release = () => resolve({data:{current_role:'owner',enabled:true,max_items:12,locations:[{id:'l'}],services:[{id:'s'}]}});});
+  typeComment(f,'Уже создан');
+  const sending = f.submit();
+  await flush();
+  f.client('B');
+  f.client('A');
+  await f.submit();
+  assert.equal(f.sent.length,1);
+  release();
+  await sending;
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#createBatchBookings').disabled,false);
+});
+
+test('a late receipt cannot acknowledge another session or release its unresolved request', async () => {
+  const f = fixture();
+  await flush();
+  let release;
+  f.state.reply = args => new Promise(resolve => {release = () => resolve(receipt(args));});
+  typeComment(f,'Сеанс 1');
+  const sending = f.submit();
+  f.state.generation++;
+  f.org('one');
+  f.client('A');
+  await flush();
+  typeComment(f,'Сеанс 2');
+  f.state.reply = () => ({error:{message:'Failed to fetch'}});
+  await f.submit();
+  release();
+  await sending;
+  assert.equal(f.notices.length,0);
+  assert.equal(f.$('#batchBookingComment').value,'Сеанс 2');
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[2],f.sent[1]);
+});
+
+test('a definitive validation failure allows correction but a mismatched receipt stays unresolved', async () => {
+  const f = fixture();
+  await flush();
+  f.state.reply = () => ({error:{message:'invalid_batch_booking_item',code:'22023'}});
+  await f.submit();
+  typeComment(f,'Уточнение');
+  f.state.reply = () => ({error:{message:'batch_booking_idempotency_mismatch'}});
+  await f.submit();
+  assert.equal(f.sent.length,2);
+  typeComment(f,'Ещё одно исправление');
+  await f.submit();
+  assert.equal(f.sent.length,2);
+  assert.match(f.$('#batchBookingError').textContent,/подтвердить/);
 });

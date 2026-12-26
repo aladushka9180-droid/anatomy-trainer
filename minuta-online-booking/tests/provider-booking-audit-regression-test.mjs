@@ -239,7 +239,8 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
       if (afterCallback) { callbackEntered(); await callback; }
     },
     load: async () => { loads += 1; },
-    event: { preventDefault() {}, submitter: { dataset: {}, disabled: false, textContent: 'Создать весь пакет' } }
+    event: { preventDefault() {}, submitter: node('#createBatchBookings') },
+    uuid: () => 'NEXT_DRAFT'
   }, vmOptions);
   run(context, `
     let client = {name:'SYNTHETIC_CLIENT_A',phone:'SYNTHETIC_PHONE_A'},
@@ -247,6 +248,11 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
       actor = getCurrentUser().id, generationAtOpen = getSessionGeneration(),
       applyWriteAvailability, workspace = {enabled:true, locations:[{}], services:[{}]}, availability = 'ready',
       requestId = 'SYNTHETIC_DRAFT_ID_A';
+    const pendingBatches = new Map();
+    ${extract('batchScope')}
+    ${extract('batchValues')}
+    ${extract('sameDraft')}
+    ${extract('newDraftIdentity')}
     ${extract('resetClientDraft')}
     ${extract('setClient')}
     ${extract('createBatch')}

@@ -27,13 +27,22 @@ let workspace = null;
 let availability = null;
 let revision = 0;
 let settingsSaveTimer = null;
+let queuedSettings = null;
 let settingsRevision = 0;
 let actor = null;
 let generationAtOpen = null;
 let requestId = uuid();
 let bound = false;
 
+// Never rebuild an unresolved RPC from editable fields or refreshed client metadata.
+// Memory only. A different session must never inherit a prior operator's requests.
+const pendingBatches = new Map();
+function batchScope() {
+return JSON.stringify([organization?.id, organization?.current_role, client?.phone, client?.clientAccountId || '']);
+}
+
 function newDraftIdentity() {
+if (pendingBatches.has(batchScope())) return;
 requestId = uuid();
 $('#batchBookingRows')?.querySelectorAll('[data-batch-row]').forEach(row => { row.dataset.requestId = uuid(); });
 }
@@ -94,15 +103,15 @@ if (settingsNav) settingsNav.hidden = !supported;
 composer.hidden = !(supported && availability === 'ready' && workspace?.enabled && client);
 if (!supported) return;
 const loading = availability === 'loading';
-const enabled = workspace?.enabled === true;
+const enabled = queuedSettings?.p_enabled ?? (workspace?.enabled === true);
 $('#batchBookingsEnabled').checked = enabled;
 $('#batchBookingsEnabled').disabled = loading || workspace?.current_role !== 'owner';
-$('#batchBookingsMaxItems').value = String(workspace?.max_items || 12);
+$('#batchBookingsMaxItems').value = String(queuedSettings?.p_max_items ?? workspace?.max_items ?? 12);
 $('#batchBookingsMaxItems').disabled = loading || workspace?.current_role !== 'owner' || !enabled;
 const saveStatus = $('#batchBookingSaveStatus');
 if (saveStatus) saveStatus.textContent = loading ? 'Загружаем настройки…'
 : workspace?.current_role !== 'owner' ? 'Изменять настройки может только владелец'
-: 'Изменения сохраняются автоматически';
+: queuedSettings ? 'Ожидает сохранения…' : 'Изменения сохраняются автоматически';
 $('#batchBookingSettingNote').textContent = loading ? 'Проверяем доступность…'
 : availability === 'error' ? 'Не удалось загрузить пакетные записи. Обычные записи продолжают работать.'
 : enabled ? 'Можно создавать несколько визитов на произвольные даты одной атомарной операцией.'
@@ -112,8 +121,9 @@ const locations = Array.isArray(workspace.locations) ? workspace.locations : [];
 const services = Array.isArray(workspace.services) ? workspace.services : [];
 const locationSelect = $('#batchBookingLocation');
 const serviceSelect = $('#batchBookingService');
-const previousLocation = locationSelect.value;
-const previousService = serviceSelect.value;
+const pending = pendingBatches.get(batchScope());
+const previousLocation = locationSelect.value || pending?.args.p_location;
+const previousService = serviceSelect.value || pending?.args.p_service;
 locationSelect.innerHTML = locations.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('');
 serviceSelect.innerHTML = services.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} · ${escapeHtml(item.performer_name)} · ${Number(item.duration_minutes)} мин</option>`).join('');
 if (locations.some(item => item.id === previousLocation)) locationSelect.value = previousLocation;
@@ -138,14 +148,18 @@ catch (error) { reply = { error }; }
 const { data, error } = reply || { error:new Error('missing_workspace') };
 if (!sessionIsCurrent(userId,generation) || currentRevision !== revision) return { ok:false, optional:true, stale:true };
 if (error) {
+queuedSettings = null;
 workspace = null;
 availability = missingRpc(error,'get_minuta_batch_booking_workspace') ? 'unsupported' : 'error';
 render();
 return { ok:false, optional:true, unsupported:availability === 'unsupported' };
 }
 workspace = data || {};
+if (workspace.current_role !== 'owner') queuedSettings = null;
 availability = 'ready';
 render();
+// If a refresh outlasted the debounce, only the current owner can finish its saved intent.
+if (queuedSettings && settingsSaveTimer === null) void saveSettings();
 return { ok:true, optional:true };
 }
 
@@ -158,7 +172,18 @@ $('#batchBookingError').textContent = '';
 const button = $('#createBatchBookings');
 delete button.dataset.batchRequestId;
 button.textContent = 'Создать весь пакет';
-resetRows();
+const pending = pendingBatches.get(batchScope());
+if (!pending || !sessionIsCurrent(actor,generationAtOpen)) return resetRows();
+const { args, busy } = pending;
+requestId = args.p_request_id;
+$('#batchBookingComment').value = args.p_comment;
+$('#batchBookingRows').innerHTML = args.p_items.map((item, i) => rowMarkup(i+1, item)).join('');
+$('#batchBookingLocation').value = args.p_location;
+$('#batchBookingService').value = args.p_service;
+if (busy) {
+button.dataset.batchRequestId = requestId;
+button.textContent = 'Проверяем все окна…';
+} else showUnconfirmed();
 }
 
 function setOrganization(next) {
@@ -168,6 +193,8 @@ const changed = next?.id !== organization?.id || next?.current_role !== organiza
 || actor !== userId || generationAtOpen !== generation;
 organization = next || null;
 if (changed) {
+if (!next || actor !== userId || generationAtOpen !== generation) pendingBatches.clear();
+queuedSettings = null;
 actor = userId;
 generationAtOpen = generation;
 clearTimeout(settingsSaveTimer);
@@ -200,9 +227,22 @@ $('#batchBookingClientName').textContent = client?.name || 'Клиент';
 render();
 }
 
+function settingsValues() {
+return {
+p_organization:organization?.id,
+p_enabled:$('#batchBookingsEnabled').checked,
+p_max_items:Number($('#batchBookingsMaxItems').value)
+};
+}
+
 async function saveSettings(event) {
 event?.preventDefault();
 clearTimeout(settingsSaveTimer);
+settingsSaveTimer = null;
+if (!event && availability === 'loading') return;
+const values = event ? settingsValues() : queuedSettings;
+queuedSettings = null;
+if (!values || values.p_organization !== organization?.id) return;
 if (!requireWrites() || !organization || workspace?.current_role !== 'owner'
 || availability !== 'ready' || !sessionIsCurrent(actor, generationAtOpen)) return;
 const attempt = ++settingsRevision;
@@ -216,11 +256,7 @@ maxItemsInput.disabled = true;
 if (saveStatus) saveStatus.textContent = 'Сохраняем…';
 let reply;
 try {
-reply = await db.rpc('set_minuta_batch_bookings_enabled', {
-p_organization:organization.id,
-p_enabled:enabledInput.checked,
-p_max_items:Number(maxItemsInput.value)
-});
+reply = await db.rpc('set_minuta_batch_bookings_enabled', values);
 } catch (error) { reply = { error }; }
 if (!current()) return;
 const error = reply?.error || !reply;
@@ -237,6 +273,7 @@ if (current() && refreshed.ok && saveStatus) saveStatus.textContent = 'Сохр�
 
 function scheduleSettingsSave() {
 clearTimeout(settingsSaveTimer);
+queuedSettings = settingsValues();
 settingsRevision += 1;
 const saveStatus = $('#batchBookingSaveStatus');
 if (saveStatus) saveStatus.textContent = 'Ожидает сохранения…';
@@ -252,33 +289,26 @@ newDraftIdentity();
 renumberRows();
 }
 
-function errorMessage(error) {
-const reason = `${error?.message || ''} ${error?.details || ''}`;
-if (/slot_unavailable|overlap|resource_unavailable|shift_required|reserved_for_group_event/i.test(reason)) return 'Одно из времён недоступно. Ничего не создано — измените дату или время.';
-if (/duplicate_batch_booking_item/i.test(reason)) return 'В пакете есть одинаковые или пересекающиеся строки.';
-if (/batch_booking_size_invalid/i.test(reason)) return `Добавьте от 2 до ${Number(workspace?.max_items || 12)} записей.`;
-if (/batch_bookings_disabled/i.test(reason)) return 'Пакетные записи выключены в настройках организации.';
-if (/idempotency_mismatch|request_conflict/i.test(reason)) return 'Черновик изменился после отправки. Обновите раздел и повторите.';
-return 'Не удалось подтвердить создание пакета. Проверьте журнал. Для повторной проверки оставьте данные без изменений.';
+function rejectionMessage(error, retry) {
+const reason = error?.message || '';
+if (error?.status === 0 || error?.code === '') return '';
+if (!retry && /^invalid_batch_booking(_item)?$/.test(error?.message)) return 'Проверьте данные клиента, даты и комментарии пакета.';
+if (/^batch_booking_(location|service)_denied$/i.test(reason)) return 'Проверьте доступность филиала и услуги.';
+if (/^((batch_)?slot_unavailable|batch_booking_conflict|batch_booking_items_overlap|overlap|resource_unavailable|shift_required|slot_reserved_for_group_event)$/i.test(reason)) return 'Одно из времён недоступно. Ничего не создано — измените дату или время.';
+if (/^duplicate_batch_booking_item$/i.test(reason)) return 'В пакете есть одинаковые или пересекающиеся строки.';
+if (/^batch_booking_size_invalid$/i.test(reason)) return `Добавьте от 2 до ${Number(workspace?.max_items || 12)} записей.`;
+if (/^batch_bookings_disabled$/i.test(reason)) return 'Пакетные записи выключены в настройках организации.';
+return '';
 }
 
-async function createBatch(event) {
-event.preventDefault();
-if (!requireWrites() || !organization || !client || !sessionIsCurrent(actor, generationAtOpen)
-|| availability !== 'ready' || !workspace?.enabled) return;
-const button = event.submitter || $('#createBatchBookings');
-if (button.dataset.batchRequestId) return;
-const userId = getCurrentUser()?.id;
-const generation = getSessionGeneration();
-const organizationId = organization.id;
-const clientPhone = client.phone;
-const submittedRequestId = requestId;
-const contextIsCurrent = () => sessionIsCurrent(userId, generation)
-&& organization?.id === organizationId && client?.phone === clientPhone;
-const draftIsCurrent = () => contextIsCurrent() && requestId === submittedRequestId;
-const errorNode = $('#batchBookingError');
-errorNode.hidden = true;
-$('#batchBookingResult').hidden = true;
+function showUnconfirmed() {
+const error = $('#batchBookingError');
+error.textContent = 'Не удалось подтвердить создание пакета. Сверьте журнал. Повтор возможен только с исходными данными.';
+error.hidden = false;
+$('#createBatchBookings').textContent = 'Повторить исходный пакет';
+}
+
+function batchValues() {
 const rows = [...$('#batchBookingRows').querySelectorAll('[data-batch-row]')];
 const items = rows.map(row => ({
 request_id:row.dataset.requestId,
@@ -286,12 +316,7 @@ date:row.querySelector('[data-batch-date]').value,
 time:`${row.querySelector('[data-batch-time]').value}:00`,
 comment:row.querySelector('[data-batch-comment]').value.trim()
 }));
-button.dataset.batchRequestId = submittedRequestId;
-button.disabled = true;
-button.textContent = 'Проверяем все окна…';
-let reply;
-try {
-reply = await db.rpc('create_minuta_batch_bookings', {
+return {
 p_organization:organization.id,
 p_location:$('#batchBookingLocation').value,
 p_service:$('#batchBookingService').value,
@@ -300,14 +325,54 @@ p_client_phone:client.displayPhone || client.phone,
 p_items:items,
 p_request_id:requestId,
 p_comment:$('#batchBookingComment').value.trim()
+};
+}
+
+function sameDraft(a,b) {
+return a.p_location === b.p_location && a.p_service === b.p_service && a.p_comment === b.p_comment
+&& a.p_items.length === b.p_items.length && a.p_items.every((item,i) => {
+const other = b.p_items[i];
+return item.date === other.date && item.time === other.time && item.comment === other.comment;
 });
-} catch (error) { reply = { error }; }
-const { data, error } = reply || {};
-if (!contextIsCurrent() || button.dataset.batchRequestId !== submittedRequestId) return;
+}
+
+async function createBatch(event) {
+event.preventDefault();
+if (!requireWrites() || !organization || !client || !sessionIsCurrent(actor, generationAtOpen)
+|| availability !== 'ready' || !workspace?.enabled) return;
+const button = $('#createBatchBookings');
+const scope = batchScope();
+const previous = pendingBatches.get(scope);
+if (button.dataset.batchRequestId || previous?.busy) return;
+const draft = batchValues();
+if (previous && !sameDraft(previous.args,draft)) return showUnconfirmed();
+const pending = previous || { args:draft };
+pending.busy = true;
+pendingBatches.set(scope,pending);
+const { args } = pending;
+const items = args.p_items;
+const userId = actor;
+const generation = generationAtOpen;
+const contextIsCurrent = () => sessionIsCurrent(userId,generation) && scope === batchScope()
+&& pendingBatches.get(scope) === pending;
+const errorNode = $('#batchBookingError');
+errorNode.hidden = true;
+$('#batchBookingResult').hidden = true;
+button.dataset.batchRequestId = args.p_request_id;
+button.disabled = true;
+button.textContent = 'Проверяем все окна…';
+let resolved = false;
 try {
-if (!draftIsCurrent()) return;
+let reply;
+try { reply = await db.rpc('create_minuta_batch_bookings', args); }
+catch { if (contextIsCurrent()) showUnconfirmed(); return; }
+const { data,error } = reply || {};
 if (error) {
-errorNode.textContent = errorMessage(error);
+const rejection = rejectionMessage(error, Boolean(previous));
+resolved = Boolean(rejection);
+if (!contextIsCurrent()) return;
+if (!resolved) return showUnconfirmed();
+errorNode.textContent = rejection;
 errorNode.hidden = false;
 return;
 }
@@ -317,28 +382,36 @@ if (!data?.batch_id || items.length < 2 || data.created_count !== items.length
 || created.length !== items.length || new Set(created.map(item => item?.booking_id)).size !== items.length
 || !created.every((item, index) => item?.booking_id && item.position === index + 1
 && item.date === items[index].date && item.time === items[index].time)) {
-errorNode.textContent = errorMessage();
-errorNode.hidden = false;
+if (contextIsCurrent()) showUnconfirmed();
 return;
 }
+resolved = true;
+if (!contextIsCurrent() || requestId !== args.p_request_id) return;
 $('#batchBookingResult').hidden = false;
 $('#batchBookingResult').innerHTML = `<strong>${Number(data?.created_count || created.length)} записей создано</strong><ul>${created.map(item => `<li>${escapeHtml(new Date(`${item.date}T12:00:00`).toLocaleDateString('ru-RU',{day:'numeric',month:'long'}))}, ${escapeHtml(String(item.time).slice(0,5))}</li>`).join('')}</ul>`;
 notify(`Пакет из ${Number(data?.created_count || created.length)} записей создан`);
 let refreshed;
 try { refreshed = await onCreated?.(data); } catch { refreshed = false; }
-if (!draftIsCurrent()) return;
+if (!contextIsCurrent() || requestId !== args.p_request_id) return;
+await load();
+if (!contextIsCurrent() || requestId !== args.p_request_id) return;
+if (sameDraft(args,batchValues())) {
 $('#batchBookingComment').value = '';
 resetRows();
+}
 if (refreshed === false) {
 errorNode.textContent = 'Пакет создан. Обновление журнала не завершено. Проверьте записи, не создавая пакет повторно.';
 errorNode.hidden = false;
 }
-await load();
 } finally {
-if (contextIsCurrent() && button.dataset.batchRequestId === submittedRequestId) {
+pending.busy = false;
+const active = contextIsCurrent();
+if (resolved && pendingBatches.get(scope) === pending) pendingBatches.delete(scope);
+if (active) {
+if (resolved && requestId === args.p_request_id) newDraftIdentity();
 delete button.dataset.batchRequestId;
 button.disabled = !workspace?.enabled || !workspace?.locations?.length || !workspace?.services?.length;
-button.textContent = 'Создать весь пакет';
+button.textContent = resolved ? 'Создать весь пакет' : 'Повторить исходный пакет';
 applyWriteAvailability?.();
 }
 }
