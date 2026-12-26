@@ -39,7 +39,7 @@
 .provider-body .schedule-day-online input { width:18px; height:18px; accent-color:var(--theme-accent); }
 .provider-body .schedule-day-scope-note { color:var(--theme-muted); margin:12px 0 20px; font-size:14px; }
 .provider-body .schedule-day-hours-dialog form>.primary { width:100%; min-height:44px; margin-top:12px; }
-html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card .date-strip-frame>#dateStrip.date-strip>button.active {
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card:has(#dateStrip) .date-strip-frame>#dateStrip.date-strip>button.active {
   position:relative;
   background:transparent!important;
   color:var(--theme-ink)!important;
@@ -85,3 +85,5 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:no
 html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:not([hidden])[data-active-view="bookings"] .schedule-card .schedule-workspace:has(>#providerBookings>.schedule-day-empty) {
  border:0!important;background:transparent!important;box-shadow:none!important;
 }
+
+#newBookingForm[data-mode="block"] #newBookingGuest { display:none!important; }

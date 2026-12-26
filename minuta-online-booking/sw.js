@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1149`;
-const CACHE_READY = './.precache-ready-v1149';
+const CACHE = `${CACHE_PREFIX}v1150`;
+const CACHE_READY = './.precache-ready-v1150';
 
 const ASSETS = [
   './provider.html',
@@ -36,7 +36,7 @@ const ASSETS = [
   './vendor/supabase-2.112.4.min.js',
   './config.js?v=1115',
   './pwa-install.js?v=811',
-  './site-update.js?v=1149',
+  './site-update.js?v=1150',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
@@ -63,7 +63,7 @@ const ASSETS = [
   './provider-service-actions.js?v=1113',
   './provider-price-list.js?v=1140',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1149',
+  './provider.js?v=1150',
   './provider-feature-assets.js?v=1085',
 ];
 
@@ -103,7 +103,7 @@ const OPTIONAL_ASSETS = [
   './certificate-layout-detector.js?v=1149',
   './provider-day-actions.js?v=1112',
   './provider-day-runtime.js?v=1149',
-  './provider-day-actions.css?v=1112',
+  './provider-day-actions.css?v=1150',
   './pro-settings-soft.css?v=1120',
   './pro-settings-soft.js?v=1112',
   './provider-notifications-soft.css?v=1140',

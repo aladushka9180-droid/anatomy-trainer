@@ -66,8 +66,7 @@ async function setup(width = 390, theme = 'pink-porcelain') {
   return page;
 }
 async function install(page) {
-  const style = await page.addStyleTag({ content:readFileSync(join(root, 'provider-day-actions.css'), 'utf8') });
-  await style.evaluate(element => document.body.append(element));
+  // Use the stylesheet order from provider.html so later overrides remain visible.
   await page.addScriptTag({ content:readFileSync(join(root, 'provider-day-actions.js'), 'utf8') });
   await page.evaluate(() => {
     const state = window.dayTest = {
@@ -154,6 +153,17 @@ try {
     if (output) await page.screenshot({ path:join(output, `hours-${width}.png`) });
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('dialog.schedule-day-hours-dialog').count(), 0, 'Escape closes native dialog');
+    const guestVisibility = await page.evaluate(() => {
+      const form = document.createElement('form');
+      form.id = 'newBookingForm';
+      form.innerHTML = '<div id="newBookingClientFields"></div><div id="newBookingGuest"><button>Guest</button></div>';
+      document.body.append(form);
+      return ['client', 'block', 'client'].map(mode => {
+        form.dataset.mode = mode;
+        return form.querySelector('#newBookingGuest button').getClientRects().length > 0;
+      });
+    });
+    assert.deepEqual(guestVisibility, [true, false, true], 'guest control follows booking mode');
     checks += 1; await page.close();
   }
   const page = await setup(); await install(page);
