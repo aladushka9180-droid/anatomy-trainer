@@ -79,7 +79,6 @@
   const pickerIcon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
 
   function professionStep() {
-    const matches = catalog.searchProfessions(state.professionSearch);
     return `
       <h2 id="servicePresetsTitle">Чем вы занимаетесь?</h2>
       <p>Можно выбрать несколько профессий</p>
@@ -87,7 +86,12 @@
         <label>${pickerIcon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6')}<input aria-label="Поиск профессии" type="search" value="${escapeHtml(state.professionSearch)}" placeholder="Найти профессию" data-service-professions-search></label>
         <button type="button" data-start-custom-service>${pickerIcon('M5 12h14M12 5v14')}Своя услуга</button>
       </div>
-      <div class="profession-results"><strong>${state.professionSearch ? 'Результаты поиска' : 'Все профессии'}</strong><span>${matches.length} из ${catalog.professions.length}</span></div>
+      ${professionResults()}`;
+  }
+
+  function professionResults() {
+    const matches = catalog.searchProfessions(state.professionSearch);
+    return `<div class="profession-results"><strong>${state.professionSearch ? 'Результаты поиска' : 'Все профессии'}</strong><span>${matches.length} из ${catalog.professions.length}</span></div>
       <fieldset class="service-profession-grid">
         <legend class="sr-only">Направления работы</legend>
         ${matches.map(item => {
@@ -325,13 +329,17 @@
       return;
     }
     if (target.matches('[data-service-presets-search], [data-service-professions-search]')) {
-      const professionSearch = target.matches('[data-service-professions-search]');
-      state[professionSearch ? 'professionSearch' : 'search'] = target.value;
-      const selector = professionSearch ? '[data-service-professions-search]' : '[data-service-presets-search]';
-      const selection = [target.selectionStart, target.selectionEnd];
-      render(selector);
-      const input = dialog.querySelector(selector);
-      input?.setSelectionRange(...selection);
+      // Keep the active input mounted: removing it can fire change during blur.
+      if (event.type !== 'input') return;
+      if (target.matches('[data-service-professions-search]')) {
+        state.professionSearch = target.value;
+        const main = target.closest('main');
+        main.querySelectorAll(':scope > .profession-results, :scope > .service-profession-grid, :scope > .service-presets-empty').forEach(node => node.remove());
+        main.insertAdjacentHTML('beforeend', professionResults());
+      } else {
+        state.search = target.value;
+        dialog.querySelector('.service-preset-groups').innerHTML = presetGroups();
+      }
       return;
     }
     const card = target.closest('[data-service-draft]');

@@ -3,32 +3,32 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#153c2c"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://cawexmmrqjvothcbgjxr.supabase.co wss://cawexmmrqjvothcbgjxr.supabase.co https://primetime-booking.primetime-booking-ru.workers.dev; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self'; frame-src 'self' https:; upgrade-insecure-requests"><meta name="description" content="Кабинет исполнителя онлайн-записи Eldion Pro."><meta property="og:title" content="Eldion Pro — кабинет исполнителя"><meta property="og:description" content="Управляйте услугами, расписанием и записями клиентов."><meta property="og:type" content="website"><meta property="og:image" content="https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/provider-og.png?v=1022"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://aladushka9180-droid.github.io/anatomy-trainer/minuta-online-booking/provider-og.png?v=1022"><title>Eldion Pro — кабинет исполнителя</title><link rel="icon" href="provider-icon.svg?v=1022" type="image/svg+xml"><link rel="manifest" href="provider.webmanifest?v=1022" type="application/manifest+json"><link rel="apple-touch-icon" href="provider-icon-192.png?v=1022"><script src="pwa-install.js?v=811"></script><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Eldion Pro"><meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="stylesheet" href="styles.css?v=1103"><link rel="stylesheet" href="provider-connection-guidance.css?v=1007">
 <template data-provider-feature="statistics"><link rel="stylesheet" href="statistics-audit-ui.css?v=1140"></template>
-<link rel="stylesheet" href="messages-center.css?v=886"><link rel="stylesheet" href="finance-center.css?v=1140"><link rel="stylesheet" href="utm-funnel.css?v=811"><link rel="stylesheet" href="onboarding.css?v=811"><link rel="stylesheet" href="service-presets.css?v=1159"><link rel="stylesheet" href="visitor-presence.css?v=811"><link rel="stylesheet" href="subscription-pricing.css?v=811"><link rel="stylesheet" href="provider-theme-loft-modern.css?v=811"><link rel="stylesheet" href="provider-themes-signature.css?v=885">
+<link rel="stylesheet" href="messages-center.css?v=886"><link rel="stylesheet" href="finance-center.css?v=1140"><link rel="stylesheet" href="utm-funnel.css?v=811"><link rel="stylesheet" href="onboarding.css?v=811"><link rel="stylesheet" href="service-presets.css?v=1160"><link rel="stylesheet" href="visitor-presence.css?v=811"><link rel="stylesheet" href="subscription-pricing.css?v=811"><link rel="stylesheet" href="provider-theme-loft-modern.css?v=811"><link rel="stylesheet" href="provider-themes-signature.css?v=885">
 <link rel="stylesheet" href="provider-themes-calm.css?v=811">
 <link rel="stylesheet" href="provider-layout-responsive.css?v=811">
 <link rel="stylesheet" href="provider-ux.css?v=1117">
-<link rel="stylesheet" href="provider-day-actions.css?v=1159">
-<link rel="stylesheet" href="provider-service-actions.css?v=811">
+<link rel="stylesheet" href="provider-day-actions.css?v=1160">
+<link rel="stylesheet" href="provider-service-actions.css?v=1160">
 <link rel="stylesheet" href="provider-header.css?v=865">
 <link rel="stylesheet" href="client-themes.css?v=1112">
 <link rel="stylesheet" href="provider-themes-wildlife.css?v=811">
 <link rel="stylesheet" href="provider-porcelain-detail.css?v=1048">
 <link rel="stylesheet" href="settings-nav-scroll.css?v=865">
 <link rel="stylesheet" href="settings-smart-search.css?v=811">
-<link rel="stylesheet" href="provider-help-workspace.css?v=1159">
+<link rel="stylesheet" href="provider-help-workspace.css?v=1160">
 <link rel="stylesheet" href="contextual-help.css?v=811">
 <link rel="stylesheet" href="settings-mobile-minimalism.css?v=1052">
 <template data-provider-feature="share"><link rel="stylesheet" href="free-slots-compact.css?v=931"></template>
 <link rel="stylesheet" href="client-records.css?v=811">
   <template data-provider-feature="certificates"><link rel="stylesheet" href="certificate-designer.css?v=1117"></template>
 <link rel="stylesheet" href="benefit-lifecycle.css?v=1140">
-<link rel="stylesheet" href="provider-integrations.css?v=1159">
+<link rel="stylesheet" href="provider-integrations.css?v=1160">
 <link rel="stylesheet" href="client-results.css?v=876">
 <template data-provider-feature="scanner"><link rel="stylesheet" href="code-scanner.css?v=811"></template>
 <link rel="stylesheet" href="provider-theme-noir-safari.css?v=811">
 <link rel="stylesheet" href="provider-price-list.css?v=871">
 <link rel="stylesheet" href="provider-reference-screens.css?v=1102">
-<link rel="stylesheet" href="booking-detail-card.css?v=1159">
+<link rel="stylesheet" href="booking-detail-card.css?v=1160">
 <link rel="stylesheet" href="pro-settings-soft.css?v=1120"></head>
 <body class="provider-body">
 <div class="ambient ambient-left"></div><div class="ambient ambient-right"></div>
@@ -881,7 +881,40 @@
         </section>
 
         <section class="provider-view" data-provider-panel="services" hidden>
-          <div class="view-title"><div><span>Каталог</span><h2>Мои услуги</h2></div><div class="view-title-actions"><span class="panel-count" aria-label="Количество услуг" id="servicesCount">0</span><button class="secondary-button compact-button" id="openPriceList" type="button">Поделиться прайсом</button><button class="secondary-button compact-button" id="openServiceOffers" type="button">Дополнительные предложения</button><button class="primary compact-button" type="button" data-open-service-creator><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-plus"></use></svg><span>Добавить услугу</span></button></div></div>
+          <div class="view-title">
+            <div><span>Каталог</span><h2>Мои услуги</h2></div>
+            <div class="view-title-actions">
+              <span class="panel-count" aria-label="Количество услуг" id="servicesCount">0</span>
+              <fieldset class="catalog-price"><button class="secondary-button compact-button" id="openPriceList" type="button"><span>Поделиться прайсом<small>Сначала опубликуйте услугу с ценой и длительностью</small></span></button></fieldset>
+              <button class="secondary-button compact-button" id="openServiceOffers" type="button">Дополнительные предложения</button>
+              <fieldset class="catalog-start">
+                <div class="catalog-status" role="status">
+                  <div class="catalog-first">
+                    <svg class="catalog-art" viewBox="0 0 145 100" fill="none" aria-hidden="true">
+<ellipse cx="72" cy="90" rx="54" ry="5" fill="#f4e6d9"/>
+<circle cx="72" cy="48" r="46" fill="#fcf3ea"/>
+<g transform="rotate(-13 63 56)"><rect x="35" y="15" width="58" height="72" rx="10" fill="#e5b596" stroke="#be7853"/></g>
+<g transform="rotate(8 78 51)" stroke-linecap="round"><rect x="47" y="11" width="61" height="77" rx="10" fill="#fffaf4" stroke="#995b40" stroke-width="1.6"/>
+<rect x="57" y="23" width="25" height="5" rx="2.5" fill="#a65e40"/>
+<path d="M59 41h20m-20 13h29M59 67h16" stroke="#dec0a9" stroke-width="4"/>
+<path d="M92 41h4m-4 13h4" stroke="#c18560" stroke-width="4"/></g>
+<circle cx="103" cy="74" r="18" fill="#99563b" stroke="#fffcf7" stroke-width="3"/>
+<path d="m96 74 5 5 9-10" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="#ca8d54" d="M20 40Q21 31 28 30Q21 29 20 20Q19 29 12 30Q19 31 20 40M125 37Q126 26 134 25Q126 24 125 13Q124 24 116 25Q124 26 125 37M128 55q0-5 5-6-5-1-5-6-1 5-5 6 4 1 5 6"/>
+</svg>
+                    <strong>Услуг пока нет</strong>
+                    <p>Укажите название, цену и длительность для онлайн-записи.</p>
+                  </div>
+                  <div class="catalog-wait">
+                    <svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-refresh"></use></svg>
+                    <strong>Обновляем каталог</strong>
+                    <p>Когда синхронизация завершится, вы сможете менять услуги.</p>
+                  </div>
+                </div>
+                <button class="primary compact-button" type="button" data-open-service-creator><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-plus"></use></svg><svg class="ui-icon catalog-lock" aria-hidden="true"><use href="ui-icons.svg#icon-lock"></use></svg><span>Добавить услугу</span></button>
+              </fieldset>
+            </div>
+          </div>
           <div class="services-layout">
             <section class="panel service-catalog" aria-label="Услуги в онлайн-записи"><div class="service-manage-list" id="serviceManageList"></div></section>
           </div>
@@ -2225,21 +2258,21 @@
   <script src="vendor/supabase-2.112.4.min.js" integrity="sha384-yiVMs0R/Jyz7OhoXa/DsEMUSBLjEhr/QJta2ONO+zB6I8/GmNg/7AUFrZmAJV7KV"></script>
   <script src="config.js?v=1115"></script>
   <script src="provider-porcelain-preview-guard.js?v=893"></script>
-  <script src="site-update.js?v=1159" defer></script>
+  <script src="site-update.js?v=1160" defer></script>
   <script src="reliability.js?v=811"></script>
   <script src="phone-auth.js?v=811"></script>
-  <script src="social-auth.js?v=1159"></script>
+  <script src="social-auth.js?v=1160"></script>
   <script src="organization-people.js?v=1085" defer></script>
   <script src="organization.js?v=1140" defer></script>
-  <script src="payment-management.js?v=1159" defer></script>
-  <script src="payment-review.js?v=1159" defer></script>
+  <script src="payment-management.js?v=1160" defer></script>
+  <script src="payment-review.js?v=1160" defer></script>
   <script src="commerce-soft-ui.js?v=1088" defer></script>
-  <script src="commerce-management.js?v=1159" defer></script>
-  <script src="provider-test-contour.js?v=1159" defer></script>
-  <script src="integration-management.js?v=1159" defer></script>
+  <script src="commerce-management.js?v=1160" defer></script>
+  <script src="provider-test-contour.js?v=1160" defer></script>
+  <script src="integration-management.js?v=1160" defer></script>
   <script src="notification-center.js?v=1140" defer></script>
   <script src="client-fields.js?v=1140" defer></script>
-  <script src="client-import.js?v=1159" defer></script>
+  <script src="client-import.js?v=1160" defer></script>
   <script src="provider-feedback.js?v=811" defer></script>
   <script src="provider-feedback-inbox.js?v=1113" defer></script>
   <script src="batch-bookings.js?v=1140" defer></script>
@@ -2254,7 +2287,7 @@
   <script src="provider-price-list.js?v=1140" defer></script>
   <script src="onboarding.js?v=811" defer></script>
   <script src="client-messaging.js?v=811" defer></script>
-  <script src="provider-read-fetch.js?v=1159" defer></script>
+  <script src="provider-read-fetch.js?v=1160" defer></script>
   <script src="data-governance.js?v=1140" defer></script>
   <script src="report-reconciliation.js?v=811" defer></script>
   <script src="report-demo-live.js?v=811" defer></script>
@@ -2275,14 +2308,14 @@
   <link rel="stylesheet" href="new-booking-card.css?v=1112">
   <link rel="stylesheet" href="schedule-flat.css?v=1112">
   <link rel="stylesheet" href="organization-overview.css?v=1044">
-  <link rel="stylesheet" href="organization-group-navigation.css?v=1159">
+  <link rel="stylesheet" href="organization-group-navigation.css?v=1160">
   <link rel="stylesheet" href="commerce-soft-ui.css?v=1053">
   <link rel="stylesheet" href="benefits-soft-polish.css?v=1085">
   <link rel="stylesheet" href="payment-soft-ui.css?v=1055">
   <link rel="stylesheet" href="organization-flow.css?v=1085">
   <link rel="stylesheet" href="work-hours-soft.css?v=1085">
   <link rel="stylesheet" href="retention-soft-ui.css?v=1088">
-  <link rel="stylesheet" href="payroll-soft-minimalism.css?v=1159">
+  <link rel="stylesheet" href="payroll-soft-minimalism.css?v=1160">
   <link rel="stylesheet" href="inventory-soft-ui.css?v=1112">
   <link rel="stylesheet" href="provider-selects.css?v=1112">
   <link rel="stylesheet" href="organization-people.css?v=1085">
@@ -2291,7 +2324,7 @@
   <script src="theme-catalog.js?v=886" defer></script>
   <script src="provider-porcelain-matrix.js?v=942" defer></script>
   <script src="provider-color-mode.js?v=811" defer></script>
-  <script src="client-directory.js?v=1159" defer></script><script src="client-directory-soft.js?v=1112" defer></script>
+  <script src="client-directory.js?v=1160" defer></script><script src="client-directory-soft.js?v=1112" defer></script>
   <script src="client-results.js?v=876" defer></script>
   <script src="client-relationship.js?v=865" defer></script>
   <script src="client-loyalty-frames.js?v=3" defer></script>
@@ -2309,23 +2342,23 @@
   <script src="finance-center-provider.js?v=1140" defer></script>
   <script src="provider-service-actions.js?v=1113" defer></script>
   <template data-provider-feature="statistics"><script src="statistics-audit-ui.js?v=1112"></script><script src="report-export-provider.js?v=1140"></script><script src="statistics-audit-provider.js?v=1140"></script><script src="statistics-branch-scope.js?v=1112"></script><script src="statistics-branch-provider.js?v=1140"></script></template>
-  <script src="booking-detail-card.js?v=1159" defer></script>
+  <script src="booking-detail-card.js?v=1160" defer></script>
   <script src="new-booking-card.js?v=1112" defer></script>
   <script src="provider-connection-guidance.js?v=1036" defer></script>
-  <script src="schedule-break-icons.js?v=1159" defer></script>
+  <script src="schedule-break-icons.js?v=1160" defer></script>
   <script src="organization-flow.js?v=1085" defer></script>
   <script src="provider-day-actions.js?v=1112" defer></script>
-  <script src="provider-day-runtime.js?v=1159" defer></script>
+  <script src="provider-day-runtime.js?v=1160" defer></script>
   <script src="portfolio-reviews.js?v=1140" defer></script>
-  <script src="provider.js?v=1159" defer></script>
+  <script src="provider.js?v=1160" defer></script>
   <script src="portfolio-soft-ui.js?v=1085" defer></script>
   <script src="work-hours-soft.js?v=1085" defer></script>
-  <script src="organization-group-navigation.js?v=1159" defer></script>
-  <script src="payroll-soft-minimalism.js?v=1159" defer></script>
+  <script src="organization-group-navigation.js?v=1160" defer></script>
+  <script src="payroll-soft-minimalism.js?v=1160" defer></script>
   <script src="provider-porcelain-detail.js?v=946" defer></script>
-  <script src="provider-help-workspace.js?v=1159" defer></script>
-  <script src="service-presets.js?v=1159" defer></script>
-  <script src="primetime-handoff.js?v=1159" defer></script>
+  <script src="provider-help-workspace.js?v=1160" defer></script>
+  <script src="service-presets.js?v=1160" defer></script>
+  <script src="primetime-handoff.js?v=1160" defer></script>
   <template data-provider-feature="scanner"><script src="code-scanner.js?v=1004"></script></template>
 <script src="pro-settings-soft.js?v=1112" defer></script></body>
 </html>

@@ -68,7 +68,8 @@ try {
   // Visit synchronization adds 3,386 LF bytes to provider.js. No extra core file.
   // v1154 adds 2,946 LF bytes to payment-management and provider-read-fetch (62 assets).
   // Payment draft, refund and pending-action feedback add 5,842 LF bytes (62 assets).
-  assert.ok(precacheBytes <= 3_902_492, `Core precache is too large: ${precacheBytes} bytes`);
+  // v1160 service catalog: exact measured 3,910,139 bytes across the same 62 core files.
+  assert.ok(precacheBytes <= 3_910_139, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
