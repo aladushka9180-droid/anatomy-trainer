@@ -906,11 +906,12 @@ function readProviderBookingAttempt(userId = currentUser?.id) {
     const attempt = JSON.parse(sessionStorage.getItem(providerBookingAttemptKey(userId)) || 'null');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(attempt?.requestId || ''))
       || !/^[0-9a-f]{64}$/i.test(String(attempt?.fingerprint || ''))
-      || !['new-booking','repeat-booking'].includes(attempt?.surface)) return null;
+      || !['new-booking','repeat-booking','booking-series'].includes(attempt?.surface)) return null;
     return {
       requestId:attempt.requestId,
       fingerprint:attempt.fingerprint,
       surface:attempt.surface,
+      seriesPayload:attempt.surface === 'booking-series' ? attempt.seriesPayload : undefined,
       savedAt:Number(attempt.savedAt || 0),
       legacyFallback:Boolean(attempt.legacyFallback),
       legacyUncertain:Boolean(attempt.legacyUncertain),
@@ -1179,6 +1180,7 @@ function saveNewBookingDraft() {
     guest:providerFourController?.snapshot() || null,
     savedAt:Date.now(), name:$('#newBookingName')?.value || '', phone:$('#newBookingPhone')?.value || '', note:$('#newBookingNote')?.value || '',
     blockTitle:$('#newBookingBlockTitle')?.value || '', blockNote:$('#newBookingBlockNote')?.value || '', blockRequestId:form.dataset.blockRequestId || '', locationId:$('#newBookingLocation')?.value || '', serviceId:newBookingModeState.client.serviceId || $('#newBookingService')?.value || '', durationMinutes:newBookingModeState.client.durationMinutes || newBookingDurationMinutes(), blockDurationMinutes:newBookingModeState.block.durationMinutes,
+    seriesPlan:window.PrimeTimeRepeatSeries?.current(form)?.serialize(),
     occurrences:$('#newBookingOccurrences')?.value || '1', interval:$('#newBookingInterval')?.value || '1', color:$('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT,
     latestTime:$('#newBookingFlexibleEnd')?.value || '',
     visitMinuteRate:$('#newBookingMinuteRate')?.value || '',
@@ -11572,7 +11574,7 @@ function updateNewBookingSubmitCaption() {
   const creationAllowed = bookingDeferredMode() ? canQueueOfflineBooking()
     : Boolean(currentUser && (writesAllowed || bookingCreationReady));
   submit.textContent = editingOfflineBookingId ? 'Сохранить исправление' : newBookingHistoricalMode ? historicalCaption : bookingDeferredMode() && newBookingMode === 'client' ? 'Сохранить до подключения' : newBookingMode === 'block' ? 'Занять время' : occurrenceCount > 1 ? `Создать серию из ${occurrenceCount}` : 'Создать запись';
-  submit.disabled = !newBookingTime || !creationAllowed;
+  submit.disabled = !newBookingTime || !creationAllowed || (occurrenceCount > 1 && !window.PrimeTimeSeriesProvider);
   if (newBookingHistoricalMode && historicalMethod !== 'unpaid' && !historicalAmountValid) submit.disabled = true;
   if (historicalOffline) submit.disabled = true;
   submit.title = historicalOffline
@@ -11580,6 +11582,7 @@ function updateNewBookingSubmitCaption() {
     : !creationAllowed
       ? (bookingDeferredMode() ? offlineBookingStatusText() : 'Дождитесь безопасной сверки записей и расписания')
       : submit.disabled ? 'Сначала выберите время в расписании' : '';
+  window.PrimeTimeSeriesProvider?.sync($('#newBookingForm'));
 }
 
 function updateNewBookingConnectivity() {
@@ -12095,9 +12098,9 @@ function setNewBookingMode(mode) {
   $('#newBookingFutureBreakColorOption').hidden = !block;
   const locationField = $('#newBookingLocationField');
   if (locationField) locationField.hidden = !block || activeProviderBlockContext($('#newBookingLocation')?.value || '').locations.length <= 1;
-  $('#newBookingAdvancedSummary').textContent = block ? 'Заметка и цвет' : newBookingRepeatVisit ? 'Заметка клиента и цвет' : 'Заметка, цвет и серия';
+  $('#newBookingAdvancedSummary').textContent = block ? 'Заметка и цвет' : 'Заметка, цвет и серия';
   const recurrence = $('#newBookingRecurrence');
-  if (recurrence) recurrence.hidden = block || Boolean(newBookingRepeatVisit);
+  if (recurrence) recurrence.hidden = block || newBookingHistoricalMode;
   updateNewBookingHeading();
   $('#newBookingSectionTitle').textContent = block ? 'Название' : 'Клиент';
   layoutNewBookingBlockFields();
@@ -12174,6 +12177,28 @@ function repeatVisitPreviewMarkup(repeat) {
     <details class="repeat-visit-materials" ${repeat.materials.length ? 'open' : ''}><summary>Материалы <small>${repeat.materials.length ? `${repeat.materials.length} поз.` : 'нет норм'}</small></summary><ul>${materials}</ul><p>Количество сохранено из исходного визита; остаток проверится при завершении новой записи.</p></details>
     <div class="repeat-visit-fields"><label>Итоговая цена, ₽<input id="repeatVisitTotalPrice" type="number" inputmode="numeric" min="${addonTotal}" max="${Math.min(10000000, addonTotal + 1000000)}" step="1" value="${repeat.total_price_rub}" required></label><label>Комментарий к визиту<textarea id="repeatVisitComment" maxlength="1000" rows="3" placeholder="Комментарий из исходного визита">${escapeHtml(repeat.comment)}</textarea></label></div>
   </section>`;
+}
+
+function mountNewBookingSeries(form, draft) {
+  const userId = currentUser?.id, generation = sessionGeneration;
+  const editorRevision = bookingEditorRevision;
+  const organizationId = activeClientOrganizationId;
+  const organizationRevision = organizationFeatureContextRevision;
+  const isScopeCurrent = () => sessionIsCurrent(userId, generation)
+    && activeClientOrganizationId === organizationId && organizationFeatureContextRevision === organizationRevision;
+  const isCurrent = () => isScopeCurrent() && bookingEditorRevision === editorRevision
+    && form === $('#newBookingForm') && form.isConnected && !$('#bookingSheet').hidden;
+  const scope = Object.freeze({ isCurrent, isScopeCurrent });
+  if (!isCurrent()) return Promise.resolve();
+  return loadProviderFeatureScript('repeat-series-provider.js')
+    .then(() => {
+      if (!isCurrent()) return;
+      if (typeof window.PrimeTimeSeriesProvider?.mount !== 'function') throw new Error('series_module_unavailable');
+      return window.PrimeTimeSeriesProvider.mount(form, draft, scope);
+    })
+    .catch(() => {
+      if (isCurrent()) showFormError('#newBookingError', 'Не удалось загрузить выбор серии. Повторите открытие формы.');
+    });
 }
 
 function openNewBookingSheet(preferredTime = '', preset = {}) {
@@ -12291,8 +12316,6 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     $('#newBookingModeToggle').hidden = true;
     $('#newBookingService').disabled = true;
     $('#newBookingService').closest('label').hidden = true;
-    $('#newBookingRecurrence').hidden = true;
-    $('#newBookingAdvancedSummary').textContent = 'Заметка клиента и цвет';
   }
   $('#newBookingContactPicker')?.addEventListener('click', chooseNewBookingContact);
   $('#newBookingRecentCalls')?.addEventListener('click', chooseNewBookingRecentCall);
@@ -12376,6 +12399,7 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     if (preset.clientPhone) $('#newBookingClientFields').dataset.clientLookupState = 'found';
   }
   refreshNewBookingCard();
+  void mountNewBookingSeries($('#newBookingForm'), draft);
   setTimeout(() => {
     const target = preset.clientName
       ? (newBookingPreferredTime && !newBookingRepeatVisit ? ($('#bookingSheet').classList.contains('new-booking-card') ? $('#newBookingServiceOpen') : $('#newBookingService')) : $('#newBookingDate'))
@@ -12521,7 +12545,6 @@ async function createNewBooking(event) {
   const color = $('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT;
   const rememberBreakColor = block && $('#newBookingFutureBreakColor')?.checked;
   const occurrenceCount = block ? 1 : Math.max(1, Number($('#newBookingOccurrences')?.value || 1));
-  const intervalWeeks = Math.max(1, Number($('#newBookingInterval')?.value || 1));
   let guest;
   try { if(!block&&submittedForm?.dataset.guestExpected==='true'&&!providerFourController)throw Error('guest_context_unavailable');guest=block?null:providerFourController?.selection(phone); }
   catch { showFormError('#newBookingError','Откройте запись заново, выберите гостя и проверьте его имя.');return; }
@@ -12602,6 +12625,17 @@ async function createNewBooking(event) {
     showFormError('#newBookingError', 'Для записи в прошлом нужен интернет: сервер должен проверить права и пересечения.');
     return;
   }
+  if (occurrenceCount > 1) {
+    if (dayException || editingOfflineBookingId || submittedForm.dataset.dayException || submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden) {
+      showFormError('#newBookingError', 'Здесь доступна только одна запись.');
+      return;
+    }
+    if (!window.PrimeTimeSeriesProvider) {
+      showFormError('#newBookingError', 'Дождитесь загрузки выбора серии.');
+      return;
+    }
+    return window.PrimeTimeSeriesProvider.create(submittedForm);
+  }
   const serverConfirmedCurrentSlot = !historical && !block && newBookingSlots.includes(newBookingTime);
   const placementIssue = (serverConfirmedCurrentSlot || latestTime) ? '' : bookingPlacementIssue(
     { id:'new-booking-validation', duration_minutes:durationMinutes, client_phone:phone },
@@ -12613,16 +12647,6 @@ async function createNewBooking(event) {
     showFormError('#newBookingError', `${placementIssue}. Выберите другое время или длительность.`);
     await loadNewBookingSlots();
     return;
-  }
-  if (occurrenceCount > 1) {
-    const lastOccurrence = parseLocalIsoDate(date);
-    const seriesLimit = parseLocalIsoDate(businessTodayIso());
-    lastOccurrence.setDate(lastOccurrence.getDate() + ((occurrenceCount - 1) * intervalWeeks * 7));
-    seriesLimit.setDate(seriesLimit.getDate() + 730);
-    if (lastOccurrence > seriesLimit) {
-      showFormError('#newBookingError', 'Уменьшите количество или интервал: последний визит должен быть не дальше двух лет.');
-      return;
-    }
   }
   const button = event.submitter || $('#newBookingSubmit');
   if (!button) return;
@@ -12817,61 +12841,6 @@ async function createNewBooking(event) {
         updateNewBookingSubmitCaption();
       }
     }
-    return;
-  }
-  if (occurrenceCount > 1) {
-    const { data, error } = await db.rpc('create_minuta_recurring_bookings', {
-      p_service: service,
-      p_start_date: date,
-      p_time: `${newBookingTime}:00`,
-      p_client_name: name,
-      p_client_phone: phone,
-      p_occurrence_count: occurrenceCount,
-      p_interval_weeks: intervalWeeks
-    });
-    if (!sessionIsCurrent(userId, generation)) return;
-    if (error) {
-      button.disabled = false;
-      button.textContent = `Создать серию из ${occurrenceCount}`;
-      const reason = String(error.message || '');
-      const connectionError = !navigator.onLine || /failed to fetch|network|load failed|timed? out|fetch/i.test(reason);
-      if (connectionError) recordConnectionEvent('error', 'Создание серии: связь прервалась');
-      const message = connectionError
-        ? 'Связь прервалась. Данные остались в форме — подключитесь и нажмите «Создать» ещё раз.'
-      : reason.includes('series_slot_unavailable') || reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict')
-        ? 'Одно из времён серии занято записью или автоматическим перерывом. Измените дату, время или интервал.'
-        : reason.includes('invalid_recurring_booking')
-          ? 'Проверьте количество и интервал: последний визит должен быть не дальше двух лет.'
-        : /create_minuta_recurring_bookings|schema cache|could not find/i.test(reason)
-          ? 'Серии записей пока не установлены. Сначала примените миграцию v79.'
-          : 'Не удалось создать серию. Ни одна запись не была добавлена.';
-      showFormError('#newBookingError', message);
-      return;
-    }
-    const normalizedPhone = normalizePhone(phone);
-    if (note) {
-      await saveClientNoteValue(normalizedPhone, note, { isCurrent:() => sessionIsCurrent(userId, generation) });
-      if (!sessionIsCurrent(userId, generation)) return;
-    }
-    const created = Array.isArray(data?.created) ? data.created : [];
-    const createdIds = created.map(entry => entry.booking_id).filter(Boolean);
-    const adjusted = await applyPerMinuteBookingTerms(createdIds, serviceModel, durationMinutes);
-    if (!adjusted.ok) {
-      const rollback = await rollbackCreatedBookings(createdIds);
-      button.disabled = false;
-      button.textContent = `Создать серию из ${occurrenceCount}`;
-      if (!rollback.ok) submittedForm.dataset.creationUncertain = 'true';
-      showFormError('#newBookingError', rollback.ok ? 'Для выбранной длительности одно из окон уже занято. Созданные записи удалены — выберите другое время или длительность.' : 'Не удалось подтвердить удаление всех записей серии. Проверьте журнал перед повторным созданием.');
-      await loadNewBookingSlots();
-      return;
-    }
-    await Promise.all(created.map(entry => db.rpc('set_booking_color', { p_booking:entry.booking_id, p_color:color })));
-    selectScheduleDate(date);
-    clearNewBookingDraft(userId);
-    closeBookingSheet();
-    await refreshAfterWrite();
-    if (created[0]?.booking_id) focusCreatedBooking(created[0].booking_id);
-    notify(`Серия из ${occurrenceCount} записей создана`);
     return;
   }
   let bookingRpcResult = null;
