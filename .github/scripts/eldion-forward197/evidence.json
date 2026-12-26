@@ -1,0 +1,346 @@
+{
+  "eligibility": "metadata_only_no_admission",
+  "parentForReview": "1b7c655c26b71c12e93258aa4e72bedbda21d4eb",
+  "originalHead": "dbe58193b723fce1211390fd41ac98f1af747252",
+  "source": "0c11054c3dfad4b0ece92b011cc7d31b82ebc66e",
+  "sourceTree": "15a919c6ac52866b208a74bfb470088464422eaa",
+  "pr": 197,
+  "checks": [
+    [
+      160573042168,
+      "smoke"
+    ],
+    [
+      160573042202,
+      "loyalty-soft-ui"
+    ],
+    [
+      160573059493,
+      "browser"
+    ],
+    [
+      160573059613,
+      "loyalty-soft-ui"
+    ],
+    [
+      160573059654,
+      "session-editor-ui"
+    ],
+    [
+      160573059682,
+      "regression"
+    ],
+    [
+      160573059722,
+      "native"
+    ],
+    [
+      160573059766,
+      "native-postgres"
+    ],
+    [
+      160573059786,
+      "recovery"
+    ],
+    [
+      160573059831,
+      "smoke"
+    ],
+    [
+      160573059857,
+      "focused"
+    ],
+    [
+      160573060019,
+      "browser"
+    ],
+    [
+      160573060102,
+      "controllers"
+    ],
+    [
+      160573060454,
+      "widget_browser"
+    ],
+    [
+      160573060690,
+      "browser"
+    ],
+    [
+      160573172922,
+      "acquisition_integration"
+    ],
+    [
+      160573203982,
+      "header-states (tools)"
+    ],
+    [
+      160573204309,
+      "layout-regressions"
+    ],
+    [
+      160573204330,
+      "header-states (geometry)"
+    ],
+    [
+      160573204347,
+      "card-regressions"
+    ],
+    [
+      160573204358,
+      "header-states (appearance)"
+    ],
+    [
+      160578555205,
+      "card-states"
+    ]
+  ],
+  "actor": "aladushka9180-droid",
+  "run": 51998002409,
+  "job": 160771276675,
+  "created": "2026-12-26T19:35:33Z",
+  "evidenceDeadline": "2026-12-26T21:35:33+00:00",
+  "steps": [
+    [
+      1,
+      "Set up job",
+      "success"
+    ],
+    [
+      2,
+      "Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+      "success"
+    ],
+    [
+      3,
+      "Verify PR119 metadata access before creating the checkpoint",
+      "skipped"
+    ],
+    [
+      4,
+      "Verify PR194 metadata access before creating the checkpoint",
+      "skipped"
+    ],
+    [
+      5,
+      "Verify PR196 metadata access before creating the checkpoint",
+      "skipped"
+    ],
+    [
+      6,
+      "Owner197-v2 source gate before checkpoint",
+      "success"
+    ],
+    [
+      7,
+      "Prepare pinned verification and isolated restore tools",
+      "success"
+    ],
+    [
+      8,
+      "Read and encrypt source database, settings, grants and six files",
+      "success"
+    ],
+    [
+      9,
+      "Restore isolated database, Auth, REST and Storage from encrypted files",
+      "success"
+    ],
+    [
+      10,
+      "Store only encrypted recovery files and checksums",
+      "success"
+    ],
+    [
+      11,
+      "Rehearse v202 with restored permissions and v203 on the encrypted checkpoint",
+      "skipped"
+    ],
+    [
+      12,
+      "Stage the offline v204 migration",
+      "skipped"
+    ],
+    [
+      13,
+      "Stage the v204 rollback and synthetic tests",
+      "skipped"
+    ],
+    [
+      14,
+      "Rehearse v204 once on an offline clone with verified permissions",
+      "skipped"
+    ],
+    [
+      15,
+      "Reuse the exact verified encrypted snapshot for synthetic diagnostics",
+      "skipped"
+    ],
+    [
+      16,
+      "Verify the exact offline SQL bundle for PR 165",
+      "skipped"
+    ],
+    [
+      17,
+      "Rehearse pinned v207 to v209 on the isolated ACL clone",
+      "skipped"
+    ],
+    [
+      18,
+      "Test report receipts on the same fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      19,
+      "Rehearse pinned payment audit fixes on the fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      20,
+      "Run supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf",
+      "skipped"
+    ],
+    [
+      21,
+      "Apply pinned payment audit migration to production and deploy only yookassa-refund",
+      "skipped"
+    ],
+    [
+      22,
+      "Prepare pinned offline visit changes from the reviewed candidate",
+      "skipped"
+    ],
+    [
+      23,
+      "Prepare pinned offline acl.sql",
+      "skipped"
+    ],
+    [
+      24,
+      "Prepare pinned offline catalog.sql",
+      "skipped"
+    ],
+    [
+      25,
+      "Prepare pinned offline legacy.sql",
+      "skipped"
+    ],
+    [
+      26,
+      "Prepare pinned offline cases.sql",
+      "skipped"
+    ],
+    [
+      27,
+      "Rehearse pinned visit changes on a fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      28,
+      "Rehearse pinned loyalty audit hardening on a fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      29,
+      "Rehearse pinned reminder single catch-up on a fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      30,
+      "Rehearse pinned team schedule end boundary on a fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      31,
+      "Rehearse org plan license and journal app developer candidates on a fresh isolated ACL clone",
+      "skipped"
+    ],
+    [
+      32,
+      "Rehearse PR70 sales catalog on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      33,
+      "Rehearse PR193 week copy on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      34,
+      "Rehearse corrected PR70 sales catalog on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      35,
+      "Rehearse PR119 historical notification and stock guards on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      36,
+      "Rehearse PR119 behavior and rollback guards on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      37,
+      "Rehearse PR194 apply rollback and reapply on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      38,
+      "Rehearse PR196 quantity precision and both rollbacks on the verified isolated ACL clone",
+      "skipped"
+    ],
+    [
+      39,
+      "Owner197-v2 exact isolated full copy",
+      "success"
+    ],
+    [
+      78,
+      "Post Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09",
+      "success"
+    ],
+    [
+      79,
+      "Complete job",
+      "success"
+    ]
+  ],
+  "artifact": {
+    "id": 17930564231,
+    "name": "eldion-full-51998002409-1",
+    "size_in_bytes": 9236259,
+    "digest": "sha256:6fcf3d29cd096ee31232bdd4e07d0dbfe2fa34dda07c7fdeb3c41aa121bb62fe",
+    "expires_at": "2027-01-02T19:40:36Z"
+  },
+  "artifactsRead": false,
+  "sourceBlobs": {
+    ".github/workflows/eldion-full-recovery-check.yml": "c8accd5fd614a377f332d0aa1d7e3eb0a44954d4",
+    ".github/scripts/eldion-series197-rehearsal.sh": "2b2cb484e9b47a980d8b4845748798cd95972567",
+    ".github/scripts/eldion-owner197-inputs.py": "b4da4ea156eb20c2d11b8737acaf5ba1908b91a5",
+    "minuta-online-booking/scripts/production-db-target-guard.mjs": "61d2a6122447fb40c61301a92554d376a16a3d00"
+  },
+  "projections": {
+    "access": {
+      "bytes": 1146,
+      "sha256": "8faf30d95daef2b6b2ce81654fb4544321f2488aa9ef429c4550e86ed1f4c1de",
+      "name": "access"
+    },
+    "rights": {
+      "bytes": 467,
+      "sha256": "6b9ce13da78c73f4bfd2fd0685257fe88a5163c892dd1d0411a688023de68eaf",
+      "name": "rights"
+    },
+    "settings": {
+      "bytes": 890,
+      "sha256": "238657931cef1614a5145491e29225bc835f4a911fa62a35db9517fd03cfaac8",
+      "name": "settings"
+    }
+  },
+  "files": {
+    "forward.sql": "886486f645d87e0ae36ac1d86750c7a7fa1b776e8d60d8542205483734c1242e",
+    "preflight.sql": "741c8c2581c39206b09e97bafbc65ed5be7755040bf5d0fe493be9cc3f25e7af",
+    "readback.sql": "c6f50c06c4e7e716ebacc16f337c7901a0b408e265e80401fffcc48a1fc4ade2"
+  }
+}

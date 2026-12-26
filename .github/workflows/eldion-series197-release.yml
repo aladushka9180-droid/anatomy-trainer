@@ -1,0 +1,53 @@
+name: Approved Eldion series API forward
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-series197-release.yml']
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '1b7c655c26b71c12e93258aa4e72bedbda21d4eb' && github.actor == 'aladushka9180-droid' && github.triggering_actor == 'aladushka9180-droid' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    environment: minuta-production
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check sealed inputs and disposable synthetic encryption
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test -z "${RUNNER_DEBUG:-}"
+          test "$(git rev-parse HEAD^)" = 1b7c655c26b71c12e93258aa4e72bedbda21d4eb
+          test -x /usr/bin/python3 -a -x /usr/local/bin/node -a -x /usr/bin/gh -a -x /usr/bin/psql
+          cd .github/scripts/eldion-forward197
+          sha256sum --status --check <<'PINS'
+          6a52ac2af6573996ac085d9f996664b4951acb07bb0aee873b547bf402e8375d  evidence.json
+          bd26658402257b9b4c105e52c152c792e0dddeccf0671d5d9b3669114e1c36d8  gate.py
+          0b581d01b48ef8da7422e45675824b19223d1c971c50a11faeb50410bdd2b7c0  release.py
+          e341828efc610ea0d268de05222445419b902f7c534979c3c354174cb0cafdaf  vault.py
+          PINS
+          /usr/bin/python3 -I -S -B -c "import sys; sys.path.insert(0,'.'); import vault; vault.self_test()"
+          printf '%s\n' OWNER197_LOCAL_CHECKS_OK
+      - name: Check current state and attempt the approved forward once
+        shell: bash
+        env:
+          OWNER_METADATA_TOKEN: ${{ github.token }}
+          OWNER_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          export PATH=/usr/bin:/bin
+          exec /usr/bin/python3 -I -S -B .github/scripts/eldion-forward197/release.py
