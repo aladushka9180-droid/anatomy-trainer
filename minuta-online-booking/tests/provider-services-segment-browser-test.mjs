@@ -50,6 +50,7 @@ try {
       const box = grid.getBoundingClientRect();
       const rows = [...grid.querySelectorAll('label')].map(el => el.getBoundingClientRect());
       return {
+        widths:[dialog,grid,dialog.querySelector("main"),dialog.querySelector("footer")].map(el => [el.clientWidth,el.scrollWidth]),
         visible:rows.filter(r => r.top >= box.top-1 && r.bottom <= box.bottom+1).length,
         columns:rows.filter(r => r.top === rows[0].top).length,
         overflow:[dialog,grid,dialog.querySelector('main'),dialog.querySelector('footer')].some(el => el.scrollWidth > el.clientWidth+1)
