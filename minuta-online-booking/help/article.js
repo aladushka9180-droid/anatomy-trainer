@@ -168,10 +168,10 @@
     destination.append(figure);
     button.addEventListener('click', () => {
       if (!dialog || !fullImage || typeof dialog.showModal !== 'function') {
-        window.open(image.currentSrc || visual.src, '_blank', 'noopener');
+        window.open(image.currentSrc || image.src, '_blank', 'noopener');
         return;
       }
-      fullImage.src = image.currentSrc || visual.src;
+      fullImage.src = image.currentSrc || image.src;
       fullImage.alt = visual.alt;
       setText('#visualDialogTitle', visual.detail ? 'Полный снимок экрана' : visual.kind === 'diagram' ? 'Схема к инструкции' : 'Экран к инструкции');
       if (viewport && scale) setOriginal(false);
