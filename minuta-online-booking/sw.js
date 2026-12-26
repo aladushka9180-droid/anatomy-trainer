@@ -68,6 +68,12 @@ const ASSETS = [
 ];
 
 const OPTIONAL_ASSETS = [
+  './commerce-catalog-adapter.js?v=1152',
+  './commerce-catalog-data.js?v=1152',
+  './commerce-catalog-draft.js?v=1152',
+  './commerce-catalog-import.js?v=1152',
+  './commerce-catalog.js?v=1152',
+  './commerce-catalog.css?v=1152',
   './provider-service-offers.css?v=2',
   './provider-service-offers.js?v=2',
   './action-history-ui.mjs?v=1140',
