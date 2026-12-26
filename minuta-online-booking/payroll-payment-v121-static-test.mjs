@@ -36,12 +36,13 @@ assert.match(payroll, /minutaPayrollLedgerIntent/);
 assert.match(payroll, /payload\?\.transactions\.some\(item => transactionRequestId\(item\) === intent\.requestId/);
 assert.doesNotMatch(payroll, /localStorage|sessionStorage|indexedDB/);
 assert.match(payment, /scopeMatches\(result\.data, organizationId\)/);
-assert.match(payment, /\['creating', 'pending'\]\.includes\(item\.status\)/);
+assert.match(payment, /\['creating',\s*'pending'\]\.includes\(item\.status\)/);
 assert.match(payment, /attempt\.status !== 'succeeded'/);
 assert.match(payment, /global\.confirm\(/);
 assert.match(payment, /recent_refunds/);
 assert.match(payment, /recent_reconciliations/);
-assert.match(payment, /settingsMatch\(payload\?\.settings, expected\)/);
+assert.match(payment, /const verified = await load\(expected\)/);
+assert.match(payment, /expectedSettings && !settingsMatch\(result\.data\.settings, expectedSettings\)\)\s*\{\s*available = null;\s*render\(\{code:'settings_mismatch'\}\);\s*return \{ ok:false, optional:true, mismatch:true/);
 
 assert.match(integration, /add_minuta_payroll_adjustment[\s\S]*00000000-0000-4000-8000-000000121002/);
 assert.match(integration, /payroll_adjustment_idempotency_conflict/);
