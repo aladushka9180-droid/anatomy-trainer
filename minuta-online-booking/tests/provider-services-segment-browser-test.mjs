@@ -42,8 +42,31 @@ try {
       return r.top >= 0 && r.bottom <= innerHeight && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === el;
     });
     assert.equal(await footerVisible(), true, `${width}: continue must be visible in the actual provider styles`);
+    const picker = page.locator('.profession-picker');
+    assert.equal(await picker.locator('.service-profession-chip svg').count(), 20);
+    assert.equal(await picker.locator('[aria-current="step"]').innerText(), 'Профессия');
+    const layout = await picker.evaluate(dialog => {
+      const grid = dialog.querySelector('.service-profession-grid');
+      const box = grid.getBoundingClientRect();
+      const rows = [...grid.querySelectorAll('label')].map(el => el.getBoundingClientRect());
+      return {
+        widths:[dialog,grid,dialog.querySelector("main"),dialog.querySelector("footer")].map(el => [el.clientWidth,el.scrollWidth]),
+        visible:rows.filter(r => r.top >= box.top-1 && r.bottom <= box.bottom+1).length,
+        columns:rows.filter(r => r.top === rows[0].top).length,
+        overflow:[dialog,grid,dialog.querySelector('main'),dialog.querySelector('footer')].some(el => el.scrollWidth > el.clientWidth+1)
+      };
+    });
+    console.log(width,theme,layout);
     if (screenshotDir) await page.screenshot({ path:resolve(screenshotDir, `provider-services-presets-${theme}-${width}.png`), fullPage:true });
     await page.locator('.service-profession-chip').filter({ has:page.locator('[value="massage_therapist"]') }).click();
+    assert.equal(layout.overflow, false);
+    assert.equal(layout.columns, width === 390 ? 1 : width === 760 ? 2 : 3);
+    if (width !== 760) assert.equal(layout.visible, width === 390 ? 10 : 20);
+    const query = picker.getByRole('searchbox');
+    await query.fill('резина');
+    assert.equal(await picker.locator('[data-profession-count]').innerText(), 'Выбрано: 1');
+    assert.equal(await picker.locator('.profession-results span').innerText(), '1 из 20');
+    await query.fill('');
     await page.locator('[data-service-presets-next]').click();
     assert.equal(await page.locator('#servicePresetsTitle').innerText(), 'Типичные услуги');
     await page.locator('[data-service-presets-more]').click();
