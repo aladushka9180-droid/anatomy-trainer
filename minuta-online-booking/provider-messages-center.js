@@ -426,14 +426,16 @@
       }
     }
 
-    async function loadConversations({ keepSelection = true, more = false } = {}) {
+    async function loadConversations({ keepSelection = true, more = false, poll = false } = {}) {
       if (loading || !isActive()) return false;
       loading = true;
       setConnection(navigator.onLine ? 'loading' : 'offline', navigator.onLine ? 'Обновляем…' : 'Нет сети');
       try {
         if (!navigator.onLine) throw new Error('offline');
+        const previous = selectedId, revision = timelineRevision, requestedQuery = query;
         const response = await bridge.listConversations({ query:query.trim(),beforeActivity:more ? conversationCursor?.before_activity : null,beforeId:more ? conversationCursor?.before_id : null });
         if (!isActive()) return false;
+        if (poll && (revision !== timelineRevision || selectedId !== previous || requestedQuery !== query)) return false;
         const preservePages = listExpanded && keepSelection && !more;
         conversations = more || preservePages ? [...new Map([...conversations,...response.items].map(item => [item.id,item])).values()] : response.items;
         if (!preservePages) conversationCursor = response.next_cursor;
@@ -446,7 +448,8 @@
         renderThreadHeader();
         setNotice();
         setConnection('online', 'Синхронизировано');
-        if (selectedId) await loadTimeline({ focus:false });
+        if (selectedId) await loadTimeline({ focus:false, incremental:poll && selectedId === previous });
+        else renderTimeline();
         return true;
       } catch (error) {
         if (!isActive()) return false;
@@ -687,7 +690,6 @@
         if (!isActive()) return;
         const conversationId = core.identifier(result?.conversation_id || result?.id);
         if (!conversationId) throw new Error('support_not_confirmed');
-        if (!isActive()) return;
         pendingSupport = null;
         closeDialog(find('[data-message-support-dialog]'));
         find('[data-message-support-text]').value = '';
@@ -714,9 +716,8 @@
       if (!isActive()) return;
       pollTimer = setTimeout(async () => {
         // Pro polling must not supersede the selected conversation's pending read.
-        if (!document.hidden && navigator.onLine && selectedId
-            && (actorKind !== 'provider' || pendingTimelineRevision !== timelineRevision)) {
-          await loadTimeline({ incremental:true });
+        if (!document.hidden && navigator.onLine && !pendingTimelineRevision) {
+          await loadConversations({poll:true});
         }
         schedulePoll();
       }, 15000);
@@ -854,7 +855,7 @@
     listen(find('[data-message-unread]'), 'change', event => { unreadOnly = event.target.checked; renderConversationList(); });
     const onlineHandler = () => { setConnection('loading', 'Восстанавливаем связь…'); void loadConversations().then(flushOutbox); };
     const offlineHandler = () => { setConnection('offline', 'Нет сети'); setNotice('Работаем без сети', 'Новое сообщение останется в очереди на этом устройстве до повторной отправки.'); };
-    const sessionResetHandler = () => { outbox.clear(); destroy(); root.replaceChildren(); };
+    const sessionResetHandler = () => { outbox.clear(); destroy(); root.innerHTML = ""; };
     listen(global, 'online', onlineHandler);
     listen(global, 'offline', offlineHandler);
     listen(global, 'minuta:provider-session-reset', sessionResetHandler);
@@ -900,7 +901,7 @@
       select:conversationId => {
         if (!isActive()) return false;
         if (!conversations.some(item => item.id === conversationId)) return false;
-        selectedId = conversationId; conversationKind = selectedConversation().kind; messages = []; afterSequence = 0; beforeSequence = null; beforeSequence = null;
+        selectedId = conversationId; conversationKind = selectedConversation().kind; messages = []; afterSequence = 0; beforeSequence = null;
         workspace.dataset.mobilePane = 'thread';
         renderConversationList(); renderThreadHeader(); void loadTimeline({ focus:true }); return true;
       },
@@ -926,7 +927,9 @@
     try {
       const bridge = options.bridge || createProviderBridge(options);
       const session = options.db?.auth?.getSession ? await options.db.auth.getSession() : null;
-      const actorId = core.identifier(session?.data?.session?.user?.id || options.userId) || 'preview';
+      if (!isCurrent()) return null;
+      const actorId = core.identifier(session?.data?.session?.user?.id || options.userId) || (options.bridge ? 'preview' : '');
+      if (!actorId) throw new Error('authentication_required');
       const controller = createMessageCenter({
         ...options,
         root,
