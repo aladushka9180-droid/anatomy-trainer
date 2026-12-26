@@ -1,17 +1,29 @@
 'use strict';
 // Phase 2 (day D+1, next evening) of the B03 working acceptance on the isolated synthetic training organization created by phase 1.
-// Repeat cohort (attempt 2, 2026-12-22): phase 2 attaches to the newest synthetic training organization (created by the repeated phase 1 on the previous UTC day); the 2026-12-17 cohort organization stays untouched; expired ledger row deltas are 0 (schema NOT NULL DEFAULT 0).
+// Attempt 3: fixed UTC window, one dispatch, two untouched earlier cohorts.
 // Runs only inside the 20:00-24:00 UTC window; otherwise aborts read-only. Read-only preflight failures never touch the owner account.
 
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
+
+const EXPECTED_TAG = 'b03-phase2-a3-20261227';
+const EXPECTED_DATE = '2026-12-27';
+function cohortHex(commit) {
+  return crypto.createHash('sha256').update('B03/attempt3/' + commit).digest('hex').slice(0, 16);
+}
+function identityReceipt(commit, runId, ids) {
+  const fields = ['B03/attempt3', commit, runId, ids.slug, ids.org, ids.owner, ids.loc,
+    ids.client, ids.product, ids.instrument, ids.b1, ids.b2, ids.b3];
+  if (!fields.every(v => typeof v === 'string' && v.length)) throw new Error('incomplete_identity');
+  return crypto.createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}
 
 const EXPECTED_REF = 'cawexmmrqjvothcbgjxr';
 const SEAL_INFO = 'B03T';
 const SEAL_PAD_BYTES = 20480;
 const SEAL_CHUNK_CHARS = 1200;
 const SEAL_PUBLIC_KEY = 'MCowBQYDK2VuAyEAZmOBXDNpamk8pL5qPaPvU2nftUahRoJQYUB4TchJylo=';
-const PHASE1_COMMIT = '9438d07ebfb989406dcd3b55b26173b977312ee3'; // repeat-cohort phase 1 (tag b03-phase1-retry-20261221)
+const PHASE1_COMMIT = '0ea0916a4ba07cd535a9bc4157cf3175d89da78d';
 const EXPECTED_ORG_NAME = 'УЧЕБНАЯ ПРИЁМКА B03 (не клиент)';
 const SYNTHETIC_TIMEZONE = 'Europe/Samara';
 const SYNTHETIC_SLUG_PREFIX = 'b03-training-';
@@ -136,7 +148,8 @@ select jsonb_build_object(
  'utc_date',to_char(now() at time zone 'UTC','YYYY-MM-DD'),
  'utc_hour',to_char(now() at time zone 'UTC','HH24')::int,
  'samara_date',to_char(pg_catalog.timezone('${SYNTHETIC_TIMEZONE}',clock_timestamp()),'YYYY-MM-DD'),
- 'org_count',(select count(*) from public.organizations o where o.name=${N} and o.public_slug like ${S}),
+ 'prior_days',(select count(distinct (created_at at time zone 'UTC')::date) from public.organizations where public_slug like 'b03-training-%' and name='УЧЕБНАЯ ПРИЁМКА B03 (не клиент)' and (created_at at time zone 'UTC')::date in (date '2026-12-17',date '2026-12-21')),
+ 'org_count',(select count(*) from public.organizations o where o.public_slug like ${S}),
  'org',(select jsonb_build_object(
    'id',o.id,
    'slug',o.public_slug,
@@ -156,7 +169,7 @@ select jsonb_build_object(
    'instrument_count',(select count(*) from public.client_benefit_instruments i where i.organization_id=o.id),
    'instrument',(select jsonb_build_object('id',i.id,'product_id',i.product_id,'client_account_id',i.client_account_id,'kind',i.product_snapshot->>'kind','visits_count',coalesce((i.product_snapshot->>'visits_count')::integer,0),'status',i.status,'expires_on',i.expires_on::text,'remaining_amount_rub',i.remaining_amount_rub,'remaining_visits',i.remaining_visits,'issued_by_owner',i.issued_by=o.legacy_performer_id) from public.client_benefit_instruments i where i.organization_id=o.id order by i.issued_at,i.id limit 1),
    'bookings',coalesce((select jsonb_agg(jsonb_build_object('id',b.id,'date',b.booking_date::text,'time',to_char(b.booking_time,'HH24:MI'),'status',b.status,'price',b.total_price_rub,'client_account_id',b.client_account_id) order by b.booking_time,b.id) from public.bookings b where b.organization_id=o.id and b.client_account_id is not null and b.booking_date>=public.minuta_benefit_business_date_v192(o.id)-90 and b.status<>'cancelled'),'[]'::jsonb)
- ) from public.organizations o where o.name=${N} and o.public_slug like ${S} order by o.created_at desc, o.id desc limit 1)
+ ) from public.organizations o where o.name=${N} and o.public_slug='b03-training-${cohortHex(PHASE1_COMMIT)}')
 )::text;
 rollback;`;
 }
@@ -295,7 +308,7 @@ async function main(deps) {
   const ev = {
     kind: 'ELDION_BENEFIT_B03_TRAINING_ACCEPTANCE_V1',
     phase: 2,
-    attempt: 2,
+    attempt: 3,
     ok: false,
     executedAtUtc: null,
     commit: null,
@@ -303,9 +316,9 @@ async function main(deps) {
     runId: null,
     runUrl: null,
     phase1Ref: PHASE1_COMMIT,
-    authorization: 'Owner message 2026-12-17 ("да") approving the prepared package PACKAGE-B03: two consecutive-evening isolated synthetic training acceptance (phase 1 day D, phase 2 day D+1) in the working DB with exact contour, actor, objects, limits and settlement (ACCEPTANCE-PLAN.md line 33 route; distinguishing observation where the organization date differs from UTC). Repeat cohort (attempt 2): after the 2026-12-18 phase-2 failure caused by a harness expectation bug (expired ledger row deltas are 0, not NULL), owner message 2026-12-21 ("ок сделай если можешь") approving a fresh phase-1+phase-2 cohort pair under the same contour, actor, objects, limits and settlement; the 2026-12-17 training organization stays untouched.',
-    contour: 'Production project ' + EXPECTED_REF + ' (minuta-production environment): the newest isolated synthetic training organization (repeat cohort, attempt 2, created by the repeated phase 1 on the previous UTC day); phase 2 runs once on the next evening (day D+1 in the organization calendar) from the pinned tag commit by a one-time workflow inside the 20:00-24:00 UTC window; the previous cohort organization and all existing data are left untouched.',
-    trigger: 'GitHub schedule (cron in the 20:00-24:00 UTC window; workflow_dispatch allowed as fallback) + read-only preflight window guard: Europe/Samara date = UTC date + 1 and UTC hour 20..23, otherwise abort before any mutation or account change',
+    authorization: 'Owner approved attempt 3 on 2026-12-26 under PACKAGE-B03, isolated training data only.',
+    contour: 'Production '+EXPECTED_REF+' / minuta-production: attempt 3 only, no changes to earlier cohorts.',
+    trigger: 'Single workflow_dispatch b03-phase2-a3-20261227 20:00-24:00 UTC',
     actorRole: 'owner',
     productKind: 'certificate',
     entrypoint: 'public.get_minuta_benefit_workspace, public.issue_minuta_benefit, public.apply_minuta_benefit_v149, public.get_minuta_benefit_lifecycle_v150 (staff cabinet path over PostgREST with the owner password-grant JWT after an admin password reset); private public.apply_minuta_benefit is never called directly',
@@ -407,11 +420,14 @@ async function main(deps) {
   try {
     state.stage = 'env';
     startedMs = now().getTime();
-    sha = String(env.B03T_COMMIT || env.GITHUB_SHA || '');
+    sha = String(env.B03T_COMMIT || '');
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new StageError('env', 'bad_commit_sha');
     if (!/^[0-9a-f]{40}$/.test(PHASE1_COMMIT)) throw new StageError('env', 'phase1_ref_not_baked');
     const eventName = String(env.GITHUB_EVENT_NAME || '');
-    if (eventName !== 'schedule' && eventName !== 'workflow_dispatch') throw new StageError('env', 'bad_event_name');
+    if (eventName !== 'workflow_dispatch') throw new StageError('env', 'bad_event_name');
+    if (env.GITHUB_RUN_ATTEMPT !== '1' || env.B03T_TAG !== EXPECTED_TAG ||
+        env.GITHUB_REPOSITORY !== 'aladushka9180-droid/anatomy-trainer' ||
+        !/^[1-9]\d{0,14}$/.test(env.GITHUB_RUN_ID || '')) throw new StageError('env', 'dispatch_binding');
     const ref = String(env.MINUTA_PRODUCTION_PROJECT_REF || '').trim().toLowerCase();
     if (ref !== EXPECTED_REF) throw new StageError('env', 'bad_project_ref');
     const srk = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -458,12 +474,13 @@ async function main(deps) {
     for (const k of ['acl_anon_v149', 'acl_authenticated_private_apply']) requireCheck(pf[k] === false, k);
     requireCheck(pf.tables_present === 18, 'tables_present');
     requireCheck(DATE_RE.test(String(pf.utc_date)) && DATE_RE.test(String(pf.samara_date)) && Number.isInteger(pf.utc_hour), 'window_values');
+    requireCheck(pf.utc_date === EXPECTED_DATE, 'window_date');
     requireCheck(pf.utc_hour >= 20 && pf.utc_hour <= 23, 'window_hour');
     requireCheck(pf.samara_date === addDays(pf.utc_date, 1), 'window_samara_ahead');
 
     const loc = lastJson(psql('preflight', locateSql(), state.dbEnv.read));
     requireCheck(loc && loc.utc_date === pf.utc_date && loc.samara_date === pf.samara_date && loc.utc_hour === pf.utc_hour, 'window_consistent');
-    requireCheck(loc.org_count >= 1, 'training_org_present');
+    requireCheck(loc.org_count === 3 && loc.prior_days === 2, 'three_cohorts');
     const org = loc.org;
     requireCheck(org && typeof org === 'object', 'training_org_found');
     requireCheck(typeof org.slug === 'string' && /^b03-training-[0-9a-f]{16}$/.test(org.slug), 'slug_shape');
@@ -504,10 +521,16 @@ async function main(deps) {
       negatives: []
     };
     ids.negatives = [ids.requestIssueExpired, ids.requestReserveB3];
+    const firstRun = env.B03T_PHASE1_RUN_ID;
+    requireCheck(/^[1-9]\d{0,14}$/.test(firstRun || '') && firstRun !== env.GITHUB_RUN_ID, 'first_run');
+    requireCheck(org.slug === SYNTHETIC_SLUG_PREFIX + cohortHex(PHASE1_COMMIT) &&
+      org.owner_email === org.slug + '@example.invalid' &&
+      identityReceipt(PHASE1_COMMIT, firstRun, ids) === env.B03T_RECEIPT, 'phase1_identity');
+    ev.phase1RunId = firstRun;
     state.ids = ids;
     ev.preflight = { serverMajor: pf.server_major, dbUtc: pf.db_utc || null };
     ev.window = { utcDate: loc.utc_date, utcHour: loc.utc_hour, samaraDate: loc.samara_date, businessDate: loc.samara_date, utcHourRange: '20-23', samaraAheadOfUtc: true };
-    ev.seed = { method: 'none: phase 2 reuses the newest isolated synthetic training organization created by the repeated phase 1 on the previous UTC day; no new seed data is created', priorPhaseCommit: PHASE1_COMMIT, priorBusinessDate: D, businessDate: next };
+    ev.seed = { method: 'none: phase 2 reuses the exact receipt-bound organization created by phase 1 on the previous UTC day; no new seed data is created', priorPhaseCommit: PHASE1_COMMIT, priorBusinessDate: D, businessDate: next };
     log('B03T_STAGE preflight ok server_major=' + pf.server_major + ' tables=18 utc_date=' + loc.utc_date + ' samara_date=' + loc.samara_date + ' utc_hour=' + loc.utc_hour + ' training_orgs=' + loc.org_count);
     log('B03T_STAGE locate ok instrument=active remaining=4000 expires_on=' + D + ' bookings=3 audit_count_expected=6');
 
