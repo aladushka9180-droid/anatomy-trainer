@@ -101,6 +101,7 @@ export async function createFixture(browser, {width=390, data=workspace(), block
     const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     const db={rpc:async(name,args)=>{
       auditCalls.push({name,args:structuredClone(args)});
+      if(name==='get_minuta_sales_catalog_candidate') return {error:{code:'PGRST202'}};
       if(name==='get_minuta_commerce_workspace_v151'){
         if(auditHoldReads)return new Promise(resolve=>{auditPendingReads[args.p_organization]=resolve;});
         if(auditFailRefresh){auditFailRefresh=false;return {data:null,error:{message:'temporary refresh error'}};}
