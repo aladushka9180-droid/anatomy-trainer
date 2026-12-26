@@ -33,9 +33,31 @@ begin
  return result;
 end $$;
 create temporary table message_initial as select report,pg_temp.message_rows() fingerprints from message_check;
-create function pg_temp.check_messages(expected int) returns void language plpgsql as $$
+create temporary table message_pins(name text primary key,baseline text,final text not null);
+insert into message_pins values
+ ('get_minuta_client_message_capability_v162','36a92d3c9fe933dacba42eb03c848768','8a162ff950e14410f12d115fb341dbed'),
+ ('open_minuta_client_conversation_v162','146cddb6d4d5b136d0f4a3428eb848b5','b58c6fe3ff52e1d13160325ba56f86ad'),
+ ('open_minuta_client_support_v162','7c4665373bb90ad6adcdd0398480670b','e5c411d4842e93e4e6d5eec4446992bc'),
+ ('claim_minuta_support_request_v162','1566e07824d6297b4b00d0261c5a59a9','57b26d0ee311280a9773198977786f5f'),
+ ('send_minuta_support_message_v162','c4d2c567ce7d2c2ee81830032a6ab2a3','8e60a6951f4077134d76d80d0960dbf8'),
+ ('minuta_message_client_can_access_v162','d130ad7031202fdbc8d777ed7e5f220b','45634a2cb3ec464209c691fc22163d69'),
+ ('list_minuta_client_conversations_v162','e8c2aae0100053798889f64bc2fa73af','d7954f3650e78e2fd190a40426073c76'),
+ ('minuta_message_provider_can_access_v162','7a091603bca87418591053b831acd8cd','4ed08d2db3c6807a7554dd570e3c7db1'),
+ ('get_minuta_support_capability_v1',null,'476175b53585607fda1851c341c73aa5'),
+ ('list_minuta_support_conversations_v1',null,'eb3c21aa54e4f2316a50397bd2979171'),
+ ('claim_minuta_support_request_v1',null,'dadf0dccda765de1e69469c29cc51815'),
+ ('mark_minuta_support_message_read_v1',null,'84379a88a70ab7cf0df471826dd40ce1'),
+ ('resolve_minuta_support_request_v1',null,'c0e6af87786f9bb731c50a741e8f6a64'),
+ ('set_minuta_support_agent_v162','03a85329f0664b34e3b0e83f379a29f1','03a85329f0664b34e3b0e83f379a29f1');
+create temporary view message_roles as select md5(jsonb_build_array(
+ (select jsonb_agg(to_jsonb(s) order by setdatabase,setrole) from pg_db_role_setting s),
+ (select jsonb_agg(to_jsonb(r)-'rolpassword' order by oid) from pg_roles r),
+ (select jsonb_agg(to_jsonb(m) order by roleid,member,grantor) from pg_auth_members m))::text) digest;
+create temporary table initial_roles as select * from message_roles;
+create function pg_temp.check_messages(expected int, initial boolean default false) returns void language plpgsql as $$
 declare x jsonb; original jsonb; f jsonb;
 begin
+ if current_user<>session_user or (select digest from message_roles) is distinct from (select digest from initial_roles) then raise exception 'message_role_or_settings_changed'; end if;
  select report into x from message_check;
  select report into original from message_initial;
  if x->>'tables_protected' is distinct from 'true' or x->>'support_enabled'<>'0' or x->>'active_agents'<>'0'
@@ -43,26 +65,41 @@ begin
  or pg_temp.message_rows() is distinct from (select fingerprints from message_initial) then
   raise exception 'message_restore_state_mismatch';
  end if;
+ if exists(select from message_pins p where (expected=14 or baseline is not null) and not exists(
+  select from jsonb_array_elements(x->'functions') a where split_part(a->>'signature','(',1)=p.name and a->>'body'=case when initial then p.baseline else p.final end
+ )) then raise exception 'message_pin_mismatch'; end if;
  for f in select value from jsonb_array_elements(x->'functions') loop
-  if f->>'owner'<>'postgres' or f->>'definer'<>'true' or not (f->'config' @> '["search_path=\"\""]'::jsonb)
+  if f->>'owner'<>'postgres' or f->>'definer'<>'true' or not coalesce(f->'config' @> '["search_path=\"\""]'::jsonb,false)
    or (f->>'signature' like '%_v1(%' and (f->>'anon'<>'false' or f->>'authenticated'<>'true'))
    or (f->>'signature' not like '%_v1(%' and not exists(select from jsonb_array_elements(original->'functions') a where (a-'body')=(f-'body'))) then
    raise exception 'message_function_contract_mismatch %',f->>'signature';
   end if;
  end loop;
 end $$;
-select pg_temp.check_messages(9);
+select pg_temp.check_messages(9,true);
+set role postgres;
+do $$ begin if current_user<>'postgres' or current_setting('role')<>'postgres' then raise exception 'unexpected_message_ddl_role'; end if; end $$;
 \ir message-support-lifecycle-candidate.sql
+reset role;
 select pg_temp.check_messages(14);
 create temporary table message_after as select report from message_check;
+set role postgres;
+do $$ begin if current_user<>'postgres' or current_setting('role')<>'postgres' then raise exception 'unexpected_message_ddl_role'; end if; end $$;
 \ir message-support-lifecycle-candidate.sql
+reset role;
 select pg_temp.check_messages(14);
+set role postgres;
+do $$ begin if current_user<>'postgres' or current_setting('role')<>'postgres' then raise exception 'unexpected_message_ddl_role'; end if; end $$;
 \ir message-support-lifecycle-rollback.sql
+reset role;
 select pg_temp.check_messages(9);
 do $$ begin
  if exists(select from message_check,jsonb_array_elements(report->'functions') f where not ((select report->'functions' from message_after) @> jsonb_build_array(f))) then raise exception 'privacy_changed_on_rollback'; end if;
 end $$;
+set role postgres;
+do $$ begin if current_user<>'postgres' or current_setting('role')<>'postgres' then raise exception 'unexpected_message_ddl_role'; end if; end $$;
 \ir message-support-lifecycle-candidate.sql
+reset role;
 select pg_temp.check_messages(14);
 do $$ begin
  if (select report from message_after) is distinct from (select report from message_check) then raise exception 'reapply_mismatch'; end if;
