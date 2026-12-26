@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 concurrency:
   group: eldion-full-recovery
@@ -26,6 +27,19 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - name: Verify PR119 metadata access before creating the checkpoint
+        if: github.event_name == 'push' && github.event.before == '4af991a62e3679315df2fc244666b683b7a0d297' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          HIST119_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-hist119-v3-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 431ef50f2f285b849cd5e090f7a58bf9f99813b5"
+          test "$(git rev-parse "HEAD:$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
+          test "$(git hash-object --no-filters "$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = eaa0195c62ba131bfb439f3202bd97afe07e49c1522178ff7c01bc8064536803
+          bash "$script_path" --metadata-only
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -5935,4 +5949,18 @@ jobs:
           test "$(git rev-parse "HEAD:$script_path")" = 35db18c92665bcb754faf0280105fa204d256fb6
           test "$(git hash-object --no-filters "$script_path")" = 35db18c92665bcb754faf0280105fa204d256fb6
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = 7e1610383159e8270fba3ed2143c02ec4cd14502fddc9f2889a483bd7931a090
+          bash "$script_path"
+      - name: Rehearse PR119 behavior and rollback guards on the verified isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == '4af991a62e3679315df2fc244666b683b7a0d297' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          HIST119_METADATA_TOKEN: ${{ github.token }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-hist119-v3-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 431ef50f2f285b849cd5e090f7a58bf9f99813b5"
+          test "$(git rev-parse "HEAD:$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
+          test "$(git hash-object --no-filters "$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = eaa0195c62ba131bfb439f3202bd97afe07e49c1522178ff7c01bc8064536803
           bash "$script_path"
