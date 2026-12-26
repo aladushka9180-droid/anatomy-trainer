@@ -30,6 +30,8 @@ try {
   cases.push({ theme:'warm', width:360, height:722 });
   for (const {theme, width, height} of cases) {
     const page = await browser.newPage({ viewport:{ width, height } });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.stack || error.message));
     await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8"><style>${styles}\n${presetStyles}\n${signatureStyles}\n${layoutStyles}\n${uxStyles}\n${familyStyles}</style><body class="provider-body" data-provider-theme="${theme}" data-provider-layout="capsule" data-provider-text-scale="default">${header}<script>window.currentUser={id:'user',user_metadata:{minuta_profession_ids:['massage']}};window.db={rpc:async()=>({data:{catalog_version:'test',profession_ids:['massage']}})};</script><script>${catalog}</script><script>${presets}</script></body></html>`);
 
     const entry = page.locator('[data-open-service-creator]');
@@ -76,19 +78,43 @@ try {
       assert.equal(await footerVisible(), true);
       await picker.locator('.service-profession-grid').evaluate(grid => { grid.scrollTop = 0; });
     }
+    async function exerciseSearch(field) {
+      await field.fill('мс');
+      await field.press('ArrowLeft');
+      await page.keyboard.insertText('а');
+      assert.equal(await field.inputValue(), 'мас');
+      assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 2, 2]);
+      await field.press('End');
+      for (const letter of 'саж') await page.keyboard.insertText(letter);
+      assert.equal(await field.inputValue(), 'массаж');
+      await field.fill('');
+      assert.deepEqual(await field.evaluate(el => [el === document.activeElement, el.selectionStart]), [true, 0]);
+      assert.deepEqual(errors, []);
+    }
     const query = picker.getByRole('searchbox');
+    await exerciseSearch(query);
     await query.fill('резина');
     assert.equal(await picker.locator('[data-profession-count]').innerText(), 'Выбрано: 1');
     assert.equal(await picker.locator('.profession-results span').innerText(), '1 из 20');
     await query.fill('');
     await page.locator('[data-service-presets-next]').click();
     assert.equal(await page.locator('#servicePresetsTitle').innerText(), 'Типичные услуги');
+    const serviceSearch = page.locator('[data-service-presets-search]');
+    await exerciseSearch(serviceSearch);
+    await serviceSearch.fill('массаж');
+    assert.ok(await page.locator('[data-service-preset]').count() > 0);
+    await serviceSearch.fill('');
+    await page.locator('[data-service-presets-back]').click();
+    assert.equal(await picker.locator('[value="massage_therapist"]').isChecked(), true);
+    assert.equal(await query.inputValue(), '');
+    await page.locator('[data-service-presets-next]').click();
     await page.locator('[data-service-presets-more]').click();
     assert.equal(await footerVisible(), true, `${width}: expanded list must keep the action visible`);
     await page.locator('[data-close-service-presets]').click();
     await page.locator('#servicePresetsDialog').waitFor({ state:'hidden' });
     assert.equal(await entry.isVisible(), true);
     await page.close();
+    assert.deepEqual(errors, []);
   }
 } finally {
   await browser.close();
