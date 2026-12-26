@@ -46,6 +46,16 @@ try {
   const missing = Object.entries(prerequisites).filter(([, present]) => !present).map(([name]) => name);
   assert.deepEqual(missing, [], `v176 full-schema prerequisites absent: ${missing.join(', ')}`);
   const before = await legacy();
+  if (sameLocation) {
+    const metadata = (await db.query(`select
+      p.provolatile='v' and p.prosecdef and not p.proisstrict and not p.proleakproof and p.proparallel='u' attributes_ok,
+      p.proconfig=array['search_path=""']::text[] path_ok,
+      pg_get_userbyid(p.proowner)='postgres' owner_ok,
+      encode(extensions.digest(convert_to(replace(p.prosrc,chr(13),''),'UTF8'),'sha256'),'hex') source_digest,
+      obj_description(p.oid,'pg_proc') like 'minuta_atomic_create_v153:sha256=%' marker_ok
+      from pg_proc p where p.oid='public.book_minuta_appointment_v2(uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer)'::regprocedure`)).rows[0];
+    console.log('Legacy booking metadata', JSON.stringify(metadata));
+  }
   await db.query(body('supabase-migration-v188.sql'));
   await db.query(body('supabase-migration-v188.sql'));
   assert.deepEqual(await legacy(), before);

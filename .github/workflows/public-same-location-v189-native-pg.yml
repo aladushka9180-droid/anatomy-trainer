@@ -56,7 +56,7 @@ jobs:
     env:
       MINUTA_V189_FULL_SCHEMA: '1'
     concurrency:
-      group: minuta-v176-schema-read
+      group: minuta-test-database
       cancel-in-progress: false
     services:
       postgres:
