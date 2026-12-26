@@ -464,3 +464,69 @@ test('current settings success still reloads its own workspace and confirms save
   assert.deepEqual(h.notifications, ['Настройки ЮKassa сохранены и проверены']);
   assert.ok(h.ui().controls.every(([, disabled]) => !disabled));
 });
+
+for (const change of ['organization','session','role']) {
+  test('clear private refund draft on '+change+' change, preserve same-scope edits',async()=>{
+    const h=await harness();
+    h.ctx.$('#paymentRefundReason').value='private draft';
+    h.ctx.$('#paymentRefundAmount').value='13.00';
+    await h.switchOrg(orgA);
+    assert.equal(h.ui().reason,'private draft');
+    assert.equal(h.ui().amount,'13.00');
+    if(change==='session') await h.session(actorB);
+    await h.switchOrg(change==='organization'?orgB:orgA,change==='role'?'admin':'owner');
+    assert.equal(h.ui().reason,'');
+    assert.notEqual(h.ui().amount,'13.00');
+    assert.equal(h.invokeCalls.length,0);
+  });
+}
+
+test('keep save locked through readback and reject duplicate submissions',async()=>{
+  const h=await harness(), read=h.deferLoad(), saving=h.submitSettings();
+  await tick();
+  const locked=h.ctx.$('#paymentRefundAmount').disabled;
+  await h.submitSettings();
+  read.resolve({data:h.payload(orgA)}); await saving;
+  assert.equal(locked,true);
+  assert.equal(h.rpcCalls.filter(x=>x.name==='set_minuta_yookassa_settings').length,1);
+  assert.equal(h.ctx.$('#paymentRefundAmount').disabled,false);
+});
+
+test('settings mismatch closes actions until successful scoped reload',async()=>{
+  const h=await harness();
+  h.ctx.$('#paymentProviderEnabled').checked=false;
+  await h.submitSettings();
+  assert.match(h.notifications.at(-1),/заблокирован/);
+  assert.equal(h.ctx.$('#paymentProviderWorkspace').hidden,true);
+  assert.equal(h.ctx.$('#paymentProviderUnavailable').hidden,false);
+  const before=h.rpcCalls.length;
+  let prompts=0;
+  h.ctx.window.confirm=()=>{prompts++;return false};
+  h.ctx.$('#paymentRefundReason').value='test reason';
+  await h.submitRefundForm(); await h.submitSettings();
+  assert.equal(prompts,0);
+  assert.equal(h.rpcCalls.length,before);
+  await h.load();
+  assert.equal(h.ctx.$('#paymentProviderWorkspace').hidden,false);
+});
+
+test('payment timeout retains retry even if details name the RPC',async()=>{
+  const h=await harness(), read=h.deferLoad(), load=h.load();
+  read.resolve({error:{code:'57014',message:'statement timeout',details:'function get_minuta_payment_workspace'}});
+  await load;
+  assert.equal(h.ui().panelHidden,false);
+  assert.equal(h.ctx.$('#paymentProviderUnavailable').hidden,false);
+  await h.load();
+  assert.equal(h.ctx.$('#paymentProviderWorkspace').hidden,false);
+});
+
+test('one chronological journal normalizes offsets, keeps ties stable and puts unknown times last',async()=>{
+  const h=await harness(), read=h.deferLoad(), load=h.load(), data=h.payload(orgA);
+  data.recent_refunds=['bad','2026-09-05T04:30:00+04:00','2026-09-05T00:30:00Z'].map((created_at,i)=>({created_at,reason:'row'+i,status:'succeeded',amount_minor:100}));
+  data.recent_reconciliations=[{outcome:'failed',checked_at:'2026-09-05T01:00:00Z'}];
+  read.resolve({data});await load;
+  const html=h.ctx.$('#paymentAttemptsList').innerHTML;
+  assert.match(html,/Сверка.*row1.*row2.*Платёж.*row0/s);
+  assert.doesNotMatch(html,/Invalid Date/);
+  assert.equal(h.ui().attempt,attemptA);
+});
