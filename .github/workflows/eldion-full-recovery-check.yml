@@ -66,17 +66,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
-      - name: Messages source gate before checkpoint
-        if: github.event_name == 'push' && github.event.before == 'dfa77d634137b389abb8c85c487a2580fe8ba99b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Owner197-v2 source gate before checkpoint
+        if: github.event_name == 'push' && github.event.before == 'a7ec437644fccd9b16bdacf620047a28e3d5feb3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          MMSG: ${{ github.token }}
+          MO197: ${{ github.token }}
         run: |
           set +x
           set -euo pipefail
-          m="$MMSG"; export -n m; unset MMSG
-          p=.github/scripts/eldion-messages-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 4dc51bd800311db288fe036c8212e1985f12da9598edfc5b6dab6a394ff084e6
-          MESSAGES_METADATA_TOKEN="$m" python3 -I -S -B "$p"
+          m="$MO197"; export -n m; unset MO197
+          p=.github/scripts/eldion-owner197-metadata.py
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 82dcc36566c1b04f8b001884ceaf13f30677d79474ece160ca11472ccbf83a4e
+          OWNER197_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -6033,17 +6033,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
-      - name: Messages exact isolated full copy
-        if: github.event_name == 'push' && github.event.before == 'dfa77d634137b389abb8c85c487a2580fe8ba99b' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Owner197-v2 exact isolated full copy
+        if: github.event_name == 'push' && github.event.before == 'a7ec437644fccd9b16bdacf620047a28e3d5feb3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          KMSG: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
-          MMSG: ${{ github.token }}
+          KO197: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          MO197: ${{ github.token }}
         run: |
           set +x
           set -euo pipefail
-          messages_backup="$KMSG" messages_metadata="$MMSG"
-          export -n messages_backup messages_metadata
-          unset KMSG MMSG
-          p=.github/scripts/eldion-messages-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 866ae0c5509d02609420c4cf69ad1af44649926d9aa380de58e24047153cb5b0
+          owner197_backup="$KO197" owner197_metadata="$MO197"
+          export -n owner197_backup owner197_metadata
+          unset KO197 MO197
+          p=.github/scripts/eldion-owner197-entry.sh
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = f2078fc483043d2b2cc00050039238e1b1fa139cbac30925d66dfd9be553c7b8
           source "$p"
