@@ -164,6 +164,41 @@ try {
       layouts.push({theme,width,overflow,...(contrast ? {contrast} : {})});
     }
   }
+  await open();
+  await page.evaluate(async () => {
+    state.services.push({ ...state.services[0], id:'svc-2', name:'Вторая услуга' });
+    await controller.load();
+  });
+  const disclosure = page.locator('#resourceRequirementsDisclosure > summary');
+  const picker = page.locator('#resourceRequirementService');
+  const rooms = page.locator('[data-requirement-group="grp-room"]');
+  const submit = page.locator('#resourceRequirementSubmit');
+  await disclosure.click();
+  await rooms.fill('5');
+  await picker.selectOption('svc-2');
+  await rooms.fill('4');
+  await picker.selectOption('svc-1');
+  check('First service keeps its own quantity', await rooms.inputValue() === '5');
+  await picker.selectOption('svc-2');
+  check('Second service keeps its own quantity', await rooms.inputValue() === '4');
+  await rooms.press('Escape');
+  await disclosure.click();
+  check('Escape discards only current changes and retains the service', await picker.inputValue() === 'svc-2' && await rooms.inputValue() === '0');
+  const callsBefore = await page.evaluate(() => fixtureCalls.length);
+  for (const value of ['', '-1', '0.5', '21']) {
+    await rooms.fill(value);
+    await submit.click();
+    check('Invalid quantity does not overwrite requirements: ' + JSON.stringify(value), await page.evaluate(() => fixtureCalls.length) === callsBefore);
+  }
+  await rooms.fill('3');
+  await submit.click();
+  const sent = await page.evaluate(() => fixtureCalls.at(-1).args);
+  check('Write after Escape targets the visible service', sent.p_service === 'svc-2' && sent.p_requirements[0].quantity === 3);
+  await picker.selectOption('svc-1');
+  check('Other draft survives save', await rooms.inputValue() === '5');
+  await rooms.fill('0');
+  await submit.click();
+  check('An explicit zero removes the requirement', await page.evaluate(() => fixtureCalls.at(-1).args.p_requirements.length === 0));
   check('No browser script errors',errors.length===0);
   writeFileSync(resolve(folder,'browser-results.json'),JSON.stringify({passed:checks.length,checks,layouts,errors},null,2));
   console.log('PASS '+checks.length+' resource UI checks; '+layouts.length+' responsive/theme cases; network isolated.');
