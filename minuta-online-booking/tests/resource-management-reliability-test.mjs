@@ -171,6 +171,111 @@ await check('cancel returns focus and requests center visibility',async h=>{
 await check('Escape also returns focus and requests center visibility',async h=>{
  const target=h.$('#resourceMainAction');const scrolls=[];target.scrollIntoView=options=>scrolls.push(options);h.$('#resourceGroupCreator').open=true;const field=h.$('#resourceGroupName');field.value='Черновик';field.dispatchEvent(new h.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(h.$('#resourceGroupCreator').open,false);assert.equal(h.document.activeElement,target);assert.equal(scrolls[0].block,'center');assert.equal(field.value,'');
 });
+const requirementForm = h => h.$('#resourceRequirementForm');
+const quantity = (h, n) => h.$(`[data-requirement-group="grp-${n}"]`);
+const pick = (h, n) => h.change('#resourceRequirementService', 'svc-' + n);
+const updatedRequirements = async (h, quantities) => {
+  const state = h.state();
+  state.requirements = quantities.map((value, index) => ({
+    service_id:'svc-1', group_id:'grp-' + (index + 1), quantity:value, active:value > 0
+  }));
+  h.setState(state);
+  await h.controller.load();
+};
+await check('an untouched zero cannot remove a newly required room when returning to A', async h => {
+  quantity(h, 2).value = '3';
+  pick(h, 2);
+  await updatedRequirements(h, [1]);
+  pick(h, 1);
+  assert.equal(quantity(h, 1).value, '1');
+  assert.equal(quantity(h, 2).value, '3');
+  await h.submit(requirementForm(h));
+  assert.deepEqual(h.writes()[0].args.p_requirements, [
+    {group_id:'grp-1',quantity:1}, {group_id:'grp-2',quantity:3}
+  ]);
+}, { ...seed(), requirements:[] });
+await check('conflicting group blocks replace across repeated switches and refreshes until resolved', async h => {
+  quantity(h, 1).value = '0';
+  quantity(h, 2).value = '3';
+  pick(h, 2);
+  await updatedRequirements(h, [2]);
+  pick(h, 1);
+  await h.submit(requirementForm(h));
+  assert.equal(h.writes().length, 0);
+  assert.equal(h.$('#resourceRequirementError').hidden, false);
+  pick(h, 2);
+  assert.equal(h.$('#resourceRequirementError').hidden, true);
+  pick(h, 1);
+  await h.controller.load();
+  await h.submit(requirementForm(h));
+  assert.equal(h.writes().length, 0);
+  await h.click('[data-requirement-resolve]');
+  assert.equal(quantity(h, 1).value, '2');
+  assert.equal(quantity(h, 2).value, '3');
+  await h.submit(requirementForm(h));
+  assert.deepEqual(h.writes()[0].args.p_requirements.map(row => row.quantity), [2,3]);
+});
+await check('server convergence does not create a conflict or freeze the formerly dirty value', async h => {
+  quantity(h, 1).value = '2';
+  await updatedRequirements(h, [2,1]);
+  assert.equal(h.$('#resourceRequirementError').hidden, true);
+  quantity(h, 1).value = '3';
+  pick(h, 2);
+  pick(h, 1);
+  assert.equal(h.$('#resourceRequirementError').hidden, true);
+  quantity(h, 1).value = '2';
+  quantity(h, 2).value = '3';
+  await updatedRequirements(h, [4,1]);
+  assert.equal(quantity(h, 1).value, '4');
+  assert.equal(quantity(h, 2).value, '3');
+});
+await check('a locally edited group that disappeared must not be silently dropped', async h => {
+  quantity(h, 2).value = '3';
+  const state = h.state();
+  state.groups.pop();
+  h.setState(state);
+  await h.controller.load();
+  await h.submit(requirementForm(h));
+  assert.equal(h.writes().length, 0);
+  await h.click('[data-requirement-resolve]');
+  await h.submit(requirementForm(h));
+  assert.deepEqual(h.writes()[0].args.p_requirements, [{group_id:'grp-1',quantity:1}]);
+});
+for (const lost of [false,true]) for (const mode of ['active','hidden','returned']) {
+  await check(`late ACK retains a sole revert, ${mode}, lost response=${lost}`, async h => {
+    if (lost) h.loseReply();
+    const held = h.hold();
+    quantity(h, 1).value = '2';
+    const save = h.submit(requirementForm(h));
+    quantity(h, 1).value = '1';
+    if (mode !== 'active') pick(h, 2);
+    if (mode === 'returned') pick(h, 1);
+    held.resolve();
+    await save;
+    if (mode === 'hidden') pick(h, 1);
+    assert.equal(quantity(h, 1).value, '1');
+    await h.submit(requirementForm(h));
+    assert.equal(h.writes()[1].args.p_requirements[0].quantity, 1);
+  });
+}
+for (const hidden of [false,true]) {
+  await check('late ACK keeps a newer change including a return to the old value, hidden=' + hidden, async h => {
+    const held = h.hold();
+    quantity(h, 1).value = '2';
+    const save = h.submit(requirementForm(h));
+    quantity(h, 1).value = '1';
+    quantity(h, 2).value = '4';
+    if (hidden) pick(h, 2);
+    held.resolve();
+    await save;
+    if (hidden) pick(h, 1);
+    assert.equal(quantity(h, 1).value, '1');
+    assert.equal(quantity(h, 2).value, '4');
+    assert.equal(h.$('#resourceRequirementError').hidden, true);
+    await h.submit(requirementForm(h));
+    assert.deepEqual(h.writes()[1].args.p_requirements.map(row => row.quantity), [1,4]);
+  });
+}
 await check('another service draft survives the preceding service save',async h=>{
  const held=h.hold();h.$('[data-requirement-group="grp-1"]').value='2';const save=h.submit(h.$('#resourceRequirementForm'));h.change('#resourceRequirementService','svc-2');h.$('[data-requirement-group="grp-1"]').value='3';held.resolve();await save;assert.equal(h.$('#resourceRequirementService').value,'svc-2');assert.equal(h.$('[data-requirement-group="grp-1"]').value,'3');assert.equal(h.state().requirements.find(r=>r.service_id==='svc-1').quantity,2);
 });

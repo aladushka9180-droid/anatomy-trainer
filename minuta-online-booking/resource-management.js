@@ -68,14 +68,55 @@
       });
     }
 
+    // Keep the full snapshot for ACK matching, but merge only local quantity edits.
+    function requirementEdits(form, previous) {
+      const edits = new Map(previous);
+      for (const field of draftFields(form)) {
+        const id = field.dataset.requirementGroup;
+        if (field.value === field.defaultValue) edits.delete(id);
+        else edits.set(id, { original: edits.get(id)?.original ?? field.defaultValue, value: field.value });
+      }
+      return edits;
+    }
+
+    function requirementConflicts(form, edits) {
+      const fields = new Map(draftFields(form).map(field => [field.dataset.requirementGroup, field]));
+      return [...edits].filter(([id, edit]) => {
+        const field = fields.get(id);
+        return !field || (field.defaultValue !== edit.original && field.defaultValue !== edit.value);
+      }).map(([id]) => ({ id, field: fields.get(id) }));
+    }
+
+    function warnRequirementConflicts(form, edits) {
+      const conflicts = requirementConflicts(form, edits);
+      const error = $('#resourceRequirementError');
+      if (!conflicts.length) {
+        if (error.querySelector('[data-requirement-resolve]')) error.hidden = true;
+        return false;
+      }
+      const values = conflicts.map(({field}) => field
+        ? `${field.closest('label').querySelector('strong').textContent} — ${field.defaultValue}`
+        : 'Группа больше недоступна');
+      error.textContent = `Требования изменились. Сейчас в системе ${values.join(', ')}. Остальные правки останутся в форме. `;
+      const resolve = document.createElement('button');
+      resolve.type = 'button';
+      resolve.className = 'secondary-button';
+      resolve.dataset.requirementResolve = '';
+      resolve.textContent = 'Принять актуальные значения';
+      error.append(resolve);
+      error.hidden = false;
+      return true;
+    }
+
     function rememberForms(forms) {
       if (renderedScope !== scopeKey()) return;
       for (const form of forms) {
         const key = formKey(form);
         if (!key) continue;
-        const dirty = formIsDirty(form);
+        const edits = form.id === 'resourceRequirementForm' ? requirementEdits(form, drafts.get(key)?.edits) : null;
+        const dirty = edits ? edits.size > 0 : formIsDirty(form);
         const open = Boolean(form.closest?.('details')?.open);
-        if (dirty || open) drafts.set(key, { fields: formFields(form), dirty, open });
+        if (dirty || open || (edits && writeOwner?.key === key)) drafts.set(key, { fields: formFields(form), dirty, open, edits });
         else drafts.delete(key);
       }
     }
@@ -87,6 +128,17 @@
         const editor = form.closest?.('details');
         if (editor) editor.open = draft.open;
         if (!draft.dirty) continue;
+        if (draft.edits) {
+          for (const field of draftFields(form)) {
+            const id = field.dataset.requirementGroup;
+            const edit = draft.edits.get(id);
+            if (!edit) continue;
+            if (edit.value === field.defaultValue) draft.edits.delete(id);
+            else field.value = edit.value;
+          }
+          warnRequirementConflicts(form, draft.edits);
+          continue;
+        }
         for (const field of draftFields(form)) {
           const key = field.name || field.id || `requirement:${field.dataset.requirementGroup}`;
           const saved = draft.fields.find(item => item.key === key);
@@ -117,7 +169,33 @@
     function finishSavedForm(key, submitted) {
       const form = currentForm(key);
       const latest = form ? formFields(form) : drafts.get(key)?.fields;
-      if (!latest || JSON.stringify(latest) !== JSON.stringify(submitted)) return;
+      if (!latest) return;
+      if (JSON.stringify(latest) !== JSON.stringify(submitted)) {
+        if (key.startsWith('requirements:')) {
+          // A newer draft is relative to our acknowledged write, even if the
+          // user typed the original value again while the request was pending.
+          const sent = new Map(submitted.map(item => [item.key, item.value]));
+          if (form) {
+            drafts.delete(key);
+            for (const field of draftFields(form)) {
+              const value = sent.get(`requirement:${field.dataset.requirementGroup}`);
+              if (value !== undefined) {
+                // Switching away and back can recreate a pristine input. Changing
+                // its default would otherwise also replace its current value.
+                const current = field.value;
+                field.defaultValue = value;
+                if (field.value !== current) field.value = current;
+              }
+            }
+          } else {
+            const draft = drafts.get(key);
+            draft.edits = new Map(latest.filter(item => item.value !== sent.get(item.key))
+              .map(item => [item.key.slice('requirement:'.length), { original: sent.get(item.key), value: item.value }]));
+            draft.dirty = draft.edits.size > 0;
+          }
+        }
+        return;
+      }
       drafts.delete(key);
       form?.reset?.();
       const editor = form?.closest?.('details');
@@ -217,7 +295,7 @@
       return load();
     }
 
-    async function load() {
+    async function load(options) {
       if (writePending) return { ok: false, optional: true, pending: true };
       const userId = getCurrentUser()?.id;
       const generation = getSessionGeneration();
@@ -266,6 +344,7 @@
       payload = data || {};
       for (const key of ['services', 'groups', 'resources', 'requirements', 'locations', 'audit']) if (!Array.isArray(payload[key])) payload[key] = [];
       if (!payload.services.some(item => item.id === selectedServiceId)) selectedServiceId = payload.services[0]?.id || '';
+      options?.reconcileRequirements?.();
       render();
       return { ok: true, optional: true };
     }
@@ -356,6 +435,7 @@
     function renderRequirements() {
       const holder = $('#resourceRequirementsList');
       $('#resourceRequirementForm').dataset.serviceId = selectedServiceId;
+      $('#resourceRequirementError').hidden = true;
       const service = payload.services.find(item => item.id === selectedServiceId);
       if (!service) {
         holder.innerHTML = empty('Услуг пока нет', 'Сначала добавьте услугу специалисту команды.');
@@ -535,7 +615,7 @@
       const submittedKey = formKey(form);
       const submittedFields = formFields(form);
       const revision = ++requestRevision;
-      const owner = { button, caption:button?.textContent };
+      const owner = { button, caption:button?.textContent, key:submittedKey };
       writeOwner = owner;
       writePending = true;
       setResourceWritesDisabled(true);
@@ -578,11 +658,18 @@
               ? `Такое название ${subject} уже используется.`
               : rejected ? 'Изменение не сохранено. Проверьте данные и повторите.'
                 : 'Не удалось подтвердить сохранение. Проверьте соединение и обновите данные перед повтором.';
-        const refreshed = await load();
+        // Reconcile a lost response before the fresh render replaces the inputs
+        // whose current values must be compared with the submitted snapshot.
+        const reconcileRequirements = !rejected && rpc === 'replace_minuta_service_resource_requirements'
+          ? () => { if (mutationVisible(rpc, parameters, before)) finishSavedForm(submittedKey, submittedFields); }
+          : undefined;
+        const refreshed = await load({ reconcileRequirements });
         if (!sessionIsCurrent(userId, generation) || organization?.id !== organizationId || refreshed?.stale) return false;
         if (!rejected && refreshed?.ok && mutationVisible(rpc, parameters, before)) {
-          finishSavedForm(submittedKey, submittedFields);
-          render();
+          if (!reconcileRequirements) {
+            finishSavedForm(submittedKey, submittedFields);
+            render();
+          }
           notify('Изменение подтверждено после проверки данных.');
           return true;
         }
@@ -623,6 +710,11 @@
           return;
         }
         if (!event.target.reportValidity()) return;
+        const edits = drafts.get(formKey(event.target))?.edits;
+        if (edits && warnRequirementConflicts(event.target, edits)) {
+          $('#resourceRequirementError').querySelector('button').focus();
+          return;
+        }
         const requirements = [...event.target.querySelectorAll('[data-requirement-group]')].map(input => ({ group_id: input.dataset.requirementGroup, quantity: Number(input.value) })).filter(item => Number.isInteger(item.quantity) && item.quantity > 0);
         await mutate('replace_minuta_service_resource_requirements', { p_organization: organization.id, p_service: selectedServiceId, p_requirements: requirements }, event.submitter, 'Требования услуги сохранены', '#resourceRequirementError', event.target);
         return;
@@ -663,6 +755,18 @@
     async function handleClick(event) {
       if (event.target.closest('#reloadResources') && !writePending) await load();
       if (!event.target.closest('#resourcesPanel')) return;
+      if (event.target.closest('[data-requirement-resolve]') && !writePending) {
+        const form = $('#resourceRequirementForm');
+        const edits = drafts.get(formKey(form))?.edits;
+        if (!edits) return;
+        for (const {id, field} of requirementConflicts(form, edits)) {
+          if (field) field.value = field.defaultValue;
+          edits.delete(id);
+        }
+        $('#resourceRequirementError').hidden = true;
+        $('#resourceRequirementSubmit').focus();
+        return;
+      }
       if (event.target.closest('#resourceGroupsToggle') || event.target.closest('[data-resource-close-groups]')) {
         groupsOpen = event.target.closest('[data-resource-close-groups]') ? false : $('#resourceGroupsSection').hidden;
         $('#resourceGroupsSection').hidden = !groupsOpen;
