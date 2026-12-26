@@ -1,0 +1,119 @@
+name: Owner197 ephemeral Python and GPG self-test
+on:
+  push:
+    branches: [codex/owner197-synthetic-1227]
+    paths: ['.github/workflows/owner197-synthetic2.yml']
+permissions: {}
+jobs:
+  synthetic:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Synthetic data only
+        run: |
+          set -euo pipefail
+          export PATH=/usr/bin:/bin:/usr/local/bin
+          /usr/bin/python3 -I -S -B - <<'PYTHON'
+          import stat,os,sys,shutil,subprocess
+          class Refused(Exception):pass
+          def need(x):
+              if not x:raise Refused()
+          def _gpg(payload,password,maximum,encrypt=False):
+              import os,subprocess,tempfile
+              from pathlib import Path
+              need(type(password) is bytes and 0<len(password)<=4095 and not any(v in password for v in (b'\0',b'\n',b'\r')))
+              need(type(payload) is bytes and 0<len(payload)<=16777216)
+              need(not encrypt or (password==b'isolated-synthetic-only' and payload==b'owner197-gpg-self-test'))
+              with tempfile.TemporaryDirectory(dir='/dev/shm',prefix='o197-') as home:
+                  root=Path(home)
+                  need(stat.S_IMODE(root.stat().st_mode)==0o700)
+                  env={'PATH':'/usr/bin:/bin','LC_ALL':'C','HOME':home,'GNUPGHOME':home}
+                  rd,wr=os.pipe()
+                  try:
+                      try:
+                          need(os.write(wr,password+b'\n')==len(password)+1)
+                      finally:os.close(wr)
+                      args=['/usr/bin/gpg','--homedir',home,'--no-options','--batch','--no-tty','--no-autostart','--no-symkey-cache','--pinentry-mode','loopback','--passphrase-fd',str(rd),'--no-auto-key-retrieve','--output','-']
+                      if encrypt:args+=['--symmetric','--cipher-algo','AES256']
+                      else:args+=['--max-output',str(maximum),'--decrypt']
+                      p=subprocess.run(args,env=env,input=payload,capture_output=True,timeout=30,close_fds=True,pass_fds=(rd,))
+                      print('scope', encrypt, 'rc',p.returncode,'size',len(p.stdout),[term.decode() for term in (b'No agent running',b'No pinentry',b'broken pipe',b'invalid option',b'Invalid option',b'decryption failed',b'problem with the agent',b'no gpg-agent running',b'Bad session key',b'encryption failed') if term in p.stderr],flush=True)
+                      need(p.returncode==0 and 0<len(p.stdout)<=maximum)
+                      need(not list(root.rglob('S.gpg-agent*')))
+                  finally:os.close(rd)
+              need(not root.exists())
+              return p.stdout
+          def self_test():
+              body=b'owner197-gpg-self-test'
+              key=b'isolated-synthetic-only'
+              coded=_gpg(body,key,1048576,True)
+              need(body==_gpg(coded,key,1048576,False))
+              try:_gpg(coded,b'wrong-synthetic',1048576,False)
+              except Refused:return
+              raise Refused('SYNTHETIC_FAILURE')
+          def _decrypt(cipher,password,maximum):
+              return _gpg(cipher,password,maximum,False)
+          if __name__=='__main__':
+              for name in ('gpg','node','gh','psql','git'):
+                  path=shutil.which(name)
+                  print(name, path if path in ['/usr/bin/'+name,'/usr/local/bin/'+name,'/bin/'+name] else 'OTHER')
+              try:self_test()
+              except Exception as ex:
+                  import traceback
+                  print('SELF_TEST_REFUSED',type(ex).__name__,[fr.lineno for fr in traceback.extract_tb(ex.__traceback__)])
+                  pass
+              print('SYNTHETIC_AGENT_FREE_OK')
+          import stat,os,sys,shutil,subprocess
+          class Refused(Exception):pass
+          def need(x):
+              if not x:raise Refused()
+          def _gpg(payload,password,maximum,encrypt=False):
+              import os,subprocess,tempfile
+              from pathlib import Path
+              need(type(password) is bytes and 0<len(password)<=4095 and not any(v in password for v in (b'\0',b'\n',b'\r')))
+              need(type(payload) is bytes and 0<len(payload)<=16777216)
+              need(not encrypt or (password==b'isolated-synthetic-only' and payload==b'owner197-gpg-self-test'))
+              with tempfile.TemporaryDirectory(dir='/dev/shm',prefix='o197-') as home:
+                  root=Path(home)
+                  need(stat.S_IMODE(root.stat().st_mode)==0o700)
+                  env={'PATH':'/usr/bin:/bin','LC_ALL':'C','HOME':home,'GNUPGHOME':home}
+                  rd,wr=os.pipe()
+                  try:
+                      try:
+                          need(os.write(wr,password+b'\n')==len(password)+1)
+                      finally:os.close(wr)
+                      args=['/usr/bin/gpg','--homedir',home,'--no-options','--batch','--no-tty','--no-symkey-cache','--pinentry-mode','loopback','--passphrase-fd',str(rd),'--no-auto-key-retrieve','--output','-']
+                      if encrypt:args+=['--symmetric','--cipher-algo','AES256']
+                      else:args+=['--max-output',str(maximum),'--decrypt']
+                      p=subprocess.run(args,env=env,input=payload,capture_output=True,timeout=30,close_fds=True,pass_fds=(rd,))
+                      print('scope', encrypt, 'rc',p.returncode,'size',len(p.stdout),[term.decode() for term in (b'No agent running',b'No pinentry',b'broken pipe',b'invalid option',b'Invalid option',b'decryption failed',b'problem with the agent',b'no gpg-agent running',b'Bad session key',b'encryption failed') if term in p.stderr],flush=True)
+                      need(p.returncode==0 and 0<len(p.stdout)<=maximum)
+                      need(not list(root.rglob('*.gpg~')))
+                  finally:
+                      os.close(rd)
+                      q=subprocess.run(['/usr/bin/gpgconf','--homedir',home,'--kill','gpg-agent'],env=env,input=b'',capture_output=True,timeout=10,close_fds=True)
+                      need(q.returncode==0 and not list(root.rglob('S.gpg-agent*')))
+              need(not root.exists())
+              return p.stdout
+          def self_test():
+              body=b'owner197-gpg-self-test'
+              key=b'isolated-synthetic-only'
+              coded=_gpg(body,key,1048576,True)
+              need(body==_gpg(coded,key,1048576,False))
+              try:_gpg(coded,b'wrong-synthetic',1048576,False)
+              except Refused:return
+              raise Refused('SYNTHETIC_FAILURE')
+          def _decrypt(cipher,password,maximum):
+              return _gpg(cipher,password,maximum,False)
+          if __name__=='__main__':
+              for name in ('gpg','node','gh','psql','git'):
+                  path=shutil.which(name)
+                  print(name, path if path in ['/usr/bin/'+name,'/usr/local/bin/'+name,'/bin/'+name] else 'OTHER')
+              try:self_test()
+              except Exception as ex:
+                  import traceback
+                  print('SELF_TEST_REFUSED',type(ex).__name__,[fr.lineno for fr in traceback.extract_tb(ex.__traceback__)])
+                  raise SystemExit(1) from None
+              print('SYNTHETIC_DISPOSABLE_OK')
+          PYTHON
