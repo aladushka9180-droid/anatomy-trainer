@@ -1739,6 +1739,7 @@ function compactSyncLabel(kind, text) {
   if (kind === 'offline') return 'Нет интернета';
   if (kind === 'checking') return 'Обновляем данные…';
   if (kind === 'online') return text.startsWith('Синхронизировано') ? 'Синхронизировано' : 'Онлайн';
+  if (text.startsWith('Визитов в очереди на отправку')) return 'Визиты не отправлены';
   if (text.includes('несохранённое')) return 'Не всё сохранено';
   if (text.includes('только чтение')) return 'Только просмотр';
   if (text.includes('дополнительные')) return 'Записи обновлены';
@@ -1827,7 +1828,11 @@ function renderProviderConnectionGuidance(atPaint = false) {
 }
 function setSyncState(kind, text) {
   const pendingMetadata = pendingBookingColors.size + pendingBookingNotes.size + pendingClientLabels.size + pendingClientNotes.size;
-  if (kind === 'online' && pendingMetadata) {
+  const pendingVisits = [...bookingOutcomes.values()].filter(record => record?._sync_pending).length;
+  if (kind === 'online' && pendingVisits) {
+    kind = 'warning';
+    text = 'Визитов в очереди на отправку: ' + pendingVisits + (pendingMetadata ? ' · других изменений: ' + pendingMetadata : '');
+  } else if (kind === 'online' && pendingMetadata) {
     kind = 'warning';
     text = `Есть несохранённое изменение: ${pendingMetadata} · повторим отправку при синхронизации`;
   }
@@ -1874,7 +1879,8 @@ async function manualSynchronizeProvider() {
     if (!sessionIsCurrent(userId, generation)) return false;
     if (navigator.onLine && bookingCreationReady) await flushOfflineBookings();
     if (!sessionIsCurrent(userId, generation)) return false;
-    const pending = pendingBookingColors.size + pendingBookingNotes.size + pendingClientLabels.size + pendingClientNotes.size;
+    const pending = pendingBookingColors.size + pendingBookingNotes.size + pendingClientLabels.size + pendingClientNotes.size
+      || [...bookingOutcomes.values()].some(record => record?._sync_pending);
     notify(ok ? (pending ? 'Данные обновлены · есть изменения, ожидающие отправки' : 'Все данные обновлены') : bookingCreationReady ? 'Записи и расписание обновлены' : 'Не удалось обновить данные · повторим автоматически');
     return ok;
   } catch {
@@ -14395,25 +14401,46 @@ async function loadBookingSessionItems() {
   return { ok:!error, optional:true };
 }
 
-async function loadBookingOutcomes() {
+async function loadBookingOutcomes({ deferSync = false } = {}) {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok: false, optional: true };
-  const local = readLocalOutcomes();
   let { data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,actual_duration_minutes,calculated_amount_rub,completion_source,updated_at', userId, ['booking_id']);
   if (error) ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,completion_source,updated_at', userId, ['booking_id']));
   if (error) ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,updated_at', userId, ['booking_id']));
   if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true, optional: true };
+  const local = readLocalOutcomes();
   outcomesRemoteAvailable = !error;
   if (error) bookingOutcomes = new Map(Object.entries(local));
   else {
     bookingOutcomes = new Map((data || []).map(item => [item.booking_id, { ...item, completion_source:item.completion_source || local[item.booking_id]?.completion_source || 'manual' }]));
-    Object.entries(local).forEach(([id, value]) => { if (value?._sync_pending || !bookingOutcomes.has(id)) bookingOutcomes.set(id, value); });
-    await syncPendingBookingOutcomes(userId, generation);
+    for (const [id, value] of Object.entries(local)) {
+      const remote = bookingOutcomes.get(id);
+      if (!remote) { bookingOutcomes.set(id, value); continue; }
+      if (!value?._sync_pending) continue;
+      // A lost acknowledgement must not replay a visit already present on the server.
+      // Finance requests still require their own receipt under the original request id.
+      const matches = remote.visit_status === value.visit_status && remote.payment_method === value.payment_method
+        && Number(remote.amount_rub) === Number(value.amount_rub)
+        && Number(remote.actual_duration_minutes || 0) === Number(value.actual_duration_minutes || 0)
+        && remote.completion_source === value.completion_source;
+      const financePending = value._finance || window.MinutaVisitPaymentRetries?.has(userId + id);
+      if (!financePending && !matches && value.completion_source === 'auto' && remote.completion_source === 'manual') {
+        bookingOutcomes.set(id, { ...value, _sync_error:'manual_outcome_conflict' });
+      } else if (financePending || !matches) {
+        bookingOutcomes.set(id, value);
+      }
+    }
+    if (!deferSync) await syncPendingBookingOutcomes(userId, generation);
+    if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, optional:true };
   }
   writeLocalOutcomes();
+  if (!deferSync && window.PrimeTimeBookingDetailCard?.refreshSync) {
+    const sheet = $('#bookingSheet');
+    window.PrimeTimeBookingDetailCard.refreshSync(sheet, bookingOutcomes.get(sheet?.dataset.bookingId));
+  }
   renderBookingData();
-  return { ok: !error, optional: true };
+  return { ok: !error, optional: true, outcomesLoaded:!error };
 }
 
 async function persistBookingOutcome(record,options={}){record._finance||=window.MinutaVisitPaymentRetries?.get(currentUser?.id+record.booking_id)||bookingOutcomes.get(record.booking_id)?._finance;if(!navigator.onLine)return{ok:false,error:{message:'offline'}};const finance=await(window.MinutaFinanceProvider?.persistVisitPayment?.({db,record,...options,
@@ -14432,16 +14459,24 @@ outcomesRemoteAvailable=!error;return error?{ok:false,error}:{ok:true,outcome:cl
 
 async function syncPendingBookingOutcomes(userId = currentUser?.id, generation = sessionGeneration) {
   if (!userId || !writesAllowed) return 0;
-  let synced = 0;
+  let synced = 0, changed = false;
   for (const [bookingId, record] of bookingOutcomes) {
-    if (!record?._sync_pending) continue;
-    const result = await persistBookingOutcome(record);
+    if (!record?._sync_pending || record.booking_id !== bookingId || record._sync_error === 'manual_outcome_conflict') continue;
+    if (!writesAllowed || !sessionIsCurrent(userId, generation)) break;
+    let result;
+    try { result = await persistBookingOutcome(record); }
+    catch (error) { result = { ok:false, error }; }
     if (!sessionIsCurrent(userId, generation)) return synced;
-    if (!result.ok) continue;
-    bookingOutcomes.set(bookingId, cleanOutcomeRecord({ ...record, ...(result.outcome || {}) }));
-    synced += 1;
+    if (bookingOutcomes.get(bookingId) !== record) continue;
+    changed = true;
+    if (!result.ok) {
+      if (result.error) record._sync_error = String(result.error.message || result.error);
+    } else {
+      bookingOutcomes.set(bookingId, cleanOutcomeRecord({ ...record, ...(result.outcome || {}) }));
+      synced += 1;
+    }
   }
-  if (synced) writeLocalOutcomes();
+  if (changed) writeLocalOutcomes();
   return synced;
 }
 
@@ -14451,6 +14486,7 @@ async function applyAutomaticVisitOutcomes() {
   const items = allBookings.filter(item => {
     if (isScheduleBlock(item) || item.status === 'cancelled') return false;
     const outcome = bookingOutcome(item);
+    if (outcome._sync_pending) return false;
     const needsAutomaticCompletion = bookingPolicy.auto_complete_visits && outcome.visit_status === 'scheduled' && bookingSessionEnd(item) <= now;
     const method = autoCompletePaymentMethod();
     const needsPaymentRepair = method !== 'unpaid' && outcome.visit_status === 'completed' && outcome.completion_source === 'auto' && (outcome.payment_method === 'unpaid' || Number(outcome.amount_rub || 0) <= 0);
@@ -14458,9 +14494,16 @@ async function applyAutomaticVisitOutcomes() {
   });
   if (!items.length) return 0;
   const updatedAt = now.toISOString();
+  const userId = currentUser.id, generation = sessionGeneration;
   for (const item of items) {
+    if (!writesAllowed || !sessionIsCurrent(userId, generation)) break;
+    const previous = bookingOutcomes.get(item.id);
     const record = { ...completedOutcomeDraft(item, 'auto'), completion_source:'auto', updated_at:updatedAt };
-    const result = await persistBookingOutcome(record);
+    let result;
+    try { result = await persistBookingOutcome(record); }
+    catch (error) { result = { ok:false, error }; }
+    if (!sessionIsCurrent(userId, generation)) return 0;
+    if (bookingOutcomes.get(item.id) !== previous) continue;
     bookingOutcomes.set(item.id, result.ok ? cleanOutcomeRecord({ ...record, ...(result.outcome || {}) }) : pendingOutcomeRecord(record, result.error));
   }
   writeLocalOutcomes();
@@ -14702,6 +14745,7 @@ if(previousOutcome)bookingOutcomes.set(item.id,previousOutcome);else bookingOutc
 ;form.append(error)}error.hidden=false
 ;error.textContent='Не удалось подтвердить сохранение на сервере или устройстве. Данные остались в форме — не закрывайте её и повторите после восстановления связи.'
 ;notify('Результат не сохранён. Данные остались в форме.');return}
+if(!result.ok && navigator.onLine)setSyncState('online','Онлайн');
 notify(result.ok?'Результат визита сохранён':'Сохранено на устройстве · ожидает синхронизации');renderBookings();renderClients();renderAnalytics()
 ;openBookingSheet(item.id)}
 
@@ -14727,6 +14771,7 @@ async function quickCompleteBookingOutcome(button) {
     notify('Результат не сохранён. Повторите после восстановления связи.');
     return;
   }
+  if (!result.ok && navigator.onLine) setSyncState('online', 'Онлайн');
   notify(result.ok ? 'Результат визита сохранён' : 'Сохранено на устройстве · ожидает синхронизации');
   renderBookings();
   renderClients();
@@ -15007,7 +15052,7 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
       loadClientNotes(),
       loadClientLabels(),
       loadBookingSessionItems(),
-      loadBookingOutcomes(),
+      loadBookingOutcomes({ deferSync:true }),
       organizationController.load(),
       teamCalendarController.load()
     ])).map(result => result.status === 'fulfilled' ? result.value : { ok:false });
@@ -15024,6 +15069,13 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
       synchronizationRetryTimer = null;
       await flushPendingMetadata();
       if (!sessionIsCurrent(userId, generation) || !navigator.onLine) return false;
+      if (secondaryResults.some(result => result?.outcomesLoaded)) {
+        const synced = await syncPendingBookingOutcomes(userId, generation);
+        if (!sessionIsCurrent(userId, generation) || !navigator.onLine) return false;
+        if (synced) renderBookingData();
+        const sheet = $('#bookingSheet');
+        window.PrimeTimeBookingDetailCard?.refreshSync?.(sheet, bookingOutcomes.get(sheet?.dataset.bookingId));
+      }
       await applyAutomaticVisitOutcomes();
       if (!sessionIsCurrent(userId, generation) || !navigator.onLine) return false;
       setSyncState(skipped || degraded ? 'warning' : 'online', skipped ? 'Есть несохранённое расписание · серверная сверка приостановлена' : degraded ? 'Основные данные синхронизированы · дополнительные данные сохранены на этом устройстве' : `Синхронизировано · ${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`);

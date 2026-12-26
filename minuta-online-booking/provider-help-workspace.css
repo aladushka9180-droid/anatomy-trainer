@@ -1,5 +1,6 @@
 .provider-help-workspace[hidden] { display:none!important; }
 body.provider-help-open { overflow:hidden; }
+body.provider-help-open #siteUpdateNotice { display:none!important; }
 .provider-help-workspace {
   position:fixed;
   z-index:4200;

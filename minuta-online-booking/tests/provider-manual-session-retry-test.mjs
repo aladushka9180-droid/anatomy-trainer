@@ -26,7 +26,7 @@ function fixture({ auth, access, sync, resources, trust = 'cached', online = tru
     connectionGuidanceOutageObserved:false, bookingCreationReady:false,
     offlineBookingAccessReady:false, offlineBookingInputsReady:false,
     offlineBookingSnapshotFresh:() => false,
-    pendingBookingColors:new Map(), pendingBookingNotes:new Map(),
+    bookingOutcomes:new Map(), pendingBookingColors:new Map(), pendingBookingNotes:new Map(),
     pendingClientLabels:new Map(), pendingClientNotes:new Map(),
     $:() => button, notify:text => messages.push(text), recordConnectionEvent() {},
     clearTimeout() {}, setTimeout() {calls.push('retry'); return 1;},
@@ -53,6 +53,13 @@ test('manual recovery confirms cached session and access before refreshing sched
   assert.equal(box.providerSessionTrust, 'verified');
   assert.equal(messages.at(-1), 'Все данные обновлены');
   assert.equal(button.disabled, false);
+});
+
+test('manual refresh does not claim success for unsent visit outcomes', async () => {
+  const {box, messages} = fixture();
+  box.bookingOutcomes.set('pending', {_sync_pending:true});
+  await box.manualSynchronizeProvider();
+  assert.match(messages.at(-1), /ожидающие отправки/);
 });
 
 test('manual refresh awaits an already loaded resources controller', async () => {

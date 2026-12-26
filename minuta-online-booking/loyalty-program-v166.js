@@ -2,6 +2,12 @@
   'use strict';
 
   const moduleUrl = document.currentScript?.src;
+  const icon = name => name === 'gift'
+    ? '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13"/><path d="M12 7H8.5A2.5 2.5 0 1 1 11 4.5L12 7Zm0 0h3.5A2.5 2.5 0 1 0 13 4.5L12 7Z"/></svg>'
+    : `<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
+  // The shared sprite forces fill:none on symbols. Earned visits also need a shape cue.
+  const earnedHeart = '<svg class="ui-icon is-earned" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M20 8.8c0 5-8 10.2-8 10.2S4 13.8 4 8.8A4.3 4.3 0 0 1 12 6.6a4.3 4.3 0 0 1 8 2.2Z"/></svg>';
+
   function mountSoftView($) {
     const panel = $('#loyaltyPanel'), form = $('#loyaltyProgramForm'), fields = $('#loyaltyProgramFields');
     if (!panel?.querySelector || !form || !fields || !document.createElement) return null;
@@ -11,9 +17,6 @@
       const url = new URL('loyalty-soft-ui.css', source); url.search = source.search; sheet.href = url.href;
       document.head.append(sheet);
     }
-    const icon = name => name === 'gift'
-      ? '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13"/><path d="M12 7H8.5A2.5 2.5 0 1 1 11 4.5L12 7Zm0 0h3.5A2.5 2.5 0 1 0 13 4.5L12 7Z"/></svg>'
-      : `<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
     const make = (tag, className, html = '') => {
       const node = document.createElement(tag); node.className = className; node.innerHTML = html; return node;
     };
@@ -22,8 +25,8 @@
       panel.querySelector('.panel-head h3')?.insertAdjacentHTML('afterbegin', icon('heart'));
       panel.querySelector('.panel-head small')?.remove();
       panel.querySelector('.organization-invite-help').textContent = 'Награждайте клиентов за завершённые визиты.';
-      const help = panel.querySelector('.organization-invite-help'), status = $('#loyaltyWorkflowStatus');
-      const intro = make('div','ls-intro-row'); help.before(intro); intro.append(help,status);
+      const status = $('#loyaltyWorkflowStatus');
+      panel.querySelector('.panel-head h3').after(status);
       status.classList.add('ls-status'); status.innerHTML = '<span id="loyaltySavedStatus"></span>';
       const heading = make('div','ls-settings-head',`${icon('settings')}<strong>Настройки программы</strong>`);
       const cycleNote = make('p','ls-cycle-note'); cycleNote.id = 'loyaltyCycleNote';
@@ -53,6 +56,10 @@
       const enableHelp = form.querySelector('.loyalty-enable-field small'); enableHelp.textContent = 'Отсчёт начинается со следующего завершённого визита.';
       const footer = make('div','ls-form-footer','<p>Скидки и сообщения не применяются автоматически.</p>');
       footer.append(form.querySelector('button[type="submit"]')); form.append(footer);
+      for (const [id,name] of [['loyaltyIssuedCount','gift'],['loyaltyRedeemedCount','check']]) {
+        $('#'+id)?.previousElementSibling?.insertAdjacentHTML('afterbegin',icon(name));
+      }
+      panel.querySelector('.loyalty-operation summary .ui-icon')?.replaceWith(make('span','ls-adjust-icon',icon('settings')));
       for (const [selector,name] of [['.loyalty-program-clients','users'],['.loyalty-program-rewards','spark']]) {
         panel.querySelector(`${selector} .resource-subhead strong`)?.insertAdjacentHTML('afterbegin',icon(name));
       }
@@ -336,6 +343,15 @@
       if (!orbit.classList.contains('has-session-frame')) orbit.setAttribute('aria-label', `${progress} из ${target} визитов, ещё ${remaining} до награды`);
     }
 
+    function progressTrack(progress, target) {
+      if (!target) return '';
+      const marks = target <= 10
+        ? Array.from({length:target}, (_,i) => i === target-1
+          ? icon('gift') : i < progress ? earnedHeart : icon('heart')).join('')
+        : `<progress value="${progress}" max="${target}"></progress>${icon('gift')}`;
+      return `<div class="ls-track${progress === target ? ' is-complete' : ''}" aria-hidden="true">${marks}</div>`;
+    }
+
     function renderClients() {
       const holder = $('#loyaltyBalancesList');
       if (!holder) return;
@@ -348,9 +364,11 @@
       }).filter(row => row.progress || row.pending).sort((a,b) => Number(b.pending)-Number(a.pending) || b.progress-a.progress);
       clientsOffset = Math.min(clientsOffset,Math.max(0,Math.ceil(rows.length/pageSize)-1)*pageSize);
       holder.innerHTML = rows.length ? rows.slice(clientsOffset,clientsOffset+pageSize).map(({ client, target, progress, pending }) => `<article class="loyalty-client-row">
-        <div><strong>${escapeHtml(client.client_name || 'Клиент')}</strong><small>${pending ? 'Награда доступна' : `${progress} из ${target} · ещё ${Math.max(0,target-progress)} до награды`}</small></div>
-        <span class="loyalty-progress-value" aria-label="${progress} из ${target}">${progress}/${target}</span>
-      </article>`).join('') : '<div class="organization-empty"><strong>Прогресс появится после завершённого визита</strong><small>Старые визиты не засчитываются автоматически.</small></div>';
+        <strong>${escapeHtml(client.client_name || 'Клиент')}</strong>
+        ${target ? `<span class="loyalty-progress-value">${progress} из ${target}</span>` : ''}
+        ${progressTrack(progress,target)}
+        <small>${pending ? 'Награда доступна' : progress === target ? 'Цель достигнута' : `Ещё ${target-progress} ${visitWord(target-progress)} до награды`}</small>
+      </article>`).join('') : '<div class="organization-empty"><strong>Пока нет прогресса</strong><small>Прошлые визиты автоматически не учитываются.</small></div>';
       pageControls(holder,'clients',rows.length,clientsOffset);
     }
 
@@ -362,7 +380,7 @@
       holder.innerHTML = rewards.length ? rewards.slice(rewardsOffset,rewardsOffset+pageSize).map(reward => {
         const client = clientById(reward.client_account_id);
         return `<article class="loyalty-reward-row"><div><strong>${escapeHtml(client?.client_name || 'Клиент')} · ${escapeHtml(rewardText(reward))}</strong><small>${reward.expires_at ? `До ${escapeHtml(dateText(reward.expires_at))}` : 'Без срока'}${reward.reward_terms ? ` · ${escapeHtml(reward.reward_terms)}` : ''}</small></div><button class="secondary-button" type="button" data-redeem-loyalty-reward="${escapeHtml(reward.id)}">Отметить использованной</button></article>`;
-      }).join('') : '<div class="organization-empty"><strong>Доступных наград пока нет</strong><small>Награда появится один раз при достижении цели.</small></div>';
+      }).join('') : '<div class="organization-empty"><strong>Пока нет наград</strong><small>Одна награда за каждую достигнутую цель.</small></div>';
       pageControls(holder,'rewards',rewards.length,rewardsOffset);
     }
 

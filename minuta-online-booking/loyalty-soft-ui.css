@@ -7,8 +7,7 @@
 .provider-body #loyaltyPanel.loyalty-soft :is(.panel-head h3,.resource-subhead strong,.resource-audit strong) { display:flex; align-items:center; gap:10px; }
 .provider-body #loyaltyPanel.loyalty-soft .panel-head h3 .ui-icon { width:22px; height:22px; flex-basis:22px; color:var(--theme-accent); }
 .provider-body #loyaltyPanel.loyalty-soft :is(.organization-invite-help,#loyaltyWorkflowStatus) { margin:0; font-size:14px; font-weight:400; line-height:1.6; color:var(--ls-muted); }
-.provider-body #loyaltyPanel.loyalty-soft .ls-intro-row { display:flex; align-items:center; justify-content:space-between; gap:14px; min-width:0; }
-.provider-body #loyaltyPanel.loyalty-soft .ls-intro-row .organization-invite-help { min-width:0; }
+.provider-body #loyaltyPanel.loyalty-soft .panel-head>div { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; min-width:0; }
 .provider-body #loyaltyPanel.loyalty-soft .loyalty-workspace { gap:14px; }
 .provider-body #loyaltyPanel.loyalty-soft .loyalty-program-setup { gap:20px; padding:20px; border:1px solid var(--ls-line); border-radius:16px; background:var(--ls-surface); box-shadow:none; }
 .provider-body #loyaltyPanel.loyalty-soft .ls-settings-head { display:flex; align-items:center; gap:10px; }
@@ -47,7 +46,7 @@
 .provider-body #loyaltyPanel.loyalty-soft #loyaltyProgramForm .ls-form-footer button.primary { border:0; border-radius:10px; background:var(--theme-accent,#b23b65)!important; color:var(--theme-accent-contrast,#fff)!important; -webkit-text-fill-color:var(--theme-accent-contrast,#fff); box-shadow:none; }
 .provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border:1px solid var(--ls-line); border-radius:14px; background:var(--ls-surface); }
 .provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary>div { display:flex; align-items:flex-start; gap:12px; min-width:0; }
-.provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary>div>.ui-icon { margin-top:3px; color:var(--ls-muted); }
+.provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary>div>.ui-icon { width:40px; height:40px; flex-basis:40px; padding:8px; box-sizing:border-box; border-radius:13px; background:var(--ls-soft); color:var(--theme-accent); }
 .provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary span { display:grid; gap:2px; min-width:0; }
 .provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary strong { font-size:19px; line-height:1.4; font-weight:650; overflow-wrap:anywhere; }
 .provider-body #loyaltyPanel.loyalty-soft .ls-saved-summary small { font-size:14px; line-height:1.5; color:var(--ls-muted); }
@@ -56,12 +55,13 @@
 .provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats article { padding:8px 20px; border:0; border-radius:0; background:transparent; }
 .provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats article:first-child { padding-left:0; }
 .provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats article+article { border-left:1px solid var(--ls-line); }
-.provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats small { font-size:14px; }
+.provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats small { display:flex; align-items:center; gap:6px; font-size:14px; }
+.provider-body #loyaltyPanel.loyalty-soft .loyalty-program-stats .ui-icon { width:17px; height:17px; flex-basis:17px; color:var(--theme-accent); }
 .provider-body #loyaltyPanel.loyalty-soft :is(.loyalty-program-clients,.loyalty-program-rewards) { gap:12px; padding:18px; border:1px solid var(--ls-line); border-radius:14px; background:var(--ls-surface); }
 .provider-body #loyaltyPanel.loyalty-soft .resource-subhead { margin:0; padding:0; }
 .provider-body #loyaltyPanel.loyalty-soft .resource-subhead small { display:block; margin:0 0 5px; font-size:14px; font-weight:400; line-height:1.5; color:var(--ls-muted); }
 .provider-body #loyaltyPanel.loyalty-soft .resource-subhead strong { font-size:16px; font-weight:650; }
-.provider-body #loyaltyPanel.loyalty-soft .organization-empty { display:grid; gap:6px; padding:14px 0 4px; border:0; background:transparent; }
+.provider-body #loyaltyPanel.loyalty-soft .organization-empty { display:grid; gap:3px; padding:0; border:0; background:transparent; }
 .provider-body #loyaltyPanel.loyalty-soft .organization-empty strong { font-size:14px; font-weight:500; line-height:1.5; }
 .provider-body #loyaltyPanel.loyalty-soft :is(.organization-empty small,.loyalty-client-row small,.loyalty-reward-row small) { font-size:14px; font-weight:400; line-height:1.5; color:var(--ls-muted); }
 .provider-body #loyaltyPanel.loyalty-soft :is(.loyalty-client-row,.loyalty-reward-row) { padding:14px 0; border:0; border-bottom:1px solid var(--ls-line); border-radius:0; background:transparent; }
@@ -83,3 +83,33 @@
   .provider-body #loyaltyPanel.loyalty-soft :is(.loyalty-program-clients,.loyalty-program-rewards) { padding:16px; }
 }
 @media (max-width:359px) { .provider-body #loyaltyPanel.loyalty-soft .ls-basics { grid-template-columns:1fr; } }
+
+.provider-body #loyaltyPanel.loyalty-soft {
+  .loyalty-client-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 10px; align-items:center; }
+  .loyalty-progress-value { font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--ls-ink); background:var(--ls-soft); }
+  .loyalty-client-row small,.ls-track { grid-column:1/-1; margin:0; }
+  .ls-track { display:flex; align-items:center; gap:clamp(3px,1vw,7px); max-width:264px; color:var(--ls-muted); }
+  .ls-track .ui-icon { flex:0 1 19px; min-width:0; height:19px; }
+  .ls-track .is-earned { color:var(--theme-accent); }
+  .ls-track.is-complete .ui-icon:last-child { color:var(--theme-accent); }
+  .ls-track progress { flex:1; min-width:0; height:8px; accent-color:var(--theme-accent); }
+  .loyalty-operation:not([open]) { border:0; width:fit-content; max-width:100%; background:transparent; }
+  .loyalty-operation>summary { justify-content:flex-start; min-height:44px; gap:8px; padding:8px 4px; cursor:pointer; }
+  .ls-adjust-icon { display:flex; color:var(--ls-muted); }
+  .loyalty-operation[open]>summary { padding-inline:16px; }
+  @media (min-width:960px) {
+    .loyalty-workspace { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .loyalty-workspace>* { grid-column:1/-1; min-width:0; }
+    .loyalty-workspace>.loyalty-program-clients { grid-column:1; align-content:start; }
+    .loyalty-workspace>.loyalty-program-rewards { grid-column:2; align-content:start; }
+    .loyalty-reward-row { flex-wrap:wrap; }
+    .loyalty-reward-row>div { flex:1 1 180px; }
+  }
+  @media (max-width:600px) {
+    .panel-head h3 { font-size:18px; gap:6px; }
+    .panel-head h3 .ui-icon { width:18px; height:18px; flex-basis:18px; }
+    .panel-head>div { column-gap:8px; }
+    .loyalty-program-stats article { padding-inline:10px 0; }
+    .loyalty-program-stats small { font-size:13px; overflow-wrap:anywhere; }
+  }
+}

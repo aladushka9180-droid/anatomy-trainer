@@ -56,6 +56,21 @@
   const visualRoot = document.querySelector('#articleVisual');
   const dialog = document.querySelector('#articleVisualDialog');
   const fullImage = document.querySelector('#articleVisualFull');
+  const viewport = dialog?.querySelector('.visual-viewport');
+  const scale = document.querySelector('#visualScale');
+  function setOriginal(original) {
+    viewport.classList.toggle('original', original);
+    scale.textContent = original ? 'Вместить целиком' : 'Исходный размер';
+    viewport.scrollTo(0, 0);
+  }
+  function updateScale() {
+    if (!dialog?.open || !scale || !viewport) return;
+    scale.hidden = fullImage.naturalWidth <= viewport.clientWidth + 1;
+    if (scale.hidden) setOriginal(false);
+  }
+  scale?.addEventListener('click', () => setOriginal(!viewport.classList.contains('original')));
+  fullImage?.addEventListener('load', updateScale);
+  window.addEventListener('resize', updateScale);
   const visuals = Array.isArray(article.visuals) ? article.visuals : article.visual ? [article.visual] : [];
   const responsive = visuals.filter(item => item.variants?.length > 1);
   const screenUpdates = [];
@@ -157,7 +172,9 @@
       fullImage.src = image.currentSrc || visual.src;
       fullImage.alt = visual.alt;
       setText('#visualDialogTitle', visual.detail ? 'Полный снимок экрана' : visual.kind === 'diagram' ? 'Схема к инструкции' : 'Экран к инструкции');
+      if (viewport && scale) setOriginal(false);
       dialog.showModal();
+      updateScale();
     });
   }
   visuals.filter(visual => !visual.step).forEach(visual => renderVisual(visual, visualRoot));
