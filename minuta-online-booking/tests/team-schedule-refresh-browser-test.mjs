@@ -73,9 +73,20 @@ try {
     await page.evaluate(async () => { document.querySelector('#shiftStartDate').value = '2099-10-15'; document.querySelector('#shiftPeriod').value = '7'; await controller.load(); });
     assert.deepEqual(await page.locator('[data-ts-day]').evaluateAll(nodes => nodes.map(n => n.dataset.tsDay)), Array.from({ length: 7 }, (_, i) => `2099-10-${15 + i}`));
     assert.equal(await page.evaluate(() => calls.at(-1).parameters.p_end), '2099-10-21');
+    await page.evaluate(() => {
+      const read = db.rpc;
+      db.rpc = (...args) => new Promise(resolve => { window.releaseWeek = () => resolve(read(...args)); });
+    });
     await page.getByRole('button', { name: 'Следующие 7 дней' }).click();
+    assert.equal(await page.locator('#teamScheduleRange').textContent(), '22 окт. — 28 окт.');
+    assert.equal(await page.locator('#shiftsPanel').evaluate(n => n.inert), true);
+    assert.equal(await page.locator('.ts-calendar-head').isVisible(), false);
+    assert.equal(await page.locator('.ts-records').isVisible(), false);
+    await page.evaluate(() => releaseWeek());
     assert.equal(await page.locator('#shiftStartDate').inputValue(), '2099-10-22');
     await page.waitForFunction(() => calls.at(-1).parameters.p_end === '2099-10-28' && !document.querySelector('#shiftsPanel').inert);
+    assert.equal(await page.locator('.ts-calendar-head').isVisible(), true);
+    assert.equal(await page.locator('[data-ts-day]').first().getAttribute('data-ts-day'), '2099-10-22');
     assert.equal(errors.length, 0, errors.join('\n')); results.push({ timezoneId, calendar: 'PASS', readRange: 'PASS' }); await page.close();
   }
   for (const width of [390, 760, 1440]) for (const employees of [1, 30]) {
