@@ -56,17 +56,55 @@ def qualify_identity(item,proof,full_id,owner,name):
     need(h.get('PidsLimit')==256)
     return item
 
-def qualify_mounts(item,proof,full_id,owner,name):
+def qualify_mounts(item,proof,full_id,owner,name,probe):
     qualify_identity(item,proof,full_id,owner,name)
     c=item['Config'];h=item['HostConfig']
     need(volume_declarations(c)==proof['volumes'] and pgdata(c)==proof['pgdata']==DATA)
     tmpfs=h.get('Tmpfs');need(isinstance(tmpfs,dict) and set(tmpfs)=={DATA})
     options=tmpfs[DATA].split(',')
     need(len(options)==4 and set(options)=={'rw','nosuid','nodev','size=1073741824'})
-    mounts=item.get('Mounts');need(isinstance(mounts,list) and len(mounts)==1)
-    m=mounts[0]
-    need(m.get('Type')=='tmpfs' and m.get('Destination')==DATA and m.get('RW') is True and m.get('Source','')=='')
-    need(not m.get('Name') and not m.get('Driver'))
+    mounts=item.get('Mounts')
+    need(isinstance(mounts,list) and len(mounts) in (0,1))
+    if mounts:
+        m=mounts[0]
+        need(m.get('Type')=='tmpfs' and m.get('Destination')==DATA and m.get('RW') is True and m.get('Source','')=='')
+        need(not m.get('Name') and not m.get('Driver'))
+    # Engine --tmpfs can omit the entry in Mounts. Both finite forms require
+    # the same positive kernel evidence in the already identified container.
+    canonical,table=probe(full_id)
+    qualify_kernel(canonical,table)
+
+def qualify_kernel(canonical,table):
+    path=DATA.encode('ascii')
+    need(canonical==path+b'\n')
+    need(isinstance(table,bytes) and 0<len(table)<=1048576 and table.endswith(b'\n') and b'\x00' not in table)
+    found=0
+    for line in table[:-1].split(b'\n'):
+        fields=line.split(b' ')
+        need(len(fields)>=10 and all(fields) and fields[-4]==b'-')
+        target=fields[4]
+        need(target.startswith(b'/') and not target.startswith(path+b'/'))
+        if target!=path:continue
+        found+=1
+        need(fields[3]==b'/' and fields[-3:-1]==[b'tmpfs',b'tmpfs'])
+        need(re.fullmatch(rb'0:[0-9]+',fields[2]))
+        opts=fields[5].split(b',')
+        sup=fields[-1].split(b',')
+        need(set(opts)>={b'rw',b'nosuid',b'nodev'} and b'rw' in sup)
+        need(not {b'ro',b'suid',b'dev',b'bind',b'rbind'}.intersection(opts+sup))
+        need([v for v in opts+sup if v.startswith(b'size=')]==[b'size=1048576k'])
+    need(found==1)
+
+def kernel_probe(full_id):
+    need(re.fullmatch('[0-9a-f]{64}',full_id))
+    def read(*args):
+        result=subprocess.run(['docker','--host','unix:///var/run/docker.sock','exec',full_id,
+            'env','-i','PATH=/usr/local/bin:/usr/bin:/bin',*args],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            env={'PATH':os.environ['PATH'],'HOME':os.environ['HOME']},timeout=10)
+        need(result.returncode==0 and not result.stderr)
+        return result.stdout
+    return read('readlink','-e',DATA),read('cat','/proc/self/mountinfo')
 
 def qualify_volume_claims(item,proof,full_id,owner,name,inspect_volume,consumers):
     """Before rm --volumes: prove each attached anonymous volume is new/own.
@@ -122,7 +160,7 @@ def main():
     need(proc.returncode==0 and not proc.stderr)
     rows=json.loads(proc.stdout);need(len(rows)==1)
     need(rows[0]['State']['Running'])
-    qualify_mounts(rows[0],proof,full_id,owner,name)
+    qualify_mounts(rows[0],proof,full_id,owner,name,kernel_probe)
     print('ADDON210_PRE_RESTORE_MOUNTS_OK')
 
 if __name__=='__main__':

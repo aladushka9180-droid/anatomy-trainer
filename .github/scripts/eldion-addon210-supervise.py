@@ -18,7 +18,7 @@ import sys
 import time
 import uuid
 
-SCRIPT_PINS={'eldion-addon210-metadata.py': 'c202c7a6fe125d2e7795bf124dbd841057650065a4e10b0f95fec3f340d49e5f', 'eldion-addon210-checkpoint.py': '6dd036961318094289f7dbba0e084080148c4f5fbbd3e2f3c3e987a70b6d1b79', 'eldion-addon210-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-addon210-inputs.py': 'ccb13a5e2df26ba90b2bfc8ac1cc9a6a89e8d5ce5433d3f79df565875689b7ec', 'eldion-addon210-result.py': 'e311b71027d63244f10e5604ce84978603e6a000979b91edfb390d7e1c4d32a8', 'eldion-addon210-mounts.py': 'f3d48781ea8330aaa29e16056b94e330da8d79c34d77f2ec8e4433b5b9f248d4', 'eldion-addon210-driver.sh': '1b628142a6f8ec96dce02c248824652e0930c0f49023d95d537e211b157bdc63'}
+SCRIPT_PINS={'eldion-addon210-metadata.py': '97429fa688474b0c7f5452a582f612f9525630ec600c9acddd0ea4a7a874e52a', 'eldion-addon210-checkpoint.py': '6dd036961318094289f7dbba0e084080148c4f5fbbd3e2f3c3e987a70b6d1b79', 'eldion-addon210-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-addon210-inputs.py': 'ccb13a5e2df26ba90b2bfc8ac1cc9a6a89e8d5ce5433d3f79df565875689b7ec', 'eldion-addon210-result.py': 'e311b71027d63244f10e5604ce84978603e6a000979b91edfb390d7e1c4d32a8', 'eldion-addon210-mounts.py': 'cae1ce31bec5dabf8eaca06a496dbf700df288eef5efd1c7e7d3348f4daedf8f', 'eldion-addon210-driver.sh': '1b628142a6f8ec96dce02c248824652e0930c0f49023d95d537e211b157bdc63'}
 IMAGE='supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8'
 DRIVER_TIMEOUT=900
 CLEANUP_RESERVE=240
