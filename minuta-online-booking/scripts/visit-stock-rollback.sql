@@ -1,4 +1,5 @@
 -- Restore original handlers without removing audit, visit or financial data.
+lock table public.bookings,public.booking_outcomes in share row exclusive mode;
 do $$
 begin
   if exists(select from public.bookings where booking_policy_snapshot ? 'stock_pending')

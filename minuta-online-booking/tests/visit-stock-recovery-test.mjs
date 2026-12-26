@@ -12,6 +12,19 @@ export async function testRecovery({run,val,read,org,loc,owner,svc,book}){
     alter table locations add column active boolean default true, add column is_primary boolean default true,
       add column timezone text default 'Europe/Samara';
     create table payments(id uuid primary key,booking_id uuid,status text);
+    create table booking_events(id bigint generated always as identity primary key,booking_id uuid,
+      organization_id uuid,performer_id uuid,actor_user_id uuid,actor_role text,event_type text,booking_date date,
+      delta_received_rub int,delta_completed_rub int,delta_duration_minutes int);
+    create function fixture_event() returns trigger language plpgsql set search_path=public as $$
+    begin
+      insert into booking_events(booking_id,organization_id,performer_id,actor_user_id,actor_role,event_type,
+        booking_date,delta_received_rub,delta_completed_rub,delta_duration_minutes)
+      select id,organization_id,performer_id,auth.uid(),'owner','visit_completed',booking_date,
+        new.amount_rub,new.calculated_amount_rub,duration_minutes from bookings where id=new.booking_id;
+      return new;
+    end $$;
+    create trigger fixture_event after insert on booking_outcomes for each row execute function fixture_event();
+    create table notification_outbox(id int);
     create table payment_provider_attempts(id uuid primary key,organization_id uuid,booking_id uuid,captured_amount_minor bigint);
     create function public.has_organization_role(uuid,text[]) returns boolean language sql stable security definer as
       $$select exists(select from public.organization_memberships where organization_id=$1 and user_id=auth.uid() and active and role=any($2))$$;
@@ -43,6 +56,20 @@ export async function testRecovery({run,val,read,org,loc,owner,svc,book}){
   assert.equal(await val('count(*)::int from financial_transactions'),0);
   assert.equal(await val('count(*)::int from booking_outcomes'),0);
   assert.equal(await val("count(*)::int from financial_accounts where account_type='bank'"),0);
+  for (const [statement,reason] of [
+    ['insert into public.notification_outbox values(1)',/unexpected_table_change/],
+    ["update public.bookings set client_phone='321' where id="+book,/unexpected_table_change/],
+    ["update public.booking_events set actor_user_id=null",/unexpected_visit_audit/],
+    ["update public.financial_accounts set name='Drift' where account_type='receivable'",/unexpected_append/]
+  ]) {
+    await run('begin;'+migrate);
+    await run(`create function unintended_delta() returns trigger language plpgsql as $$
+      begin ${statement}; return new; end $$;
+      create trigger unintended_delta after insert on financial_transactions
+        for each row execute function unintended_delta();`);
+    await assert.rejects(run(recover),reason,statement);
+    await run('rollback');
+  }
   await run('begin;'+migrate+recover+recover);
   await run("update booking_outcomes set completion_source='auto',amount_rub=1");
   assert.equal(await val("sum(amount_rub)::int from booking_outcomes where completion_source='manual'"),144900);

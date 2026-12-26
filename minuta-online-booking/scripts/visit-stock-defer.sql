@@ -1,16 +1,20 @@
 -- Run in one transaction. Keep the installed historical-visit handler and FIFO routines intact.
+lock table public.bookings,public.booking_outcomes in share row exclusive mode;
 do $$
+declare prior text:=current_setting('search_path');
 begin
-  if (select count(*) from pg_trigger where not tgisinternal and tgenabled='O' and
-    (tgrelid,tgname,tgfoid) in (
-      ('public.booking_outcomes'::regclass,'booking_outcomes_sync_inventory','public.sync_minuta_inventory_on_outcome()'::regprocedure),
-      ('public.booking_outcomes'::regclass,'zz_visit_material_outcome','public.sync_visit_materials()'::regprocedure),
-      ('public.bookings'::regclass,'zz_visit_material_booking','public.sync_visit_materials()'::regprocedure)
+  perform set_config('search_path','pg_catalog',true);
+  if (select count(*) from pg_trigger t join pg_proc f on f.oid=t.tgfoid
+    where not t.tgisinternal and t.tgenabled='O' and
+    (t.tgrelid,t.tgname,t.tgtype,t.tgfoid,md5(replace(f.prosrc,chr(13),'')),pg_get_triggerdef(t.oid)) in (
+      ('public.booking_outcomes'::regclass,'booking_outcomes_sync_inventory',21,'public.sync_minuta_inventory_on_outcome()'::regprocedure,'76a04e6bd64463a0e6fb5fedce3676c6',
+       'CREATE TRIGGER booking_outcomes_sync_inventory AFTER INSERT OR UPDATE OF visit_status ON public.booking_outcomes FOR EACH ROW EXECUTE FUNCTION public.sync_minuta_inventory_on_outcome()'),
+      ('public.booking_outcomes'::regclass,'zz_visit_material_outcome',29,'public.sync_visit_materials()'::regprocedure,'0397c968da033568ea7e5afc09c4b9e7',
+       'CREATE TRIGGER zz_visit_material_outcome AFTER INSERT OR DELETE OR UPDATE OF visit_status ON public.booking_outcomes FOR EACH ROW EXECUTE FUNCTION public.sync_visit_materials()'),
+      ('public.bookings'::regclass,'zz_visit_material_booking',17,'public.sync_visit_materials()'::regprocedure,'0397c968da033568ea7e5afc09c4b9e7',
+       'CREATE TRIGGER zz_visit_material_booking AFTER UPDATE OF status, service_id, location_id, organization_id ON public.bookings FOR EACH ROW EXECUTE FUNCTION public.sync_visit_materials()')
     ))<>3 then raise exception 'visit_stock_baseline_changed'; end if;
-  if exists(select from pg_proc where oid in ('public.sync_minuta_inventory_on_outcome()'::regprocedure,
-     'public.sync_visit_materials()'::regprocedure) and md5(replace(prosrc,chr(13),'')) not in
-     ('76a04e6bd64463a0e6fb5fedce3676c6','0397c968da033568ea7e5afc09c4b9e7'))
-    then raise exception 'visit_stock_trigger_changed'; end if;
+  perform set_config('search_path',prior,true);
 end $$;
 
 -- Keep quantities in the restricted inventory audit, never in client-facing booking data.
@@ -47,6 +51,11 @@ end $$;
 create function public.try_visit_stock(p_booking uuid,p_kind text) returns boolean
 language plpgsql security definer set search_path='' as $$
 begin
+  -- v82 upserts may add a new row. Hold SHARE across the exception subtransaction.
+  perform 1 from public.bookings where id=p_booking for update;
+  perform pg_advisory_xact_lock_shared(13000);
+  perform pg_advisory_xact_lock(hashtextextended((select organization_id::text from public.bookings where id=p_booking),13001));
+  lock table public.inventory_service_usage in share mode;
   -- Subtransaction: any partial movement, layer allocation or cost is rolled back first.
   begin
     if p_kind='consume' then
@@ -76,7 +85,7 @@ begin
     then raise exception 'visit_stock_context_changed'; end if;
   perform pg_advisory_xact_lock_shared(13000);
   perform pg_advisory_xact_lock(hashtextextended(b.organization_id::text,13001));
-  perform 1 from public.inventory_service_usage where service_id=b.service_id and organization_id=b.organization_id for share;
+  lock table public.inventory_service_usage in share mode;
   select details into original from public.inventory_audit_log where organization_id=b.organization_id
     and subject_id=b.id and action='visit_stock_pending' order by id desc limit 1;
   if original->>'kind' is distinct from kind or original->'plan' is distinct from public.visit_stock_plan(b.id)

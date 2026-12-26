@@ -9,6 +9,8 @@ declare
   expected_total bigint:=current_setting('eldion.approved_visit_rub',true)::bigint;
   expected_count int:=current_setting('eldion.approved_visit_count',true)::int;
   org uuid; bank uuid; account_request uuid; row_item record; result jsonb;
+  prior jsonb:='{}'; prior_rls text:=current_setting('row_security'); rel record;
+  tab text; delta int; pk text; digest_rows jsonb; row_expr text;
   ids uuid[]; total bigint; actual text; existing int; verified int;
 begin
   if actor is null or first_day is null or last_day is null or first_day>last_day
@@ -49,28 +51,75 @@ begin
     raise exception 'approved_visit_set_changed';
   end if;
 
-  if existing=0 then
-    if exists(select from public.financial_accounts where organization_id=org and
-      (creation_request_id=account_request or name='Переводы' or (active and account_type='bank')))
-      then raise exception 'bank_account_changed'; end if;
-    result:=public.create_minuta_financial_account_v129(org,account_request,'Переводы','bank');
-    bank:=(result->>'id')::uuid;
-    for row_item in select * from public.bookings where id=any(ids) order by id loop
-      result:=public.save_minuta_visit_payment_v1(org,row_item.id,'transfer',row_item.total_price_rub,null,
-        row_item.booking_date,bank,md5(expected||':'||row_item.id::text)::uuid);
-      if result->>'replayed' is distinct from 'false' then raise exception 'unexpected_visit_replay'; end if;
+  -- All permanent business tables must be visible to the operator. Hash whole rows,
+  -- indexed by primary key for append-only deltas. Do not persist private snapshots.
+  perform set_config('row_security','off',true);
+  for pass in 1..2 loop
+    if pass=2 then set constraints all immediate; end if;
+    for rel in select c.oid,n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where c.relkind='r' and n.nspname in ('public','net') order by c.oid loop
+      tab:=rel.nspname||'.'||rel.relname;
+      delta:=case when existing<>0 then 0
+        when tab='public.financial_accounts' then 1
+        when tab='public.financial_postings' then 2*expected_count
+        when tab in ('public.booking_outcomes','public.financial_transactions','public.booking_events','public.inventory_audit_log') then expected_count
+        else 0 end;
+      if delta>0 then
+        pk:=case when tab='public.booking_outcomes' then 'booking_id' else 'id' end;
+        execute format('select coalesce(jsonb_object_agg(t.%I::text,encode(sha256(convert_to(to_jsonb(t)::text,''UTF8'')),''hex'')),''{}'') from only %I.%I t',
+          pk,rel.nspname,rel.relname) into digest_rows;
+      else
+        row_expr:='to_jsonb(t)';
+        if tab='public.bookings' and pass=1 and existing=0 then
+          row_expr:=$expr$case when t.id=any($1) then jsonb_set(to_jsonb(t),'{booking_policy_snapshot}',
+            coalesce(t.booking_policy_snapshot,'{}'::jsonb)||'{"stock_pending":"consume","stock_skipped":true}'::jsonb) else to_jsonb(t) end$expr$;
+        end if;
+        execute format('select to_jsonb(encode(sha256(convert_to(coalesce(string_agg(h,'''' order by h collate "C"),''''),''UTF8'')),''hex'')) from
+          (select encode(sha256(convert_to(%s::text,''UTF8'')),''hex'') h from only %I.%I t) q',
+          row_expr,rel.nspname,rel.relname) into digest_rows using ids;
+      end if;
+      if pass=1 then prior:=prior||jsonb_build_object(tab,digest_rows);
+      elsif delta=0 then
+        if prior->tab is distinct from digest_rows then raise exception 'unexpected_table_change: %',tab; end if;
+      elsif not (digest_rows @> (prior->tab)) or (select count(*) from jsonb_object_keys(digest_rows))<>
+        delta+(select count(*) from jsonb_object_keys(prior->tab)) then raise exception 'unexpected_append: %',tab;
+      end if;
     end loop;
-  end if;
-
+    exit when pass=2;
+    if existing=0 then
+      if exists(select from public.financial_accounts where organization_id=org and
+        (creation_request_id=account_request or name='Переводы' or (active and account_type='bank')))
+        then raise exception 'bank_account_changed'; end if;
+      result:=public.create_minuta_financial_account_v129(org,account_request,'Переводы','bank');
+      bank:=(result->>'id')::uuid;
+      for row_item in select * from public.bookings where id=any(ids) order by id loop
+        result:=public.save_minuta_visit_payment_v1(org,row_item.id,'transfer',row_item.total_price_rub,null,
+          row_item.booking_date,bank,md5(expected||':'||row_item.id::text)::uuid);
+        if result->>'replayed' is distinct from 'false' then raise exception 'unexpected_visit_replay'; end if;
+      end loop;
+    end if;
+  end loop;
+  perform set_config('row_security',prior_rls,true);
+  if existing=0 and (
+    (select count(distinct b.id) from public.bookings b join public.booking_events e on e.booking_id=b.id
+     where b.id=any(ids) and not ((prior->'public.booking_events') ? e.id::text)
+       and e.organization_id=org and e.performer_id=actor and e.actor_user_id=actor and e.actor_role='owner'
+       and e.event_type='visit_completed' and e.booking_date=b.booking_date and e.delta_received_rub=b.total_price_rub
+       and e.delta_completed_rub=b.total_price_rub and e.delta_duration_minutes=b.duration_minutes)<>expected_count
+    or (select count(distinct a.subject_id) from public.inventory_audit_log a
+       where a.subject_id=any(ids) and not ((prior->'public.inventory_audit_log') ? a.id::text)
+       and a.organization_id=org and a.actor_id=actor and a.action='visit_stock_pending'
+       and a.details=jsonb_build_object('kind','consume','plan',public.visit_stock_plan(a.subject_id),'reason','insufficient_stock'))<>expected_count
+  ) then raise exception 'unexpected_visit_audit'; end if;
   select id into strict bank from public.financial_accounts where organization_id=org and active
-    and account_type='bank' and name='Переводы' and creation_request_id=account_request;
+    and created_by=actor and account_type='bank' and name='Переводы' and creation_request_id=account_request;
   select count(distinct b.id) into verified from public.bookings b
     join public.booking_outcomes o on o.booking_id=b.id and o.performer_id=actor
     join public.financial_transactions t on t.source_id=b.id and t.organization_id=org
     join public.locations l on l.id=b.location_id and l.organization_id=org
     where b.id=any(ids) and o.visit_status='completed' and o.payment_method='transfer'
       and o.completion_source='manual' and o.amount_rub=b.total_price_rub and o.calculated_amount_rub=b.total_price_rub
-      and t.request_id=md5(expected||':'||b.id::text)::uuid and t.source_type='booking_outcome'
+      and t.request_id=md5(expected||':'||b.id::text)::uuid and t.created_by=actor and t.source_type='booking_outcome'
       and t.operation_type='visit_service' and (t.occurred_at at time zone l.timezone)::date=b.booking_date
       and (select count(*) from public.financial_transactions t2 where t2.source_id=b.id)=1
       and (select count(*) from public.financial_postings where transaction_id=t.id)=2
