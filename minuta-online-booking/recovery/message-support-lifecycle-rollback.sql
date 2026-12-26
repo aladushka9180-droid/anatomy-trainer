@@ -22,6 +22,26 @@ begin
   raise exception using errcode='55000',message='support_privacy_definition_changed';
  end if;
 end $privacy_contract$;
+do $legacy_guard$
+begin
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.claim_minuta_support_request_v162(uuid,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('1566e07824d6297b4b00d0261c5a59a9','57b26d0ee311280a9773198977786f5f')) then
+  raise exception using errcode='55000',message='support_assignment_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.send_minuta_support_message_v162(uuid,uuid,text)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('c4d2c567ce7d2c2ee81830032a6ab2a3','8e60a6951f4077134d76d80d0960dbf8')) then
+  raise exception using errcode='55000',message='support_assignment_definition_changed';
+ end if;
+end $legacy_guard$;
+
+do $client_privacy$
+begin
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.minuta_message_client_can_access_v162(text,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('d130ad7031202fdbc8d777ed7e5f220b','45634a2cb3ec464209c691fc22163d69')) then
+  raise exception using errcode='55000',message='support_client_privacy_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.list_minuta_client_conversations_v162(text,timestamptz,uuid,integer,text)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('e8c2aae0100053798889f64bc2fa73af','d7954f3650e78e2fd190a40426073c76')) then
+  raise exception using errcode='55000',message='support_client_privacy_definition_changed';
+ end if;
+end $client_privacy$;
+
 
 drop function if exists public.resolve_minuta_support_request_v1(uuid,uuid);
 drop function if exists public.mark_minuta_support_message_read_v1(uuid,bigint);
