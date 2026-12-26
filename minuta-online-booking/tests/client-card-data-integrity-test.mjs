@@ -25,7 +25,7 @@ async function checkFieldOwnership() {
     document:{ addEventListener:(event, handler) => { listeners[event] = handler; } }
   });
   const definitions = ['key1', 'key2'].map(id => ({ id, label:id, active:true, required:true, field_type:'text' }));
-  const reads = new Map(), writes = [];
+  const reads = new Map(), writes = [], stored = new Map();
   let ack;
   const db = {
     async rpc(name, args) {
@@ -34,9 +34,13 @@ async function checkFieldOwnership() {
         if (phone === 'failure') return { error:{ message:'unavailable' } };
         if (reads.has(phone)) await new Promise(resolve => reads.set(phone, resolve));
         return { data:{ enabled:true, current_role:'owner', definitions,
-          values:[{ definition_id:'key1', value:phone || '' }] } };
+          values:definitions.map(({ id }) => ({
+            definition_id:id,
+            value:stored.get([args.p_organization, phone, id].join(':')) ?? phone ?? ''
+          })) } };
       }
       writes.push([args.p_organization, phone, args.p_value]);
+      stored.set([args.p_organization, phone, args.p_definition].join(':'), args.p_value);
       if (writes.length === 1) await new Promise(resolve => { ack = resolve; });
       return { data:{} };
     }
@@ -74,6 +78,27 @@ async function checkFieldOwnership() {
   assert.deepEqual(writes, [['one','A','first'], ['one','A','second']]);
   assert.match(form.innerHTML, /value="C"/);
   assert.deepEqual(controls.map(item => item.disabled), [false,true]);
+
+  // Returning before the first reply must not start another batch between its fields.
+  reads.delete('B');
+  writes.length = 0;
+  await ui.setClient('A');
+  values = ['old1','old2'];
+  const slowSave = submit();
+  await ui.setClient('B');
+  await ui.setClient('A');
+  assert.equal(panel.hidden, true);
+  values = ['new1','new2'];
+  await submit();
+  assert.equal(writes.length, 1);
+  ack();
+  await slowSave;
+  assert.equal(panel.hidden, false);
+  assert.match(form.innerHTML, /value="old2"/, 'Read the entire saved pair on return');
+  await submit();
+  assert.deepEqual(writes.map(call => call[2]), ['old1','old2','new1','new2']);
+  assert.equal(stored.get('one:A:key2'), 'new2');
+  assert.match(form.innerHTML, /value="new2"/);
 
   reads.set('A', null);
   const stale = ui.setClient('A');

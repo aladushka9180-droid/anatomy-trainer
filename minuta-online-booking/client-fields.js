@@ -90,7 +90,8 @@
     let workspace = null;
     let selectedPhone = '';
     let clientRevision = 0;
-    let savingRevision = null;
+    const savingClients = new Set();
+    const clientKey = phone => JSON.stringify([organization?.id, phone]);
     let bound = false;
     let definitionEditorOpen = false;
 
@@ -289,14 +290,16 @@
 
     async function setClient(phone) {
       const nextPhone = String(phone || '');
-      if (nextPhone === selectedPhone && savingRevision === clientRevision) return;
+      if (nextPhone === selectedPhone && savingClients.has(clientKey(nextPhone))) return;
       const revision = ++clientRevision;
       if (selectedPhone !== nextPhone || !nextPhone) {
         selectedPhone = nextPhone;
         workspace = null;
         render();
       }
-      if (!api || !nextPhone) return;
+      // Returning to an in-flight save must not expose a partially written form.
+      // Its owner reloads this card when the last field has settled.
+      if (!api || !nextPhone || savingClients.has(clientKey(nextPhone))) return;
       let data = null;
       try { data = await api.load(nextPhone); }
       catch { /* Never display the previous client's values after a failed read. */ }
@@ -365,7 +368,8 @@
       }
       if (event.target.id !== 'clientCustomFieldsForm') return;
       event.preventDefault();
-      if (!api || !selectedPhone || !workspace?.enabled || savingRevision === clientRevision || !requireWrites()) return;
+      const key = clientKey(selectedPhone);
+      if (!api || !selectedPhone || !workspace?.enabled || savingClients.has(key) || !requireWrites()) return;
       const owner = api, phone = selectedPhone, revision = clientRevision;
       const changes = [];
       const controls = [...event.target.querySelectorAll('input,textarea,select,button')].filter(el => !el.disabled);
@@ -381,7 +385,7 @@
           if (empty && definition.required) throw new Error('required');
           changes.push({ id:definition.id, value, empty });
         }
-        savingRevision = revision;
+        savingClients.add(key);
         controls.forEach(el => { el.disabled = true; });
         for (const change of changes) {
           if (api !== owner || !requireWrites()) return;
@@ -402,8 +406,11 @@
           error.hidden = false;
         }
       } finally {
-        if (savingRevision === revision) savingRevision = null;
+        savingClients.delete(key);
         controls.forEach(el => { el.disabled = false; });
+        if (revision !== clientRevision && clientKey(selectedPhone) === key) {
+          await setClient(selectedPhone);
+        }
       }
     }
 
