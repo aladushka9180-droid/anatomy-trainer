@@ -328,14 +328,16 @@
       return `<article class="organization-row payroll-plan-row ${plan.active === false ? 'is-muted' : ''}"><div class="organization-row-main"><strong>${escapeHtml(plan.name || 'Правило начисления')} · базовая ставка ${escapeHtml(percent(plan.base_rate_bps))}</strong><small>${escapeHtml(memberName(plan.performer_id))} · ${escapeHtml(dates)} · ${escapeHtml(tiers)}</small></div>${canManage ? `<button class="secondary-button payroll-edit-plan" type="button" data-edit-payroll-plan="${escapeHtml(plan.id)}" data-payroll-write>Изменить</button>` : ''}</article>`;
     }
     function periodCard(period, canManage, enabled) {
-      const amounts = periodAmounts(period); let status = 'Готов к начислению';
+      const amounts = periodAmounts(period);
+      const isDraft = period.status === 'draft' && !amounts.accruedRecorded;
+      let status = isDraft ? 'Черновик · ещё не начислено' : 'Готов к начислению';
       if (amounts.accruedRecorded && amounts.debt > 0 && amounts.paid > 0) status = 'Частично выплачено'; else if (amounts.accruedRecorded && amounts.debt > 0) status = 'К выплате'; else if (amounts.accruedRecorded) status = 'Выплачено';
       if (!amounts.accruedRecorded && period.status === 'approved') status = 'Нужно восстановить начисление';
-      const action = canManage && enabled && !amounts.accruedRecorded && period.status === 'draft'
+      const action = canManage && enabled && isDraft
         ? `<button class="secondary-button payroll-accrue-button" type="button" data-payroll-approve-accrue="${escapeHtml(period.id)}" data-payroll-write>Утвердить и начислить</button>`
         : (canManage && enabled && !amounts.accruedRecorded && period.status === 'approved'
           ? `<button class="secondary-button payroll-accrue-button" type="button" data-payroll-accrue="${escapeHtml(period.id)}" data-payroll-write>Восстановить начисление</button>` : '');
-      return `<article class="organization-row payroll-period-row" data-period-id="${escapeHtml(period.id)}"><div class="organization-row-main"><strong>${escapeHtml(period.name || 'Расчёт')}</strong><small>${escapeHtml(locationName(period.location_id))} · ${escapeHtml(dateLabel(period.starts_on))} — ${escapeHtml(dateLabel(period.ends_on))}</small><span class="payroll-period-totals"><span>Начислено <b>${escapeHtml(moneyMinor(amounts.accrued))}</b></span><span>Выплачено <b>${escapeHtml(moneyMinor(amounts.paid))}</b></span><span>Долг <b>${escapeHtml(moneyMinor(amounts.debt))}</b></span></span></div><span class="organization-tags"><span class="organization-status ${amounts.accruedRecorded && amounts.debt === 0 ? 'is-active' : ''}">${escapeHtml(status)}</span>${action}</span></article>`;
+      return `<article class="organization-row payroll-period-row" data-period-id="${escapeHtml(period.id)}"><div class="organization-row-main"><strong>${escapeHtml(period.name || 'Расчёт')}</strong><small>${escapeHtml(locationName(period.location_id))} · ${escapeHtml(dateLabel(period.starts_on))} — ${escapeHtml(dateLabel(period.ends_on))}</small><span class="payroll-period-totals"><span>${isDraft ? 'Рассчитано' : 'Начислено'} <b>${escapeHtml(moneyMinor(amounts.accrued))}</b></span><span>Выплачено <b>${escapeHtml(moneyMinor(amounts.paid))}</b></span><span>${isDraft ? 'К начислению' : 'Долг'} <b>${escapeHtml(moneyMinor(amounts.debt))}</b></span></span></div><span class="organization-tags"><span class="organization-status ${amounts.accruedRecorded && amounts.debt === 0 ? 'is-active' : ''}">${escapeHtml(status)}</span>${action}</span></article>`;
     }
     function itemCard(item) {
       const value = minor(item, 'payroll_minor', 'amount_minor') || Math.round(Number(item.payroll_rub || 0) * 100);
