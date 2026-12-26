@@ -1672,6 +1672,7 @@ function applyWriteAvailability() {
 }
 function setWritesAllowed(value) {
   writesAllowed = Boolean(value);
+  updateServiceCatalogState();
   if (!writesAllowed && $('.visit-materials-panel')?.open) {
     $('.visit-materials-panel').open = false;
     closeHistoryView('materials');
@@ -17060,15 +17061,32 @@ function renderOwnServices() {
   $('#servicesCount').textContent = String(ownServices.length);
   if ($('#servicesBadge')) $('#servicesBadge').textContent = String(ownServices.length);
   if (!ownServices.length) {
-    list.innerHTML = `<button class="provider-empty provider-empty-action" type="button" data-open-service-creator aria-label="Добавить первую услугу"><span class="provider-empty-icon">${uiIcon('plus')}</span><strong>Услуг пока нет</strong><small>Нажмите здесь, чтобы добавить первую — она сразу появится у клиентов.</small></button>`;
+    list.innerHTML = `<fieldset style="display:contents" data-catalog-shortcut><button class="provider-empty provider-empty-action" type="button" data-open-service-creator aria-label="Добавить первую услугу"><span class="provider-empty-icon">${uiIcon('plus')}</span><strong>Услуг пока нет</strong><small>Нажмите здесь, чтобы добавить первую — она сразу появится у клиентов.</small></button></fieldset>`;
+    updateServiceCatalogState();
     return;
   }
+  updateServiceCatalogState();
   list.innerHTML = ownServices.map(item => {
     const card = servicePublicDetails.get(item.id);
     const cardReady = Boolean(card && (card.short_description || card.important_note || card.photo_storage_path || card.highlights?.length));
     const meta = Number(item.duration_minutes) === 1 ? `Поминутно · ${money(item.price_rub)}/мин · обычно ${serviceDefaultDuration(item.id)} мин` : `${item.duration_minutes} мин · ${money(item.price_rub)}`;
     return `<article class="managed-service ${item.active ? '' : 'inactive'}"><button class="service-info service-edit-target" type="button" data-edit-service="${item.id}" aria-label="Изменить услугу ${escapeHtml(serviceName(item.name))}"><div><strong>${escapeHtml(serviceName(item.name))}</strong><small>${meta}${cardReady ? ' · Карточка заполнена' : ''}</small></div></button><div class="manage-actions"><button class="service-visibility-toggle" type="button" data-toggle-service="${item.id}" data-active="${item.active}" aria-label="${item.active ? 'Скрыть услугу от клиентов' : 'Показать услугу клиентам'}"><i aria-hidden="true"></i><span>${item.active ? 'Доступна' : 'Скрыта'}</span></button><details class="service-more"><summary aria-label="Другие действия">${uiIcon('more')}</summary><div><button class="danger" type="button" data-delete-service="${item.id}">${uiIcon('trash')}<span>Удалить</span></button></div></details></div></article>`;
   }).join('');
+}
+
+function updateServiceCatalogState() {
+  const panel = $('[data-provider-panel="services"]');
+  const start = panel?.querySelector('.catalog-start');
+  const price = panel?.querySelector('.catalog-price');
+  if (!start || !price) return;
+  const syncing = !writesAllowed || !navigator.onLine;
+  panel.toggleAttribute('data-catalog-sync', syncing);
+  panel.toggleAttribute('data-catalog-empty', !ownServices.length);
+  // Native groups keep the async actions' own busy flags independent.
+  start.disabled = syncing;
+  const shortcut = panel.querySelector('[data-catalog-shortcut]');
+  if (shortcut) shortcut.disabled = syncing;
+  price.disabled = !ownServices.length;
 }
 
 let priceListImageUrls = [];
