@@ -105,6 +105,11 @@
     if (!panel || !form || !workspace || !environment || !providerState || !sandboxState
       || document.querySelector('#paymentProviderReview')) return;
 
+    const method = document.querySelector('#paymentMode');
+    for (const [value, label] of [['advance','Аванс'],['partial_payment','Частичный расчёт и кредит'],
+      ['credit','Передача в кредит'],['credit_payment','Оплата кредита']]) {
+      if (!method.querySelector('[value="'+value+'"]')) method.add(new Option(label, value));
+    }
     const soft = mountSoftUI(panel, form, workspace);
 
     const review = document.createElement('section');
@@ -151,7 +156,8 @@
       if (fields.includes(event.target.id)) clearConfirmation();
     });
     function renderDraft() {
-      const dirty = values().some((value, index) => value !== savedValues[index]);
+      const draft = values();
+      const dirty = draft.slice(0, draft[2] ? 6 : 3).some((value, index) => value !== savedValues[index]);
       const saving = form.dataset.saveState;
       soft.hint.textContent = saving || (dirty ? 'Есть несохранённые изменения' : 'Изменений нет');
       form.querySelector('button[type="submit"]').disabled = Boolean(saving) || !dirty || environment.disabled;

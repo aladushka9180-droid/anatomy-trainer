@@ -43,8 +43,12 @@
     const revokeButtons=[];
     const current=(snapshot,version)=>!disposed&&active===snapshot&&epoch===version&&key(getScope)===snapshot;
     const canWrite=()=>{try{return requireWrites()!==false;}catch{return false;}};
+    const verified=()=>Boolean(selectedApp&&model?.app_id===selectedApp&&model.organization_id===getScope().organizationId);
+    function clearDevelopers(){
+      model=null;revokeButtons.length=0;list.replaceChildren();
+    }
     function lock(){
-      const allowed=canWrite(),frozen=busy;
+      const allowed=canWrite()&&verified(),frozen=busy;
       reload.disabled=busy;
       appSelect.disabled=busy||!apps.length;
       devInput.disabled=frozen||!allowed||!apps.length;
@@ -67,12 +71,14 @@
         const when=developer.assigned_at?String(developer.assigned_at).slice(0,10):'';
         const text=node('span',`${developer.developer}${when?' · '+when:''} · ${developer.origin_matches?'адрес совпадает':'адрес изменился — назначьте заново'}`);
         const button=node('button','Отозвать',{type:'button',class:'secondary-button'});
-        button.addEventListener('click',()=>void revoke(developer.developer));
+        const owner=model;
+        button.addEventListener('click',()=>{if(model===owner)void revoke(developer.developer);});
         revokeButtons.push(button);row.append(text,button);list.append(row);
       }
       lock();
     }
     async function readDevelopers(snapshot,version,successMessage=''){
+      clearDevelopers();
       const appId=selectedApp;
       if(!appId){model=null;revokeButtons.length=0;list.replaceChildren();status.textContent='Сначала сохраните приложение в журнале или визите.';return;}
       status.textContent=successMessage?'Обновляем список…':'Загружаем разработчиков…';
@@ -94,7 +100,7 @@
     }
     async function load(){
       if(!active||disposed||busy||schemaUnavailable)return;
-      const snapshot=active,version=epoch;busy=true;lock();status.textContent='Загружаем приложения…';
+      const snapshot=active,version=epoch;busy=true;clearDevelopers();lock();status.textContent='Загружаем приложения…';
       try{
         const reports=await readDeveloperReports(db,key(getScope));
         if(!current(snapshot,version))return;
@@ -103,7 +109,7 @@
         if(!current(snapshot,version))return;
         if(r.error||r.data?.organization_id!==getScope().organizationId||!Array.isArray(r.data?.apps))throw Error('apps_read_failed');
         apps=r.data.apps;
-        if(!apps.some(app=>app.id===selectedApp))selectedApp=apps[0]?.id||'';
+        if(!apps.some(app=>app.id===selectedApp)){devInput.value='';selectedApp=apps[0]?.id||'';}
         panel.hidden=false;renderApps();
         if(!apps.length){model=null;revokeButtons.length=0;list.replaceChildren();status.textContent='Сначала сохраните приложение в журнале или визите.';return;}
         await readDevelopers(snapshot,version);
@@ -112,7 +118,7 @@
       }finally{if(current(snapshot,version)){busy=false;lock();}}
     }
     async function write(kind,intent){
-      if(busy||!active||disposed||schemaUnavailable)return;
+      if(busy||!active||disposed||schemaUnavailable||!verified()||intent.p_app!==selectedApp)return;
       const snapshot=active,version=epoch;busy=true;lock();
       status.textContent=kind==='assign'?'Назначаем разработчика…':'Отзываем доступ…';
       let succeeded=false,note='';
@@ -143,6 +149,7 @@
     async function assign(){
       if(busy||!active||disposed||schemaUnavailable)return;
       if(!canWrite()){status.textContent='Изменения сейчас недоступны.';return;}
+      if(!verified())return;
       if(!selectedApp||!apps.some(app=>app.id===selectedApp)){status.textContent='Сначала сохраните приложение в журнале или визите.';return;}
       const developer=String(devInput.value||'').trim().toLowerCase();
       if(!UUID.test(developer)){status.textContent='Укажите ID пользователя в формате UUID.';return;}
@@ -156,6 +163,7 @@
       await write('assign',Object.freeze({p_organization:organizationId,p_app:selectedApp,p_developer:developer}));
     }
     async function revoke(developer){
+      if(!verified())return;
       if(busy||!active||disposed||schemaUnavailable)return;
       if(!canWrite()){status.textContent='Изменения сейчас недоступны.';return;}
       if(typeof requestConfirmation!=='function'){status.textContent='Подтверждение недоступно. Отзыв не отправлен.';return;}
@@ -168,7 +176,7 @@
       await write('revoke',Object.freeze({p_organization:organizationId,p_app:selectedApp,p_developer:developer}));
     }
     form.addEventListener('submit',event=>{event.preventDefault();void assign();});
-    appSelect.addEventListener('change',()=>{if(busy){appSelect.value=selectedApp;return;}selectedApp=appSelect.value;void refreshDevelopers();});
+    appSelect.addEventListener('change',()=>{if(busy){appSelect.value=selectedApp;return;}if(selectedApp!==appSelect.value)devInput.value='';selectedApp=appSelect.value;void refreshDevelopers();});
     reload.addEventListener('click',()=>void load());
     panel.addEventListener('toggle',()=>{if(panel.open&&!model&&!busy&&!schemaUnavailable)void refreshDevelopers();});
     function reset(){

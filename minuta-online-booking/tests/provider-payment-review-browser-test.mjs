@@ -146,6 +146,12 @@ try {
     await page.locator('#paymentFiscalizationEnabled').check();
     assert.equal(await page.locator('#paymentFiscalizationFields').isVisible(), true);
     assert.match(await page.locator('#paymentSoftSaveHint').textContent(), /несохранённые/);
+    const method=page.locator('#paymentMode');
+    for(const mode of ['advance','partial_payment','credit','credit_payment']){
+      await method.selectOption(mode);
+      assert.equal(await method.inputValue(),mode);
+    }
+    await page.locator('#paymentVatCode').selectOption('3');
     await page.locator('#paymentFiscalizationEnabled').uncheck();
     assert.equal(await page.locator('#paymentFiscalizationFields').isVisible(), false);
     assert.equal(await page.locator('#paymentSoftSaveHint').textContent(), 'Изменений нет');
@@ -263,7 +269,10 @@ try {
       assert.equal(await page.locator('#paymentProviderWorkspace').isVisible(),false);
       await page.locator('#reloadPaymentProvider').click();
       await page.locator('#paymentProviderWorkspace').waitFor({state:'visible'});
-      assert.equal(await fiscal.isChecked(),true);
+      // The saved state is still enabled. The rejected change stays an explicit draft.
+      assert.equal(await fiscal.isChecked(),false);
+      assert.match(await page.locator('#paymentSoftSaveHint').innerText(),/несохранённые/);
+      assert.equal(await save.isEnabled(),true);
     }
     await page.close();
   }

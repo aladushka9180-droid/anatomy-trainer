@@ -91,6 +91,10 @@ try {
           sandboxCalls.push({ name, args:structuredClone(args) });
           if (name === 'get_minuta_payment_workspace') return { data:paymentWorkspace, error:null };
           if (name === 'get_minuta_payment_sandbox_journal_v144') {
+            if(window.holdJournal){
+              window.holdJournal=false;
+              return new Promise(resolve=>{window.rejectJournal=()=>resolve({error:{code:'57014'}});});
+            }
             return sandboxLedger ? { data:{ ...sandboxLedger, journal:[] }, error:null }
               : { data:null, error:{ message:'sandbox_payment_not_found' } };
           }
@@ -258,6 +262,24 @@ try {
       await action('refund');
       assert.equal((await sent()).at(-1).p_amount_minor,50);
       assert.equal(await page.locator('#paymentSandboxState').innerText(),'Полностью возвращён');
+    }
+    if(width===1440){
+      await page.evaluate(async id=>{
+        const key='minuta_payment_sandbox_v144:'+id;
+        const ref=localStorage.getItem(key);
+        localStorage.setItem(key,'bad');
+        paymentController.reset();
+        await paymentController.setOrganization({id,current_role:'owner'});
+        localStorage.setItem(key,ref);
+        window.holdJournal=true;
+      },organizationId);
+      const retry=page.locator('[data-payment-sandbox-action="reload"]');
+      await retry.click();
+      await page.waitForFunction(()=>!!window.rejectJournal);
+      assert.equal(await retry.isDisabled(),true);
+      await page.evaluate(()=>paymentController.load());
+      await page.evaluate(()=>window.rejectJournal());
+      assert.equal(await page.locator('#paymentSandboxState').innerText(),'Создан');
     }
     const layout = await page.evaluate(() => ({
       overflow:document.documentElement.scrollWidth - document.documentElement.clientWidth,

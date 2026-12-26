@@ -95,6 +95,21 @@ async function snapshot(page) {
     loads:[...state.loads],notices:[...state.notices]
   }));
 }
+cases.push(['payment reload preserves embedded app locks and coalesces retries',async page=>{
+  await page.evaluate(async()=>{
+    const panel=document.querySelector('#paymentProviderPanel');
+    const app=document.createElement('input');
+    app.id='otherApp';app.disabled=true;panel.append(app);
+    await controller.load();
+    state.deferLoads=true;
+    const retry=document.querySelector('#reloadPaymentProvider');
+    retry.click();retry.click();retry.click();
+  });
+  assert.equal(await page.locator('#otherApp').isDisabled(),true);
+  assert.equal(await page.evaluate(()=>state.pendingLoads.length),1);
+  await page.evaluate(()=>state.pendingLoads[0].resolve({error:{code:'57014'}}));
+  await page.waitForFunction(()=>!document.querySelector('#reloadPaymentProvider').disabled);
+}]);
 cases.push(['refund draft is private and calendar locks survive payment reload',async page=>{
   await page.locator('#paymentRefundReason').fill('Private draft A');
   await page.locator('#paymentRefundAmount').fill('3.12');
