@@ -138,7 +138,9 @@ jobs:
             exit 1
           fi
           for stage in v188 v189 v153-integration v167-integration v176-route; do
-            if ! docker exec "$PG_CONTAINER" psql -U postgres -d minuta-v176-fixture -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "/tmp/$stage.sql" >"$RUNNER_TEMP/v189-private.log" 2>&1; then
+            if ! docker exec "$PG_CONTAINER" psql -U postgres -d minuta-v176-fixture -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f "/tmp/$stage.sql" >"$RUNNER_TEMP/v189-private.log" 2>&1; then
+              sed -nE 's/^psql:\/tmp\/[a-z0-9-]+\.sql:([0-9]+): ERROR: +([A-Z0-9]{5}):.*/line=\1 state=\2/p' "$RUNNER_TEMP/v189-private.log"
+              grep -oE 'v(153|167|176)_(assert:[a-z_]+|test_[a-z_]+)' "$RUNNER_TEMP/v189-private.log" | head -1 || true
               echo "$stage failed; private SQL details withheld"
               exit 1
             fi
