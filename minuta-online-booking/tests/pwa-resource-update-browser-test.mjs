@@ -161,8 +161,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1151' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1151' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1152' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1152' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
