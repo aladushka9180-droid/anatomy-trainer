@@ -115,7 +115,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // (62 assets, no new core files; contour module stays runtime-cached).
 // The initial hidden attribute on the integration disclosure adds 7 bytes (3,890,774 -> 3,890,781).
 // Visit synchronization adds 3,386 LF bytes to provider.js. No extra core file.
-assert.ok(precacheBytes <= 3_894_167, `Core precache is too large: ${precacheBytes} bytes`);
+// v1154 adds 2,946 LF bytes to payment-management and provider-read-fetch (62 assets).
+assert.ok(precacheBytes <= 3_896_650, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,
