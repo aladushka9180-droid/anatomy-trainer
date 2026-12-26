@@ -18,7 +18,7 @@ function body(name, source = provider) {
 function fixture(names, options = {}) {
   const ctx = vm.createContext({
     Date, Intl, escapeHtml:String, reportDateText:String, money:String, requestAnimationFrame() {},
-    reportCanViewTeam:false, reportUsesScopedBookings:() => false, bookingOutcome:item => item.outcome,
+    reportCanViewTeam:false, reportSessionKey:()=>'local', reportUsesScopedBookings:() => false, bookingOutcome:item => item.outcome,
     bookingAnalyticsFilter:'', reportDataSource:'own', scheduleRows:[], daysOff:[],
     setReportText() {}, $:() => null, ...options
   });
@@ -131,14 +131,14 @@ test('S06 ledger dates reuse a formatter and follow zone switches even after a r
   assert.ok(calls < 20, 'formatters per batch: ' + calls);
 });
 
-test('S07 one export formatter handles blank and leap dates', () => {
+test('S07 blank and leap dates need no per-cell formatter', () => {
   let calls = 0;
   const ctx = fixture('localIsoDate parseLocalIsoDate reportExportDate', {Intl:{DateTimeFormat:class extends Intl.DateTimeFormat {
     constructor(...args) { super(...args); calls++; }
   }}});
   assert.equal(ctx.reportExportDate(''), '');
   for (let i=0;i<100;i++) assert.equal(ctx.reportExportDate('2024-02-29'), '29.02.2024');
-  assert.equal(calls,1);
+  assert.ok(calls <= 1);
 });
 
 test('S08 report outcomes and booking sources retain their filters without changing the regular journal', () => {
@@ -163,4 +163,104 @@ test('S08 report outcomes and booking sources retain their filters without chang
   assert.deepEqual(ids(),[0,1,2,3,4]);
   ctx.tap(null,{dataset:{reportBookingSource:'manual'}});
   assert.deepEqual(ids(),[0,1,2,3,5]);
+});
+
+test('S01 money comparison clears stale style and delta while preserving visits, clients and online', () => {
+  const nodes = {};
+  for (const name of ['Comparison','ComparisonRevenue','ComparisonVisits','ComparisonClients','ComparisonOnline','RevenueTrend']) {
+    nodes['#report'+name] = {className:'is-negative', textContent:'−20%', hidden:false};
+  }
+  const ctx = fixture('setReportComparison setReportTrend', {$:s => nodes[s]});
+  const render = body('renderAnalytics');
+  const i = render.indexOf("  setReportText('#reportComparisonCaption'");
+  const j = render.indexOf("  setReportText('#reportUniqueClients'",i);
+  assert.ok(i >= 0 && j > i);
+  const coverage = render.match(/const paymentCoverageSufficient = [^;]+;/)[0];
+  vm.runInContext('function show(knownPaymentCount){const completed=Array(49), previousCompleted=Array(49), revenue=knownPaymentCount*2000, previousRevenue=98000, hasPreviousData=true, previousRange=null, clients={uniqueClients:45},previousClients={uniqueClients:40},sources={online:20},previousSources={online:25};'+coverage+render.slice(i,j)+'}',ctx);
+  const other = () => ['Visits','Clients','Online'].map(k => nodes['#reportComparison'+k].textContent);
+  ctx.show(40);
+  const good = other();
+  assert.deepEqual(good,['0 · 0%','+5 · +13%','−5 · −20%']);
+  assert.equal(nodes['#reportComparisonRevenue'].className, 'is-negative');
+  ctx.show(39);
+  assert.equal(nodes['#reportComparison'].hidden,false);
+  assert.deepEqual(other(),good);
+  for(const id of ['#reportComparisonRevenue','#reportRevenueTrend']) {
+    assert.equal(nodes[id].textContent,'Сравнение недоступно');
+    assert.equal(nodes[id].className,'');
+  }
+  ctx.show(49);
+  assert.equal(nodes['#reportComparisonRevenue'].textContent,'0 · 0%');
+});
+
+for (const team of [false,true]) test('S05/S08 selected branch stays exact for '+(team?'team':'specialist')+' and rejects stale results', () => {
+  const b = {booking_date:'2024-02-20', booking_time:'08:00', organization_id:'org', outcome:{visit_status:'completed'},status:'confirmed'};
+  const A={...b,id:'A1',location_id:'A'}, B={...b,id:'B1',location_id:'B'}, imported={...b,id:'old',is_imported_history:true};
+  const ctx = fixture('reportDrilldownScope openReportBookings bookingSourceItems bookingStatusClass filteredBookings bookingMatchesAnalyticsScope applyBookingQuery', {
+    reportRange:() => ({start:'2024-02-01',end:'2024-02-29'}), reportOrganizationId:() => 'org',
+    reportCanViewTeam:team, reportPerformerFilter:'all', sessionGeneration:3,currentUser:{id:'staff'},
+    businessTodayIso:() => '2024-02-20', bookingUsesDemoData:() => false, bookingSession:() => [{service_id:'a',title:'Массаж'}],
+    importedBookingHistory:[imported], importedHistoryForBookingView:() => [imported], allBookings:[A,B],
+    reportScopedBookingsState:{key:'ready-A',status:'ready',rows:[A]}, BOOKING_RENDER_PAGE_SIZE:100,
+    setJournalMode() {}, updateBookingQueryTools() {}, setProviderView() {}, setFilter(value) { ctx.currentFilter=value; },
+    isScheduleBlock:() => false, reportBookingSource:() => 'manual',serviceName:String,bookingDisplayNote:()=>''
+  });
+  vm.runInContext(read('statistics-branch-scope.js')+'\n'+['reportUsesScopedBookings','reportBranchImportedHistory','reportBookings','reportSessionKey'].map(n=>body(n,extension)).join('\n'),ctx);
+  const runtime = ctx.MinutaStatisticsBranchRuntime = ctx.MinutaStatisticsBranchScope.create({
+    backendAccepted:true, getIdentity:() => ({userId:'staff',organizationId:'org',role:team?'owner':'staff',sessionGeneration:ctx.sessionGeneration})
+  });
+  runtime.setLocation('A');
+  const i=provider.indexOf('  if (reportServiceRow) openReportBookings'), j=provider.indexOf('  if (reportViewButton)',i);
+  assert.ok(i>=0 && j>i);
+  vm.runInContext('function tap(reportServiceRow,reportOutcomeButton,reportBookingSourceButton){'+provider.slice(i,j)+'}',ctx);
+  const ids = () => Array.from(ctx.applyBookingQuery(ctx.filteredBookings()), v=>v.id);
+  const taps = [
+    () => ctx.tap({dataset:{reportService:'Массаж',reportServiceKey:'service:a'}}),
+    () => ctx.tap(null,{dataset:{reportOutcome:'completed',reportStatus:'visited',reportFilter:'all'}}),
+    () => ctx.tap(null,null,{dataset:{reportBookingSource:'manual'}})
+  ];
+  for(const tap of taps){
+    ctx.reportScopedBookingsState={status:'ready',key:'ready-A',rows:[A]};
+    assert.deepEqual(Array.from(ctx.reportBookings(),v=>v.id),['A1']);
+    tap();
+    assert.deepEqual(ids(),['A1']);
+    assert.ok(Object.isFrozen(ctx.bookingAnalyticsScope));
+    ctx.reportScopedBookingsState={status:'loading',key:'ready-A',rows:[]};
+    assert.deepEqual(ids(),[]);
+    ctx.reportScopedBookingsState={status:'ready',key:'late-B',rows:[B]};
+    assert.deepEqual(ids(),[]);
+    ctx.reportScopedBookingsState={status:'ready',key:'ready-A',rows:[B]};
+    assert.deepEqual(ids(),[]);
+    ctx.reportScopedBookingsState={status:'ready',key:'ready-A',rows:[A]};
+    runtime.setLocation('B');
+    assert.deepEqual(ids(),[]);
+    runtime.setLocation('A');
+    assert.deepEqual(ids(),[]);
+    tap();
+    assert.deepEqual(ids(),['A1']);
+    ctx.sessionGeneration++;
+    assert.deepEqual(ids(),[]);
+  }
+  runtime.setLocation(null);
+  ctx.reportScopedBookingsState={status:'ready',key:'all',rows:[A,B]};
+  taps[1]();
+  assert.deepEqual(ids().sort(),['A1','B1','old']);
+  ctx.bookingAnalyticsScope=null;
+  assert.deepEqual(ids().sort(),['A1','B1','old']);
+});
+
+test('S07 export dates stay calendar dates across a device timezone change', () => {
+  const original=process.env.TZ;
+  try {
+    const ctx=fixture('localIsoDate parseLocalIsoDate reportExportDate');
+    for (const zone of ['Asia/Yekaterinburg','America/Los_Angeles','Pacific/Kiritimati','Pacific/Pago_Pago']) {
+      process.env.TZ=zone;
+      assert.equal(ctx.reportExportDate('2024-02-29'),'29.02.2024',zone);
+      assert.equal(ctx.reportExportDate('2024-12-31'),'31.12.2024',zone);
+    }
+    assert.equal(ctx.reportExportDate('2023-02-29'),'');
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ=original;
+  }
 });
