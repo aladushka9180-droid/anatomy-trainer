@@ -105,7 +105,9 @@
     button.type = 'button';
     button.setAttribute('aria-label', `Увеличить изображение: ${visual.alt}`);
     const image = document.createElement('img');
-    image.src = visual.src;
+    const revisedDiagrams = new Set(['images/process/organization-structure.svg',
+      'images/process/branches-and-employees.svg', 'images/process/booking-visibility-diagnostics.svg']);
+    image.src = revisedDiagrams.has(visual.src) ? visual.src + '?v=1159' : visual.src;
     image.alt = visual.alt;
     image.width = visual.width || 1200;
     image.height = visual.height || 675;
