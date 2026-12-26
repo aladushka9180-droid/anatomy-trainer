@@ -108,6 +108,15 @@ try {
             ...previous, status:'captured', capturedMinor:previous.amountMinor, version:previous.version + 1
           };
           else if (args.p_command === 'refund') {
+            if (window.rejectNext) {
+              const failure = window.rejectNext;
+              window.rejectNext = null;
+              if (failure === 'transport') throw new Error('lost response');
+              return {data:null,error:{code:'55000',message:'sandbox_payment_invalid_transition'}};
+            }
+            if (args.p_amount_minor > previous.capturedMinor - previous.refundedMinor) {
+              throw new Error('over-refund');
+            }
             const refundedMinor = previous.refundedMinor + args.p_amount_minor;
             sandboxLedger = { ...previous, refundedMinor,
               status:refundedMinor === previous.capturedMinor ? 'refunded' : 'partially_refunded',
@@ -184,6 +193,54 @@ try {
         .map(item => [item.args.p_command, item.args.p_expected_version, item.args.p_amount_minor])), [
         ['create', 0, 125000], ['authorize', 1, null], ['capture', 2, null], ['refund', 3, 125000]
       ]);
+    }
+    if (width === 760) {
+      const action = name => page.locator('[data-payment-sandbox-action="'+name+'"]').click();
+      const field = page.locator('#paymentSandboxRefundAmount');
+      const sent = () => page.evaluate(()=>sandboxCalls.filter(x=>x.args.p_command==='refund').map(x=>x.args));
+      await action('authorize');
+      await action('capture');
+      for (const invalid of ['1251','1249.50','0.01']) {
+        await field.fill(invalid);
+        await action('refund');
+        assert.equal((await sent()).length,0);
+      }
+      await field.fill('10');
+      await page.evaluate(()=>{ window.rejectNext='invalid' });
+      await action('refund');
+      assert.equal(await field.isEditable(),true);
+      await field.fill('12');
+      await page.evaluate(()=>{ window.rejectNext='transport' });
+      await action('refund');
+      assert.equal(await field.isEditable(),false);
+      await action('refund');
+      const requests = await sent();
+      assert.deepEqual(requests.map(x=>x.p_amount_minor),[1000,1200,1200]);
+      assert.notEqual(requests[0].p_idempotency_key,requests[1].p_idempotency_key);
+      assert.deepEqual(requests[1],requests[2]);
+      assert.equal(await field.inputValue(),'1238.00');
+      // A pre-fix over-refund could already be saved in the browser.
+      await page.evaluate(async id=>{
+        const key='minuta_payment_sandbox_v144:'+id;
+        const ref=JSON.parse(localStorage.getItem(key));
+        ref.pending={action:'refund',expectedVersion:sandboxLedger.version,idempotencyKey:'sandbox:refund:legacy',amountMinor:125100,purpose:null};
+        localStorage.setItem(key,JSON.stringify(ref));
+        paymentController.reset();
+        await paymentController.setOrganization({id,current_role:'owner'});
+      },organizationId);
+      assert.equal(await field.isEditable(),true);
+      assert.equal(await field.inputValue(),'1238.00');
+      assert.equal((await sent()).length,3);
+      // A legacy partial refund can leave a balance smaller than one ruble.
+      await page.evaluate(async()=>{
+        sandboxLedger.refundedMinor=sandboxLedger.capturedMinor-50;
+        await paymentController.load();
+      });
+      assert.equal(await field.inputValue(),'0.50');
+      assert.equal(await field.evaluate(x=>x.checkValidity()),true);
+      await action('refund');
+      assert.equal((await sent()).at(-1).p_amount_minor,50);
+      assert.equal(await page.locator('#paymentSandboxState').innerText(),'Полностью возвращён');
     }
     const layout = await page.evaluate(() => ({
       overflow:document.documentElement.scrollWidth - document.documentElement.clientWidth,

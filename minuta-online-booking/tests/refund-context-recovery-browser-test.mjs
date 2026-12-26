@@ -95,6 +95,19 @@ async function snapshot(page) {
     loads:[...state.loads],notices:[...state.notices]
   }));
 }
+cases.push(['refund draft is private and calendar locks survive payment reload',async page=>{
+  await page.locator('#paymentRefundReason').fill('Private draft A');
+  await page.locator('#paymentRefundAmount').fill('3.12');
+  const toggle=page.locator('[data-provider-contour-toggle]').first();
+  await toggle.evaluate(el=>{el.disabled=true});
+  await page.evaluate(()=>controller.load());
+  assert.equal(await toggle.isDisabled(),true);
+  assert.equal(await page.locator('#paymentRefundReason').inputValue(),'Private draft A');
+  await page.evaluate(()=>controller.setOrganization({id:'B',current_role:'owner'}));
+  assert.equal(await page.locator('#paymentRefundReason').inputValue(),'');
+  assert.equal(await page.locator('#paymentRefundAmount').inputValue(),'10.00');
+  assert.equal(await toggle.isDisabled(),true);
+}]);
 for (const transition of ['org','org-roundtrip','reset','reset-same-org']) {
   for (const outcome of ['success','error','throw']) {
     cases.push([`${transition}: late ${outcome} cannot change the native destination`,async page=>{
