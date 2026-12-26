@@ -1530,7 +1530,7 @@
       "caption": "Параметры экспорта отчёта. Учебные данные.",
       "width": 560,
       "height": 720,
-      "step": 1,
+      "step": 2,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,

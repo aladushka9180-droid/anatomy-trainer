@@ -2340,7 +2340,7 @@
         "kind": "screenshot",
         "width": 560,
         "height": 720,
-        "step": 1,
+        "step": 2,
         "variants": [
           {
             "minWidth": 901,

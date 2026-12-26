@@ -10,14 +10,30 @@ const article = slug => articles.find(item => item.slug === slug);
 assert.equal(articles.length, 110);
 assert.equal(new Set(articles.map(item => item.slug)).size, 110);
 assert.equal(help.window.MINUTA_HELP_CATEGORIES.length, 16);
-assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 38);
+assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 73);
 const revised = articles.filter(item => item.updatedAt === '6 октября 2026');
 assert.equal(revised.length, 4, 'Unchanged instructions retain their 6 October editorial date');
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '8 октября 2026'), item => item.slug).sort(),
   ['refund-sale-accounting', 'statistics-overview', 'statistics-sections']);
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '9 октября 2026'), item => item.slug).sort(),
-  ['add-staff-shift', 'booking-widget', 'inventory-count-adjustment']);
+  ['add-staff-shift', 'booking-widget']);
 assert.ok(articles.every(item => item.reviewedAt === undefined), 'Editorial dates must not imply live acceptance');
+
+// Novices must be able to stop after their chosen task.
+for (const [slug, first] of Object.entries({
+  'confirm-or-delete-booking':2, 'client-prepayment':5, 'client-login-help':1,
+  'data-governance':2, 'voice-assistant':2, 'install-app':2
+})) {
+  const guide = article(slug);
+  assert.ok(guide.chooseAction && guide.steps.length > first);
+  guide.steps.forEach((step, i) => assert.equal(!!step.alternative, i >= first - 1, slug));
+}
+assert.match(article('inventory-expense-writeoff').prerequisites.join(' '), /выберите «Склад»/);
+assert.match(article('client-prepayment').steps[4].text, /Не платите повторно/);
+assert.doesNotMatch(article('client-offline-request').steps.map(s => s.text).join(' '), /Удалить запрос/);
+assert.match(article('schedule-date-exceptions').steps.at(-1).text, /закрыт/);
+assert.match(article('contact-specialist').steps[1].text, /«Сообщения»/);
+assert.ok(article('client-no-slots').steps.some(step => step.href?.includes('join-booking-waitlist') && step.text.includes('Оставить заявку')));
 
 const mobileLabel = read('provider.html').match(/data-provider-view="more"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/)?.[1];
 assert.ok(mobileLabel);
@@ -102,6 +118,7 @@ assert.match(text('refund-sale-accounting'), /нулевой.*всему ден�
 assert.match(article('refund-sale-accounting').steps[4].text, /Не оформляйте полный возврат вместо частичного/);
 vm.runInNewContext(read('help/help-visuals.js'), help);
 for (const [slug, screen, topic] of [
+  ['export-report', 'statistics-export-dialog', /экспорт/i],
   ['record-visit-result-and-payment', 'booking-policy-settings', /автоматически/i],
   ['record-visit-result-and-payment', 'booking-outcome-form', /вручную/i],
   ['statistics-sections', 'statistics-clients', /клиенты/i],
