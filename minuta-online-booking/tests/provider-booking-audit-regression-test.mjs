@@ -191,7 +191,7 @@ test('schedule cache continuation cannot mark or render a new session', async ()
 });
 
 async function checkBatchClientContinuation(change = 'none', afterCallback = false) {
-  // Extract the actual two controller functions, retaining their shared lexical
+  // Extract the actual controller functions, retaining their shared lexical
   // client/organization/request state. All DOM and transport objects are fake.
   const batchBytes = readFileSync(resolve(dirname(providerPath), 'batch-bookings.js'));
   assert.ok(batchBytes.length > 0 && batchBytes.length < 100_000);
@@ -204,7 +204,7 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
   const callback = new Promise(resolve => { releaseCallback = resolve; });
   const nodes = new Map();
   const node = id => {
-    if (!nodes.has(id)) nodes.set(id, { hidden: true, innerHTML: '', textContent: '', value: '' });
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, hidden: true, innerHTML: '', textContent: '', value: '' });
     return nodes.get(id);
   };
   const inputRow = index => ({
@@ -244,7 +244,10 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
   run(context, `
     let client = {name:'SYNTHETIC_CLIENT_A',phone:'SYNTHETIC_PHONE_A'},
       organization = {id:'SYNTHETIC_ORGANIZATION'}, revision = 1,
+      actor = getCurrentUser().id, generationAtOpen = getSessionGeneration(),
+      applyWriteAvailability, workspace = {enabled:true, locations:[{}], services:[{}]}, availability = 'ready',
       requestId = 'SYNTHETIC_DRAFT_ID_A';
+    ${extract('resetClientDraft')}
     ${extract('setClient')}
     ${extract('createBatch')}
   `);
@@ -259,8 +262,8 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
   await entered;
   if (!afterCallback) changeScope();
   let resetsBeforeCompletion = resets;
-  releaseRpc({ data: { created_count: 2, created: [
-    { date: '2026-10-20', time: '13:00' }, { date: '2026-10-21', time: '13:00' }
+  releaseRpc({ data: { batch_id:'batch', created_count: 2, created: [
+    { booking_id:'a', position:1, date: '2026-10-20', time: '13:00:00' }, { booking_id:'b', position:2, date: '2026-10-21', time: '13:00:00' }
   ] }, error: null });
   if (afterCallback) {
     await callbackStarted;

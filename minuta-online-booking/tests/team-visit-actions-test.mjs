@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const source = readFileSync(new URL('../commerce-management.js',import.meta.url),'utf8');
+const refresh = source.slice(source.indexOf('function refreshCatalogMode()'),source.indexOf('\n}',source.indexOf('function refreshCatalogMode()'))+2);
 const parts = source.slice(source.indexOf('let teamVisit = null;'),source.indexOf('function renderPaymentAccounts('));
 const visit={id:'a',location_id:'L1',client_name:'А',performer_id:'p',booking_date:'2026-12-16',booking_time:'09:00',status:'confirmed',service_name:'Сеанс'};
 function test(linked){
@@ -20,7 +21,7 @@ function test(linked){
     activeWrites:new Set(),loading:null,notify(){},getCurrentUser:()=>({id:'owner'}),
     clearSaleClaimResult(){},renderItemControls(){},syncSaleFocusMode(){},updateSaleValidity(){},
     dateText:String,selectOptions:items=>items.map(i=>'<option value="'+i.id+'"></option>').join('')};
-  vm.createContext(ctx);vm.runInContext(parts,ctx);
+  vm.createContext(ctx);vm.runInContext('let catalog;\n'+refresh+'\n'+parts,ctx);
   const store={id:'w1',active:true,location_id:'L1',organization_id:'org'};
   $('#commerceWarehouse').options=[{value:'foreign'},{value:'w1'}];
   const start=(org='org',role='owner',entry=visit)=>ctx.startTeamSale(entry,org,role,store);

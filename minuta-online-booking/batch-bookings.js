@@ -27,6 +27,9 @@ let workspace = null;
 let availability = null;
 let revision = 0;
 let settingsSaveTimer = null;
+let settingsRevision = 0;
+let actor = null;
+let generationAtOpen = null;
 let requestId = uuid();
 let bound = false;
 
@@ -115,7 +118,8 @@ locationSelect.innerHTML = locations.map(item => `<option value="${escapeHtml(it
 serviceSelect.innerHTML = services.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)} · ${escapeHtml(item.performer_name)} · ${Number(item.duration_minutes)} мин</option>`).join('');
 if (locations.some(item => item.id === previousLocation)) locationSelect.value = previousLocation;
 if (services.some(item => item.id === previousService)) serviceSelect.value = previousService;
-$('#createBatchBookings').disabled = !locations.length || !services.length;
+const submit = $('#createBatchBookings');
+submit.disabled = Boolean(submit.dataset.batchRequestId) || !locations.length || !services.length;
 if (!$('#batchBookingRows').children.length) resetRows();
 else renumberRows();
 renderRecent();
@@ -128,7 +132,10 @@ const currentRevision = ++revision;
 if (!userId || !organization?.id) return { ok:false, optional:true };
 availability = 'loading';
 render();
-const { data, error } = await db.rpc('get_minuta_batch_booking_workspace', { p_organization:organization.id });
+let reply;
+try { reply = await db.rpc('get_minuta_batch_booking_workspace', { p_organization:organization.id }); }
+catch (error) { reply = { error }; }
+const { data, error } = reply || { error:new Error('missing_workspace') };
 if (!sessionIsCurrent(userId,generation) || currentRevision !== revision) return { ok:false, optional:true, stale:true };
 if (error) {
 workspace = null;
@@ -142,43 +149,64 @@ render();
 return { ok:true, optional:true };
 }
 
-function setOrganization(next) {
-if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) {
-  linkPanel?.remove();
-  linkPanel = null;
+function resetClientDraft() {
+$('#batchBookingComment').value = '';
+$('#batchBookingResult').hidden = true;
+$('#batchBookingResult').innerHTML = '';
+$('#batchBookingError').hidden = true;
+$('#batchBookingError').textContent = '';
+const button = $('#createBatchBookings');
+delete button.dataset.batchRequestId;
+button.textContent = 'Создать весь пакет';
+resetRows();
 }
-const changed = next?.id !== organization?.id;
+
+function setOrganization(next) {
+const userId = getCurrentUser()?.id;
+const generation = getSessionGeneration();
+const changed = next?.id !== organization?.id || next?.current_role !== organization?.current_role
+|| actor !== userId || generationAtOpen !== generation;
 organization = next || null;
+if (changed) {
+actor = userId;
+generationAtOpen = generation;
+clearTimeout(settingsSaveTimer);
+settingsRevision += 1;
+linkPanel?.remove();
+linkPanel = null;
+workspace = null;
+availability = null;
+$('#batchBookingRecentList').innerHTML = '';
+$('#batchBookingLocation').innerHTML = '';
+$('#batchBookingService').innerHTML = '';
+client = null;
+$('#batchBookingClientName').textContent = 'Клиент';
+resetClientDraft();
+render();
+}
 if (!organization) {
 revision += 1;
-workspace = null;
-availability = null;
 return render();
-}
-if (changed) {
-workspace = null;
-availability = null;
-resetRows();
 }
 load();
 }
 
 function setClient(next) {
-const changed = (next?.phone || '') !== (client?.phone || '');
+const changed = (next?.phone || '') !== (client?.phone || '')
+|| (next?.clientAccountId || '') !== (client?.clientAccountId || '');
 client = next || null;
-if (changed) {
-$('#batchBookingResult').hidden = true;
-$('#batchBookingResult').innerHTML = '';
-$('#batchBookingError').hidden = true;
-resetRows();
-}
+if (changed) resetClientDraft();
 $('#batchBookingClientName').textContent = client?.name || 'Клиент';
 render();
 }
 
 async function saveSettings(event) {
 event?.preventDefault();
-if (!requireWrites() || !organization) return;
+clearTimeout(settingsSaveTimer);
+if (!requireWrites() || !organization || workspace?.current_role !== 'owner'
+|| availability !== 'ready' || !sessionIsCurrent(actor, generationAtOpen)) return;
+const attempt = ++settingsRevision;
+const current = () => attempt === settingsRevision && sessionIsCurrent(actor, generationAtOpen);
 const enabledInput = $('#batchBookingsEnabled');
 const maxItemsInput = $('#batchBookingsMaxItems');
 if (!maxItemsInput.reportValidity()) return;
@@ -186,11 +214,16 @@ const saveStatus = $('#batchBookingSaveStatus');
 enabledInput.disabled = true;
 maxItemsInput.disabled = true;
 if (saveStatus) saveStatus.textContent = 'Сохраняем…';
-const { error } = await db.rpc('set_minuta_batch_bookings_enabled', {
+let reply;
+try {
+reply = await db.rpc('set_minuta_batch_bookings_enabled', {
 p_organization:organization.id,
 p_enabled:enabledInput.checked,
 p_max_items:Number(maxItemsInput.value)
 });
+} catch (error) { reply = { error }; }
+if (!current()) return;
+const error = reply?.error || !reply;
 enabledInput.disabled = false;
 maxItemsInput.disabled = !enabledInput.checked;
 if (error) {
@@ -198,12 +231,13 @@ if (saveStatus) saveStatus.textContent = 'Не удалось сохранить
 notify('Не удалось сохранить пакетные записи');
 return;
 }
-await load();
-if (saveStatus) saveStatus.textContent = 'Сохранено автоматически';
+const refreshed = await load();
+if (current() && refreshed.ok && saveStatus) saveStatus.textContent = 'Сохранено автоматически';
 }
 
 function scheduleSettingsSave() {
 clearTimeout(settingsSaveTimer);
+settingsRevision += 1;
 const saveStatus = $('#batchBookingSaveStatus');
 if (saveStatus) saveStatus.textContent = 'Ожидает сохранения…';
 settingsSaveTimer = setTimeout(() => saveSettings(), 350);
@@ -225,12 +259,15 @@ if (/duplicate_batch_booking_item/i.test(reason)) return 'В пакете ест
 if (/batch_booking_size_invalid/i.test(reason)) return `Добавьте от 2 до ${Number(workspace?.max_items || 12)} записей.`;
 if (/batch_bookings_disabled/i.test(reason)) return 'Пакетные записи выключены в настройках организации.';
 if (/idempotency_mismatch|request_conflict/i.test(reason)) return 'Черновик изменился после отправки. Обновите раздел и повторите.';
-return 'Не удалось создать пакет. Ни одна запись не была добавлена.';
+return 'Не удалось подтвердить создание пакета. Проверьте журнал. Для повторной проверки оставьте данные без изменений.';
 }
 
 async function createBatch(event) {
 event.preventDefault();
-if (!requireWrites() || !organization || !client) return;
+if (!requireWrites() || !organization || !client || !sessionIsCurrent(actor, generationAtOpen)
+|| availability !== 'ready' || !workspace?.enabled) return;
+const button = event.submitter || $('#createBatchBookings');
+if (button.dataset.batchRequestId) return;
 const userId = getCurrentUser()?.id;
 const generation = getSessionGeneration();
 const organizationId = organization.id;
@@ -241,6 +278,7 @@ const contextIsCurrent = () => sessionIsCurrent(userId, generation)
 const draftIsCurrent = () => contextIsCurrent() && requestId === submittedRequestId;
 const errorNode = $('#batchBookingError');
 errorNode.hidden = true;
+$('#batchBookingResult').hidden = true;
 const rows = [...$('#batchBookingRows').querySelectorAll('[data-batch-row]')];
 const items = rows.map(row => ({
 request_id:row.dataset.requestId,
@@ -248,11 +286,12 @@ date:row.querySelector('[data-batch-date]').value,
 time:`${row.querySelector('[data-batch-time]').value}:00`,
 comment:row.querySelector('[data-batch-comment]').value.trim()
 }));
-const button = event.submitter || $('#createBatchBookings');
 button.dataset.batchRequestId = submittedRequestId;
 button.disabled = true;
 button.textContent = 'Проверяем все окна…';
-const { data, error } = await db.rpc('create_minuta_batch_bookings', {
+let reply;
+try {
+reply = await db.rpc('create_minuta_batch_bookings', {
 p_organization:organization.id,
 p_location:$('#batchBookingLocation').value,
 p_service:$('#batchBookingService').value,
@@ -262,10 +301,10 @@ p_items:items,
 p_request_id:requestId,
 p_comment:$('#batchBookingComment').value.trim()
 });
+} catch (error) { reply = { error }; }
+const { data, error } = reply || {};
 if (!contextIsCurrent() || button.dataset.batchRequestId !== submittedRequestId) return;
-delete button.dataset.batchRequestId;
-button.disabled = false;
-button.textContent = 'Создать весь пакет';
+try {
 if (!draftIsCurrent()) return;
 if (error) {
 errorNode.textContent = errorMessage(error);
@@ -273,14 +312,36 @@ errorNode.hidden = false;
 return;
 }
 const created = Array.isArray(data?.created) ? data.created : [];
+// Both the original receipt and an idempotent replay must describe this entire draft.
+if (!data?.batch_id || items.length < 2 || data.created_count !== items.length
+|| created.length !== items.length || new Set(created.map(item => item?.booking_id)).size !== items.length
+|| !created.every((item, index) => item?.booking_id && item.position === index + 1
+&& item.date === items[index].date && item.time === items[index].time)) {
+errorNode.textContent = errorMessage();
+errorNode.hidden = false;
+return;
+}
 $('#batchBookingResult').hidden = false;
 $('#batchBookingResult').innerHTML = `<strong>${Number(data?.created_count || created.length)} записей создано</strong><ul>${created.map(item => `<li>${escapeHtml(new Date(`${item.date}T12:00:00`).toLocaleDateString('ru-RU',{day:'numeric',month:'long'}))}, ${escapeHtml(String(item.time).slice(0,5))}</li>`).join('')}</ul>`;
 notify(`Пакет из ${Number(data?.created_count || created.length)} записей создан`);
-await onCreated?.(data);
+let refreshed;
+try { refreshed = await onCreated?.(data); } catch { refreshed = false; }
 if (!draftIsCurrent()) return;
 $('#batchBookingComment').value = '';
 resetRows();
+if (refreshed === false) {
+errorNode.textContent = 'Пакет создан. Обновление журнала не завершено. Проверьте записи, не создавая пакет повторно.';
+errorNode.hidden = false;
+}
 await load();
+} finally {
+if (contextIsCurrent() && button.dataset.batchRequestId === submittedRequestId) {
+delete button.dataset.batchRequestId;
+button.disabled = !workspace?.enabled || !workspace?.locations?.length || !workspace?.services?.length;
+button.textContent = 'Создать весь пакет';
+applyWriteAvailability?.();
+}
+}
 }
 
 function bind() {

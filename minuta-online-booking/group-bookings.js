@@ -43,6 +43,7 @@
     const { db, $, escapeHtml, notify, requireWrites, getCurrentUser, getSessionGeneration, sessionIsCurrent, applyWriteAvailability } = options;
     let organization = null;
     let payload = null;
+    let previouslyEnabled = false;
     let available = null;
     let revision = 0;
     let bound = false;
@@ -213,6 +214,7 @@
       invalidateForm();
       $('#groupEventDialog')?.close();
       organization = null;
+      previouslyEnabled = false;
       payload = null;
       available = null;
       view = defaultView();
@@ -224,6 +226,7 @@
       organization = next || null;
       if (!organization) return reset();
       if (changed) {
+        previouslyEnabled = false;
         tools?.reset();
         view = defaultView();
         scopeRevision += 1;
@@ -258,6 +261,7 @@
         return { ok:false, optional:true, unsupported:available === 'unsupported' };
       }
       payload = data || {};
+      previouslyEnabled = payload.enabled === true;
       available = 'ready';
       render();
       return { ok:true, optional:true };
@@ -271,7 +275,7 @@
       settings.hidden = !supported;
       if (!supported) { panel.hidden = true; return; }
       const enabled = payload?.enabled === true;
-      panel.hidden = !enabled;
+      panel.hidden = !enabled && !(available === 'error' && previouslyEnabled);
       const toggle = $('#groupBookingsEnabled');
       if (toggle) {
         toggle.checked = enabled;

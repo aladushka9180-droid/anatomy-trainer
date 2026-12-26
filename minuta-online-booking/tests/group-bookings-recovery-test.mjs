@@ -101,6 +101,27 @@ function fixture() {
   return { ...dom, db, calls, notices, state, provider, publicController,
     override:handler => { rpcOverride = handler; } };
 }
+test('group list failure remains visible only for the previously enabled organization', async () => {
+  const f = fixture();
+  await f.provider.setOrganization({ id:'org-a', current_role:'owner' });
+  const {groupEventsPanel,groupEventsList,newGroupEvent} = f.elements;
+  assert.equal(groupEventsPanel.hidden, false);
+  f.override(() => ({error:{message:'network'}}));
+  await f.provider.load();
+  assert.equal(groupEventsPanel.hidden, false);
+  assert.equal(newGroupEvent.disabled, true);
+  assert.match(groupEventsList.innerHTML, /временно недоступны/);
+  assert.doesNotMatch(groupEventsList.innerHTML, /Событие А/);
+  await f.provider.setOrganization({ id:'org-b', current_role:'owner' });
+  assert.equal(groupEventsPanel.hidden, true);
+  f.override(() => ({data:workspace('org-b')}));
+  await f.provider.load();
+  assert.equal(groupEventsPanel.hidden, false);
+  f.override(() => ({data:{...workspace('org-b'),enabled:false}}));
+  await f.provider.load();
+  assert.equal(groupEventsPanel.hidden, true);
+});
+
 async function readyProvider(f) {
   f.provider.setOrganization({ id:'org-a', current_role:'owner' });
   await flush();
