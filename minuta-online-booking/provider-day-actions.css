@@ -86,4 +86,14 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard:no
  border:0!important;background:transparent!important;box-shadow:none!important;
 }
 
+#newBookingForm:not([data-mode="block"]) #newBookingDayNote [data-mode="block"],
+#newBookingForm[data-mode="block"] #newBookingDayNote [data-mode="client"],
 #newBookingForm[data-mode="block"] #newBookingGuest { display:none!important; }
+
+@media (max-width: 760px) {
+  #newBookingForm #newBookingGuest .client-guests > summary {
+    font-size: 16px !important;
+    line-height: 1.35;
+    min-height: 48px;
+  }
+}
