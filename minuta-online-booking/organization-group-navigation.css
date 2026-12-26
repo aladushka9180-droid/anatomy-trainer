@@ -121,6 +121,27 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
 
 @media(max-width:580px) {
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace .organization-section-groups {
+    grid-template-columns:0.85fr repeat(3,minmax(0,1.05fr));
+    padding:4px;
+    gap:2px;
+  }
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace .organization-section-groups button {
+    padding:6px 2px;
+  }
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] .organization-group-navigation {
+    margin-top:8px;
+    --sales-tab-top:4px;
+  }
+}
+
+@media(max-width:379px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace .organization-section-groups {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+@media(max-width:419px) {
+  html body.provider-body[data-provider-theme][data-provider-layout][data-provider-text-scale="large"] #dashboard [data-provider-panel="organization"] #organizationWorkspace .organization-section-groups {
     grid-template-columns:repeat(2,minmax(0,1fr));
   }
 }
@@ -132,7 +153,7 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] #organizationSectionNav[data-active-organization-group="sales"] {
     flex-wrap:nowrap;
     gap:20px;
-    padding:13px 4px 4px;
+    padding:var(--sales-tab-top,13px) 4px 4px;
     box-sizing:border-box;
     max-width:100%;
     overflow-x:auto;
