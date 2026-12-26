@@ -63,7 +63,7 @@ assert.match(clientImport, /const importPreview = preview;[\s\S]*const organizat
 assert.match(clientImport, /import_minuta_booking_history', \{ p_organization:organizationId/);
 assert.match(clientImport, /import_minuta_clients', \{ p_organization:organizationId/);
 assert.ok((clientImport.match(/if \(!requestIsCurrent\(\)\) return;/g) || []).length >= 3, 'Смена организации должна останавливать многочастный импорт');
-assert.match(clientImport, /await load\(\);\s*if \(organization\?\.id !== organizationId\) return;\s*renderPreview\(retryPreview\)/, 'Остаток частичного импорта нельзя переносить в другую организацию');
+assert.match(clientImport, /await load\(\);\s*if \(organization\?\.id !== organizationId \|\| scope !== organizationRevision\) return;\s*renderPreview\(retryPreview\)/, 'Остаток частичного импорта нельзя переносить в другую организацию');
 assert.match(clientImport, /if \(currentOrganizationId && currentOrganizationId === nextOrganizationId\) return;/, 'Повторная синхронизация той же организации не должна прерывать импорт');
 assert.match(provider, /importedClients\.forEach/);
 const favoriteServices = provider.match(/function favoriteServiceNameKey\(value\)[\s\S]*?function renderClientDetail\(/)?.[0] || '';

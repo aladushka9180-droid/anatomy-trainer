@@ -160,7 +160,7 @@ async function checkContactPreview() {
   controller.setOrganization({ id:'one' });
   await new Promise(resolve => setImmediate(resolve));
   await select('#clientContactsImport').click();
-  assert.match(select('#clientImportPreviewSummary').textContent, /^1 .*пропущено контактов: 3/);
+  assert.match(select('#clientImportPreviewSummary').textContent, /^Клиентов к импорту — 1 · пропущено контактов: 3/);
 }
 
 await checkContactPreview();

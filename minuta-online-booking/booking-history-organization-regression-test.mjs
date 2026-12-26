@@ -9,7 +9,7 @@ const reportBookings = provider.match(/function reportBookings\(range = reportRa
 const completedItems = provider.match(/function reportCompletedItems\(items\) \{[\s\S]*?\n\}/)?.[0] || '';
 const importController = provider.match(/const clientImportController =[\s\S]*?clientImportController\.bind\(\);/)?.[0] || '';
 const organizationSwitch = provider.match(/onActiveOrganizationChange: organization => \{[\s\S]*?\n  \}/)?.[0] || '';
-const buildClients = provider.match(/function buildClients\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+const buildClients = provider.match(/function buildClients\((?:sort = true)?\) \{[\s\S]*?\n\}/)?.[0] || '';
 const importedBookingView = provider.match(/function importedHistoryForBookingView\(\) \{[\s\S]*?\n\}/)?.[0] || '';
 
 assert.ok(reportRange, 'Не найдена логика выбора периода статистики');
