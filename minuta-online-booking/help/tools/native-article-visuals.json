@@ -548,7 +548,7 @@
       "caption": "Заметки и настройки клиента. Учебные данные.",
       "width": 567,
       "height": 431,
-      "step": 1,
+      "step": 3,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
@@ -1108,7 +1108,7 @@
       "caption": "Корректировка прогресса клиента. Учебные данные.",
       "width": 916,
       "height": 317,
-      "step": 1,
+      "step": 2,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
@@ -1148,7 +1148,7 @@
       "caption": "Применение абонемента к визиту. Учебные данные.",
       "width": 918,
       "height": 479,
-      "step": 2,
+      "step": 4,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
@@ -3262,8 +3262,8 @@
     {
       "src": "images/native-local/client-online-block-20261008-1440.webp",
       "kind": "screenshot",
-      "alt": "Проверка клиента перед блокировкой",
-      "caption": "Проверка клиента перед блокировкой. Учебные данные.",
+      "alt": "Подтверждение блокировки онлайн-записи",
+      "caption": "Подтверждение блокировки онлайн-записи. Учебные данные.",
       "width": 390,
       "height": 335,
       "step": 3,
@@ -3629,43 +3629,43 @@
   ],
   "client-page-appearance": [
     {
-      "src": "images/native-local/client-page-theme-20261008-1440.webp",
+      "src": "images/native-local/eldion-profile-connect-1440.webp",
       "kind": "screenshot",
-      "alt": "Предпросмотр нежно-розовой клиентской страницы",
-      "caption": "Предпросмотр нежно-розовой клиентской страницы. Учебные данные.",
-      "width": 253,
-      "height": 497,
-      "step": 4,
+      "alt": "Подключение профиля через кнопку «Подключить к Eldion»",
+      "caption": "Подключение профиля через кнопку «Подключить к Eldion». Учебные данные.",
+      "width": 752,
+      "height": 224,
+      "step": 3,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
       "rendererModified": false,
       "liveVerified": false,
-      "sha256": "954255d655b6cb3295920812e802e9fb3e5f15d3d485d14ed243e34b7101142e",
+      "sha256": "8a0290fa0b75ea21aeedf43ab25b7a223707995e4817ec6c11b260b926069a30",
       "variants": [
         {
-          "src": "images/native-local/client-page-theme-20261008-1440.webp",
-          "width": 253,
-          "height": 497,
+          "src": "images/native-local/eldion-profile-connect-1440.webp",
+          "width": 752,
+          "height": 224,
           "minWidth": 901,
-          "sha256": "954255d655b6cb3295920812e802e9fb3e5f15d3d485d14ed243e34b7101142e"
+          "sha256": "8a0290fa0b75ea21aeedf43ab25b7a223707995e4817ec6c11b260b926069a30"
         },
         {
-          "src": "images/native-local/client-page-theme-20261008-760.webp",
-          "width": 665,
-          "height": 403,
+          "src": "images/native-local/eldion-profile-connect-760.webp",
+          "width": 721,
+          "height": 204,
           "minWidth": 431,
-          "sha256": "926761b7eb4576b6c4fd146c6bd0ed34f7d5441b4b626b5c7c481ec2ed237612"
+          "sha256": "33e9c6334d35692e084d0ef089b86d7ee6c39821852628807da0b2f64fc7c4a6"
         },
         {
-          "src": "images/native-local/client-page-theme-20261008-390.webp",
-          "width": 295,
-          "height": 403,
+          "src": "images/native-local/eldion-profile-connect-390.webp",
+          "width": 351,
+          "height": 228,
           "minWidth": 0,
-          "sha256": "2b748f84c6df4557eadb7cfeeee994c7d7de73febc8a351a7389d00e26da1f78"
+          "sha256": "8860d0706f19743eb81889ed7fb125d0d8a106fa4dea394aa88f6144e3613dea"
         }
       ],
-      "provenanceCapture": "client-page-theme"
+      "provenanceCapture": "eldion-profile-connect"
     }
   ],
   "edit-service": [
@@ -3817,43 +3817,43 @@
   ],
   "booking-widget": [
     {
-      "src": "images/native-local/booking-widget-code-20261008-1440.webp",
+      "src": "images/native-local/eldion-profile-open-1440.webp",
       "kind": "screenshot",
-      "alt": "Код выбранного виджета и кнопка копирования",
-      "caption": "Код выбранного виджета и кнопка копирования. Учебные данные.",
-      "width": 467,
-      "height": 446,
-      "step": 4,
+      "alt": "Подключённый профиль и кнопка «Открыть свой профиль»",
+      "caption": "Подключённый профиль и кнопка «Открыть свой профиль». Учебные данные.",
+      "width": 752,
+      "height": 186,
+      "step": 3,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
       "rendererModified": false,
       "liveVerified": false,
-      "sha256": "857b4495770ad3e3215a6375c9ade0d834f795b5daf03df1c1d8067ebd8826b6",
+      "sha256": "335dc327f2b3bbf3d9410625e1253cacae652fdffcc1bf1d012e465fff0f3b6b",
       "variants": [
         {
-          "src": "images/native-local/booking-widget-code-20261008-1440.webp",
-          "width": 467,
-          "height": 446,
+          "src": "images/native-local/eldion-profile-open-1440.webp",
+          "width": 752,
+          "height": 186,
           "minWidth": 901,
-          "sha256": "857b4495770ad3e3215a6375c9ade0d834f795b5daf03df1c1d8067ebd8826b6"
+          "sha256": "335dc327f2b3bbf3d9410625e1253cacae652fdffcc1bf1d012e465fff0f3b6b"
         },
         {
-          "src": "images/native-local/booking-widget-code-20261008-760.webp",
-          "width": 675,
-          "height": 471,
+          "src": "images/native-local/eldion-profile-open-760.webp",
+          "width": 721,
+          "height": 166,
           "minWidth": 431,
-          "sha256": "993c47a1fb7de21ae2fba03312f5fa3f398898584a80f0a09cb1f018b3b09769"
+          "sha256": "8c1af2b86d875dce5f4b2929ed91e6bcf1189bcf0a314f86f629aafaccc3231a"
         },
         {
-          "src": "images/native-local/booking-widget-code-20261008-390.webp",
-          "width": 305,
-          "height": 471,
+          "src": "images/native-local/eldion-profile-open-390.webp",
+          "width": 351,
+          "height": 166,
           "minWidth": 0,
-          "sha256": "0af8a181e66d425e8c37e6165b27e9b9fc9c2ad46b1bde101a52acb3bba53438"
+          "sha256": "eb08a57967b18f16d473c469e73f5a03e9035f098f7ba31622ae95ed334e75b8"
         }
       ],
-      "provenanceCapture": "booking-widget-code"
+      "provenanceCapture": "eldion-profile-open"
     }
   ],
   "create-sale": [

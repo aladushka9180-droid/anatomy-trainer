@@ -217,4 +217,27 @@ function fixture(opt = {}) {
   assert.equal(f.aPanel.removed, true); assert.equal(f.rPanel.removed, true);
 }
 
+{
+  const f=fixture({handler(name,p){
+    if(name==='get_minuta_journal_app_developer_reports_v234')return {data:{apps:[]}};
+    if(name==='get_minuta_journal_apps_v209')return {data:{organization_id:'A',can_manage:true,apps:[APP,{...APP,id:'app-2'}]}};
+    if(name==='list_minuta_journal_app_developers_v234')return p.p_app==='app-2'?{error:{code:'57014'}}:
+      {data:{organization_id:'A',app_id:APP.id,developers:[{developer:DEV,origin_matches:true}]}};
+    throw Error(name);
+  }});
+  f.assignments.setContext();await flood();
+  const revoke=f.aList.children.find(x=>x.tag==='article').children[1];
+  f.aInput.value=DEV;
+  f.aSelect.value='app-2';f.aSelect.listeners.change();
+  assert.equal(f.aList.children.length,0);
+  await flood();
+  assert.match(f.aStatus(),/не загрузились/);
+  assert.equal(f.aInput.value,'');assert.equal(f.aSubmit.disabled,true);
+  await revoke.listeners.click();f.aInput.value=DEV;
+  await f.aForm.listeners.submit({preventDefault(){}});await flood();
+  assert.equal(f.confirmations.length,0);
+  f.aSelect.value=APP.id;f.aSelect.listeners.change();await flood();
+  assert.equal(f.aSubmit.disabled,false);
+}
+
 console.log('Developer screen: hidden without migration, owner assign/revoke with confirmation and origin drift, refusals, scoped report with local period check, cache refresh and scope invalidation PASS');

@@ -510,8 +510,7 @@
       "nativeAction": "Организация → Абонементы → Использование в записях → Применить к записи",
       "articleSteps": {
         "issue-apply-benefit": [
-          2,
-          3
+          4
         ]
       },
       "doNotExecute": [

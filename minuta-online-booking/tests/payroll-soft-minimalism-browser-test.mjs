@@ -93,10 +93,10 @@ async function fixture({ width = 390, theme = 'pink-porcelain', state = 'empty',
           summary: payrollFixture.state === 'large' ? { accrued_minor: 999999999900, paid_minor: 999999999900, debt_minor: 999999999900, advance_open_minor: 999999999900 } : {},
           members: [{ id: 'fixture-member', display_name: 'Тестовый сотрудник', is_bookable: true }],
           locations: [{ id: 'fixture-location', name: 'Тестовый филиал' }],
-          plans: empty ? [] : [{ id: 'fixture-plan', name: 'Основное правило', performer_id: 'fixture-member', effective_from: '2026-10-01', base_rate_bps: 4000 }],
-          periods: empty ? [] : [{ id: 'fixture-period', name: 'Октябрь 2026', location_id: 'fixture-location', starts_on: '2026-10-01', ends_on: '2026-10-31',
+          plans: empty ? [] : [{ id: 'fixture-plan', name: 'Основное правило', performer_id: 'fixture-member', effective_from: '2026-09-01', effective_to: payrollFixture.state === 'expired' ? '2026-09-30' : null, base_rate_bps: 4000 }],
+          periods: empty || payrollFixture.state === 'expired' ? [] : [{ id: 'fixture-period', name: 'Октябрь 2026', location_id: 'fixture-location', starts_on: '2026-10-01', ends_on: '2026-10-31',
             status: payrollFixture.state === 'draft' ? 'draft' : 'approved', total_payroll_rub: 85000 }],
-          items: empty ? [] : [{ id: 'fixture-item', performer_id: 'fixture-member', period_id: 'fixture-period', service_name: 'Тестовая услуга', booking_date: '2026-10-02', payroll_rub: 85000 }],
+          items: empty || payrollFixture.state === 'expired' ? [] : [{ id: 'fixture-item', performer_id: 'fixture-member', period_id: 'fixture-period', service_name: 'Тестовая услуга', booking_date: '2026-10-02', payroll_rub: 85000 }],
           accruals: ['filled', 'settled'].includes(payrollFixture.state) ? [{ id: 'fixture-accrual', transaction_id: 'fixture-accrual-transaction', period_id: 'fixture-period', amount_minor: 8500000 }] : [],
           debts: ['filled', 'settled'].includes(payrollFixture.state) ? [{ accrual_source_id: 'fixture-accrual', performer_id: 'fixture-member', period_id: 'fixture-period', original_minor: 8500000, debt_minor: settled ? 0 : 2500000 }] : [],
           payment_accounts: [{ id: 'fixture-account', name: 'Тестовый счёт', account_type: 'cash', active: true }],
@@ -118,6 +118,8 @@ async function fixture({ width = 390, theme = 'pink-porcelain', state = 'empty',
   }, { state, role });
   if (enhance) await page.waitForFunction(() => document.querySelector('#payrollEnabledStatus').textContent.length > 0);
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.locator('#payrollStartDate').waitFor({ state: 'visible', timeout: 5000 });
+  await page.evaluate(() => document.fonts.ready.then(() => true));
   return page;
 }
 async function shot(page, name) {
@@ -165,6 +167,18 @@ async function invariants(page, label) {
 
 try {
   for (const width of [390, 760, 1440]) {
+    const warningPage = await fixture({ width, theme: 'sage', state: 'expired' });
+    const notice = warningPage.locator('[data-payroll-plan-warning]');
+    await notice.scrollIntoViewIfNeeded({ timeout: 5000 });
+    await notice.waitFor({ state: 'visible', timeout: 5000 });
+    await warningPage.waitForFunction(() => document.querySelector('[data-payroll-plan-warning]')?.innerText.includes('Тестовый сотрудник'), null, { timeout: 5000 });
+    assert.match(await notice.innerText(), /Тестовый сотрудник.*1 окт/);
+    await invariants(warningPage, 'expired-' + width);
+    await shot(warningPage, width + '-expired');
+    await warningPage.locator('#payrollStartDate').fill('2026-09-01');
+    await warningPage.locator('#payrollEndDate').fill('2026-09-30');
+    await notice.waitFor({ state: 'detached', timeout: 5000 });
+    await warningPage.close();
     const baseline = await fixture({ width, enhance: false });
     const baselineHeight = await baseline.locator('#payrollPanel').evaluate(node => Math.round(node.getBoundingClientRect().height));
     await shot(baseline, `${width}-before`);
@@ -259,8 +273,18 @@ try {
     }
   }
   for (const role of ['admin', 'specialist']) {
+    const draft = await fixture({ role, state: 'draft' });
+    assert.equal(await draft.locator('[data-payroll-approve-accrue]').count(), 0);
+    if (role === 'admin') {
+      const status = draft.getByText('Черновик · утверждает владелец', { exact: true });
+      await status.scrollIntoViewIfNeeded({ timeout: 5000 });
+      await status.waitFor({ state: 'visible', timeout: 5000 });
+    }
+    await invariants(draft, role + '-draft');
+    await draft.close();
     const page = await fixture({ role, state: 'filled' });
     assert.equal(await page.locator('#payrollEnabled').isDisabled(), true, role + ': owner-only switch unchanged');
+    if (role === 'admin') await page.locator('.payroll-soft-prepare').waitFor({ state: 'visible', timeout: 5000 });
     assert.equal(await page.locator('.payroll-soft-prepare').isVisible(), role === 'admin');
     assert.equal(await page.locator('#payrollOperationsDisclosure').isVisible(), role === 'admin');
     await invariants(page, role);

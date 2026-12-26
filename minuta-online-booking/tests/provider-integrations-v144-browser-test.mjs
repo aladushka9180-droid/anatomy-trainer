@@ -165,6 +165,7 @@ async function openPage(width) {
         return { data:{ organizationId:args.p_organization, currentRole:state.role, connections, recentEvents }, error:null };
       }
       if (name === 'configure_minuta_integration_connection_v142') {
+        if (args.p_external_account_id === 'studio-delayed') await new Promise(resolve=>{window.resumeSave=resolve;});
         const state = states[args.p_organization];
         if (!state || args.p_environment !== 'testing' || args.p_enabled !== false
           || !['dikidi', 'yclients'].includes(args.p_provider)
@@ -418,6 +419,8 @@ try {
       assert.equal(await page.locator('#providerIntegrationsUnavailable').isVisible(), true);
       assert.equal(await page.locator('#providerIntegrationsWorkspace').isVisible(), false);
       assert.equal(await page.locator('#providerIntegrationsState').textContent(), 'Статус не проверен');
+      assert.equal(await dikidiDraftButton.isDisabled(), false, 'Failed verification must release the completed write');
+      assert.equal(await dikidiAccount.isDisabled(), false);
       await page.locator('#reloadProviderIntegrations').click();
       await page.locator('#providerIntegrationsWorkspace').waitFor({ state:'visible' });
       assert.equal(await dikidiAccount.inputValue(),'studio-lost-readback');
@@ -644,6 +647,19 @@ try {
       dikidi = await cardSnapshot(page, 'dikidi');
       assert.equal(dikidi.contourStatus, 'Подключён (синтетика)');
       assert.equal(await configureCount(page), callsBeforeRole, 'Full local scenario must never activate server connections');
+      await dikidiAccount.fill('studio-delayed');
+      await dikidiDraftButton.click();
+      await page.waitForFunction(()=>!!window.resumeSave);
+      await page.evaluate(()=>integrationController.setOrganization({id:orgA,current_role:'owner'}));
+      assert.equal(await dikidiDraftButton.isDisabled(),true);
+      assert.equal(await otherToggle.isEnabled(),true);
+      await page.evaluate(()=>{
+        document.querySelector('[data-provider-integration-form="dikidi"]').requestSubmit();
+        window.resumeSave();
+      });
+      await page.waitForFunction(()=>!document.querySelector('[data-provider-integration-form="dikidi"] button[type=submit]').disabled);
+      assert.equal(await configureCount(page),callsBeforeRole+1);
+      assert.equal(await dikidiAccount.inputValue(),'studio-delayed');
       assert.equal(served.length, servedBaseline, 'No external or additional network requests during local scenario');
     }
     console.log(`${width}: integration selection, exact binding, journal window, isolated contour and layout PASS`);

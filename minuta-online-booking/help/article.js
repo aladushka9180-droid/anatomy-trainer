@@ -105,7 +105,9 @@
     button.type = 'button';
     button.setAttribute('aria-label', `Увеличить изображение: ${visual.alt}`);
     const image = document.createElement('img');
-    image.src = visual.src;
+    const revisedDiagrams = new Set(['images/process/organization-structure.svg',
+      'images/process/branches-and-employees.svg', 'images/process/booking-visibility-diagnostics.svg']);
+    image.src = revisedDiagrams.has(visual.src) ? visual.src + '?v=1159' : visual.src;
     image.alt = visual.alt;
     image.width = visual.width || 1200;
     image.height = visual.height || 675;
@@ -166,10 +168,10 @@
     destination.append(figure);
     button.addEventListener('click', () => {
       if (!dialog || !fullImage || typeof dialog.showModal !== 'function') {
-        window.open(image.currentSrc || visual.src, '_blank', 'noopener');
+        window.open(image.currentSrc || image.src, '_blank', 'noopener');
         return;
       }
-      fullImage.src = image.currentSrc || visual.src;
+      fullImage.src = image.currentSrc || image.src;
       fullImage.alt = visual.alt;
       setText('#visualDialogTitle', visual.detail ? 'Полный снимок экрана' : visual.kind === 'diagram' ? 'Схема к инструкции' : 'Экран к инструкции');
       if (viewport && scale) setOriginal(false);
@@ -288,7 +290,6 @@
     steps.append(section);
   });
   if (article.chooseAction) {
-    document.querySelector('#articleToc summary').textContent = 'Открыть запись и выбрать действие';
     const openAnchoredChoice = () => {
       const target = document.getElementById(location.hash.slice(1));
       if (target?.classList.contains('article-action-choice')) {

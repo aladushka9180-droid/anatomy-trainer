@@ -562,3 +562,19 @@ test('one chronological journal normalizes offsets, keeps ties stable and puts u
   assert.doesNotMatch(html,/Invalid Date/);
   assert.equal(h.ui().attempt,attemptA);
 });
+
+test('hidden tax fields do not trigger a settings write, rejected draft survives recovery',async()=>{
+  const h=await harness(), count=h.rpcCalls.length;
+  h.ctx.$('#paymentVatCode').value='3';
+  await h.submitSettings();
+  assert.equal(h.rpcCalls.length,count);
+  h.ctx.$('#paymentFiscalizationEnabled').checked=true;
+  const failed=h.deferSettings();
+  failed.resolve({error:{code:'22023'}});
+  await h.submitSettings();
+  assert.equal(h.ctx.$('#paymentProviderWorkspace').hidden,true);
+  await h.load();
+  assert.equal(h.ctx.$('#paymentFiscalizationEnabled').checked,true);
+  assert.equal(h.ctx.$('#paymentVatCode').value,'3');
+  assert.equal(h.rpcCalls.filter(c=>c.name==='set_minuta_yookassa_settings').length,1);
+});

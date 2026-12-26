@@ -132,6 +132,12 @@
   const questions = {
     client: [
       [/нет интернета|без интернета|офлайн|нет связи/, 'client-offline-request'],
+      [/не помню.*(?:время|дату|когда)|куда дел(?:ась|ся).*(?:запис|визит)|во сколько (?:у меня |мой )?(?:прием|визит|сеанс)/, 'find-booking'],
+      [/(?:поменять|изменить|сменить) (?:дату|день)|на друг(?:ой день|ую дату)|отказаться от (?:визит|запис|прием)/, 'reschedule'],
+      [/оплат.*нет подтверждени|нет подтверждени.*оплат/, 'client-prepayment'],
+      [/бот.*(?:молчит|не отвечает)|нет напоминани/, 'client-reminder'],
+      [/(?:встать|попасть|записаться) в очередь/, 'join-booking-waitlist'],
+      [/не (?:приш|приход|получ).*код|код.*не (?:приш|приход)/, 'client-login-help'],
       [/забыл[аи]?.*(?:время|дату)|когда (?:я |у меня )?(?:запис|визит|прием)|потерял[аи]? ссылк|во сколько (?:я|запись|прием)/, 'find-booking'],
       [/деньги (?:уже )?(?:спис|сня)|списа.*деньги|(?:оплат|платеж).*(?:не про|не вид|не усп|не подтвер)|не (?:могу |получается )?оплат/, 'client-prepayment'],
       [/записаться на |хочу записаться/, 'book-online'],
@@ -146,6 +152,17 @@
       [/найти (?:мастера|специалиста)/, 'find-specialist']
     ],
     specialist: [
+      [/записать (?:нового |одного )?клиента(?: вручную)?[?!.]*$/, 'create-manual-booking'],
+      [/как поменять цвет|сменить тему/, 'cabinet-layout-theme'],
+      [/обед|поставить перерыв/, 'block-time-in-schedule'],
+      [/закрыть (?:пару|несколько|[0-9]+) час/, 'schedule-date-exceptions'],
+      [/перенести (?:одного )?клиента|перенести (?:одну )?(?:запись|визит)/, 'reschedule-provider-booking'],
+      [/клиент.*не явил|неявка/, 'record-visit-result-and-payment'],
+      [/ссылк[ау] (?:для )?клиент/, 'booking-widget'],
+      [/(?:мастер|сотрудник|специалист).*забол/, 'add-staff-absence'],
+      [/(?:дать|выдать|открыть|настроить) (?:права|доступ) (?:мастер|сотрудник|специалист)/, 'employee-rights'],
+      [/вернуть деньги|возврат денег/, 'yookassa-refund', 'refund-sale-accounting'],
+      [/сколько .*заработ|мой доход|моя выручка/, 'statistics-overview'],
       [/закрыть (?:на |весь )?(?:завтра|сегодня|день|часть дня|дату)|выходно(?:й|го)/, 'schedule-date-exceptions'],
       [/отпуск|больничн/, 'add-staff-absence'],
       [/клиент.*передумал|отмен.*(?:запис|визит|сери)|удалить запись/, 'confirm-or-delete-booking'],
@@ -163,7 +180,9 @@
   };
   function searchScore(article, query) {
     if (normalize(article.title) === query) return 200;
-    if (questions[article.audience]?.find(([pattern]) => pattern.test(query))?.[1] === article.slug) return 100;
+    const intent = questions[article.audience]?.find(([pattern]) => pattern.test(query));
+    if (intent?.[1] === article.slug) return 100;
+    if (intent?.[2] === article.slug) return 90;
     const terms = tokens(query).filter(term => !stopWords.has(term));
     if (!terms.length) return 0;
     const titleWords = tokens(article.title);
@@ -251,9 +270,15 @@
       const strong = document.createElement('strong');
       strong.textContent = 'Ничего не нашли';
       const small = document.createElement('small');
-      small.textContent = 'Попробуйте другое слово или откройте нужный раздел ниже.';
+      small.textContent = 'Сократите запрос до одного слова или выберите популярную инструкцию.';
       empty.append(strong, small);
       results.append(empty);
+      for (const guide of quickStartArticles().slice(0, 3)) {
+        const link = document.createElement('a');
+        link.href = articleUrl(guide);
+        link.textContent = guide.title;
+        empty.append(link);
+      }
     } else {
       matches.slice(0, 8).forEach(article => {
         const link = document.createElement('a');

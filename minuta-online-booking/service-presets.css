@@ -161,9 +161,37 @@
   .profession-picker .service-presets-shell footer { position:static; }
   .profession-picker .service-presets-shell footer .primary { min-width:164px; padding:0 14px 0 20px; gap:5px; }
 }
-@media(max-width:365px),(max-height:530px) {
+/* Divide the remaining list height between ten touch targets. */
+@media(min-height:531px) and (max-width:640px) {
+  .profession-picker .service-profession-grid:not(:has(+ p)) { container-type:size; }
+  .profession-picker .service-profession-grid:not(:has(+ p)) .service-profession-chip { min-height:clamp(44px,10cqh,54px); }
+}
+@media(max-width:375px) {
+  .profession-picker { --picker-pad:14px; }
+  .profession-picker .profession-tools label { padding:0 7px; gap:4px; }
+  .profession-picker .profession-tools button { width:clamp(120px,36vw,135px); flex:none; white-space:nowrap; }
+  .profession-picker .profession-tools svg { width:20px; height:20px; }
+  .profession-picker .service-profession-chip { gap:10px; }
+}
+@media(max-width:640px) and (max-height:805px) {
+  .profession-picker .profession-head { min-height:76px; }
+  .profession-head button { height:44px; }
+  .profession-head li { min-height:32px; }
+  .profession-picker main { padding-top:6px; }
+  .profession-picker #servicePresetsTitle { font-size:23px; line-height:28px; }
+  .profession-picker main > p { line-height:19px; margin-bottom:7px; }
+  .profession-picker .profession-tools :is(label,button) { min-height:44px; }
+  .profession-picker .profession-tools input { height:42px; }
+  .profession-picker main .profession-results { margin:7px 0 3px; }
+  .profession-picker .service-profession-chip span { font-size:15px; }
+  .profession-picker .service-presets-shell footer { min-height:62px; padding-block:8px max(8px,env(safe-area-inset-bottom)); }
+  .profession-picker .service-presets-shell footer .primary { min-height:44px; }
+}
+@media(max-width:320px) {
   .profession-picker .profession-tools { flex-wrap:wrap; }
   .profession-picker .profession-tools label { flex-basis:100%; }
+}
+@media(max-height:530px) {
   .profession-picker main .service-profession-grid { flex:none; overflow:visible; }
   .profession-picker footer { flex-wrap:wrap; }
 }

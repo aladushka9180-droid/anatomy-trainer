@@ -30,6 +30,43 @@ const cases = {
     'что делать если нет времени':'join-booking-waitlist','посмотреть свободное время':'client-free-time'
   }
 };
+Object.assign(cases.client, {
+  'во сколько у меня прием':'find-booking',
+  'не помню время визита':'find-booking',
+  'куда делась запись':'find-booking',
+  'как поменять дату':'reschedule',
+  'хочу на другой день':'reschedule',
+  'как отказаться от визита':'reschedule',
+  'дважды списали деньги':'client-prepayment',
+  'оплатил но нет подтверждения оплаты':'client-prepayment',
+  'бот молчит':'client-reminder',
+  'нет мест на завтра':'client-no-slots',
+  'как попасть в очередь':'join-booking-waitlist',
+  'как связаться с мастером':'contact-specialist',
+  'не пришел код':'client-login-help',
+  'как записаться без интернета':'client-offline-request',
+  'как записаться на стрижку':'book-online'
+});
+Object.assign(cases.specialist, {
+  'как поменять цвет':'cabinet-layout-theme',
+  'сотрудник заболел':'add-staff-absence',
+  'как перенести запись клиента':'reschedule-provider-booking',
+  'с чего начать работу':'first-booking',
+  'как записать клиента':'create-manual-booking',
+  'как поставить обед':'block-time-in-schedule',
+  'закрыть пару часов':'schedule-date-exceptions',
+  'как сделать выходной завтра':'schedule-date-exceptions',
+  'как перенести одного клиента':'reschedule-provider-booking',
+  'как отменить один визит':'confirm-or-delete-booking',
+  'клиент не явился':'record-visit-result-and-payment',
+  'где ссылка для клиентов':'booking-widget',
+  'как отправить цены':'share-price-list',
+  'клиенты не видят время':'booking-visibility-diagnostics',
+  'мастер заболел':'add-staff-absence',
+  'как дать доступ сотруднику':'employee-rights',
+  'как вернуть деньги клиенту':'yookassa-refund',
+  'сколько я заработал':'statistics-overview'
+});
 for (const [audience, queries] of Object.entries(cases)) {
   const guides = articles.filter(article=>article.audience===audience);
   for (const guide of guides) {

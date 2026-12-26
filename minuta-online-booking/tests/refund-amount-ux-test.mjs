@@ -462,3 +462,10 @@ for (const transition of ['removed', 'fully refunded']) {
     assert.equal(ui.invocations[0][1].body.amount_minor, 900);
   });
 }
+
+test('historical balance below one ruble is not advertised as refundable',async()=>{
+  const ui=await harness({ captured:10000, refunded:9950 });
+  assert.match(ui.select('#paymentAttemptsList').innerHTML,/остаток 0,50 ₽ · минимум для возврата 1 ₽/);
+  assert.doesNotMatch(ui.select('#paymentAttemptsList').innerHTML,/доступно к возврату/);
+  assert.equal(ui.select('#paymentRefundForm').hidden,true);
+});

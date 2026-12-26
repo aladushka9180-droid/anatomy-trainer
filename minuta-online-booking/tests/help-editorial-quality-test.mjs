@@ -10,13 +10,14 @@ const article = slug => articles.find(item => item.slug === slug);
 assert.equal(articles.length, 110);
 assert.equal(new Set(articles.map(item => item.slug)).size, 110);
 assert.equal(help.window.MINUTA_HELP_CATEGORIES.length, 16);
-assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 73);
+assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 52);
+assert.equal(articles.filter(item => item.updatedAt === '27 декабря 2026').length, 37);
 const revised = articles.filter(item => item.updatedAt === '6 октября 2026');
-assert.equal(revised.length, 4, 'Unchanged instructions retain their 6 October editorial date');
+assert.equal(revised.length, 2, 'Unchanged instructions retain their 6 October editorial date');
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '8 октября 2026'), item => item.slug).sort(),
   ['refund-sale-accounting', 'statistics-overview', 'statistics-sections']);
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '9 октября 2026'), item => item.slug).sort(),
-  ['add-staff-shift', 'booking-widget']);
+  []);
 assert.ok(articles.every(item => item.reviewedAt === undefined), 'Editorial dates must not imply live acceptance');
 
 // Novices must be able to stop after their chosen task.

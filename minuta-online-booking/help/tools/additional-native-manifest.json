@@ -2542,127 +2542,94 @@
       "horizontalOverflow": false
     },
     {
-      "id": "client-page-theme",
+      "id": "eldion-profile-connect",
+      "articleSteps": {
+        "client-page-appearance": 3
+      },
+      "caption": "Подключение профиля через кнопку «Подключить к Eldion». Учебные данные.",
+      "coverageExact": true,
+      "horizontalOverflow": false,
       "viewportWidth": 390,
-      "src": "images/native-local/client-page-theme-20261008-390.webp",
-      "width": 295,
-      "height": 403,
-      "sha256": "2b748f84c6df4557eadb7cfeeee994c7d7de73febc8a351a7389d00e26da1f78",
-      "articleSteps": {
-        "client-page-appearance": 4
-      },
-      "caption": "Предпросмотр нежно-розовой клиентской страницы. Учебные данные.",
-      "coverageExact": true,
-      "visibleText": "Eldion\nКЛИЕНТСКАЯ ОНЛАЙН-ЗАПИСЬ · ПРИМЕР\nМассаж в удобное время.\nНежность • забота • ваше время\nУслуга салона\n60 минут\nВыберите дату\nПн\n12\nВт\n13\nСр\n14\nЧт\n15\nСвободное время\n10:00\n11:00\n12:00\nЗаписаться",
-      "fields": [],
-      "overflowX": "hidden",
-      "horizontalOverflow": true
+      "src": "images/native-local/eldion-profile-connect-390.webp",
+      "width": 351,
+      "height": 228,
+      "sha256": "8860d0706f19743eb81889ed7fb125d0d8a106fa4dea394aa88f6144e3613dea",
+      "visibleText": "Профиль в Eldion\n\nНет подтверждённого опубликованного профиля в Eldion.\n\nПодключить к Eldion"
     },
     {
-      "id": "client-page-theme",
+      "id": "eldion-profile-connect",
+      "articleSteps": {
+        "client-page-appearance": 3
+      },
+      "caption": "Подключение профиля через кнопку «Подключить к Eldion». Учебные данные.",
+      "coverageExact": true,
+      "horizontalOverflow": false,
       "viewportWidth": 760,
-      "src": "images/native-local/client-page-theme-20261008-760.webp",
-      "width": 665,
-      "height": 403,
-      "sha256": "926761b7eb4576b6c4fd146c6bd0ed34f7d5441b4b626b5c7c481ec2ed237612",
-      "articleSteps": {
-        "client-page-appearance": 4
-      },
-      "caption": "Предпросмотр нежно-розовой клиентской страницы. Учебные данные.",
-      "coverageExact": true,
-      "visibleText": "Eldion\nКЛИЕНТСКАЯ ОНЛАЙН-ЗАПИСЬ · ПРИМЕР\nМассаж в удобное время.\nНежность • забота • ваше время\nУслуга салона\n60 минут\nВыберите дату\nПн\n12\nВт\n13\nСр\n14\nЧт\n15\nСвободное время\n10:00\n11:00\n12:00\nЗаписаться",
-      "fields": [],
-      "overflowX": "hidden",
-      "horizontalOverflow": true
+      "src": "images/native-local/eldion-profile-connect-760.webp",
+      "width": 721,
+      "height": 204,
+      "sha256": "33e9c6334d35692e084d0ef089b86d7ee6c39821852628807da0b2f64fc7c4a6",
+      "visibleText": "Профиль в Eldion\n\nНет подтверждённого опубликованного профиля в Eldion.\n\nПодключить к Eldion"
     },
     {
-      "id": "client-page-theme",
+      "id": "eldion-profile-connect",
+      "articleSteps": {
+        "client-page-appearance": 3
+      },
+      "caption": "Подключение профиля через кнопку «Подключить к Eldion». Учебные данные.",
+      "coverageExact": true,
+      "horizontalOverflow": false,
       "viewportWidth": 1440,
-      "src": "images/native-local/client-page-theme-20261008-1440.webp",
-      "width": 253,
-      "height": 497,
-      "sha256": "954255d655b6cb3295920812e802e9fb3e5f15d3d485d14ed243e34b7101142e",
-      "articleSteps": {
-        "client-page-appearance": 4
-      },
-      "caption": "Предпросмотр нежно-розовой клиентской страницы. Учебные данные.",
-      "coverageExact": true,
-      "visibleText": "Eldion\nКЛИЕНТСКАЯ ОНЛАЙН-ЗАПИСЬ · ПРИМЕР\nМассаж в удобное время.\nНежность • забота • ваше время\nУслуга салона\n60 минут\nВыберите дату\nПн\n12\nВт\n13\nСр\n14\nЧт\n15\nСвободное время\n10:00\n11:00\n12:00\nЗаписаться",
-      "fields": [],
-      "overflowX": "hidden",
-      "horizontalOverflow": true
+      "src": "images/native-local/eldion-profile-connect-1440.webp",
+      "width": 752,
+      "height": 224,
+      "sha256": "8a0290fa0b75ea21aeedf43ab25b7a223707995e4817ec6c11b260b926069a30",
+      "visibleText": "Профиль в Eldion\n\nНет подтверждённого опубликованного профиля в Eldion.\n\nПодключить к Eldion"
     },
     {
-      "id": "booking-widget-code",
+      "id": "eldion-profile-open",
+      "articleSteps": {
+        "booking-widget": 3
+      },
+      "caption": "Подключённый профиль и кнопка «Открыть свой профиль». Учебные данные.",
+      "coverageExact": true,
+      "horizontalOverflow": false,
       "viewportWidth": 390,
-      "src": "images/native-local/booking-widget-code-20261008-390.webp",
-      "width": 305,
-      "height": 471,
-      "sha256": "0af8a181e66d425e8c37e6165b27e9b9fc9c2ad46b1bde101a52acb3bba53438",
-      "articleSteps": {
-        "booking-widget": 4
-      },
-      "caption": "Код выбранного виджета и кнопка копирования. Учебные данные.",
-      "coverageExact": true,
-      "visibleText": "Что открыть\nОбщая запись\nУслуга\nСпециалист\nФилиал\nГруппа\nОбщая запись",
-      "fields": [
-        {
-          "id": "bookingWidgetTarget",
-          "name": "",
-          "type": "select-one",
-          "value": "general"
-        }
-      ],
-      "overflowX": "visible",
-      "horizontalOverflow": false
+      "src": "images/native-local/eldion-profile-open-390.webp",
+      "width": 351,
+      "height": 166,
+      "sha256": "eb08a57967b18f16d473c469e73f5a03e9035f098f7ba31622ae95ed334e75b8",
+      "visibleText": "Профиль в Eldion\n\nПодключено к Eldion\n\nОткрыть свой профиль"
     },
     {
-      "id": "booking-widget-code",
+      "id": "eldion-profile-open",
+      "articleSteps": {
+        "booking-widget": 3
+      },
+      "caption": "Подключённый профиль и кнопка «Открыть свой профиль». Учебные данные.",
+      "coverageExact": true,
+      "horizontalOverflow": false,
       "viewportWidth": 760,
-      "src": "images/native-local/booking-widget-code-20261008-760.webp",
-      "width": 675,
-      "height": 471,
-      "sha256": "993c47a1fb7de21ae2fba03312f5fa3f398898584a80f0a09cb1f018b3b09769",
-      "articleSteps": {
-        "booking-widget": 4
-      },
-      "caption": "Код выбранного виджета и кнопка копирования. Учебные данные.",
-      "coverageExact": true,
-      "visibleText": "Что открыть\nОбщая запись\nУслуга\nСпециалист\nФилиал\nГруппа\nОбщая запись",
-      "fields": [
-        {
-          "id": "bookingWidgetTarget",
-          "name": "",
-          "type": "select-one",
-          "value": "general"
-        }
-      ],
-      "overflowX": "visible",
-      "horizontalOverflow": false
+      "src": "images/native-local/eldion-profile-open-760.webp",
+      "width": 721,
+      "height": 166,
+      "sha256": "8c1af2b86d875dce5f4b2929ed91e6bcf1189bcf0a314f86f629aafaccc3231a",
+      "visibleText": "Профиль в Eldion\n\nПодключено к Eldion\n\nОткрыть свой профиль"
     },
     {
-      "id": "booking-widget-code",
-      "viewportWidth": 1440,
-      "src": "images/native-local/booking-widget-code-20261008-1440.webp",
-      "width": 467,
-      "height": 446,
-      "sha256": "857b4495770ad3e3215a6375c9ade0d834f795b5daf03df1c1d8067ebd8826b6",
+      "id": "eldion-profile-open",
       "articleSteps": {
-        "booking-widget": 4
+        "booking-widget": 3
       },
-      "caption": "Код выбранного виджета и кнопка копирования. Учебные данные.",
+      "caption": "Подключённый профиль и кнопка «Открыть свой профиль». Учебные данные.",
       "coverageExact": true,
-      "visibleText": "Что открыть\nОбщая запись\nУслуга\nСпециалист\nФилиал\nГруппа\nОбщая запись",
-      "fields": [
-        {
-          "id": "bookingWidgetTarget",
-          "name": "",
-          "type": "select-one",
-          "value": "general"
-        }
-      ],
-      "overflowX": "visible",
-      "horizontalOverflow": false
+      "horizontalOverflow": false,
+      "viewportWidth": 1440,
+      "src": "images/native-local/eldion-profile-open-1440.webp",
+      "width": 752,
+      "height": 186,
+      "sha256": "335dc327f2b3bbf3d9410625e1253cacae652fdffcc1bf1d012e465fff0f3b6b",
+      "visibleText": "Профиль в Eldion\n\nПодключено к Eldion\n\nОткрыть свой профиль"
     },
     {
       "id": "service-actions",

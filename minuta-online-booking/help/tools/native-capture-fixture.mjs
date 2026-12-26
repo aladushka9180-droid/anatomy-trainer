@@ -161,9 +161,15 @@ if (process.env.NATIVE_CAPTURE_GUIDES === '1') {
    organizationId:orgId,currentRole:'owner',connections:[],recentEvents:[]
  });
 }
-export async function serveNativeCaptureFixture() {
+export async function serveNativeCaptureFixture({ profileFixture = false } = {}) {
+ if(profileFixture){
+  reads.list_minuta_provider_days_v192 = () => [];
+  reads.get_group_workspace_candidate = () => null;
+  reads.get_minuta_journal_apps_v209 = () => [];
+  reads.get_minuta_journal_app_developer_reports_v234 = () => [];
+ }
  const requests=[],unsupported=[],mutations=[],sourceHashes={};
-const csp="default-src 'self'; script-src 'self'; connect-src 'self' ws://127.0.0.1:__PORT__; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";
+const csp="default-src 'self'; script-src 'self'; connect-src 'self' ws://127.0.0.1:__PORT__" + (profileFixture ? " https://primetime-booking.primetime-booking-ru.workers.dev/api/provider-public-link" : "") + "; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1'),path=url.pathname;
   const record={method:req.method,path,status:0};requests.push(record);
