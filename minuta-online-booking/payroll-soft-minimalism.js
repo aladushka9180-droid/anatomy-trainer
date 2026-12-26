@@ -188,6 +188,9 @@
       }
       scheduleSync();
     }, true);
+    // A programmatic checked change emits no DOM change event. Apply the
+    // controller snapshot immediately, even in a background tab without frames.
+    window.MinutaPayrollPresentation.refresh = sync;
     enabled.addEventListener('change', scheduleSync);
     sync();
   }

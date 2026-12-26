@@ -399,6 +399,7 @@
       $('#payrollOffsetAdvance').innerHTML = optionList(openAdvances, '', item => `${memberName(item.performer_id)} · остаток ${moneyMinor(minor(item, 'remaining_minor', 'open_minor', 'amount_remaining_minor'))}`); $('#payrollOffsetDebt').innerHTML = optionList(debtOptions, '', item => `${memberName(item.performer_id)} · ${periodName(item.period_id)} · долг ${moneyMinor(item.debt_minor)}`);
       $('#payrollAdvancePanel').hidden = !payload.payment_accounts.length; $('#payrollPaymentPanel').hidden = !debtRows.length || !payload.payment_accounts.length; $('#payrollOffsetPanel').hidden = !debtRows.length || !openAdvances.length; $('#payrollAuditPanel').hidden = !canManage;
       $('#payrollAuditCount').textContent = String(payload.transactions.length); $('#payrollAuditList').innerHTML = payload.transactions.length ? payload.transactions.map(item => transactionCard(item, canManage)).join('') : empty('Операций пока нет', 'Начисления, выплаты, авансы и отмены появятся здесь.');
+      window.MinutaPayrollPresentation?.refresh?.();
       if (reconcile) reconcileIntent();
       restoreFinancialForm(); setBusy(false); renderFinancialRecovery(canManage); syncAdjustmentLock(); applyWriteAvailability(); syncAdjustmentLock();
     }
@@ -645,7 +646,10 @@
           $('#payrollEnabledField').querySelector('span').append(error);
         }
         const desired = event.target.checked, ok = await mutate(RPC.enabled, { p_organization: organization?.id, p_enabled: desired }, event.target, desired ? 'Учёт зарплаты включён' : 'Учёт зарплаты выключен', '#payrollEnabledError');
-        if (!ok && payload) event.target.checked = Boolean(payload.enabled);
+        if (!ok && payload) {
+          event.target.checked = Boolean(payload.enabled);
+          window.MinutaPayrollPresentation?.refresh?.();
+        }
       }
     }
     function bind() { document.addEventListener('submit', handleSubmit); document.addEventListener('click', handleClick); document.addEventListener('change', handleChange); document.addEventListener('toggle', handleDisclosureToggle, true); }

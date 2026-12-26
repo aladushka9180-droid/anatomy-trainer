@@ -22,6 +22,7 @@ try {
   });
   assert.deepEqual(errors,[],'Actual booking renderer loads');
   await page.locator('.booking-sheet-reference').waitFor();
+  await page.evaluate(()=>renderFixture({outcome:{_sync_error:'insufficient_inventory_stock_for_completed_visit'}}));
   for(const width of [360,390,760,1440]) {
     await page.setViewportSize({width,height:900});
     const metrics=await page.evaluate(()=>{
@@ -109,6 +110,13 @@ try {
   for(const selector of ['[data-open-client-profile]','[data-message-client]','[data-repeat-booking]','[data-commerce-booking-sale]','[data-edit-booking-session]'])await page.locator(selector).click();
   await page.locator('.detail-card-call').click();
   assert.ok(await page.evaluate(()=>fixtureEffects.includes('openClientProfile')&&fixtureEffects.includes('repeatBooking')&&fixtureEffects.includes('messageClient')&&fixtureEffects.includes('commerceBookingSale')&&fixtureEffects.includes('editBookingSession')&&fixtureEffects.includes('call')));
+  await page.evaluate(()=>renderFixture({outcome:{_sync_error:'insufficient_inventory_stock_for_completed_visit'}}));
+  assert.match(await page.locator('.detail-card-sync').textContent(),/Недостаточно материалов/);
+  await page.evaluate(()=>PrimeTimeBookingDetailCard.refreshSync(document.querySelector('#bookingSheet'), {_sync_pending:false,completion_source:'auto'}));
+  assert.equal(await page.locator('.detail-card-sync').count(),0);
+  assert.equal(await page.locator('.detail-card-automatic').count(),1);
+  await page.evaluate(()=>renderFixture({outcome:{_sync_error:'unexpected private detail'}}));
+  assert.doesNotMatch(await page.locator('.detail-card-sync').textContent(),/private detail/);
   await page.evaluate(()=>renderFixture({outcome:{_sync_pending:false,completion_source:'manual',amount_rub:0,payment_method:'unpaid'}}));
   assert.equal(await page.locator('.detail-card-sync').count(),0,'No fictitious sync message');
   assert.match(await page.locator('.booking-outcome-disclosure>summary').textContent(),/Не оплачено/,'Zero payment is not replaced by service price');
