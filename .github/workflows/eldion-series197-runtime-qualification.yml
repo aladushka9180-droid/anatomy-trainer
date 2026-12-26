@@ -1,0 +1,20 @@
+name: Series197 empty runtime qualification
+on:
+  push:
+    branches: [codex/root-series197-1226]
+    paths: ['.github/scripts/eldion-series197-runtime-qualification.py', '.github/workflows/eldion-series197-runtime-qualification.yml']
+permissions:
+  contents: read
+concurrency:
+  group: series197-empty-runtime-qualification
+  cancel-in-progress: false
+jobs:
+  empty-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Qualify exact image without any source data or credentials
+        run: env -i PATH="$PATH" HOME="$RUNNER_TEMP" python3 -I -S -B .github/scripts/eldion-series197-runtime-qualification.py
