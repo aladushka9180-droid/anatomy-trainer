@@ -67,15 +67,15 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
       - name: Check PR197 metadata before checkpoint
-        if: github.event_name == 'push' && github.event.before == '485addf9328550b9e0263df2463996d46f848b11' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == 'fb28cda6fe0c0659c2ed6048600ef5cb864594e7' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           SERIES197_METADATA_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           p=.github/scripts/eldion-series197-rehearsal.sh
-          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ff6ca9bf2cb084f45cadcfd8d8dec6b0af8ac0f3"
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = a81c0b2be7210d2c49ef5dd6e54436338036bc5c0e85d622ca007a8acaa7a8c3
+          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ba3891d225789dccb04a0bd954acf88ebfbe927b"
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = e21076205f95cfab0eb65069f05df3a3a0dbe939c178b895b9d1819d0aee4aa2
           bash "$p" --metadata-only
       - name: Prepare pinned verification and isolated restore tools
         env:
@@ -6034,7 +6034,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
       - name: Rehearse PR197 history roles concurrency and rollback
-        if: github.event_name == 'push' && github.event.before == '485addf9328550b9e0263df2463996d46f848b11' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == 'fb28cda6fe0c0659c2ed6048600ef5cb864594e7' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           SERIES197_METADATA_TOKEN: ${{ github.token }}
           BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
@@ -6042,6 +6042,6 @@ jobs:
           set -euo pipefail
           umask 077
           p=.github/scripts/eldion-series197-rehearsal.sh
-          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ff6ca9bf2cb084f45cadcfd8d8dec6b0af8ac0f3"
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = a81c0b2be7210d2c49ef5dd6e54436338036bc5c0e85d622ca007a8acaa7a8c3
+          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ba3891d225789dccb04a0bd954acf88ebfbe927b"
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = e21076205f95cfab0eb65069f05df3a3a0dbe939c178b895b9d1819d0aee4aa2
           bash "$p"
