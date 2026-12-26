@@ -144,6 +144,23 @@ if (process.env.NATIVE_CAPTURE_ADDITIONAL === '1') {
  const payroll = reads.get_minuta_payroll_ledger_workspace_v136;
  reads.get_minuta_payroll_ledger_workspace_v136 = () => ({...payroll(),payment_accounts:[{id:warehouseId,name:'Учебная касса',account_type:'cash',active:true}],debts:[{accrual_source_id:'19191919-1919-4919-8919-191919191919',performer_id:uid,period_id:'example-period',debt_minor:300000}],advances:[{id:'20202020-2020-4020-8020-202020202020',performer_id:uid,amount_minor:100000,remaining_minor:100000,status:'open'}]});
 }
+if (process.env.NATIVE_CAPTURE_GUIDES === '1') {
+ reads.get_minuta_feedback_inbox_v146 = () => ({can_manage:false,items:[{
+   id:bookings[0].id,request_number:15,kind:'suggestion',status:'in_review',created_at:date+'T07:00:00Z',
+   message:'Хочу видеть свободные часы сразу за несколько дней.'
+ }]});
+ reads.get_minuta_message_capability_v162 = () => ({organization_id:orgId,enabled:true,support_enabled:true});
+ reads.list_minuta_provider_days_v192 = () => [];
+ reads.list_minuta_provider_conversations_v162 = () => ({items:[{
+   conversation_id:bookings[0].id,kind:'client',title:bookings[0].client_name,
+   subtitle:services[0].name,last_message_preview:'Подскажите, где находится вход?',
+   last_activity_at:date+'T08:00:00Z',unread_count:0
+ }]});
+ reads.get_minuta_provider_message_timeline_v162 = () => [];
+ reads.get_minuta_provider_connector_read_model_v144 = () => ({
+   organizationId:orgId,currentRole:'owner',connections:[],recentEvents:[]
+ });
+}
 export async function serveNativeCaptureFixture() {
  const requests=[],unsupported=[],mutations=[],sourceHashes={};
 const csp="default-src 'self'; script-src 'self'; connect-src 'self' ws://127.0.0.1:__PORT__; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";

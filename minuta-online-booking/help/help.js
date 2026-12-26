@@ -108,7 +108,7 @@
   }
 
   const tokens = value => normalize(value).match(/[\p{L}\p{N}]+/gu) || [];
-  const stopWords = new Set(['как', 'что', 'где', 'и', 'в', 'на', 'для', 'по', 'с', 'не', 'ли', 'или', 'мне', 'за', 'из', 'о', 'об', 'от', 'к', 'ко', 'до', 'у', 'во', 'со', 'при', 'через']);
+  const stopWords = new Set(['как', 'что', 'где', 'и', 'в', 'на', 'для', 'по', 'с', 'не', 'ли', 'или', 'мне', 'за', 'из', 'о', 'об', 'от', 'к', 'ко', 'до', 'у', 'во', 'со', 'при', 'через', 'хочу', 'могу', 'моя', 'мои', 'мой', 'меня', 'мне', 'почему', 'получается']);
   const aliases = [
     ['добав', 'созда', 'новая', 'новую', 'новый'],
     ['измен', 'редак', 'исправ', 'помен', 'смен'],
@@ -128,7 +128,33 @@
     const group = aliases.find(items => items.some(item => item.startsWith(prefix) || prefix.startsWith(item)));
     return Boolean(group?.some(matches));
   }
+  // Rank common questions before general word matches, within the selected audience.
+  const questions = {
+    client: [
+      [/не (?:могу |получается )?(?:войти|зайти)|проблем.*вход|пуст.*спис/, 'client-login-help'],
+      [/отмен|перен[ео]|поменять время/, 'reschedule'],
+      [/не приш.*(?:уведом|напомин)|нет (?:уведом|напомин)/, 'client-reminder'],
+      [/нет времени/, 'join-booking-waitlist'],
+      [/нет (?:свободн.*)?(?:мест|окон)|все занято|нет дат/, 'client-no-slots'],
+      [/где (?:моя |мои )?(?:запис|визит)|мои записи|найти запись/, 'find-booking'],
+      [/посмотреть свободн|когда (?:можно|есть)/, 'client-free-time'],
+      [/написать мастеру|связаться с мастером/, 'contact-specialist'],
+      [/найти (?:мастера|специалиста)/, 'find-specialist']
+    ],
+    specialist: [
+      [/не вид.*(?:услуг|врем|окн|мастер)|нет свободн.*(?:врем|окн)|услуг.*не вид/, 'booking-visibility-diagnostics'],
+      [/перв.*(?:клиент|запис)/, 'first-booking'],
+      [/мои записи|личн.*распис|мое расписание/, 'personal-calendar'],
+      [/написать клиент|ответить клиент/, 'message-booking'],
+      [/чат с клиент|переписк|диалоги/, 'messages-inbox'],
+      [/обращени/, 'feedback-status'],
+      [/поддержк/, 'contact-support'],
+      [/журнал обмена|тестов.*контур/, 'test-exchange']
+    ]
+  };
   function searchScore(article, query) {
+    if (normalize(article.title) === query) return 200;
+    if (questions[article.audience]?.find(([pattern]) => pattern.test(query))?.[1] === article.slug) return 100;
     const terms = tokens(query).filter(term => !stopWords.has(term));
     if (!terms.length) return 0;
     const titleWords = tokens(article.title);
@@ -257,8 +283,8 @@
       ? 'Запись, перенос, отмена и уведомления — понятные шаги для клиента.'
       : 'Понятные инструкции по записям, расписанию и управлению кабинетом.';
     if (input) input.placeholder = audience === 'client'
-      ? 'Например, выбрать время или перенести запись'
-      : 'Например, настроить расписание';
+      ? 'Как перенести запись?'
+      : 'Например, расписание';
     renderSections();
     if (productLink) {
       productLink.href = navigate(audience === 'client' ? '../index.html' : '../provider.html');

@@ -349,3 +349,33 @@ a:focus-visible, button:focus-visible, summary:focus-visible {
 .article-step-explanation p { margin: 0 0 12px; color: var(--muted); line-height: 1.6; }
 .article-step-explanation p:last-child { margin-bottom: 0; }
 .article-step-explanation summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+
+/* One device choice for the entire article. Native responsive sources remain the default. */
+.guide-devices {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  margin: 20px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  flex-wrap: wrap;
+}
+.guide-devices button {
+  min-height: 44px;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 22px;
+  font-size: .925rem;
+  font-weight: 600;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.guide-devices button[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); }
+.guide-devices button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.article-visual[data-device=phone] > button { max-width: min(100%, 390px); }
+.article-visual[data-kind=screenshot] > button { padding: clamp(8px, 1.4vw, 16px); }
+.article-visual[data-kind=screenshot] > button:hover { border-color: var(--accent); }
+.article-visual[data-kind=screenshot] > button > span { margin-top: 8px; }

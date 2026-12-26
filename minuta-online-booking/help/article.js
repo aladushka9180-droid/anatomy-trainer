@@ -57,6 +57,28 @@
   const dialog = document.querySelector('#articleVisualDialog');
   const fullImage = document.querySelector('#articleVisualFull');
   const visuals = Array.isArray(article.visuals) ? article.visuals : article.visual ? [article.visual] : [];
+  const responsive = visuals.filter(item => item.variants?.length > 1);
+  const screenUpdates = [];
+  if (responsive.length) {
+    const controls = document.createElement('div');
+    controls.className = 'guide-devices';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'На каком устройстве показать снимки');
+    const options = [['auto','Авто'], ['phone','Телефон'], ['desktop','ПК']];
+    const devices = options.map(([value, title]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title;
+      button.setAttribute('aria-pressed', String(value === 'auto'));
+      button.addEventListener('click', () => {
+        devices.forEach(control => control.setAttribute('aria-pressed', String(control === button)));
+        screenUpdates.forEach(update => update(value));
+      });
+      controls.append(button);
+      return button;
+    });
+    visualRoot.before(controls);
+  }
   function renderVisual(visual, destination) {
     if (!visual?.src || !destination) return;
     const figure = document.createElement('figure');
@@ -84,6 +106,14 @@
         source.height = variant.height;
         picture.append(source);
       }
+      screenUpdates.push(mode => {
+        const sources = picture.querySelectorAll('source');
+        sources.forEach((source, index) => {
+          if (mode === 'auto') source.media = '(min-width: ' + visual.variants[index].minWidth + 'px)';
+          else source.media = index === (mode === 'phone' ? sources.length - 1 : 0) ? 'all' : 'not all';
+        });
+        figure.dataset.device = mode;
+      });
       picture.append(image);
       imageElement = picture;
     }

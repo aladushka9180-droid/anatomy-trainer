@@ -34,5 +34,5 @@ for(const [slug,diagram]of Object.entries(plan.diagrams)){
  const svg=readFileSync(resolve(root,visual.src),'utf8');assert.ok(svg.includes('#fff7fa')&&svg.includes('#ead5df'));
  if(diagram.parallel)assert.ok(!svg.includes('d="M280 '),'Comparisons must not imply successive actions');
 }
-assert.equal(articles.filter(a=>a.visuals.length).length,97,'All articles are illustrated');
-console.log(JSON.stringify({addedArticles:31,nativeArticles:20,nativeFrames:63,diagrams:11,illustratedArticles:97,productionRequests:0,mutations:0}));
+assert.equal(articles.filter(a=>a.visuals.length).length,articles.length,'All articles are illustrated');
+console.log(JSON.stringify({addedArticles:31,nativeArticles:20,nativeFrames:63,diagrams:11,illustratedArticles:articles.length,productionRequests:0,mutations:0}));
