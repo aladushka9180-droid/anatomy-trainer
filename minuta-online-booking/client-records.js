@@ -51,15 +51,29 @@
       return t.generation===generation && t.userId===now.userId && t.sessionGeneration===now.sessionGeneration
         && t.organizationId===organization?.id && t.phone===client?.phone;
     }
+    function accessRevoked(error) {
+      return /access_denied|42501|permission|membership|suspended|client_records_disabled/i.test(
+        [error?.code,error?.message].join(' ')) || Number(error?.statusCode || error?.status) === 403;
+    }
+    function clearMaterials() {
+      rows=[]; offset=0; more=false; pending=null; remote=null;
+    }
     function message(error) {
       const code = String(error?.message || '');
       if (/client_record_upload_expired/.test(code)) return 'Срок незавершённой загрузки истёк. Нажмите «Загрузить», чтобы начать заново.';
       if (/file_size/.test(code)) return 'Выберите непустой файл размером до 10 МБ.';
       if (/image_dimensions/.test(code)) return 'Слишком большое разрешение фотографии. Уменьшите её и повторите.';
       if (/file_format/.test(code)) return 'Поддерживаются PDF, JPG, PNG и WebP. Попробуйте другой файл.';
-      if (/access_denied|42501|permission|membership|suspended/.test(code)) return 'Нет доступа к этим материалам. Обновите карточку или обратитесь к владельцу.';
       if (/disabled/.test(code)) return 'Файлы и заметки выключены для организации.';
+      if (accessRevoked(error)) return 'Нет доступа к этим материалам. Обновите карточку или обратитесь к владельцу.';
       return 'Не удалось завершить действие. Проверьте соединение и повторите.';
+    }
+    function showActionError(error) {
+      errorText=message(error);
+      if (accessRevoked(error)) {
+        clearMaterials();
+        render();
+      } else host?.querySelectorAll('.cr-status').forEach(status=>{status.textContent=errorText;});
     }
     async function rpc(name,payload) {
       const result = await db.rpc(name,payload);
@@ -79,10 +93,24 @@
     function entryMarkup(e) {
       return `<article class="cr-event"><span class="cr-event-dot" aria-hidden="true"></span><div class="cr-event-content"><time>${escape(date(e.at))}</time><strong>${escape(e.title)}</strong>${e.subtitle?`<span class="cr-meta">${escape(e.subtitle)}</span>`:''}${e.body?`<p>${escape(e.body)}</p>`:''}${e.kind==='file'?`<button type="button" class="cr-link" data-cr-download="${escape(e.id)}">Скачать · ${escape(size(e.byte_size))}</button>`:''}${e.kind==='note' && e.can_delete?`<button type="button" class="cr-link" data-cr-archive="${escape(e.id)}">Убрать заметку</button>`:''}</div></article>`;
     }
+    function restoreComposer(selector, form) {
+      const replacement = $(selector);
+      if (!form || !replacement) return;
+      const prior = form.querySelector('select');
+      const current = replacement.querySelector('select');
+      current.value = prior.value;
+      // A removed visit must not silently turn the draft into an unlinked record.
+      if (prior.selectedIndex < 0 || current.selectedIndex < 0) {
+        current.selectedIndex = -1;
+        current.setCustomValidity('Визит больше недоступен. Выберите другой визит или «Без привязки к визиту».');
+        current.addEventListener('change', () => current.setCustomValidity(''), {once:true});
+      }
+      prior.replaceWith(current);
+      replacement.replaceWith(form);
+    }
     function render() {
       if (!host || !client) return;
       const open = new Set([...host.querySelectorAll('details[open]')].map(e=>e.dataset.crPanel));
-      const drafts = new Map([...host.querySelectorAll('textarea,select')].map(e=>[e.name,e.value]));
       const uploadDraft = $('[data-cr-upload]');
       const noteDraft = $('[data-cr-note]');
       const files = rows.filter(e=>e.kind==='file');
@@ -104,10 +132,11 @@
         ${more?'<button type="button" class="cr-link" data-cr-more>Загрузить более ранние материалы</button>':''}</section>`;
       host.querySelectorAll('details').forEach(el=>{ el.open=open.has(el.dataset.crPanel); });
       setView(currentView);
-      host.querySelectorAll('textarea,select').forEach(el=>{ if(drafts.has(el.name)) el.value=drafts.get(el.name); });
       // Keep selected files and unsaved text through refresh/pagination.
-      if(enabled && uploadDraft)$('[data-cr-upload]')?.replaceWith(uploadDraft);
-      if(enabled && noteDraft)$('[data-cr-note]')?.replaceWith(noteDraft);
+      if (enabled) {
+        restoreComposer('[data-cr-upload]',uploadDraft);
+        restoreComposer('[data-cr-note]',noteDraft);
+      }
       setBusy(busy);
     }
     function setBusy(value) {
@@ -121,12 +150,14 @@
       try {
         const data=await rpc('get_minuta_client_records',{p_organization:t.organizationId,p_phone:t.phone,p_offset:append?offset:0});
         if(!current(t)) return;
+        if (data?.enabled !== true) { clearMaterials(); remote=data; return; }
         remote=data; const batch=Array.isArray(data.entries)?data.entries:[];
         more=batch.length>PAGE;
         rows=append?[...new Map([...rows,...batch.slice(0,PAGE)].map(e=>[e.id,e])).values()]:batch.slice(0,PAGE);
         offset=(append?offset:0)+Math.min(batch.length,PAGE);
       } catch(error) {
         if(!current(t)) return;
+        if(accessRevoked(error)) clearMaterials();
         if(/PGRST202|schema cache|does not exist/.test(String(error.code)+' '+String(error.message))) {
           errorText='Файлы и заметки пока не подключены. История визитов доступна.';
         } else errorText=message(error);
@@ -136,7 +167,7 @@
       if(busy || loading || !requireWrites() || !client || !organization?.id) return;
       const t=token(); setBusy(true); errorText='';
       try { await action(t); if(current(t)){pending=null;await load();} }
-      catch(error) { if(current(t)){if(/client_record_upload_expired/.test(String(error?.message)))pending=null;errorText=message(error); host?.querySelectorAll('.cr-status').forEach(status=>{status.textContent=errorText;});} }
+      catch(error) { if(current(t)){if(/client_record_upload_expired/.test(String(error?.message)))pending=null;showActionError(error);} }
       finally { if(current(t))setBusy(false); }
     }
     async function saveNote(form) {
@@ -153,17 +184,17 @@
       const file=form.elements.file.files[0],booking=form.elements.file_booking.value||null;
       if(!file) return;
       await mutate(async t=>{
-        const key=JSON.stringify(['file',booking,file.name,file.size,file.lastModified]);
-        if(pending?.key!==key){
+        if(pending?.file!==file || pending.booking!==booking){
           const prepared=await prepareFile(file);
           if(!current(t))return;
-          pending={key,id:global.crypto.randomUUID(),prepared};
+          pending={file,booking,id:global.crypto.randomUUID(),prepared};
         }
         if(!current(t))return;
         const attempt=pending, prepared=attempt.prepared;
         const record=await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:attempt.id,p_booking:booking,
           p_kind:'file',p_body:'',p_file_name:prepared.name.slice(0,180),p_mime_type:prepared.type,p_byte_size:prepared.blob.size});
-        if(!current(t) || record.ready)return;
+        if(!current(t))return;
+        if(record.ready){form.reset();return;}
         if(!attempt.uploaded){
           const result=await db.storage.from(BUCKET).upload(record.object_path,prepared.blob,{contentType:prepared.type,cacheControl:'0',upsert:false});
           // A lost upload response is safe to retry with the same opaque path.
@@ -177,7 +208,7 @@
     }
     async function download(id) {
       const row=rows.find(e=>e.id===id && e.kind==='file');
-      if(!row || busy)return;
+      if(!row || busy || loading)return;
       const t=token(); setBusy(true);
       try {
         const result=await db.storage.from(BUCKET).download(row.object_path);
@@ -186,7 +217,7 @@
         const url=URL.createObjectURL(result.data),link=document.createElement('a');
         link.href=url;link.download=row.file_name;document.body.append(link);link.click();link.remove();
         setTimeout(()=>URL.revokeObjectURL(url),30000);
-      } catch(error){if(current(t)){host?.querySelectorAll('.cr-status').forEach(status=>{status.textContent=message(error);});}}
+      } catch(error){if(current(t))showActionError(error);}
       finally {if(current(t))setBusy(false);}
     }
     function bind() {

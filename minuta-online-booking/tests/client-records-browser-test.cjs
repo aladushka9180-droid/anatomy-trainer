@@ -84,6 +84,61 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{document.body.dataset.providerTheme='sage';});
     const preview=path.join(os.tmpdir(),'minuta-client-records-preview.png');
     await page.screenshot({path:preview,fullPage:true});
+    const originalRpc=await page.evaluateHandle(()=>db.rpc);
+    const checks=await page.evaluate(async()=>{
+      const one=s=>document.querySelector(s);
+      const upload=()=>one('[data-cr-upload]');
+      const done=async()=>{
+        for(let i=0;i<50;i++) {
+          if(one('#clientRecords').getAttribute('aria-busy')!=='true')return;
+          await new Promise(ok=>setTimeout(ok,10));
+        }
+        throw new Error('stuck busy');
+      };
+      const selected=tag=>{
+        const files=new DataTransfer();
+        files.items.add(new File(['%PDF-'+tag],'same.pdf',{type:'application/pdf',lastModified:123}));
+        upload().elements.file.files=files.files;
+      };
+      const bodies=[];
+      db.storage.from=()=>({upload:async(path,blob)=>{
+        bodies.push(await blob.text());
+        return bodies.length===1?{error:{message:'offline'}}:{data:{}};
+      }});
+      selected('A');upload().requestSubmit();await done();
+      selected('B');upload().requestSubmit();await done();
+      selected('C');
+      const booking=client.bookings[0].id;
+      upload().elements.file_booking.value=booking;
+      one('[data-cr-note]').elements.note_booking.value=booking;
+      one('[data-cr-note]').elements.note.value='Draft';
+      controller.setClient({...client,bookings:[]});
+      const draft=one('[data-cr-note]').elements.note.value;
+      const invalid=!upload().checkValidity()&&!one('[data-cr-note]').checkValidity();
+      const retained=await upload().elements.file.files[0].text();
+      const before=calls.length;
+      upload().requestSubmit();one('[data-cr-note]').requestSubmit();await done();
+      const blocked=calls.length===before;
+      const field=upload().elements.file_booking;
+      field.value='';field.dispatchEvent(new Event('change',{bubbles:true}));
+      const unlinked=upload().checkValidity();
+      const cleared=[];
+      for(const response of [{data:{enabled:false,entries:[]}},{error:{code:'42501'}}]){
+        db.rpc=async(name,p)=>p.p_offset?response:{data:{enabled:true,entries:Array.from({length:31},(_,i)=>({
+          id:String(i),kind:i===1?'note':'file',file_name:'private.pdf',body:'private note',byte_size:10
+        }))}};
+        controller.setOrganization({id:'org-'+cleared.length});controller.setClient(client);
+        await new Promise(ok=>setTimeout(ok,0));
+        if(!one('.cr-file'))throw new Error('no initial page');
+        one('[data-cr-view="files"] [data-cr-more]').click();
+        await new Promise(ok=>setTimeout(ok,0));
+        cleared.push(!one('.cr-file')&&!one('[data-cr-upload]')&&!one('#clientRecords').textContent.includes('private note'));
+      }
+      return {bodies,draft,invalid,retained,blocked,unlinked,cleared};
+    });
+    assert.deepEqual(checks,{bodies:['%PDF-A','%PDF-B'],draft:'Draft',invalid:true,retained:'%PDF-C',blocked:true,unlinked:true,cleared:[true,true]});
+    await page.evaluate(rpc=>{db.rpc=rpc;},originalRpc);
+    await originalRpc.dispose();
     // Delayed reads cannot repopulate a signed-out user's DOM.
     await page.evaluate(()=>{controller.setClient({...client,phone:'79999999992'});ctx.sessionGeneration++;controller.reset();});
     await page.waitForTimeout(180);
