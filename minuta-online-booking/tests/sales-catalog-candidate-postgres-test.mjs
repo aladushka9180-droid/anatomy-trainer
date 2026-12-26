@@ -17,6 +17,16 @@ const counts=async()=>scalar(db,`select jsonb_build_object('sales',(select count
  'movements',(select count(*) from inventory_movements),'transactions',(select count(*) from financial_transactions),
  'postings',(select count(*) from financial_postings),'stock',(select jsonb_agg(to_jsonb(b) order by inventory_item_id) from inventory_stock_balances b))`);
 const refundSignature='public.refund_minuta_commercial_sale_v147(uuid,uuid,numeric,bigint,text,uuid)';
+// Preserve bigint/decimal values exactly, including already posted amounts.
+const financialState=async()=>scalar(db,`select jsonb_build_object(
+  'layers',(select jsonb_agg(to_jsonb(t) order by id) from inventory_cost_layers t),
+  'allocations',(select jsonb_agg(to_jsonb(t) order by id) from inventory_cost_allocations t),
+  'snapshots',(select jsonb_agg(to_jsonb(t) order by movement_id) from inventory_movement_cost_snapshots t),
+  'transactions',(select jsonb_agg(to_jsonb(t) order by id) from financial_transactions t),
+  'postings',(select jsonb_agg(to_jsonb(t) order by id) from financial_postings t),
+  'sums',(select jsonb_object_agg(side,amount) from
+    (select side,sum(amount_minor) amount from financial_postings group by side) totals)
+)::text`);
 await db.connect();
 try {
   const guarded=(await db.query(`select current_database() db,host(inet_server_addr()) addr,inet_server_port() port,
@@ -153,14 +163,6 @@ try {
   await expectError(()=>rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs(badQuantity,45)),'invalid_inventory_quantity','22023');
   assert.deepEqual(await counts(),beforeFailure);
   check('bad price/version and aggregate insufficient stock all-or-nothing with row errors');
-  const occupy=async(key,item,kind,qty)=>rpc(db,ids.owner,'apply_minuta_stock_movement',
-    [ids.org,ids.warehouse,item,kind,qty,null,'Unrelated stock movement',key]);
-  const secondKey=await scalar(db,`select md5(md5('sales-cart-candidate:'||$1::text||':2')::uuid::text||':inventory')::uuid`,[request(46)]);
-  await occupy(secondKey,ids.item2,'write_off',2);
-  const occupiedSale=await counts();
-  await expectError(()=>rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs(lines(),46)),'inventory_request_conflict','23505');
-  assert.deepEqual(await counts(),occupiedSale);
-  check('occupied second write-off key rejects entire cart without new stock or finance');
   const cart=await rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs());
   assert.equal(cart.total_minor,92300);assert.equal(cart.lines.length,2);
   assert.equal(cart.organization_id,ids.org);
@@ -189,6 +191,18 @@ try {
   assert.equal(history.purchases.length,1);assert.equal(history.purchases[0].total_minor,92300);
   await expectError(()=>db.query('update sales_cart_lines_candidate set stock_per_sale_unit=1'),'sales_catalog_snapshot_immutable','55000');
   check('89900/500 exact money and stock, balanced ledger/cost, response-loss retry');
+  const occupy=async(key,item,kind,qty)=>rpc(db,ids.owner,'apply_minuta_stock_movement',
+    [ids.org,ids.warehouse,item,kind,qty,null,'Unrelated stock movement',key]);
+  const secondKey=await scalar(db,`select md5(md5('sales-cart-candidate:'||$1::text||':2')::uuid::text||':inventory')::uuid`,[request(46)]);
+  await occupy(secondKey,ids.item2,'write_off',2);
+  const occupiedSale=await counts();
+  const beforeWriteOff=await financialState();
+  for (const key of ['layers','allocations','snapshots','transactions','postings'])
+    assert.ok(JSON.parse(beforeWriteOff)[key]?.length,key);
+  await expectError(()=>rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs(lines(),46)),'inventory_request_conflict','23505');
+  assert.deepEqual(await counts(),occupiedSale);
+  assert.equal(await financialState(),beforeWriteOff);
+  check('occupied second write-off key rejects entire cart without new stock or finance');
   const repeat=await rpc(db,ids.owner,'get_minuta_sales_repeat_candidate',[ids.org,ids.client]);
   assert.equal(repeat.id,cart.id);assert.equal(repeat.lines.length,2);assert.equal(repeat.requires_current_validation,true);
   const edited=importRows(1);edited[0].stock_per_sale_unit=250;edited[0].sale_price_minor=99000;
@@ -199,8 +213,10 @@ try {
   const returnKey=await scalar(db,`select md5($1::text||':inventory-return')::uuid`,[request(54)]);
   await occupy(returnKey,ids.item,'receipt',500);
   const occupiedRefund=await counts();
+  const beforeReceipt=await financialState();
   await expectError(()=>rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[0].sale_id,1,89900,'Occupied receipt',request(54)]),'inventory_request_conflict','23505');
   assert.deepEqual(await counts(),occupiedRefund);
+  assert.equal(await financialState(),beforeReceipt);
   check('occupied receipt key cannot create a refund or change finance');
   const beforeRefundStock=Number(await scalar(db,`select quantity from inventory_stock_balances where inventory_item_id=$1`,[ids.item]));
   for(const [index,amount] of [[0,44950],[1,600]]) {
