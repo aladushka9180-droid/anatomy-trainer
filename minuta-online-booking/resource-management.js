@@ -260,6 +260,9 @@
       if (contextChanged) { drafts.clear(); renderedScope = ''; }
       else { rememberForms(resourceForms()); rememberForms(otherForms()); }
       if (writePending) {
+        // A return to the original organization must replace the queued choice
+        // and trigger a fresh read after the pending write settles.
+        organizationScope = '';
         pendingOrganization = normalized;
         requestRevision += 1;
         payload = null;

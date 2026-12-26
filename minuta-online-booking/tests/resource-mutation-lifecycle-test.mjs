@@ -118,6 +118,76 @@ test('resource: queued organization still loads after its own RPC settles', asyn
   assert.equal(f.draft(), ''); assert.equal(f.controller.availability, 'ready');
 });
 
+for (const outcome of ['success','known-error','lost-ack','throw']) test('resource: A → B → A rereads only A after ' + outcome, async () => {
+  const { f,pending } = await start();
+  await f.setOrganization('synthetic-B');
+  await f.setOrganization('synthetic-A');
+  assert.equal(f.controller.availability, 'loading');
+  assert.equal(f.node('resourceWorkspace').hidden, true);
+  await f.submit();
+  assert.deepEqual(f.reads, ['synthetic-A']);
+  f.settle(f.writes[0], outcome);
+  await pending;
+  assert.deepEqual(f.reads, ['synthetic-A','synthetic-A']);
+  assert.equal(f.writes.length, 1, 'the stale response must not replay the mutation');
+  assert.deepEqual(f.notices, []);
+  assert.equal(f.controller.availability, 'ready');
+  assert.equal(f.node('resourceWorkspace').hidden, false);
+  assert.equal(f.draft(), '');
+  f.fill('Another group in A');
+  const next = f.submit();
+  assert.equal(f.writes[1].parameters.p_organization, 'synthetic-A');
+  f.settle(f.writes[1]);
+  await next;
+});
+
+test('resource: last role wins even when the organization ID stays the same', async () => {
+  const { f,pending } = await start();
+  await f.controller.setOrganization({id:'synthetic-A',current_role:'specialist',can_manage:false});
+  await f.setOrganization('synthetic-A');
+  f.settle(f.writes[0]);
+  await pending;
+  assert.deepEqual(f.reads, ['synthetic-A','synthetic-A']);
+  assert.equal((await f.setOrganization('synthetic-A')).skipped, true);
+  assert.equal(f.reads.length, 2, 'last selection is already loaded as owner');
+});
+
+test('resource: return to A with reduced access uses fresh permissions, never the old owner ACK', async () => {
+  const { f,pending } = await start();
+  const restricted = {id:'synthetic-A',current_role:'specialist',can_manage:false};
+  await f.setOrganization('synthetic-B');
+  await f.controller.setOrganization(restricted);
+  f.armRead();
+  f.settle(f.writes[0]);
+  await Promise.race([f.readEntered.promise, pending]);
+  assert.deepEqual(f.reads, ['synthetic-A','synthetic-A']);
+  assert.equal(f.node('resourceWorkspace').hidden, true);
+  f.readOutcome.resolve({data:{...f.workspace('synthetic-A'),can_manage:false}});
+  await pending;
+  assert.equal(f.node('resourceGroupCreator').hidden, true);
+  assert.equal((await f.controller.setOrganization(restricted)).skipped, true);
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(f.notices, []);
+});
+
+test('resource: a later C selection invalidates the forced A read', async () => {
+  const { f,pending } = await start();
+  await f.controller.setOrganization(null);
+  await f.setOrganization('synthetic-A');
+  f.armRead();
+  f.settle(f.writes[0], 'lost-ack');
+  await Promise.race([f.readEntered.promise, pending]);
+  assert.deepEqual(f.reads, ['synthetic-A','synthetic-A']);
+  await f.setOrganization('synthetic-C');
+  f.readOutcome.resolve({data:f.workspace('synthetic-A','Late A')});
+  await pending;
+  assert.deepEqual(f.reads, ['synthetic-A','synthetic-A','synthetic-C']);
+  assert.doesNotMatch(f.node('resourceGroupsList').innerHTML, /Late A/);
+  assert.equal(f.controller.availability, 'ready');
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(f.notices, []);
+});
+
 test('resource: routine same-organization callback keeps the current write', async () => {
   const { f,pending } = await start(); const result=await f.setOrganization('synthetic-A'); assert.equal(result.skipped, true);
   f.settle(f.writes[0]); await pending; assert.equal(f.draft(), ''); assert.equal(f.notices.at(-1), 'Группа ресурсов создана');
