@@ -378,6 +378,11 @@ try {
       assert.equal(await configureCount(page), 0, 'Enabled server connections remain untouched');
       await selectDikidi(ids.a);
 
+      await dikidiAccount.fill('studio-unsubmitted');
+      const otherToggle = page.locator('[data-provider-integration="yclients"] [data-provider-contour-toggle]');
+      await otherToggle.click();
+      assert.equal(await dikidiAccount.inputValue(), 'studio-unsubmitted');
+      await otherToggle.click();
       await dikidiAccount.fill('studio-lost');
       await noticeAction(page, () => dikidiDraftButton.click(), 'Черновик календаря 1 сохранён');
       assert.equal(await configureCount(page), 1);
@@ -412,8 +417,10 @@ try {
       assert.notEqual(readbackCall.p_connection, lostCall.p_connection);
       assert.equal(await page.locator('#providerIntegrationsUnavailable').isVisible(), true);
       assert.equal(await page.locator('#providerIntegrationsWorkspace').isVisible(), false);
+      assert.equal(await page.locator('#providerIntegrationsState').textContent(), 'Статус не проверен');
       await page.locator('#reloadProviderIntegrations').click();
       await page.locator('#providerIntegrationsWorkspace').waitFor({ state:'visible' });
+      assert.equal(await dikidiAccount.inputValue(),'studio-lost-readback');
       assert.equal(await configureCount(page), beforeReadback + 1, 'Retry after lost response must not duplicate the draft');
       await dikidiAccount.fill('studio-lost-readback');
       await noticeAction(page, () => dikidiDraftButton.click(), 'Черновик уже сохранён.');

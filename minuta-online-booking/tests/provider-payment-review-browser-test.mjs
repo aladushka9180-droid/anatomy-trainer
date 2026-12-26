@@ -241,12 +241,18 @@ try {
       await page.locator('#paymentProviderEnabled').uncheck();
       const fiscal=page.locator('#paymentFiscalizationEnabled');
       const save=page.locator('#paymentProviderSettingsForm button[type=submit]');
+      await page.evaluate(()=>reviewController.load());
+      assert.equal(await save.isDisabled(), true);
       await fiscal.check();
+      await page.evaluate(id=>reviewController.setOrganization({id,current_role:'owner'}), organizationId);
+      assert.equal(await fiscal.isChecked(), true);
+      assert.match(await page.locator('#paymentSoftSaveHint').innerText(), /несохранённые/);
       await page.evaluate(()=>{window.holdReviewRead=true});
       await save.click();
       await page.waitForFunction(()=>typeof window.finishReviewRead==='function');
       assert.equal(await fiscal.isDisabled(),true);
       assert.equal(await save.isDisabled(),true);
+      assert.match(await page.locator('#paymentSoftSaveHint').innerText(), /Проверяем/);
       await page.evaluate(()=>window.finishReviewRead());
       await page.waitForFunction(()=>!document.querySelector('#paymentFiscalizationEnabled').disabled);
       assert.equal(await fiscal.isChecked(),true);
