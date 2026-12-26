@@ -55,6 +55,17 @@ try {
       obj_description(p.oid,'pg_proc') like 'minuta_atomic_create_v153:sha256=%' marker_ok
       from pg_proc p where p.oid='public.book_minuta_appointment_v2(uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer)'::regprocedure`)).rows[0];
     console.log('Legacy booking metadata', JSON.stringify(metadata));
+    if (metadata.marker_ok === null) {
+      // The disposable schema clone may lack comments. Only stamp the exact
+      // canonical body here. Never include fixture repair in the release SQL.
+      assert.ok(metadata.attributes_ok && metadata.path_ok && metadata.owner_ok);
+      assert.equal(metadata.source_digest, '5920e1426745c8c5425cb15822474952557781b9959d3557f9f3b965e2aae1be');
+      const stamp = body('supabase-migration-v153.sql').match(/do \$stamp\$[\s\S]*?\$stamp\$;/g);
+      assert.equal(stamp?.length, 1);
+      await db.query(stamp[0]);
+      await db.query("commit; begin; set local statement_timeout='90s'; set local lock_timeout='5s'");
+      console.log('Restored missing v153 metadata in disposable fixture only');
+    } else assert.equal(metadata.marker_ok, true);
   }
   await db.query(body('supabase-migration-v188.sql'));
   await db.query(body('supabase-migration-v188.sql'));
