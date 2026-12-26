@@ -24,8 +24,12 @@ if (screenshotDir) await mkdir(screenshotDir, { recursive:true });
 
 const browser = await chromium.launch({ headless:true, channel:'chrome' });
 try {
-  for (const theme of ['pink-porcelain', 'midnight']) for (const width of [390, 760, 1440]) {
-    const page = await browser.newPage({ viewport:{ width, height:900 } });
+  const cases = ['pink-porcelain', 'midnight'].flatMap(theme =>
+    [390, 760, 1440].map(width => ({ theme, width, height:900 })));
+  // vivo V2324A: 1260 by 2800 at 560 dpi, excluding Android system bars.
+  cases.push({ theme:'warm', width:360, height:722 });
+  for (const {theme, width, height} of cases) {
+    const page = await browser.newPage({ viewport:{ width, height } });
     await page.setContent(`<!doctype html><html lang="ru"><meta charset="utf-8"><style>${styles}\n${presetStyles}\n${signatureStyles}\n${layoutStyles}\n${uxStyles}\n${familyStyles}</style><body class="provider-body" data-provider-theme="${theme}" data-provider-layout="capsule" data-provider-text-scale="default">${header}<script>window.currentUser={id:'user',user_metadata:{minuta_profession_ids:['massage']}};window.db={rpc:async()=>({data:{catalog_version:'test',profession_ids:['massage']}})};</script><script>${catalog}</script><script>${presets}</script></body></html>`);
 
     const entry = page.locator('[data-open-service-creator]');
@@ -60,8 +64,18 @@ try {
     if (screenshotDir) await page.screenshot({ path:resolve(screenshotDir, `provider-services-presets-${theme}-${width}.png`), fullPage:true });
     await page.locator('.service-profession-chip').filter({ has:page.locator('[value="massage_therapist"]') }).click();
     assert.equal(layout.overflow, false);
-    assert.equal(layout.columns, width === 390 ? 1 : width === 760 ? 2 : 3);
-    if (width !== 760) assert.equal(layout.visible, width === 390 ? 10 : 20);
+    assert.equal(layout.columns, width <= 390 ? 1 : width === 760 ? 2 : 3);
+    if (width !== 760) assert.equal(layout.visible, width <= 390 ? 10 : 20);
+    if (width <= 390) {
+      const search = await picker.locator('.profession-tools label').boundingBox();
+      const own = await picker.locator('.profession-tools button').boundingBox();
+      assert.ok(Math.abs(search.y - own.y) < 2 && search.x + search.width <= own.x);
+      const chips = picker.locator('.service-profession-chip');
+      assert.ok((await chips.first().boundingBox()).height >= 44);
+      await chips.last().scrollIntoViewIfNeeded();
+      assert.equal(await footerVisible(), true);
+      await picker.locator('.service-profession-grid').evaluate(grid => { grid.scrollTop = 0; });
+    }
     const query = picker.getByRole('searchbox');
     await query.fill('резина');
     assert.equal(await picker.locator('[data-profession-count]').innerText(), 'Выбрано: 1');
