@@ -49,6 +49,12 @@ body.provider-body #dashboard #shiftsPanel[data-team-schedule-ready] {
 #shiftsPanel[data-team-schedule-ready] .ts-filter-fields { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: 12px; }
 #shiftsPanel[data-team-schedule-ready] .ts-filters:not([open]) > .ts-filter-fields { display: grid; }
 #shiftsPanel[data-team-schedule-ready] .ts-calendar { min-width: 0; }
+#shiftWorkspace[data-week-pending] > .ts-calendar { position: relative; }
+#shiftWorkspace[data-week-pending] > .ts-calendar > *,
+#shiftWorkspace[data-week-pending] > .ts-calendar ~ * { visibility: hidden; }
+#shiftWorkspace[data-week-pending] > .ts-calendar::before {
+  content: "Загрузка расписания…"; position: absolute; inset: 0 auto auto 0;
+}
 #shiftsPanel[data-team-schedule-ready] .ts-calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 20px; }
 #shiftsPanel[data-team-schedule-ready] h4 { font-size: calc(16px + var(--provider-text-step, 0px)); margin: 0; font-weight: 650; }
 #shiftsPanel[data-team-schedule-ready] .ts-calendar-head h4 { display: flex; align-items: center; gap: 8px; }

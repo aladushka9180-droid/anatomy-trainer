@@ -25,7 +25,14 @@
   const $ = id => document.getElementById(id);
   const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const plusDays = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  const dateText = (iso, options = { day: 'numeric', month: 'short' }) => new Date(`${iso}T12:00:00`).toLocaleDateString('ru-RU', options);
+  // Calendar dates are independent of the device's current time zone.
+  const dateFormats = new Map();
+  function dateText(iso, options = { day: 'numeric', month: 'short' }) {
+    const key = JSON.stringify(options);
+    if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat('ru-RU', { ...options, timeZone: 'UTC' }));
+    return dateFormats.get(key).format(new Date(`${iso}T12:00:00Z`));
+  }
+  const weekLabel = start => `${dateText(start)} — ${dateText(plusDays(start, 6))}`;
   const time = value => String(value || '').slice(0, 5);
   const hours = minutes => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(Number(minutes || 0) / 60);
   const shiftWord = n => n % 100 >= 11 && n % 100 <= 14 ? 'смен' : n % 10 === 1 ? 'смена' : n % 10 >= 2 && n % 10 <= 4 ? 'смены' : 'смен';
@@ -57,6 +64,13 @@
   }
   function beforeLoad() {
     if (!root) mount();
+    const workspace = $('shiftWorkspace');
+    const start = $('shiftStartDate').value || today();
+    if (data && !workspace.hidden && (workspace.dataset.weekPending || start !== workspace.dataset.loadedStart)) {
+      // Keep the old layout for scroll stability, never its contents under new dates.
+      workspace.dataset.weekPending = 'true';
+      $('teamScheduleRange').textContent = weekLabel(start);
+    }
     drafts = {};
     for (const entry of dialogs) {
       if (entry.details.open) drafts[entry.details.id] = [...entry.details.querySelectorAll('input,select')].map(field => ({ id: field.id, value: field.value, checked: field.checked }));
@@ -265,7 +279,10 @@
     const start = $('shiftStartDate').value || today();
     const days = Array.from({ length: 7 }, (_, i) => plusDays(start, i));
     if (!days.includes(preferences.day)) preferences.day = days.includes(today()) ? today() : start;
-    $('teamScheduleRange').textContent = `${dateText(start)} — ${dateText(days[6])}`;
+    const workspace = $('shiftWorkspace');
+    workspace.dataset.loadedStart = start;
+    delete workspace.dataset.weekPending;
+    $('teamScheduleRange').textContent = weekLabel(start);
     const filters = [preferences.person, preferences.location].filter(Boolean).length;
     $('teamScheduleFilterCount').textContent = filters ? String(filters) : '';
     const people = data.performers.filter(person => !preferences.person || person.id === preferences.person);
