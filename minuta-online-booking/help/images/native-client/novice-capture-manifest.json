@@ -1,0 +1,1604 @@
+{
+  "complete": true,
+  "kind": "original-native-client-ui-on-isolated-fictional-responses",
+  "theme": "pink-porcelain",
+  "liveVerified": false,
+  "domModified": false,
+  "cssModified": false,
+  "productionRequests": 0,
+  "externalNetworkRequests": 0,
+  "telegramAuthorizationInvoked": false,
+  "fixtureClock": "2026-10-05T07:00:00Z",
+  "sdk": {
+    "url": "https://telegram.org/js/telegram-widget.js?22",
+    "method": "GET",
+    "status": 200,
+    "contentType": "application/javascript",
+    "sha256": "3c8c27bf6f51a778ed94f452cf6b501f54703b67ef162551f677171916fbcd99",
+    "bytes": 20474,
+    "fetchedAt": "2026-10-05T18:38:52.465Z",
+    "requestsThisRun": 0,
+    "authorizationInvoked": false,
+    "unchangedBytesReusedAcrossContexts": true,
+    "localOriginalSdkCacheReused": true
+  },
+  "captures": [
+    {
+      "key": "booking-confirmation",
+      "src": "images/native-client/novice-booking-confirmation-390.webp",
+      "viewportWidth": 390,
+      "width": 364,
+      "height": 219,
+      "sha256": "0e4609385623a721c9dbc3e997547319d5e85d8fcbdff99004b3f141fef54187",
+      "selector": ".success-actions",
+      "contextSelectors": [],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "book-online"
+      ],
+      "note": "Native actions after a booking confirmation: calendar, My bookings, booking management and another booking. Actual page pixels with 12px surrounding context.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "telegram-connected",
+      "src": "images/native-client/novice-telegram-connected-390.webp",
+      "viewportWidth": 390,
+      "width": 364,
+      "height": 175,
+      "sha256": "fc7e6e766ea993c91a091dff3a792ff0a12a54658f77f3240a1429feee492cdd",
+      "selector": "#manageTelegramConnect",
+      "contextSelectors": [
+        "#clientDataRights"
+      ],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "connect-telegram",
+        "client-reminder"
+      ],
+      "note": "Original Telegram connected status with the complete adjacent collapsed data-rights section to keep every crop at least 100px high without cutting neighbouring controls; no authorization or reminder delivery was executed.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "booking-confirmation",
+      "src": "images/native-client/novice-booking-confirmation-760.webp",
+      "viewportWidth": 760,
+      "width": 564,
+      "height": 221,
+      "sha256": "094d4948566e75a84ae938f8a02a1c9dd34309b5c0ef0bc1567fc54b3367bae3",
+      "selector": ".success-actions",
+      "contextSelectors": [],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "book-online"
+      ],
+      "note": "Native actions after a booking confirmation: calendar, My bookings, booking management and another booking. Actual page pixels with 12px surrounding context.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "telegram-connected",
+      "src": "images/native-client/novice-telegram-connected-760.webp",
+      "viewportWidth": 760,
+      "width": 726,
+      "height": 158,
+      "sha256": "73483d89bb8e3b9b0bcfc9c42df5ce1b064b0145495995b6e97180552ca83154",
+      "selector": "#manageTelegramConnect",
+      "contextSelectors": [
+        "#clientDataRights"
+      ],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "connect-telegram",
+        "client-reminder"
+      ],
+      "note": "Original Telegram connected status with the complete adjacent collapsed data-rights section to keep every crop at least 100px high without cutting neighbouring controls; no authorization or reminder delivery was executed.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "booking-confirmation",
+      "src": "images/native-client/novice-booking-confirmation-1440.webp",
+      "viewportWidth": 1440,
+      "width": 564,
+      "height": 221,
+      "sha256": "c0ad355b4ae416917c6c18e77e97b42522554e35689fff6a2614fb0694fcd84c",
+      "selector": ".success-actions",
+      "contextSelectors": [],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "book-online"
+      ],
+      "note": "Native actions after a booking confirmation: calendar, My bookings, booking management and another booking. Actual page pixels with 12px surrounding context.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "telegram-connected",
+      "src": "images/native-client/novice-telegram-connected-1440.webp",
+      "viewportWidth": 1440,
+      "width": 682,
+      "height": 158,
+      "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162",
+      "selector": "#manageTelegramConnect",
+      "contextSelectors": [
+        "#clientDataRights"
+      ],
+      "nativePadding": 12,
+      "articleSlugs": [
+        "connect-telegram",
+        "client-reminder"
+      ],
+      "note": "Original Telegram connected status with the complete adjacent collapsed data-rights section to keep every crop at least 100px high without cutting neighbouring controls; no authorization or reminder delivery was executed.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "contact-specialist",
+      "src": "images/native-client/novice-contact-specialist-390.webp",
+      "viewportWidth": 390,
+      "width": 322,
+      "height": 117,
+      "sha256": "5727dcb698555e3c3b0a7621272e61163f7f31b0475eea70c9e02dc9673c4034",
+      "selector": ".client-booking-actions",
+      "contextSelectors": [],
+      "nativePadding": {
+        "top": 0,
+        "right": 12,
+        "bottom": 12,
+        "left": 12
+      },
+      "articleSlugs": [
+        "contact-specialist"
+      ],
+      "note": "Native My bookings actions and one Сообщения button. Original 16px internal top padding, 12px external side and bottom padding; no cut-off price text. No conversation was opened or sent.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "contact-specialist",
+      "src": "images/native-client/novice-contact-specialist-760.webp",
+      "viewportWidth": 760,
+      "width": 680,
+      "height": 117,
+      "sha256": "6360fa041393f4dbc1c1217366d53ed2a0374a23db22cbd3da1ea1b7ed2fb18e",
+      "selector": ".client-booking-actions",
+      "contextSelectors": [],
+      "nativePadding": {
+        "top": 0,
+        "right": 12,
+        "bottom": 12,
+        "left": 12
+      },
+      "articleSlugs": [
+        "contact-specialist"
+      ],
+      "note": "Native My bookings actions and one Сообщения button. Original 16px internal top padding, 12px external side and bottom padding; no cut-off price text. No conversation was opened or sent.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    },
+    {
+      "key": "contact-specialist",
+      "src": "images/native-client/novice-contact-specialist-1440.webp",
+      "viewportWidth": 1440,
+      "width": 359,
+      "height": 117,
+      "sha256": "5789ab203bcceb0e90df47cb7b6a45d7f56a5e7f0db081cbbef86c17cf504f58",
+      "selector": ".client-booking-actions",
+      "contextSelectors": [],
+      "nativePadding": {
+        "top": 0,
+        "right": 12,
+        "bottom": 12,
+        "left": 12
+      },
+      "articleSlugs": [
+        "contact-specialist"
+      ],
+      "note": "Native My bookings actions and one Сообщения button. Original 16px internal top padding, 12px external side and bottom padding; no cut-off price text. No conversation was opened or sent.",
+      "kind": "screenshot",
+      "pixelPreserving": true
+    }
+  ],
+  "blockedExternalRequests": [],
+  "sources": {
+    "index.html": "8d916b7d68453122a4cfd491951780d11f9500e288ded7186a12c6b9ba2a8532",
+    "redirect.js": "aeefeb3e6e63b96c8af62c2f2a0e47d009b9be9471915fae6f8bd7fc87428d1d",
+    "styles.css": "7f53050a7dce912f9d5ea3327f22ca444056dccc2540d9b512ff4340d9a95982",
+    "client-themes.css": "d387cea0f7f7750dfe275e3d74994a29efd482cb4ee7963bba2ac3a2b9e7db0b",
+    "client-rose-surfaces.css": "b355677a5a5414299e0334f182c15bb01a29336f27b335aa80bfb0fc6514ef03",
+    "code-scanner.css": "7484c62bccb092681a0d26a1c79b65b0d03b6c2d44e998995674c6d318dfc30c",
+    "booking-widgets.js": "ac2d9f0150d355813c9c81380195a088b27916418054386cd3e58d221ac84eaa",
+    "ui-icons.svg": "2bf10ce00a1c540f4e49e1bc491fd28b5e420ab0817fbb1c0e8ff8bb70cdfcb6",
+    "vendor/supabase-2.112.4.min.js": "9a8142ffedb319a3ac0d4a8a123c9c2f7ffdb0e1e86cd9553889911b647175f6",
+    "theme-catalog.js": "5947c3256f20ff7dc33f078df32e156bf056d3a499a25f4ebfca5282c35f7845",
+    "site-update.js": "d6f9d131e3042710013778f2dbe9545ee1cf6cb3279f6f82b241203f5d703c7e",
+    "reliability.js": "149b13b32fae04bbbe845ad3e1a4b0e5698b3ea42f4ea55041406194306ad16b",
+    "group-bookings.js": "1a052f1c895876f600ab85237d34570b0d47717e148fdb6c13cb8b4146de4033",
+    "telegram-auth.js": "94efbdfea2d5665d03de8b69f99a06a87e4432875936420936b4f8eb28b796f9",
+    "code-scanner.js": "ffe79f0505312d83c06b28283cd9748cfbd9d806e84d65e40e9363e27f008116",
+    "app.js": "6431e35e826a17e341ce517b065164cbcbc0a3e9e41242d7c6f83c354ce28726",
+    "client-offline-flexible.js": "d55363c24a0f490d96b6c2abdb366ff5a38cfe3099225ad2b8b47f57fae541a7",
+    "icon.svg": "5b8aa9ba2e6516905fb50778bfcbaf79eaef38722bbd31d7ce6b3a9d708b64f0",
+    "booking.html": "ddc155a97c4284643c8a4a1c7c34014f103b717b486b709173caf60e5eb60c46",
+    "booking.js": "c195b09e158a713e7828ba718a4f083f7e033ef207434f5525b1c3ec5082169e",
+    "my-bookings.html": "ee28d428ca482a7da4bfae78f1459bd78949da39488760eb532e9bbf02420db2",
+    "social-auth.js": "fafd78acb7c243db89cc8f2d1c48a65cc2d2f40c7a7ac16a6010c348ecea9b82",
+    "my-bookings.js": "5f6a4536d39fa4dbe832937df52a4fcebdcb4536aa45135037f0e2d2d0aa3818"
+  },
+  "limitations": [
+    "Screenshots use unmodified local client UI and fictional in-memory fixture responses. No real booking, login, Telegram authorization, reminder delivery or conversation was executed. Connected state comes from auth-config fixture response."
+  ],
+  "currentRunCaptureKeys": [
+    "contact-specialist"
+  ],
+  "reusedCaptureProof": {
+    "harnessSources": {
+      "help/tools/capture-novice-client.mjs": "8e69b4b9edd762f819b7cd7719f85377bbdd338546b537ad7f54de62b256fcf8",
+      "help/tools/native-client-capture-fixture.mjs": "267f36134ccb436d71d2a5181d89348716cd521de5d3ead7c7d49eae4c1d0423"
+    },
+    "sources": {
+      "index.html": "8d916b7d68453122a4cfd491951780d11f9500e288ded7186a12c6b9ba2a8532",
+      "redirect.js": "aeefeb3e6e63b96c8af62c2f2a0e47d009b9be9471915fae6f8bd7fc87428d1d",
+      "styles.css": "7f53050a7dce912f9d5ea3327f22ca444056dccc2540d9b512ff4340d9a95982",
+      "client-themes.css": "d387cea0f7f7750dfe275e3d74994a29efd482cb4ee7963bba2ac3a2b9e7db0b",
+      "client-rose-surfaces.css": "b355677a5a5414299e0334f182c15bb01a29336f27b335aa80bfb0fc6514ef03",
+      "code-scanner.css": "7484c62bccb092681a0d26a1c79b65b0d03b6c2d44e998995674c6d318dfc30c",
+      "booking-widgets.js": "ac2d9f0150d355813c9c81380195a088b27916418054386cd3e58d221ac84eaa",
+      "ui-icons.svg": "2bf10ce00a1c540f4e49e1bc491fd28b5e420ab0817fbb1c0e8ff8bb70cdfcb6",
+      "vendor/supabase-2.112.4.min.js": "9a8142ffedb319a3ac0d4a8a123c9c2f7ffdb0e1e86cd9553889911b647175f6",
+      "theme-catalog.js": "5947c3256f20ff7dc33f078df32e156bf056d3a499a25f4ebfca5282c35f7845",
+      "site-update.js": "d6f9d131e3042710013778f2dbe9545ee1cf6cb3279f6f82b241203f5d703c7e",
+      "reliability.js": "149b13b32fae04bbbe845ad3e1a4b0e5698b3ea42f4ea55041406194306ad16b",
+      "group-bookings.js": "1a052f1c895876f600ab85237d34570b0d47717e148fdb6c13cb8b4146de4033",
+      "telegram-auth.js": "94efbdfea2d5665d03de8b69f99a06a87e4432875936420936b4f8eb28b796f9",
+      "code-scanner.js": "ffe79f0505312d83c06b28283cd9748cfbd9d806e84d65e40e9363e27f008116",
+      "app.js": "6431e35e826a17e341ce517b065164cbcbc0a3e9e41242d7c6f83c354ce28726",
+      "client-offline-flexible.js": "d55363c24a0f490d96b6c2abdb366ff5a38cfe3099225ad2b8b47f57fae541a7",
+      "icon.svg": "5b8aa9ba2e6516905fb50778bfcbaf79eaef38722bbd31d7ce6b3a9d708b64f0",
+      "booking.html": "ddc155a97c4284643c8a4a1c7c34014f103b717b486b709173caf60e5eb60c46",
+      "booking.js": "c195b09e158a713e7828ba718a4f083f7e033ef207434f5525b1c3ec5082169e",
+      "my-bookings.html": "ee28d428ca482a7da4bfae78f1459bd78949da39488760eb532e9bbf02420db2",
+      "social-auth.js": "fafd78acb7c243db89cc8f2d1c48a65cc2d2f40c7a7ac16a6010c348ecea9b82",
+      "my-bookings.js": "5f6a4536d39fa4dbe832937df52a4fcebdcb4536aa45135037f0e2d2d0aa3818"
+    },
+    "captures": [
+      {
+        "src": "images/native-client/novice-booking-confirmation-390.webp",
+        "sha256": "0e4609385623a721c9dbc3e997547319d5e85d8fcbdff99004b3f141fef54187"
+      },
+      {
+        "src": "images/native-client/novice-telegram-connected-390.webp",
+        "sha256": "fc7e6e766ea993c91a091dff3a792ff0a12a54658f77f3240a1429feee492cdd"
+      },
+      {
+        "src": "images/native-client/novice-booking-confirmation-760.webp",
+        "sha256": "094d4948566e75a84ae938f8a02a1c9dd34309b5c0ef0bc1567fc54b3367bae3"
+      },
+      {
+        "src": "images/native-client/novice-telegram-connected-760.webp",
+        "sha256": "73483d89bb8e3b9b0bcfc9c42df5ce1b064b0145495995b6e97180552ca83154"
+      },
+      {
+        "src": "images/native-client/novice-booking-confirmation-1440.webp",
+        "sha256": "c0ad355b4ae416917c6c18e77e97b42522554e35689fff6a2614fb0694fcd84c"
+      },
+      {
+        "src": "images/native-client/novice-telegram-connected-1440.webp",
+        "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162"
+      }
+    ],
+    "reason": "Only the contact-specialist crop top padding changed; other six screenshots are retained from the immediately preceding successful run."
+  },
+  "fixtureAppointment": {
+    "date": "2026-10-07",
+    "time": "14:00",
+    "timezone": "Europe/Samara",
+    "changeDeadline": "2026-10-07T02:00:00+04:00"
+  },
+  "messagesButtonText": "Сообщения",
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/index.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/redirect.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking-widgets.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/group-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/app.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-offline-flexible.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_catalog_v5",
+      "status": 200,
+      "rpc": "get_public_minuta_catalog_v5"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_service_cards_v159",
+      "status": 200,
+      "rpc": "get_public_service_cards_v159"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_group_events",
+      "status": 200,
+      "rpc": "get_public_minuta_group_events"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/book_minuta_appointment",
+      "status": 200,
+      "rpc": "book_minuta_appointment"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management",
+      "status": 200,
+      "rpc": "get_booking_management"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/record_minuta_booking_legal_acceptance_v110",
+      "status": 200,
+      "rpc": "record_minuta_booking_legal_acceptance_v110"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/bootstrap_client_access",
+      "status": 200,
+      "rpc": "bootstrap_client_access"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "POST",
+      "path": "/functions/v1/telegram-client-notify/event",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management_v2",
+      "status": 200,
+      "rpc": "get_booking_management_v2"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/social-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/restore_client_session",
+      "status": 200,
+      "rpc": "restore_client_session"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_client_bookings_v3",
+      "status": 200,
+      "rpc": "get_client_bookings_v3"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/index.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/redirect.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking-widgets.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/group-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/app.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-offline-flexible.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_catalog_v5",
+      "status": 200,
+      "rpc": "get_public_minuta_catalog_v5"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_service_cards_v159",
+      "status": 200,
+      "rpc": "get_public_service_cards_v159"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_group_events",
+      "status": 200,
+      "rpc": "get_public_minuta_group_events"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/book_minuta_appointment",
+      "status": 200,
+      "rpc": "book_minuta_appointment"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management",
+      "status": 200,
+      "rpc": "get_booking_management"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/record_minuta_booking_legal_acceptance_v110",
+      "status": 200,
+      "rpc": "record_minuta_booking_legal_acceptance_v110"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/bootstrap_client_access",
+      "status": 200,
+      "rpc": "bootstrap_client_access"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "POST",
+      "path": "/functions/v1/telegram-client-notify/event",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management_v2",
+      "status": 200,
+      "rpc": "get_booking_management_v2"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/social-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/restore_client_session",
+      "status": 200,
+      "rpc": "restore_client_session"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_client_bookings_v3",
+      "status": 200,
+      "rpc": "get_client_bookings_v3"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/index.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/redirect.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking-widgets.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/group-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/code-scanner.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/app.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-offline-flexible.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_catalog_v5",
+      "status": 200,
+      "rpc": "get_public_minuta_catalog_v5"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_service_cards_v159",
+      "status": 200,
+      "rpc": "get_public_service_cards_v159"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_public_minuta_group_events",
+      "status": 200,
+      "rpc": "get_public_minuta_group_events"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_available_slots_v101",
+      "status": 200,
+      "rpc": "get_available_slots_v101"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/book_minuta_appointment",
+      "status": 200,
+      "rpc": "book_minuta_appointment"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management",
+      "status": 200,
+      "rpc": "get_booking_management"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/record_minuta_booking_legal_acceptance_v110",
+      "status": 200,
+      "rpc": "record_minuta_booking_legal_acceptance_v110"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/track_public_booking_funnel_event",
+      "status": 200,
+      "rpc": "track_public_booking_funnel_event"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/upsert_public_booking_presence",
+      "status": 200,
+      "rpc": "upsert_public_booking_presence"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/bootstrap_client_access",
+      "status": 200,
+      "rpc": "bootstrap_client_access"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/functions/v1/telegram-client-notify/event",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/telegram-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/booking.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_yookassa_payment_capability",
+      "status": 200,
+      "rpc": "get_yookassa_payment_capability"
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_booking_management_v2",
+      "status": 200,
+      "rpc": "get_booking_management_v2"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/functions/v1/telegram-client-notify/auth-config",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/set_minuta_booking_client_timezone",
+      "status": 200,
+      "rpc": "set_minuta_booking_client_timezone"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.html",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/styles.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-themes.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/client-rose-surfaces.css",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/ui-icons.svg",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/vendor/supabase-2.112.4.min.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/config.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/site-update.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/reliability.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/theme-catalog.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/social-auth.js",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/my-bookings.js",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/restore_client_session",
+      "status": 200,
+      "rpc": "restore_client_session"
+    },
+    {
+      "method": "GET",
+      "path": "/minuta-online-booking/icon.svg",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/rest/v1/rpc/get_client_bookings_v3",
+      "status": 200,
+      "rpc": "get_client_bookings_v3"
+    }
+  ],
+  "unsupported": [],
+  "blockedMutations": [],
+  "discardedTelemetry": [
+    "upsert_public_booking_presence",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "upsert_public_booking_presence",
+    "telegram-event",
+    "upsert_public_booking_presence",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "upsert_public_booking_presence",
+    "telegram-event",
+    "upsert_public_booking_presence",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "track_public_booking_funnel_event",
+    "upsert_public_booking_presence",
+    "telegram-event"
+  ],
+  "harnessSources": {
+    "help/tools/capture-novice-client.mjs": "7eca8db46cf444a8c20a5611a6f6bbefd770c95b4854e69712a1bd2f6c50b89b",
+    "help/tools/native-client-capture-fixture.mjs": "267f36134ccb436d71d2a5181d89348716cd521de5d3ead7c7d49eae4c1d0423"
+  }
+}

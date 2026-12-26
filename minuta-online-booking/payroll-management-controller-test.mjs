@@ -124,6 +124,8 @@ function controller(dom, rpc, overrides = {}) {
   assert.equal(dom.elements.payrollAccruedTotal.textContent, '32 500 ₽');
   assert.equal(dom.elements.payrollPaidTotal.textContent, '12 000 ₽');
   assert.equal(dom.elements.payrollDebtTotal.textContent, '20 500 ₽');
+  assert.match(dom.elements.payrollPeriodsList.innerHTML, /Начислено .*Долг /);
+  assert.doesNotMatch(dom.elements.payrollPeriodsList.innerHTML, /Рассчитано|К начислению|ещё не начислено/);
   assert.match(dom.elements.payrollPeriodsList.innerHTML, /Частично выплачено/);
   assert.doesNotMatch(dom.elements.payrollPeriodsList.innerHTML, /data-payroll-status|Отметить выплату/);
   assert.match(dom.elements.payrollAuditList.innerHTML, /Выплата зарплаты/);
@@ -142,6 +144,11 @@ function controller(dom, rpc, overrides = {}) {
     return name === 'get_minuta_payroll_ledger_workspace_v136' ? { data:value, error:null } : { data:{ organization_id:'org-approval' }, error:null };
   }, { confirmAction: () => true });
   await instance.setOrganization({ id:'org-approval' });
+  const [draftCard, recoveryCard] = dom.elements.payrollPeriodsList.innerHTML.split('</article>');
+  assert.match(draftCard, /Черновик · ещё не начислено/);
+  assert.match(draftCard, /Рассчитано <b>1\s000 ₽<\/b>.*Выплачено <b>0 ₽<\/b>.*К начислению <b>1\s000 ₽/);
+  assert.doesNotMatch(draftCard, /Начислено|Долг/);
+  assert.match(recoveryCard, /Начислено .*Долг .*Нужно восстановить начисление/);
   assert.match(dom.elements.payrollPeriodsList.innerHTML, /data-payroll-approve-accrue="period-draft"[^>]*>Утвердить и начислить/);
   assert.match(dom.elements.payrollPeriodsList.innerHTML, /data-payroll-accrue="period-approved"[^>]*>Восстановить начисление/);
   instance.bind();

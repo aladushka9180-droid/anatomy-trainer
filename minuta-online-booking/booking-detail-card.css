@@ -125,6 +125,8 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
 }
 @media(min-width:600px) and (max-width:760px) {
   #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .booking-sheet-panel { width:min(640px,calc(100% - 32px)); }
+  /* Keep the action grid on one layer to prevent 1px jitter in the scrollable sheet. */
+  #bookingSheet.booking-sheet-reference .detail-card-quick-actions:has([data-repeat-booking]) { will-change:transform; }
 }
 @media(prefers-reduced-motion:reduce) { #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) * { scroll-behavior:auto; transition:none; } }
 
