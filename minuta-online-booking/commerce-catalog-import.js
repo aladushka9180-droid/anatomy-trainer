@@ -50,9 +50,15 @@ export function previewImport(matrix,mapping=guessColumns(matrix[0]||[]),existin
  const rows=matrix.slice(1).map((cells,index)=>({cells,index})).filter(({cells})=>cells.some(v=>String(v??'').trim())).map(({cells,index})=>{
   const get=field=>String(cells[mapping[field]]??'').trim(),sku=get('sku'),id=get('inventory_item_id');
   const previous=existing.find(row=>id?row.id===id:sku&&normalized(row.sku)===normalized(sku));
-  const unit=get('unit')||previous?.unit||'piece',sale_unit=get('sale_unit')||unit;
-  const item={inventory_item_id:id||previous?.id||null,name:get('name'),sku,unit,sale_unit,stock_per_sale_unit:get('stock_per_sale_unit')?decimal(get('stock_per_sale_unit')):1,
-   sale_price_minor:get('price')?moneyMinor(get('price')):null,purpose:get('purpose')||'retail',category:get('category'),group_key:get('group_key'),variant_label:get('variant_label'),icon:get('icon')||'box',photo_url:get('photo_url'),description:get('description'),metadata_version:previous?.metadata_version??0};
+  // Import sends complete cards. Unmapped columns must not overwrite existing metadata.
+  const mapped=field=>Number.isInteger(mapping[field])&&mapping[field]>=0;
+  const value=(field,fallback='')=>mapped(field)?get(field):previous?.[field]??fallback;
+  const unit=get('unit')||previous?.unit||'piece',sale_unit=get('sale_unit')||previous?.sale_unit||unit;
+  const item={inventory_item_id:id||previous?.id||null,name:get('name'),sku:value('sku'),unit,sale_unit,
+   stock_per_sale_unit:get('stock_per_sale_unit')?decimal(get('stock_per_sale_unit')):previous?.stock_per_sale_unit??1,
+   sale_price_minor:mapped('price')?(get('price')?moneyMinor(get('price')):null):previous?.sale_price_minor??null,
+   purpose:get('purpose')||previous?.purpose||'retail',category:value('category'),group_key:value('group_key'),variant_label:value('variant_label'),
+   icon:get('icon')||previous?.icon||'box',photo_url:value('photo_url'),description:value('description'),metadata_version:previous?.metadata_version??0};
   const rowErrors=validateItem(item,existing);
   if(get('price')&&item.sale_price_minor===null)rowErrors.push('Цена: положительное число до двух знаков после запятой.');
   const key=normalized(sku);if(key&&seen.has(key))rowErrors.push('Артикул повторяется в файле.');if(key)seen.add(key);
