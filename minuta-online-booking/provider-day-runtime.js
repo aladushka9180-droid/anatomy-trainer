@@ -43,7 +43,16 @@ function create(p){
  function state(date,base){const d=day(date);if(!d?.hasOverride)return base;const closures=d.closures.map(o=>({off_date:date,all_day:o.allDay,start_time:o.start,end_time:o.end}));return {weekly:{...base.weekly,enabled:true,start_time:d.start,end_time:d.end,break_start:d.breakStart,break_end:d.breakEnd,slot_interval_minutes:d.slotInterval},fullDayOff:closures.find(o=>o.all_day),partialDayOff:closures.some(o=>!o.all_day),working:d.working};}
  function closures(date,base){const d=day(date);return d?.hasOverride?d.closures.map(o=>({off_date:date,all_day:o.allDay,start_time:o.start,end_time:o.end})):base.filter(o=>o.off_date===date);}
  function markup(date,label){const c=reset();return c&&c.date===date&&date>=p.today()&&available&&p.canWrite(c)?controller.markup({date,label}):'';}
- function prepare(form,c){if(!c)return;requireCurrent(c);form.dataset.dayException=JSON.stringify(c);for(const id of ['newBookingDate','newBookingLocation','newBookingOccurrences']){const el=form.querySelector('#'+id);if(el){if(id==='newBookingOccurrences')el.value='1';el.disabled=true;}}const note=document.createElement('p');note.className='booking-time-warning';note.textContent='Разовая запись на выбранную дату. Остальная онлайн-запись останется закрытой.';form.prepend(note);}
+ function prepare(form,c){if(!c)return;requireCurrent(c);form.dataset.dayException=JSON.stringify(c);for(const id of ['newBookingDate','newBookingLocation','newBookingOccurrences']){const el=form.querySelector('#'+id);if(el){if(id==='newBookingOccurrences')el.value='1';el.disabled=true;}}const note=document.createElement('p');note.className='booking-time-warning';note.id='newBookingDayNote';
+  const client=document.createElement('span');
+  client.textContent='Разовая запись на выбранную дату. Остальная онлайн-запись останется закрытой.';
+  const block=document.createElement('span');
+  block.textContent='Вы займёте время для себя. Онлайн-запись на этот день останется закрытой.';
+  client.dataset.mode='client';
+  block.dataset.mode='block';
+  note.append(client,block);
+  form.prepend(note);
+ }
  function exception(form){const value=form?.dataset.dayException;if(!value)return null;const c=JSON.parse(value);requireCurrent(c);return c;}
  async function slots(args,form,duration){const c=exception(form);if(c)return p.db.rpc('get_minuta_day_exception_slots_v192',{...params(c),p_date:c.date,p_service:args?.p_service||null,p_duration:duration});const n=reset();if(!n||!available||!p.services().some(s=>s.id===args.p_service))return null;
  const booking=args.p_ignore_booking?p.bookings().find(b=>b.id===args.p_ignore_booking):null;

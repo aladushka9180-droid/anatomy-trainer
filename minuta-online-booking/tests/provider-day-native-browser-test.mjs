@@ -8,6 +8,7 @@ const scenario=`
 browser=await chromium.launch({headless:true});
 try{
  const f=await fixture();const page=f.page;
+ await page.addStyleTag({content:${JSON.stringify(fs.readFileSync(new URL('../provider-day-actions.css',import.meta.url),'utf8'))}});
  await page.addScriptTag({content:${JSON.stringify(controller)}});await page.addScriptTag({content:${JSON.stringify(runtime)}});
  await page.evaluate(async()=>{
   selectedDate='2026-12-01';hold='none';
@@ -30,8 +31,10 @@ try{
  const hours=await page.evaluate(()=>effects.find(e=>e.name==='save_minuta_provider_day_v192'));assert.equal(hours.args.p_date,'2026-12-01');assert.equal(hours.args.p_start,'11:00');assert.equal(hours.pendingStored,true);
  await page.locator('[data-schedule-day-action="booking"]').click();await page.locator('[data-new-booking-time="14:00"]').waitFor();assert.equal(await page.locator('#newBookingDate').isDisabled(),true,'one-off date stays fixed');assert.equal(await page.locator('#newBookingOccurrences').inputValue(),'1');assert.equal(await page.locator('#newBookingOccurrences').isDisabled(),true,'one-off recurrence stays fixed');
  await page.locator('#newBookingName').fill('Тестовый клиент');await page.locator('#newBookingPhone').fill('+7 999 000-00-01');await page.locator('[data-new-booking-time="14:00"]').click();await page.locator('#newBookingForm button[type=submit]').click();
+ assert.match(await page.locator('#newBookingDayNote span:visible').innerText(), /Разовая запись/);
  const client=await page.evaluate(()=>effects.find(e=>e.kind==='one-off-client-write'));assert.ok(client?.payload.dayException);assert.equal(client.payload.date,'2026-12-01');assert.equal(client.payload.durationMinutes,60);
  await page.evaluate(()=>closeBookingSheet());await page.locator('[data-schedule-day-action="block"]').click();await page.locator('[data-new-booking-time="14:00"]').waitFor();await page.locator('[data-new-booking-time="14:00"]').click();await page.locator('#newBookingForm button[type=submit]').click();
+ assert.match(await page.locator('#newBookingDayNote span:visible').innerText(), /для себя/);
  const block=await page.evaluate(()=>effects.find(e=>e.name==='block_minuta_day_exception_v192'));assert.ok(block);assert.equal(block.args.p_location,'fixture-location');assert.equal(block.args.p_date,'2026-12-01');assert.equal(block.args.p_duration,60);
  assert.equal(await page.evaluate(()=>effects.some(e=>e.name==='create_minuta_historical_booking')),false);assert.deepEqual(f.traffic,[]);assert.deepEqual(f.errors,[]);
  await f.context.close();console.log('PASS: actual native form and day runtime: hours, future client request, client-free block, fixed date/branch, single occurrence, no historical or real network writes');
