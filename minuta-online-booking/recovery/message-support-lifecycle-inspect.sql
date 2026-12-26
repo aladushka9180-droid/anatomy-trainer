@@ -6,7 +6,7 @@ with tables as (
  select p.oid::regprocedure::text signature, pg_get_userbyid(p.proowner) owner,p.prosecdef definer,p.proconfig config,p.proacl::text acl,
  md5(replace(p.prosrc,chr(13),'')) body,has_function_privilege('anon',p.oid,'EXECUTE') anon,has_function_privilege('authenticated',p.oid,'EXECUTE') authenticated
  from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in
- ('minuta_message_provider_can_access_v162','minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162','get_minuta_support_capability_v1','list_minuta_support_conversations_v1','claim_minuta_support_request_v1','mark_minuta_support_message_read_v1','resolve_minuta_support_request_v1','set_minuta_support_agent_v162')
+ ('get_minuta_client_message_capability_v162','open_minuta_client_conversation_v162','open_minuta_client_support_v162','minuta_message_provider_can_access_v162','minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162','get_minuta_support_capability_v1','list_minuta_support_conversations_v1','claim_minuta_support_request_v1','mark_minuta_support_message_read_v1','resolve_minuta_support_request_v1','set_minuta_support_agent_v162')
 )
 select jsonb_build_object(
  'tables',(select jsonb_agg(to_jsonb(t) order by relname) from tables t),

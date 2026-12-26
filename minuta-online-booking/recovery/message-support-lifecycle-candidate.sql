@@ -27,6 +27,157 @@ begin
   raise exception using errcode='55000',message='support_privacy_definition_changed';
  end if;
 end $privacy_contract$;
+do $booking_guard$
+begin
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.get_minuta_client_message_capability_v162(text,text)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('36a92d3c9fe933dacba42eb03c848768','8a162ff950e14410f12d115fb341dbed')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.open_minuta_client_conversation_v162(text,text,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('146cddb6d4d5b136d0f4a3428eb848b5','b58c6fe3ff52e1d13160325ba56f86ad')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.open_minuta_client_support_v162(text,text,uuid,text,jsonb,boolean)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('7c4665373bb90ad6adcdd0398480670b','e5c411d4842e93e4e6d5eec4446992bc')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+end $booking_guard$;
+create or replace function public.get_minuta_client_message_capability_v162(
+  p_session_token text,p_booking_code text default null
+) returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_identity record;v_booking public.bookings%rowtype;v_organization uuid;
+  v_client_enabled boolean:=false;v_support_enabled boolean:=false;
+begin
+  select * into v_identity from public.minuta_message_client_identity_v162(p_session_token);
+  if v_identity.session_id is null then raise exception using errcode='42501',message='invalid_client_session'; end if;
+  if p_booking_code is not null then
+    select * into v_booking from public.bookings where booking_code=btrim(p_booking_code);
+    if v_booking.id is null or not coalesce((
+      (v_identity.session_scope='booking' and v_identity.claimed_booking_id=v_booking.id)
+      or (v_identity.session_scope='organization' and v_booking.client_account_id=v_identity.client_account_id and v_booking.organization_id=v_identity.organization_id)
+      or (v_identity.session_scope='account' and v_booking.client_account_id=v_identity.client_account_id)
+    ),false) then raise exception using errcode='42501',message='message_booking_denied'; end if;
+    v_organization:=v_booking.organization_id;
+  elsif v_identity.session_scope='organization' then v_organization:=v_identity.organization_id;
+  elsif v_identity.session_scope='booking' then
+    select organization_id into v_organization from public.bookings where id=v_identity.claimed_booking_id;
+  end if;
+  if v_organization is not null then
+    select coalesce(settings.client_chat_enabled,false),coalesce(settings.support_enabled,false)
+      into v_client_enabled,v_support_enabled
+    from public.message_center_settings_v162 settings where settings.organization_id=v_organization;
+  elsif v_identity.session_scope='account' then
+    with accessible_organizations as (
+      select booking.organization_id from public.bookings booking
+      where booking.client_account_id=v_identity.client_account_id and booking.organization_id is not null
+      union
+      select conversation.organization_id from public.message_conversations_v162 conversation
+      where conversation.client_account_id=v_identity.client_account_id and conversation.organization_id is not null
+    )
+    select coalesce(bool_or(settings.client_chat_enabled),false),coalesce(bool_or(settings.support_enabled),false)
+      into v_client_enabled,v_support_enabled
+    from accessible_organizations allowed
+    join public.message_center_settings_v162 settings on settings.organization_id=allowed.organization_id;
+  end if;
+  return jsonb_build_object('client_chat_enabled',coalesce(v_client_enabled,false),
+    'support_enabled',coalesce(v_support_enabled,false),'media_enabled',false,'transcription_enabled',false);
+end
+$$;
+create or replace function public.open_minuta_client_conversation_v162(
+  p_session_token text,p_booking_code text,p_request_id uuid
+) returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_identity record;v_booking public.bookings%rowtype;v_conversation uuid;v_actor_key text;
+  v_hash text;v_response jsonb;v_created boolean:=false;
+begin
+  if p_request_id is null then raise exception using errcode='22023',message='invalid_message_request'; end if;
+  select * into v_identity from public.minuta_message_client_identity_v162(p_session_token);
+  if v_identity.session_id is null then raise exception using errcode='42501',message='invalid_client_session'; end if;
+  if char_length(btrim(coalesce(p_booking_code,''))) not between 1 and 80 then
+    raise exception using errcode='22023',message='invalid_booking_code';
+  end if;
+  select * into v_booking from public.bookings booking where booking.booking_code=btrim(p_booking_code);
+  if not found or not coalesce((
+    (v_identity.session_scope='booking' and v_identity.claimed_booking_id=v_booking.id)
+    or (v_identity.session_scope='organization' and v_booking.client_account_id=v_identity.client_account_id
+      and v_booking.organization_id=v_identity.organization_id)
+    or (v_identity.session_scope='account' and v_booking.client_account_id=v_identity.client_account_id)
+  ),false) then raise exception using errcode='42501',message='message_booking_denied'; end if;
+  if not exists(select 1 from public.message_center_settings_v162 settings
+    where settings.organization_id=v_booking.organization_id and settings.client_chat_enabled) then
+    raise exception using errcode='P0001',message='message_center_disabled';
+  end if;
+  v_actor_key:='client-session:'||v_identity.session_id::text;
+  v_hash:=encode(extensions.digest(convert_to(v_booking.id::text,'UTF8'),'sha256'),'hex');
+  perform pg_advisory_xact_lock(hashtextextended('message-request:'||v_actor_key||':'||p_request_id::text,16001));
+  v_response:=public.minuta_message_receipt_v162(v_actor_key,'open_client_conversation',p_request_id,v_hash);
+  if v_response is not null then return v_response; end if;
+  perform pg_advisory_xact_lock(hashtextextended('message-booking:'||v_booking.id::text,16002));
+  select id into v_conversation from public.message_conversations_v162
+  where conversation_kind='client' and primary_booking_id=v_booking.id;
+  if v_conversation is null then
+    insert into public.message_conversations_v162(
+      conversation_kind,organization_id,primary_booking_id,client_account_id,subject
+    ) values('client',v_booking.organization_id,v_booking.id,v_booking.client_account_id,'')
+    returning id into v_conversation;
+    v_created:=true;
+  end if;
+  perform public.minuta_message_ensure_booking_participants_v162(v_conversation,v_booking,null,null);
+  v_response:=jsonb_build_object('conversation_id',v_conversation,'kind','client','booking_code',v_booking.booking_code,
+    'created',v_created,'replayed',false);
+  insert into public.message_idempotency_receipts_v162(actor_key,operation,request_id,request_sha256,response)
+  values(v_actor_key,'open_client_conversation',p_request_id,v_hash,v_response);
+  insert into public.message_audit_events_v162(organization_id,conversation_id,actor_kind,actor_ref,event_type,request_id,details)
+  values(v_booking.organization_id,v_conversation,'client',v_actor_key,'conversation_opened',p_request_id,
+    jsonb_build_object('kind','client','booking_ref','booking:'||v_booking.id::text,'created',v_created));
+  return v_response;
+end
+$$;
+create or replace function public.open_minuta_client_support_v162(
+  p_session_token text,p_booking_code text,p_request_id uuid,p_message text,
+  p_diagnostics jsonb default '{}'::jsonb,p_diagnostics_consent boolean default false
+) returns jsonb language plpgsql volatile security definer set search_path to '' as $$
+declare v_identity record;v_booking public.bookings%rowtype;v_conversation uuid;v_participant uuid;v_support uuid;
+  v_actor_key text;v_hash text;v_response jsonb;v_diag jsonb:=coalesce(p_diagnostics,'{}'::jsonb);
+begin
+  select * into v_identity from public.minuta_message_client_identity_v162(p_session_token);
+  select * into v_booking from public.bookings where booking_code=btrim(coalesce(p_booking_code,''));
+  if v_identity.session_id is null or v_booking.id is null or p_request_id is null or not coalesce((
+    (v_identity.session_scope='booking' and v_identity.claimed_booking_id=v_booking.id)
+    or (v_identity.session_scope='organization' and v_booking.client_account_id=v_identity.client_account_id and v_booking.organization_id=v_identity.organization_id)
+    or (v_identity.session_scope='account' and v_booking.client_account_id=v_identity.client_account_id)
+  ),false) then raise exception using errcode='42501',message='message_support_denied'; end if;
+  if not exists(select 1 from public.message_center_settings_v162 where organization_id=v_booking.organization_id and support_enabled) then
+    raise exception using errcode='P0001',message='message_support_disabled';
+  end if;
+  if not public.minuta_message_diagnostics_valid_v162(v_diag)
+     or (not coalesce(p_diagnostics_consent,false) and v_diag<>'{}'::jsonb) then
+    raise exception using errcode='22023',message='invalid_support_diagnostics';
+  end if;
+  v_actor_key:='client-session:'||v_identity.session_id::text;
+  v_hash:=encode(extensions.digest(convert_to(concat_ws('|',v_booking.id,btrim(p_message),v_diag::text,p_diagnostics_consent),'UTF8'),'sha256'),'hex');
+  perform pg_advisory_xact_lock(hashtextextended('message-request:'||v_actor_key||':'||p_request_id::text,16001));
+  v_response:=public.minuta_message_receipt_v162(v_actor_key,'open_support',p_request_id,v_hash);
+  if v_response is not null then return v_response; end if;
+  insert into public.message_conversations_v162(conversation_kind,organization_id,primary_booking_id,client_account_id,subject)
+  values('support',v_booking.organization_id,v_booking.id,v_booking.client_account_id,'Техподдержка PrimeTime') returning id into v_conversation;
+  if v_identity.session_scope='booking' then
+    insert into public.message_participants_v162(conversation_id,participant_kind,booking_id,participant_role)
+    values(v_conversation,'booking_client',v_booking.id,'client') returning id into v_participant;
+  else
+    insert into public.message_participants_v162(conversation_id,participant_kind,client_account_id,participant_role)
+    values(v_conversation,'client_account',v_identity.client_account_id,'client') returning id into v_participant;
+  end if;
+  insert into public.message_support_requests_v162(
+    conversation_id,organization_id,requester_participant_id,diagnostics_consent_at,diagnostics_preview_sha256,diagnostics
+  ) values(v_conversation,v_booking.organization_id,v_participant,case when p_diagnostics_consent and v_diag<>'{}'::jsonb then now() end,
+    case when p_diagnostics_consent and v_diag<>'{}'::jsonb then encode(extensions.digest(convert_to(v_diag::text,'UTF8'),'sha256'),'hex') end,
+    case when p_diagnostics_consent then v_diag else '{}'::jsonb end) returning id into v_support;
+  perform public.minuta_send_message_core_v162(v_conversation,v_participant,'client',v_actor_key,p_request_id,p_message);
+  v_response:=jsonb_build_object('support_request_id',v_support,'conversation_id',v_conversation,
+    'state','waiting_for_human','diagnostics_attached',p_diagnostics_consent and v_diag<>'{}'::jsonb,
+    'created',true,'replayed',false);
+  insert into public.message_idempotency_receipts_v162 values(v_actor_key,'open_support',p_request_id,v_hash,v_response,now());
+  return v_response;
+end
+$$;
+
 do $legacy_guard$
 begin
  if not exists(select 1 from pg_proc where oid=to_regprocedure('public.claim_minuta_support_request_v162(uuid,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('1566e07824d6297b4b00d0261c5a59a9','57b26d0ee311280a9773198977786f5f')) then

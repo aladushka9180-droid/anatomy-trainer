@@ -44,7 +44,7 @@ try{
  // Establish the original access baseline only inside this isolated synthetic fixture.
  await db.query(read('supabase-migration-v162.sql').match(/create or replace function public\.minuta_message_provider_can_access_v162\(p_conversation uuid\).*?\$\$;/s)[0]);
  const baseline=read('supabase-migration-v162.sql');
- for(const name of ['minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162']){
+ for(const name of ['get_minuta_client_message_capability_v162','open_minuta_client_conversation_v162','open_minuta_client_support_v162','minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162']){
   const start=baseline.indexOf('create or replace function public.'+name+'(');
   await db.query(baseline.slice(start,baseline.indexOf('$$;',start)+3));
  }
@@ -53,7 +53,7 @@ try{
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
  await db.query(read('recovery/message-support-lifecycle-candidate.sql'));
  const migrated=await value(v162Definitions);
- assert.deepEqual(Object.keys(originals).filter(name=>originals[name]!==migrated[name]).sort(),['claim_minuta_support_request_v162','list_minuta_client_conversations_v162','minuta_message_client_can_access_v162','minuta_message_provider_can_access_v162','send_minuta_support_message_v162']);
+ assert.deepEqual(Object.keys(originals).filter(name=>originals[name]!==migrated[name]).sort(),['claim_minuta_support_request_v162','get_minuta_client_message_capability_v162','list_minuta_client_conversations_v162','minuta_message_client_can_access_v162','minuta_message_provider_can_access_v162','open_minuta_client_conversation_v162','open_minuta_client_support_v162','send_minuta_support_message_v162']);
  assert.equal(await value("select proacl::text from pg_proc where oid='public.minuta_message_provider_can_access_v162(uuid)'::regprocedure"),accessAcl);
  const restoreDefinition=await value("select pg_get_functiondef('public.get_minuta_support_capability_v1()'::regprocedure)");
  await db.query("create or replace function public.get_minuta_support_capability_v1() returns jsonb language sql stable security definer set search_path to '' as $$select '{\"changed\":true}'::jsonb$$");

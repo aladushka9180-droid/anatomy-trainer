@@ -22,6 +22,19 @@ begin
   raise exception using errcode='55000',message='support_privacy_definition_changed';
  end if;
 end $privacy_contract$;
+do $booking_guard$
+begin
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.get_minuta_client_message_capability_v162(text,text)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('36a92d3c9fe933dacba42eb03c848768','8a162ff950e14410f12d115fb341dbed')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.open_minuta_client_conversation_v162(text,text,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('146cddb6d4d5b136d0f4a3428eb848b5','b58c6fe3ff52e1d13160325ba56f86ad')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+ if not exists(select 1 from pg_proc where oid=to_regprocedure('public.open_minuta_client_support_v162(text,text,uuid,text,jsonb,boolean)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('7c4665373bb90ad6adcdd0398480670b','e5c411d4842e93e4e6d5eec4446992bc')) then
+  raise exception using errcode='55000',message='message_booking_definition_changed';
+ end if;
+end $booking_guard$;
+
 do $legacy_guard$
 begin
  if not exists(select 1 from pg_proc where oid=to_regprocedure('public.claim_minuta_support_request_v162(uuid,uuid)') and prosecdef and md5(replace(prosrc,chr(13),'')) in ('1566e07824d6297b4b00d0261c5a59a9','57b26d0ee311280a9773198977786f5f')) then
