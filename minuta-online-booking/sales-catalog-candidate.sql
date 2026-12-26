@@ -223,6 +223,7 @@ declare a uuid;seller uuid;fp text;c public.sales_carts_candidate%rowtype;r json
   i public.inventory_items%rowtype;m public.sales_catalog_items_candidate%rowtype;account public.financial_accounts%rowtype;
   qty numeric;stock_qty numeric;price numeric;discount numeric;subtotal numeric;total numeric:=0;row_total bigint;
   idx integer:=0;result jsonb;movement jsonb;sale uuid;line uuid;txn uuid;revenue uuid;child_request uuid;lock_row record;
+  movement_ids uuid[];movement_key bigint;
 begin
   a:=public.require_minuta_sales_candidate(p_organization,true);seller:=coalesce(p_seller,a);
   if p_request_id is null or coalesce(p_payment_method,'') not in('cash','manual') or p_payment_account is null then
@@ -253,9 +254,21 @@ begin
   if p_booking is not null and not exists(select 1 from public.bookings where id=p_booking and organization_id=p_organization
     and client_account_id is not distinct from p_client_account) then raise exception using errcode='42501',message='commercial_booking_mismatch';end if;
   expanded:=public.expand_minuta_sales_lines_candidate(p_organization,p_lines);
-  -- v130 lock hierarchy: global shared -> organization -> ordered item rows -> ordered warehouse/item locks.
+  -- A replay already returned above. Reserve all child stock keys before the
+  -- organization lock, in stable order even when concurrent carts overlap.
+  select array_agg(md5((case when n=1 then p_request_id
+    else md5('sales-cart-candidate:'||p_request_id::text||':'||n)::uuid end)::text||':inventory')::uuid order by n)
+    into movement_ids from generate_series(1,jsonb_array_length(expanded)) n;
   perform pg_advisory_xact_lock_shared(13000);
+  for movement_key in select distinct hashtextextended(p_organization::text||':'||k::text,8200)
+    from unnest(movement_ids) k order by 1 loop
+    perform pg_advisory_xact_lock(movement_key);
+  end loop;
   perform pg_advisory_xact_lock(hashtextextended(p_organization::text,13001));
+  if exists(select from public.inventory_movements where organization_id=p_organization and request_id=any(movement_ids))
+    or cardinality(movement_ids)<>(select count(distinct k) from unnest(movement_ids) k) then
+    raise exception using errcode='23505',message='inventory_request_conflict';
+  end if;
   perform 1 from public.inventory_items where organization_id=p_organization and id in(
     select (value->>'inventory_item_id')::uuid from jsonb_array_elements(expanded)) order by id for update;
   for lock_row in select distinct (value->>'warehouse_id')::uuid warehouse_id,(value->>'inventory_item_id')::uuid item_id
@@ -320,7 +333,7 @@ begin
       values(p_organization,p_booking,p_client_account,seller,'paid',p_payment_method,p_payment_account,
         (r->>'subtotal_minor')::bigint,(r->>'discount_minor')::bigint,(r->>'total_minor')::bigint,child_request,fp,c.occurred_at) returning id into sale;
       movement:=public.apply_minuta_stock_movement(p_organization,(r->>'warehouse_id')::uuid,(r->>'inventory_item_id')::uuid,
-        'write_off',(r->>'stock_quantity')::numeric,null,'Продажа '||sale::text,md5(child_request::text||':inventory')::uuid);
+        'write_off',(r->>'stock_quantity')::numeric,null,'Продажа '||sale::text,movement_ids[idx]);
       insert into public.commercial_sale_lines(organization_id,sale_id,item_kind,inventory_item_id,warehouse_id,inventory_movement_id,
         item_name,quantity,unit_price_minor,subtotal_minor,discount_minor,total_minor)
       values(p_organization,sale,'inventory_item',(r->>'inventory_item_id')::uuid,(r->>'warehouse_id')::uuid,(movement->>'id')::bigint,
@@ -670,9 +683,23 @@ begin
   patched:=replace(patched,'  v_remaining_quantity:=v_line.quantity-v_line.refunded_quantity;',$precision$  if exists(
     select 1 from public.sales_cart_lines_candidate frozen where frozen.organization_id=p_organization and frozen.sale_id=p_sale
       and (p_quantity::text in('NaN','Infinity','-Infinity') or p_quantity<>round(p_quantity,3)
+        or (frozen.sale_unit in('piece','pack') and p_quantity<>trunc(p_quantity))
         or p_quantity*frozen.stock_per_sale_unit<>round(p_quantity*frozen.stock_per_sale_unit,3))
   ) then raise exception using errcode='22023',message='catalog_stock_precision_invalid';end if;
   v_remaining_quantity:=v_line.quantity-v_line.refunded_quantity;$precision$);
+  needle:='    v_movement:=public.apply_minuta_stock_movement(';
+  if length(patched)-length(replace(patched,needle,''))<>length(needle)
+    or strpos(patched,'catalog_stock_precision_invalid')=0 then
+    raise exception using errcode='55000',message='sales_catalog_exact_refund_body_required';end if;
+  patched:=replace(patched,needle,$reserve$    -- Parent replay has returned. Never adopt another receipt.
+    perform pg_advisory_xact_lock_shared(13000);
+    perform pg_advisory_xact_lock(hashtextextended(p_organization::text||':'||md5(p_request_id::text||':inventory-return')::uuid::text,8200));
+    perform pg_advisory_xact_lock(hashtextextended(p_organization::text,13001));
+    if exists(select from public.inventory_movements where organization_id=p_organization
+      and request_id=md5(p_request_id::text||':inventory-return')::uuid) then
+      raise exception using errcode='23505',message='inventory_request_conflict';
+    end if;
+$reserve$||needle);
   execute patched;
   execute format('comment on function public.refund_minuta_commercial_sale_v147(uuid,uuid,numeric,bigint,text,uuid) is %L',
     'sales-catalog-candidate-refund:md5='||(select md5(prosrc) from pg_proc

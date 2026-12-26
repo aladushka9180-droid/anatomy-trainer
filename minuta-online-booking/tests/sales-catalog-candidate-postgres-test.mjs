@@ -12,6 +12,7 @@ const proof={engine:'PostgreSQL17',synthetic:true,productionWritten:false,checks
 const check=(name)=>{proof.checks.push(name);console.log(`PASS ${name}`);};
 const expectError=async(fn,message,code) => assert.rejects(fn,e=>e.message===message && (!code||e.code===code));
 const counts=async()=>scalar(db,`select jsonb_build_object('sales',(select count(*) from commercial_sales),
+ 'refunds',(select count(*) from commercial_sale_refunds),
  'carts',(select count(*) from sales_carts_candidate),'lines',(select count(*) from sales_cart_lines_candidate),
  'movements',(select count(*) from inventory_movements),'transactions',(select count(*) from financial_transactions),
  'postings',(select count(*) from financial_postings),'stock',(select jsonb_agg(to_jsonb(b) order by inventory_item_id) from inventory_stock_balances b))`);
@@ -152,6 +153,14 @@ try {
   await expectError(()=>rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs(badQuantity,45)),'invalid_inventory_quantity','22023');
   assert.deepEqual(await counts(),beforeFailure);
   check('bad price/version and aggregate insufficient stock all-or-nothing with row errors');
+  const occupy=async(key,item,kind,qty)=>rpc(db,ids.owner,'apply_minuta_stock_movement',
+    [ids.org,ids.warehouse,item,kind,qty,null,'Unrelated stock movement',key]);
+  const secondKey=await scalar(db,`select md5(md5('sales-cart-candidate:'||$1::text||':2')::uuid::text||':inventory')::uuid`,[request(46)]);
+  await occupy(secondKey,ids.item2,'write_off',2);
+  const occupiedSale=await counts();
+  await expectError(()=>rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs(lines(),46)),'inventory_request_conflict','23505');
+  assert.deepEqual(await counts(),occupiedSale);
+  check('occupied second write-off key rejects entire cart without new stock or finance');
   const cart=await rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',cartArgs());
   assert.equal(cart.total_minor,92300);assert.equal(cart.lines.length,2);
   assert.equal(cart.organization_id,ids.org);
@@ -187,15 +196,27 @@ try {
   const freshRepeat=await rpc(db,ids.owner,'get_minuta_sales_repeat_candidate',[ids.org,ids.client]);
   assert.equal(freshRepeat.lines[0].stock_per_sale_unit,500);
   assert.equal(freshRepeat.current_items.find(x=>x.id===ids.item).sale_price_minor,99000);
+  const returnKey=await scalar(db,`select md5($1::text||':inventory-return')::uuid`,[request(54)]);
+  await occupy(returnKey,ids.item,'receipt',500);
+  const occupiedRefund=await counts();
+  await expectError(()=>rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[0].sale_id,1,89900,'Occupied receipt',request(54)]),'inventory_request_conflict','23505');
+  assert.deepEqual(await counts(),occupiedRefund);
+  check('occupied receipt key cannot create a refund or change finance');
   const beforeRefundStock=Number(await scalar(db,`select quantity from inventory_stock_balances where inventory_item_id=$1`,[ids.item]));
-  await rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[0].sale_id,0.5,44950,'Synthetic partial refund',request(51)]);
-  assert.equal(Number(await scalar(db,`select quantity from inventory_stock_balances where inventory_item_id=$1`,[ids.item])),beforeRefundStock+250);
+  for(const [index,amount] of [[0,44950],[1,600]]) {
+    await expectError(()=>rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[index].sale_id,0.5,amount,'Synthetic half unit',request(55+index)]),'catalog_stock_precision_invalid','22023');
+  }
   await expectError(()=>rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[0].sale_id,0.0001,9,'Synthetic precision',request(52)]),'catalog_stock_precision_invalid','22023');
-  const refund=await rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,cart.lines[0].sale_id,0.5,44950,'Synthetic remaining refund',request(53)]);
-  assert.equal(refund.amount_minor,44950);
+  assert.deepEqual(await counts(),occupiedRefund);
+  const refundArgs=[ids.org,cart.lines[0].sale_id,1,89900,'Synthetic whole pack',request(53)];
+  const refund=await rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',refundArgs);
+  assert.equal(refund.amount_minor,89900);
+  const afterWhole=await counts();
+  assert.equal((await rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',refundArgs)).replayed,true);
+  assert.deepEqual(await counts(),afterWhole);
   assert.equal(Number(await scalar(db,`select quantity from inventory_stock_balances where inventory_item_id=$1`,[ids.item])),beforeRefundStock+500);
   assert.equal((await rpc(db,ids.owner,'get_minuta_sales_cart_candidate',[ids.org,request(20),ids.client])).refunded_minor,89900);
-  check('frozen factor after edit, partial/full refund exact money and stock, grouped refunds');
+  check('whole piece/pack required, frozen factor after edit, grouped refund and replay');
   const fav=await rpc(db,ids.owner,'set_minuta_sales_favorite_candidate',[ids.org,ids.item,true]);
   assert.equal(fav.favorite,true);
   assert.equal((await rpc(db,ids.owner,'get_minuta_sales_catalog_candidate',[ids.org])).items.find(x=>x.id===ids.item).favorite,true);
@@ -244,6 +265,15 @@ try {
   check('legacy sale/repeat/refund factor1 preserved');
   await concurrency(db,Client,config);
   check('native two-session duplicate serialization and independent stock race');
+  const liquid={...importRows(2)[0],sale_unit:'ml',stock_per_sale_unit:1,sale_price_minor:100};
+  await saveMetadata(db,[liquid],110);
+  const liquidCart=await rpc(db,ids.owner,'sell_minuta_inventory_cart_candidate',
+    cartArgs([{...lines()[0],metadata_version:3,unit_price_minor:100}],111));
+  const mlStock=()=>scalar(db,'select quantity::float8 from inventory_stock_balances where inventory_item_id=$1',[ids.item]);
+  const sold=await mlStock();
+  await rpc(db,ids.owner,'refund_minuta_commercial_sale_v147',[ids.org,liquidCart.lines[0].sale_id,0.5,50,'Half millilitre',request(112)]);
+  assert.equal(await mlStock(),sold+0.5);
+  check('fractional ml refunds remain available');
   const beforeRollback=await counts();
   await expectError(()=>db.query(read('../sales-catalog-schema-rollback.sql')),'sales_catalog_rollback_has_dependent_data','55000');
   await db.query('rollback');
