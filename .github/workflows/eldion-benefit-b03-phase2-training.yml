@@ -1,42 +1,152 @@
 name: Eldion B03 phase 2 training acceptance
 on:
-  schedule:
-    - cron: '7 20 22 12 *'
   workflow_dispatch:
+    inputs:
+      recovery_run_id:
+        description: 'Successful full recovery run from the last two hours, verified by ROOT'
+        required: true
+        type: string
+      phase1_run_id:
+        description: 'The unique successful attempt-3 phase-1 run'
+        required: true
+        type: string
+      phase1_receipt:
+        description: 'The exact 64-hex B03T_RECEIPT from that successful run'
+        required: true
+        type: string
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: minuta-production-database
   cancel-in-progress: false
 jobs:
   accept:
-    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
     environment: minuta-production
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: refs/tags/b03-phase2-retry-20261222
+          ref: 6d8aa8b7e983ec3495db8fc2fac909324129b72a
           fetch-depth: 2
           persist-credentials: false
-      - name: Require only this phase-2 training acceptance and the reviewed guards
+      - name: Require exact reviewed source, unique dispatch, fresh recovery and prior receipt
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          B03T_RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          B03T_PHASE1_RUN_ID: ${{ inputs.phase1_run_id }}
+          B03T_RECEIPT: ${{ inputs.phase1_receipt }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 9438d07ebfb989406dcd3b55b26173b977312ee3
-          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b03-phase2-training.yml minuta-online-booking/scripts/benefit-b03-phase2-training.cjs)"
-          test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
-          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b03-phase2-training.cjs)" = 05bb6651430c2e31b5058447da56d5f430f8f46f
+          test "$(git rev-parse HEAD)" = 6d8aa8b7e983ec3495db8fc2fac909324129b72a
+          test "$(git rev-parse HEAD^)" = 0ea0916a4ba07cd535a9bc4157cf3175d89da78d
+          test "$(git diff --name-only HEAD^ HEAD)" = minuta-online-booking/scripts/benefit-b03-phase2-training.cjs
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/benefit-b03-phase2-training.cjs)" = 41b3eec51fdae35d6e2e465effab33d8ebf470ef
           command -v psql >/dev/null
+          python3 -I - <<'PY'
+          import datetime,json,os,re,sys,urllib.request,urllib.parse
+          PHASE=2
+          REPO='aladushka9180-droid/anatomy-trainer'
+          SOURCE='6d8aa8b7e983ec3495db8fc2fac909324129b72a'
+          TAG='b03-phase2-a3-20261227'
+          DAY='2026-12-27'
+          WORKFLOW='eldion-benefit-b03-phase2-training.yml'
+          class SafeRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  if urllib.parse.urlsplit(newurl).scheme!='https': raise RuntimeError('redirect_scheme')
+                  result=super().redirect_request(req,fp,code,msg,headers,newurl)
+                  if urllib.parse.urlsplit(req.full_url).netloc!=urllib.parse.urlsplit(newurl).netloc:
+                      result.remove_header('Authorization')
+                  return result
+          opener=urllib.request.build_opener(SafeRedirect())
+          def api(path,raw=False):
+              request=urllib.request.Request('https://api.github.com/repos/'+REPO+'/'+path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'})
+              with opener.open(request,timeout=25) as response:
+                  data=response.read(10000001)
+              assert len(data)<=10000000,'response_size'
+              return data.decode('utf-8') if raw else json.loads(data)
+          def run_ok(run,workflow,complete):
+              assert run['repository']['full_name']==REPO and run['head_repository']['full_name']==REPO,'run_repository'
+              assert run['path'].split('@')[0]=='.github/workflows/'+workflow,'run_path'
+              assert run['head_branch']=='main' and run['run_attempt']==1,'run_branch_attempt'
+              if complete: assert run['status']=='completed' and run['conclusion']=='success','run_success'
+          def recent(iso):
+              age=(datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(iso.replace('Z','+00:00'))).total_seconds()
+              assert -60<=age<7200,'recovery_age'
+          def verify():
+              now=datetime.datetime.now(datetime.timezone.utc)
+              assert now.date().isoformat()==DAY and 1200<=now.hour*60+now.minute<1430,'start_window'
+              assert os.environ['GITHUB_REPOSITORY']==REPO and os.environ['GITHUB_REF']=='refs/heads/main','target'
+              assert os.environ['GITHUB_EVENT_NAME']=='workflow_dispatch' and os.environ['GITHUB_RUN_ATTEMPT']=='1','event_attempt'
+              current=os.environ['GITHUB_RUN_ID'];assert re.fullmatch(r'[1-9][0-9]*',current),'run_id'
+              assert api('git/ref/heads/main')['object']['sha']==os.environ['GITHUB_SHA'],'main_changed'
+              ref=api('git/ref/tags/'+TAG)['object'];assert ref['type']=='commit' and ref['sha']==SOURCE,'source_tag'
+              active=api('actions/runs/'+current);run_ok(active,WORKFLOW,False)
+              assert active['event']=='workflow_dispatch' and active['head_sha']==os.environ['GITHUB_SHA'],'current_run'
+              history=api('actions/workflows/'+WORKFLOW+'/runs?'+urllib.parse.urlencode({'event':'workflow_dispatch','created':'>='+DAY+'T00:00:00Z','per_page':100}))
+              assert history['total_count']==1 and len(history['workflow_runs'])==1 and str(history['workflow_runs'][0]['id'])==current,'duplicate_or_unknown_dispatch'
+              recovery=os.environ['B03T_RECOVERY_RUN_ID'];assert re.fullmatch(r'[1-9][0-9]*',recovery),'recovery_id'
+              recovery_run=api('actions/runs/'+recovery);run_ok(recovery_run,'eldion-full-recovery-check.yml',True)
+              assert recovery_run['event'] in ('push','workflow_dispatch'),'recovery_event'
+              recent(recovery_run['created_at'])
+              jobs=api('actions/runs/'+recovery+'/jobs?per_page=100')
+              assert jobs['total_count']==1 and len(jobs['jobs'])==1 and jobs['jobs'][0]['conclusion']=='success','recovery_job'
+              steps={x['name']:x['conclusion'] for x in jobs['jobs'][0]['steps']}
+              for name in ('Read and encrypt source database, settings, grants and six files','Restore isolated database, Auth, REST and Storage from encrypted files','Store only encrypted recovery files and checksums'):
+                  assert steps.get(name)=='success','recovery_step'
+              artifacts=api('actions/runs/'+recovery+'/artifacts?per_page=100')
+              assert artifacts['total_count']<=100,'artifact_page'
+              matched=[x for x in artifacts['artifacts'] if x['name']=='eldion-full-'+recovery+'-1']
+              assert len(matched)==1 and not matched[0]['expired'] and matched[0]['size_in_bytes']>0,'recovery_artifact'
+              recent(matched[0]['created_at'])
+              if PHASE==2:
+                  first=os.environ['B03T_PHASE1_RUN_ID'];receipt=os.environ['B03T_RECEIPT']
+                  assert re.fullmatch(r'[1-9][0-9]*',first) and re.fullmatch(r'[0-9a-f]{64}',receipt),'phase1_inputs'
+                  first_run=api('actions/runs/'+first);run_ok(first_run,'eldion-benefit-b03-phase1-training.yml',True)
+                  assert first_run['event']=='workflow_dispatch' and first_run['created_at'].startswith('2026-12-26T'),'phase1_date_event'
+                  first_tag=api('git/ref/tags/b03-phase1-a3-20261226')['object']
+                  assert first_tag=={'sha':'0ea0916a4ba07cd535a9bc4157cf3175d89da78d','type':'commit','url':first_tag['url']},'phase1_tag'
+                  first_workflow=api('contents/.github/workflows/eldion-benefit-b03-phase1-training.yml?ref='+first_run['head_sha'])
+                  assert first_workflow['sha']=='19f41bb483edd03ee570121937929e1c01ccba47','phase1_workflow'
+                  first_history=api('actions/workflows/eldion-benefit-b03-phase1-training.yml/runs?'+urllib.parse.urlencode({'event':'workflow_dispatch','created':'>=2026-12-26T00:00:00Z','per_page':100}))
+                  assert first_history['total_count']==1 and len(first_history['workflow_runs'])==1 and str(first_history['workflow_runs'][0]['id'])==first,'phase1_unique'
+                  first_jobs=api('actions/runs/'+first+'/jobs?per_page=100')
+                  assert first_jobs['total_count']==1 and len(first_jobs['jobs'])==1,'phase1_jobs'
+                  job=first_jobs['jobs'][0];assert job['conclusion']=='success','phase1_job_success'
+                  required='Run the one-pass B03 phase-1 training acceptance and seal the evidence'
+                  assert len([s for s in job['steps'] if s['name']==required and s['conclusion']=='success'])==1,'phase1_step'
+                  log=api('actions/jobs/'+str(job['id'])+'/logs',raw=True)
+                  receipts=re.findall(r'^\d{4}-[^\n]*?Z B03T_RECEIPT ([0-9a-f]{64})\r?$',log,re.M)
+                  assert receipts==[receipt],'phase1_receipt'
+                  assert len(re.findall(r'^\d{4}-[^\n]*?Z B03T_OK phase=1 stage=done checks=\d+ dispatches=\d+ snapshots=\d+ owner_not_banned=true\r?$',log,re.M))==1,'phase1_marker'
+                  assert not re.search(r'^\d{4}-[^\n]*?Z B03T_FAIL ',log,re.M),'phase1_failure'
+              print('B03T_OWNER_GATES_OK phase='+str(PHASE)+' run='+current+' recovery='+recovery)
+          try:
+              verify()
+          except Exception as exc:
+              message=str(exc) if isinstance(exc,AssertionError) else type(exc).__name__
+              if not re.fullmatch(r'[A-Za-z0-9_]{1,80}',message): message='validation_error'
+              print('B03T_OWNER_GATES_FAIL phase='+str(PHASE)+' code='+message,file=sys.stderr)
+              sys.exit(1)
+          PY
       - name: Run the one-pass B03 phase-2 training acceptance and seal the evidence
         shell: bash
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
           MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          B03T_COMMIT: 6d8aa8b7e983ec3495db8fc2fac909324129b72a
+          B03T_TAG: b03-phase2-a3-20261227
+          B03T_PHASE1_RUN_ID: ${{ inputs.phase1_run_id }}
+          B03T_RECEIPT: ${{ inputs.phase1_receipt }}
         run: |
           set -euo pipefail
           umask 077
-          export B03T_COMMIT="$(git rev-parse HEAD)"
+          test "$(date -u +%F)" = 2026-12-27
+          clock="$(date -u +%H%M)"
+          ((10#$clock >= 2000 && 10#$clock < 2350))
           node minuta-online-booking/scripts/benefit-b03-phase2-training.cjs
