@@ -39,7 +39,7 @@ try {
     const workspace=document.querySelector('#organizationWorkspace'), nav=document.querySelector('#organizationSectionNav');
     workspace.replaceChildren(nav,panel); workspace.hidden=false; document.querySelector('#organizationLoading').hidden=true;
     for (const button of nav.querySelectorAll('button')) {
-      button.hidden=!['Продажи','Абонементы','Лояльность','Возврат клиентов'].includes(button.textContent.trim());
+      button.hidden=!['Продажи','Абонементы','Сертификаты','Лояльность','Возврат клиентов'].includes(button.textContent.trim());
       button.classList.toggle('active',button.textContent.trim()==='Лояльность');
     }
     document.body.replaceChildren(dashboard); document.documentElement.className='top-level provider-ready';
@@ -119,6 +119,38 @@ try {
     window.testState.stats={issued:1,redeemed:0};
     return window.testController.load();
   });
+  const row=page.locator('#loyaltyBalancesList .loyalty-client-row').first();
+  assert.equal(await row.locator('.is-earned').count(),6);
+  assert.notEqual(await row.locator('.is-earned use').first().evaluate(node=>getComputedStyle(node).fill),'none');
+  assert.equal(await row.locator('.ls-track svg').count(),10);
+  assert.equal(await row.locator('small').textContent(),'Награда доступна');
+  await page.evaluate(async () => {
+    window.testState.accounts.push({client_account_id:'long',progress:17,goal_visits:20});
+    window.testState.clients.push({id:'long',client_name:'Длинный цикл'});
+    await window.testController.load();
+  });
+  const long=page.locator('#loyaltyBalancesList .loyalty-client-row').last();
+  assert.equal(await long.locator('progress').getAttribute('max'),'20');
+  assert.equal(await long.locator('progress').getAttribute('value'),'17');
+  assert.equal(await long.locator('small').textContent(),'Ещё 3 визита до награды');
+  await page.evaluate(async () => {
+    window.testState.accounts.pop();
+    window.testState.clients.pop();
+    await window.testController.load();
+  });
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:900});
+    await page.waitForFunction(() => {
+      const nav=document.querySelector('#organizationSectionNav');
+      const active=nav.querySelector('button.active').getBoundingClientRect();
+      const bounds=nav.getBoundingClientRect();
+      return active.width>0 && active.left>=bounds.left-1 && active.right<=Math.min(innerWidth,bounds.right)+1;
+    },null,{timeout:3000});
+    const clients=await page.locator('.loyalty-program-clients').boundingBox();
+    const rewards=await page.locator('.loyalty-program-rewards').boundingBox();
+    assert.ok(width===1440 ? clients.x+clients.width<=rewards.x && clients.y===rewards.y : clients.y+clients.height<=rewards.y);
+  }
+  checks.push('current cycle progress, pending reward, long goal, active tab and responsive columns');
   const widths=[390,760,1440];
   for (const theme of [...themes,'pink-porcelain']) for (const width of widths) {
     await page.setViewportSize({width,height:1000});
