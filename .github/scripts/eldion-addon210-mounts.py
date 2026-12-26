@@ -104,7 +104,7 @@ def kernel_probe(full_id):
             env={'PATH':os.environ['PATH'],'HOME':os.environ['HOME']},timeout=10)
         need(result.returncode==0 and not result.stderr)
         return result.stdout
-    return read('readlink','-e',DATA),read('cat','/proc/self/mountinfo')
+    return read('sh','-ec','cd -P /var/lib/postgresql/data; pwd -P'),read('cat','/proc/self/mountinfo')
 
 def qualify_volume_claims(item,proof,full_id,owner,name,inspect_volume,consumers):
     """Before rm --volumes: prove each attached anonymous volume is new/own.

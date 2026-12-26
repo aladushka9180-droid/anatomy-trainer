@@ -67,7 +67,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
       - name: Addon210 source gate before checkpoint
-        if: github.event_name == 'push' && github.event.before == '21c01eadd6bec0822570c9330659d95d853703cb' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '9e13a4aaf3b640090ee5636c488300585b3fc6de' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           M210: ${{ github.token }}
         run: |
@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           m="$M210"; export -n m; unset M210
           p=.github/scripts/eldion-addon210-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 97429fa688474b0c7f5452a582f612f9525630ec600c9acddd0ea4a7a874e52a
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 700d2e7604da92e747cef0c0104d1f6815ca0c64f4a0c9c42ed1f09379eea645
           ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
@@ -6034,7 +6034,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
       - name: Addon210 exact isolated copy public3
-        if: github.event_name == 'push' && github.event.before == '21c01eadd6bec0822570c9330659d95d853703cb' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '9e13a4aaf3b640090ee5636c488300585b3fc6de' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           K210: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
           M210: ${{ github.token }}
@@ -6045,5 +6045,5 @@ jobs:
           export -n addon210_backup addon210_metadata
           unset K210 M210
           p=.github/scripts/eldion-addon210-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = b50bc3d793d2b70e53fa60a5399de5e5f81e689b5403c3fa812d79ceb4acac0e
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 779442f1d8a47ea982e65dff6ad01357217d08da88771d142a6e4c6e1f97b6c7
           source "$p"
