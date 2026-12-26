@@ -116,7 +116,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // The initial hidden attribute on the integration disclosure adds 7 bytes (3,890,774 -> 3,890,781).
 // Visit synchronization adds 3,386 LF bytes to provider.js. No extra core file.
 // v1154 adds 2,946 LF bytes to payment-management and provider-read-fetch (62 assets).
-assert.ok(precacheBytes <= 3_896_650, `Core precache is too large: ${precacheBytes} bytes`);
+// v1155: provider.html gains one digit in the messages-center.css version (886 to 1155).
+assert.ok(precacheBytes <= 3_896_651, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

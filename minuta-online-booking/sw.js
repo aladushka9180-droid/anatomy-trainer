@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'massage-izhevsk-';
-const CACHE = `${CACHE_PREFIX}v1154`;
-const CACHE_READY = './.precache-ready-v1154';
+const CACHE = `${CACHE_PREFIX}v1155`;
+const CACHE_READY = './.precache-ready-v1155';
 
 const ASSETS = [
   './provider.html',
@@ -36,7 +36,7 @@ const ASSETS = [
   './vendor/supabase-2.112.4.min.js',
   './config.js?v=1115',
   './pwa-install.js?v=811',
-  './site-update.js?v=1154',
+  './site-update.js?v=1155',
   './provider-porcelain-preview-guard.js?v=893',
   './reliability.js?v=811',
   './phone-auth.js?v=811',
@@ -63,7 +63,7 @@ const ASSETS = [
   './provider-service-actions.js?v=1113',
   './provider-price-list.js?v=1140',
   './provider-connection-guidance.js?v=1036',
-  './provider.js?v=1154',
+  './provider.js?v=1155',
   './provider-feature-assets.js?v=1085',
 ];
 
@@ -212,10 +212,12 @@ const OPTIONAL_ASSETS = [
   './client-records.css?v=811',
   './client-records.js?v=811',
   './messages.html',
-  './messages-center.css?v=886',
-  './messages-core.js?v=1022',
-  './provider-messages-center.js?v=1113',
-  './client-messages.js?v=885',
+  './support.html',
+  './support-console.js?v=1155',
+  './messages-center.css?v=1155',
+  './messages-core.js?v=1155',
+  './provider-messages-center.js?v=1155',
+  './client-messages.js?v=1155',
   './provider-portfolio-responsive.css?v=811',
   './portfolio-soft-ui.css?v=1085',
   './portfolio-soft-ui.js?v=1085',
