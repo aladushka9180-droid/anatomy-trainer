@@ -383,6 +383,12 @@
         if (provider) providers.add(provider);
         const price = Math.max(0, Math.min(10000000, Number(String(timeMatch[3] || '0').replace(/\s/g, '')) || 0));
         const key = [date,startMinutes,endMinutes - startMinutes,phone,serviceParts.service.toLowerCase(),provider.toLowerCase()].join('|');
+        // v144 also joins these fields with "|". Distinct pairs must not reach its duplicate filter.
+        const previous = records.get(key);
+        if (previous && (previous.service_name.toLowerCase() !== serviceParts.service.toLowerCase()
+          || previous.source_provider_name.toLowerCase() !== provider.toLowerCase())) {
+          throw new Error('Перенос остановлен. Из-за символа «|» нельзя различить услуги или мастеров. Проверьте лист ' + sheetName + ', ячейку ' + address + '.');
+        }
         records.set(key, {
           booking_date:date,booking_time:`${timeMatch[1].padStart(5, '0')}:00`,duration_minutes:endMinutes - startMinutes,
           client_name:name,phone,display_phone:lines[2].slice(0, 24),service_name:serviceParts.service,
@@ -426,14 +432,20 @@
     let transferBusy = false;
     let organizationRevision = 0;
     let selection = null;
-    let submitting = false;
+    let writeBusy = false;
 
-    function setSubmitting(active) {
-      submitting = active;
+    function syncRollbackButton() {
+      const button = $('#clientTransferRollbackButton');
+      if (button) button.disabled = transferBusy || writeBusy || Boolean(selection);
+    }
+
+    function setTransferWriteBusy(active) {
+      writeBusy = active;
       for (const id of ['#clientImportSubmit','#clientImportFile','#clientContactsImport','#clientImportApplyMapping']) {
         const control = $(id);
         if (control) control.disabled = active;
       }
+      syncRollbackButton();
     }
 
     function clearPreview() {
@@ -449,6 +461,7 @@
       const button = $('#clientContactsImport');
       if (button) button.disabled = contacts;
       selection = {};
+      syncRollbackButton();
       return selection;
     }
 
@@ -484,13 +497,13 @@
         if ($('#clientTransferRollback')) $('#clientTransferRollback').hidden = !latestApplied;
         if ($('#clientTransferRollbackButton')) {
           $('#clientTransferRollbackButton').dataset.batchId = latestApplied?.id || latestApplied?.batch_id || '';
-          $('#clientTransferRollbackButton').disabled = transferBusy;
         }
         if ($('#clientTransferRollbackTitle') && latestApplied) {
           const kind = latestApplied.transfer_kind === 'history' ? 'истории визитов' : 'клиентов';
           $('#clientTransferRollbackTitle').textContent = `Отменить перенос ${kind} · ${Number(latestApplied.input_count || 0)} строк`;
         }
         tools?.querySelectorAll('button,select').forEach(control => { control.disabled = transferBusy; });
+        syncRollbackButton();
       }
     }
 
@@ -519,7 +532,7 @@
     }
 
     async function choosePhoneContacts() {
-      if (!supported() || !contactsSupported() || submitting) return;
+      if (!supported() || !contactsSupported() || writeBusy) return;
       const request = startSelection(true);
       try {
         const contacts = await navigator.contacts.select(['name','tel'], { multiple:true });
@@ -534,12 +547,13 @@
       } finally {
         if (selection === request) {
           selection = null;
+          syncRollbackButton();
           $('#clientContactsImport').disabled = false;
         }
       }
     }
 
-    const importing = () => preview || pendingTable || transferBusy || selection || submitting;
+    const importing = () => preview || pendingTable || transferBusy || selection || writeBusy;
     const transient = error => !['42501','PGRST301'].includes(error.code);
     let refreshing = null;
     let refreshedAt = null;
@@ -654,7 +668,7 @@
     }
 
     function applyManualMapping() {
-      if (!pendingTable) return;
+      if (!pendingTable || writeBusy) return;
       const name = $('#clientImportNameColumn').value;
       const phone = $('#clientImportPhoneColumn').value;
       if (name === '' || phone === '') { notify('Выберите столбцы с именем и телефоном'); return; }
@@ -664,7 +678,7 @@
     }
 
     async function chooseFile(file) {
-      if (!supported() || submitting) return;
+      if (!supported() || writeBusy) return;
       const request = startSelection();
       try {
         const decoded = await decodeFile(file);
@@ -680,13 +694,16 @@
         clearPreview();
         notify(error?.message || 'Не удалось прочитать файл');
       } finally {
-        if (selection === request) selection = null;
+        if (selection === request) {
+          selection = null;
+          syncRollbackButton();
+        }
       }
     }
 
     async function submit(event) {
       event.preventDefault();
-      if (submitting || selection || !supported() || !preview?.rows?.length || !organization?.id || !requireWrites()) return;
+      if (writeBusy || selection || !supported() || !preview?.rows?.length || !organization?.id || !requireWrites()) return;
       const scope = organizationRevision;
       const importPreview = preview;
       const organizationId = organization.id;
@@ -695,7 +712,7 @@
       const button = $('#clientImportSubmit');
       const originalCaption = button.textContent;
       const totalCount = importPreview.rows.length;
-      setSubmitting(true);
+      setTransferWriteBusy(true);
       let processedCount = 0;
       let createdCount = 0;
       let updatedCount = 0;
@@ -751,7 +768,7 @@
       }
       finally {
         if (scope === organizationRevision) {
-          setSubmitting(false);
+          setTransferWriteBusy(false);
           button.textContent = originalCaption;
         }
       }
@@ -781,13 +798,14 @@
     }
 
     async function rollbackTransfer(batchId) {
-      if (!organization?.id || !batchId || transferBusy || !requireWrites()) return null;
+      if (!organization?.id || !batchId || transferBusy || writeBusy || selection || !requireWrites()) return null;
       if (typeof global.confirm === 'function'
         && !global.confirm('Отменить этот перенос? Более поздние изменения клиентов или истории не будут затронуты.')) return null;
       const organizationId = organization.id;
       const scope = organizationRevision;
       const isCurrent = () => scope === organizationRevision;
       transferBusy = true;
+      setTransferWriteBusy(true);
       render();
       try {
         const { data,error } = await db.rpc('rollback_minuta_provider_transfer_v144', {
@@ -803,7 +821,11 @@
           ? 'Перенос уже нельзя отменить: связанные данные изменились позже' : 'Не удалось подтвердить отмену переноса');
         throw error;
       } finally {
-        if (isCurrent()) { transferBusy = false; render(); }
+        if (isCurrent()) {
+          transferBusy = false;
+          setTransferWriteBusy(false);
+          render();
+        }
       }
     }
 
@@ -850,7 +872,7 @@
         onLoaded?.([], []);
         organizationRevision++;
         transferBusy = false;
-        setSubmitting(false);
+        setTransferWriteBusy(false);
         const file = $('#clientImportFile');
         if (file) file.value = '';
         render();

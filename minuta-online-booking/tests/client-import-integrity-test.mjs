@@ -174,3 +174,59 @@ test('history compares the time by minutes, keeping different services and provi
   assert.equal(result.rows.length, 4);
   assert.equal(result.rows.reduce((n, row) => n + row.price_rub, 0), 8000);
 });
+
+test('a 501-row import excludes rollback until both batches have finished', async () => {
+  const first = deferred(), batches = [];
+  const f = await fixture({
+    preview_minuta_provider_transfer_v144:({ p_rows }) => {
+      batches.push(p_rows.length);
+      return { data:{ status:'previewed',batch_id:'page-' + batches.length } };
+    },
+    apply_minuta_provider_transfer_v144:({ p_batch }) => p_batch === 'page-1'
+      ? first.promise : { data:{ status:'applied',created_count:1 } }
+  });
+  const data = 'Имя;Телефон\n' + Array.from({ length:501 }, (_,i) => 'Тест ' + i + ';' + (70000000000+i)).join('\n');
+  await f.choose({ ...csv('Тест'), arrayBuffer:async () => new TextEncoder().encode(data).buffer });
+  const active = f.submit();
+  await new Promise(ok => setImmediate(ok));
+  assert.equal(f.count('apply_'), 1);
+  assert.equal(f.$('#clientTransferRollbackButton').disabled, true);
+  assert.equal(await f.controller.rollback('previous'), null);
+  first.resolve({ data:{ status:'applied',created_count:500 } });
+  await active;
+  assert.deepEqual(batches, [500,1]);
+  assert.equal(f.count('apply_'), 2);
+  assert.equal(f.count('rollback_'), 0);
+  assert.equal(f.$('#clientTransferRollbackButton').disabled, false);
+});
+
+test('a pending rollback excludes submissions and an unknown response never retries automatically', async () => {
+  const gate = deferred();
+  const f = await fixture({ rollback_minuta_provider_transfer_v144:() => gate.promise });
+  await f.choose(csv('До отмены'));
+  const pending = f.controller.rollback('previous');
+  assert.equal(f.$('#clientImportSubmit').disabled, true);
+  await f.submit();
+  await f.choose(csv('Во время отмены'));
+  gate.reject(new Error('unknown'));
+  await assert.rejects(pending, /unknown/);
+  assert.equal(f.count('rollback_'), 1);
+  assert.equal(f.count('preview_'), 0);
+  assert.equal(f.$('#clientImportSubmit').disabled, false);
+  assert.match(f.$('#clientImportPreviewList').innerHTML, /До отмены/);
+});
+
+test('different service and performer pairs with the same v144 key stop before preview RPC', async () => {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ['Время','C','B|C'],
+    ['9','9:00–10:00\nТест\n70000000001\nA|B','09:00–10:00\nТест\n70000000001\nA']
+  ]), '01.03.2025');
+  const bytes = XLSX.write(book, { bookType:'xlsx',type:'buffer' });
+  const f = await fixture();
+  await f.choose({ name:'test.xlsx',size:bytes.length,arrayBuffer:async () => bytes });
+  await f.submit();
+  assert.equal(f.count('preview_'), 0);
+  assert.match(f.notices[0], /«\|».*01\.03\.2025.*C2/);
+  assert.equal(f.$('#clientImportPreview').hidden, true);
+});
