@@ -93,7 +93,7 @@
     const contourCache = new Map();
     const selected = { dikidi: null, yclients: null };
     const selectionReady = { dikidi: false, yclients: false };
-    const draftValues = { dikidi: '', yclients: '' };
+    const draftValues = { dikidi:null, yclients:null };
 
     function manager() {
       return ['owner', 'admin'].includes(String(payload?.currentRole || organization?.current_role || ''));
@@ -151,8 +151,7 @@
 
     function selectConnection(provider, connectionId, organizationId) {
       selected[provider] = connectionId;
-      const connection = testingConnections(provider).find(item => item.connectionId === connectionId);
-      if (connection) draftValues[provider] = connection.externalAccountId;
+      draftValues[provider] = null;
       if (organizationId && connectionId) persistSelection(organizationId, provider, connectionId);
     }
 
@@ -329,7 +328,6 @@
         if (selectedId) persistSelection(organizationId, provider, selectedId);
       }
       const connection = testing.find(item => item.connectionId === selectedId) || null;
-      if (connection) draftValues[provider] = connection.externalAccountId;
       card.dataset.connectionId = connection ? connection.connectionId : '';
 
       const selectHost = card.querySelector('[data-provider-integration-connection]');
@@ -345,10 +343,9 @@
       }
 
       const input = card.querySelector('[data-provider-integration-account]');
-      if (input && document.activeElement !== input) {
-        input.value = connection?.externalAccountId || draftValues[provider]
-          || pendingForProvider(organizationId, provider)?.accountId || '';
-      }
+      const draft = draftValues[provider];
+      const shown = draft ?? connection?.externalAccountId ?? pendingForProvider(organizationId, provider)?.accountId ?? '';
+      if (input && input.value !== shown) input.value = shown;
       if (input) input.disabled = busy || !manager();
       const button = card.querySelector('[data-provider-integration-form] button[type="submit"]');
       if (button) {
@@ -376,7 +373,8 @@
         }
       }
       if (state) {
-        state.textContent = connection
+        state.textContent = draft !== null && draft !== (connection?.externalAccountId || '')
+          ? 'ID не сохранён' : connection
           ? (connection.enabled ? 'Включено вне стенда' : 'Черновик сохранён')
           : 'Черновика нет';
       }
@@ -387,7 +385,9 @@
           : 'Успешного обмена ещё не было.';
         const seen = lastEvent ? ` Последнее событие в выборке: ${lastEvent}.` : '';
         let statusText;
-        if (!connection) {
+        if (draft !== null && draft !== (connection?.externalAccountId || '')) {
+          statusText = 'Изменение ID не сохранено. Тестовый контур относится к выбранному соединению.';
+        } else if (!connection) {
           statusText = 'Укажите ID филиала, чтобы сохранить выключенный черновик. Серверное соединение не включается.';
         } else if (connection.enabled) {
           statusText = 'Соединение включено вне этого интерфейса: обмен может идти по серверным правилам, здесь оно не изменяется и не выключается.';
@@ -422,6 +422,7 @@
       if (unavailable) unavailable.hidden = available === true;
       if (workspace) workspace.hidden = available !== true;
       if (available !== true) {
+        $('#providerIntegrationsState').textContent = 'Статус не проверен';
         if ($('#providerIntegrationsUnavailableText')) {
           $('#providerIntegrationsUnavailableText').textContent = missing(error)
             ? 'Настройки появятся после обновления системы. Оплата и записи продолжают работать.'
@@ -485,7 +486,8 @@
 
     async function setOrganization(next) {
       const nextOrganization = next?.id ? next : null;
-      const organizationChanged = organization?.id !== nextOrganization?.id;
+      const organizationChanged = organization?.id !== nextOrganization?.id
+        || organization?.current_role !== nextOrganization?.current_role;
       revision += 1;
       contextRevision += 1;
       organization = nextOrganization;
@@ -499,8 +501,8 @@
         selected.yclients = null;
         selectionReady.dikidi = false;
         selectionReady.yclients = false;
-        draftValues.dikidi = '';
-        draftValues.yclients = '';
+        draftValues.dikidi = null;
+        draftValues.yclients = null;
       }
       render();
       if (organization && manager()) await load();
@@ -519,8 +521,8 @@
       selected.yclients = null;
       selectionReady.dikidi = false;
       selectionReady.yclients = false;
-      draftValues.dikidi = '';
-      draftValues.yclients = '';
+      draftValues.dikidi = null;
+      draftValues.yclients = null;
       render();
     }
 
@@ -722,7 +724,17 @@
         if (!target?.matches?.('[data-provider-integration-account]')) return;
         const form = target.closest('[data-provider-integration-form]');
         const provider = form?.dataset.providerIntegrationForm;
-        if (PROVIDERS.includes(provider)) draftValues[provider] = String(target.value || '');
+        if (!PROVIDERS.includes(provider)) return;
+        draftValues[provider] = target.value;
+        const card = form.closest('[data-provider-integration]');
+        const connection = testingConnections(provider).find(item => item.connectionId === selected[provider]);
+        if (target.value === (connection?.externalAccountId || '')) {
+          draftValues[provider] = null;
+          renderProvider(provider);
+        } else {
+          card.querySelector('[data-provider-integration-state]').textContent = 'ID не сохранён';
+          card.querySelector('[data-provider-integration-note]').textContent = 'Сохраните новый ID, чтобы выбрать этот филиал.';
+        }
       });
       disclosure.addEventListener('change', event => {
         const select = event.target;

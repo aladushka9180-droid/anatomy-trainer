@@ -53,7 +53,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const expectedOptions = ['$', 'db', 'escapeHtml', 'notify', 'refreshNavigation', 'requireWrites'];
 
-async function harness({ digestTicks = 0 } = {}) {
+async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
   const refundStorage = new Map();
   const elements = new Map(), handlers = new Map(), windowHandlers = new Map();
   const rpcCalls = [], invokeCalls = [], notifications = [], resetEvents = [], deviceClears = [];
@@ -164,7 +164,7 @@ async function harness({ digestTicks = 0 } = {}) {
   function payload(organization) {
     assert.ok([orgA, orgB].includes(organization));
     return { organization_id: organization, current_role: 'owner', settings: { enabled: true, environment: 'test' },
-      recent_attempts: [{ id: organization === orgA ? attemptA : attemptB, status: 'succeeded', amount_minor: 10000,
+      recent_attempts: [{ environment:'test', id: organization === orgA ? attemptA : attemptB, status: 'succeeded', amount_minor: 10000,
         captured_amount_minor: 10000, refunded_amount_minor: 0, reserved_refund_amount_minor:0,
         refundable_amount_minor:10000, refund_in_progress:false, created_at: '2026-09-05T00:00:00Z' }] };
   }
@@ -202,7 +202,13 @@ async function harness({ digestTicks = 0 } = {}) {
     // Actual callback does not await setOrganization; drain its fulfilled mock RPC.
     await tick(); await tick();
   }
+  if (!initialEnabled) {
+    const initial = payload(orgA);
+    initial.settings.enabled = false;
+    deferLoad().resolve({data:initial});
+  }
   await switchOrg(orgA);
+  if (!initialEnabled) $('#paymentProviderEnabled').checked = true;
   async function session(user) { await ctx.handleSession(user ? { user: { id: user } } : null); await tick(); }
   function maps() { return { bookings: clone(ctx.allBookings), outcomes: clone([...ctx.bookingOutcomes]), sessions: clone([...ctx.bookingSessionItems]) }; }
   function ui() {
@@ -427,7 +433,7 @@ test('current unexpected refund rejection remains unknown and releases its own b
 
 for (const kind of ['success', 'error', 'unexpected-reject']) {
   test(`old settings ${kind} cannot affect replacement organization`, async () => {
-    const h = await harness(), response = h.deferSettings(), save = h.submitSettings();
+    const h = await harness({initialEnabled:false}), response = h.deferSettings(), save = h.submitSettings();
     await h.switchOrg(orgB);
     const before = h.ui(), beforeRpc = h.rpcCalls.length, notices = h.notifications.length;
     if (kind === 'success') response.resolve({ data: {}, error: null });
@@ -439,26 +445,26 @@ for (const kind of ['success', 'error', 'unexpected-reject']) {
   });
 }
 test('same-org owner downgrade invalidates a pending settings save', async () => {
-  const h = await harness(), response = h.deferSettings(), save = h.submitSettings();
+  const h = await harness({initialEnabled:false}), response = h.deferSettings(), save = h.submitSettings();
   await h.switchOrg(orgA, 'specialist'); const before = h.ui(), beforeRpc = h.rpcCalls.length;
   response.resolve({ data: {}, error: null }); await save;
   assert.deepEqual(h.ui(), before); assert.equal(h.rpcCalls.length, beforeRpc); assert.deepEqual(h.notifications, []);
 });
 test('settings post-save reload cannot announce success after switching organizations', async () => {
-  const h = await harness(), response = h.deferSettings(), oldLoad = h.deferLoad(), save = h.submitSettings();
+  const h = await harness({initialEnabled:false}), response = h.deferSettings(), oldLoad = h.deferLoad(), save = h.submitSettings();
   response.resolve({ data: {}, error: null }); await tick(); await h.switchOrg(orgB);
   const before = h.ui(), notices = h.notifications.length;
   oldLoad.resolve({ data: h.payload(orgA), error: null }); await save;
   assert.deepEqual(h.ui(), before); assert.deepEqual(h.notifications.slice(notices), []);
 });
 test('current settings unexpected rejection reports uncertainty and restores controls', async () => {
-  const h = await harness(), response = h.deferSettings(), save = h.submitSettings();
+  const h = await harness({initialEnabled:false}), response = h.deferSettings(), save = h.submitSettings();
   response.reject(new Error('settings_rejected')); await save;
   assert.match(h.notifications.at(-1), /не подтверждено/);
   assert.ok(h.ui().controls.every(([, disabled]) => !disabled));
 });
 test('current settings success still reloads its own workspace and confirms save', async () => {
-  const h = await harness(), beforeRpc = h.rpcCalls.length;
+  const h = await harness({initialEnabled:false}), beforeRpc = h.rpcCalls.length;
   await h.submitSettings();
   assert.deepEqual(h.rpcCalls.slice(beforeRpc).map(call => call.name), ['set_minuta_yookassa_settings', 'get_minuta_payment_workspace']);
   assert.deepEqual(h.notifications, ['Настройки ЮKassa сохранены и проверены']);
@@ -482,7 +488,7 @@ for (const change of ['organization','session','role']) {
 }
 
 test('keep save locked through readback and reject duplicate submissions',async()=>{
-  const h=await harness(), read=h.deferLoad(), saving=h.submitSettings();
+  const h=await harness({initialEnabled:false}), read=h.deferLoad(), saving=h.submitSettings();
   await tick();
   const locked=h.ctx.$('#paymentRefundAmount').disabled;
   await h.submitSettings();
@@ -490,6 +496,32 @@ test('keep save locked through readback and reject duplicate submissions',async(
   assert.equal(locked,true);
   assert.equal(h.rpcCalls.filter(x=>x.name==='set_minuta_yookassa_settings').length,1);
   assert.equal(h.ctx.$('#paymentRefundAmount').disabled,false);
+});
+
+test('unchanged settings never start a write', async()=>{
+  const h=await harness(), count=h.rpcCalls.length;
+  await h.submitSettings();
+  assert.equal(h.rpcCalls.length,count);
+});
+test('slow writes switch to readback once, never report a late write as verified',async()=>{
+  const h=await harness({initialEnabled:false}), response=h.deferSettings();
+  const timers=new Map();
+  h.ctx.window.setTimeout=(fn,ms)=>{timers.set(ms,fn);return ms;};
+  h.ctx.window.clearTimeout=id=>timers.delete(id);
+  const form=h.ctx.$('#paymentProviderSettingsForm'), save=h.submitSettings();
+  assert.match(form.dataset.saveState,/Сохраняем/);
+  timers.get(3000)();
+  assert.match(form.dataset.saveState,/задерживается/);
+  const read=h.deferLoad();
+  timers.get(15000)(); await tick();
+  assert.match(form.dataset.saveState,/Проверяем/);
+  const old=h.payload(orgA);old.settings.enabled=false;
+  read.resolve({data:old});await save;
+  response.resolve({data:{organization_id:orgA}});await tick();
+  assert.equal(h.rpcCalls.filter(c=>c.name==='set_minuta_yookassa_settings').length,1);
+  assert.equal(h.ctx.$('#paymentProviderWorkspace').hidden,true);
+  assert.equal(form.dataset.saveState,undefined);
+  assert.match(h.notifications.at(-1),/не подтверждено/);
 });
 
 test('settings mismatch closes actions until successful scoped reload',async()=>{

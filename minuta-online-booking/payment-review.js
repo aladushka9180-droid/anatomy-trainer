@@ -152,7 +152,9 @@
     });
     function renderDraft() {
       const dirty = values().some((value, index) => value !== savedValues[index]);
-      soft.hint.textContent = dirty ? 'Есть несохранённые изменения' : 'Изменений нет';
+      const saving = form.dataset.saveState;
+      soft.hint.textContent = saving || (dirty ? 'Есть несохранённые изменения' : 'Изменений нет');
+      form.querySelector('button[type="submit"]').disabled = Boolean(saving) || !dirty || environment.disabled;
       soft.hint.dataset.dirty = String(dirty);
     }
 
@@ -175,8 +177,14 @@
       if (production.hidden) { clearConfirmation(); notice.textContent = ''; }
     }
 
-    new MutationObserver(() => { savedEnvironment = environment.value; savedValues = values(); clearConfirmation(); renderDraft(); render(); })
+    new MutationObserver(() => {
+      savedValues = form.dataset.savedSettings ? JSON.parse(form.dataset.savedSettings) : values();
+      savedEnvironment = savedValues[1];
+      clearConfirmation(); renderDraft(); render();
+    })
       .observe(providerState, { childList:true, characterData:true, subtree:true });
+    new MutationObserver(renderDraft).observe(form, { attributes:true, attributeFilter:['data-save-state'] });
+    new MutationObserver(renderDraft).observe(environment, { attributes:true, attributeFilter:['disabled'] });
     new MutationObserver(render).observe(sandboxState, { childList:true, characterData:true, subtree:true });
     new MutationObserver(render).observe(form, { attributes:true, attributeFilter:['hidden'] });
     new MutationObserver(render).observe(panel, { attributes:true, attributeFilter:['hidden'] });

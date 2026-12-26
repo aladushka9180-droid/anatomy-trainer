@@ -46,6 +46,23 @@
     let copyPending = false;
     let copyUncertain = false;
     const presentation = () => window.MinutaTeamSchedule;
+    // Reopen an idle connection before a week tap, without reading any schedule data.
+    let connectionHint, lastContact = 0, navigationVisible = false;
+    function prepareConnection() {
+      if (!payload || !navigationVisible || document.hidden || Date.now() - lastContact < 30000 ||
+          navigator.onLine === false || navigator.connection?.saveData) return;
+      const endpoint = window.MINUTA_CONFIG?.supabaseUrl;
+      if (!endpoint || !$('#shiftsPanel')?.getClientRects().length) return;
+      const { origin, protocol } = new URL(endpoint);
+      if (protocol !== 'https:') return;
+      lastContact = Date.now();
+      connectionHint?.remove();
+      connectionHint = document.createElement('link');
+      connectionHint.rel = 'preconnect';
+      connectionHint.crossOrigin = 'anonymous';
+      connectionHint.href = origin;
+      document.head.append(connectionHint);
+    }
     let pressedWeek;
     const pressLimitMs = 400;
     const periodDays = () => Math.max(1, Math.min(62, Number($('#shiftPeriod').value || 14)));
@@ -97,6 +114,9 @@
     }
 
     function reset() {
+      connectionHint?.remove();
+      connectionHint = null;
+      lastContact = 0;
       cancelWeekRead();
       clearCopy();
       presentation()?.reset();
@@ -205,6 +225,7 @@
         return { ok: false, optional: true, scopeMismatch: true };
       }
       payload = data || {};
+      lastContact = Date.now();
       loadedContext = currentContext;
       for (const key of ['locations', 'performers', 'services', 'shifts', 'absences', 'bookings', 'utilization', 'audit']) if (!Array.isArray(payload[key])) payload[key] = [];
       render();
@@ -704,6 +725,20 @@
     }
 
     function bind() {
+      const nav = window.MINUTA_CONFIG?.supabaseUrl && $('#shiftsPanel')?.querySelector('.shift-toolbar');
+      if (nav && window.IntersectionObserver) {
+        new IntersectionObserver(entries => {
+          navigationVisible = entries[entries.length - 1].isIntersecting;
+          if (navigationVisible) prepareConnection();
+        }, { rootMargin: '120px' }).observe(nav);
+        document.addEventListener('visibilitychange', prepareConnection);
+        document.addEventListener('scroll', prepareConnection, { passive: true });
+        window.addEventListener('focus', prepareConnection);
+        nav.addEventListener('focusin', prepareConnection);
+        nav.addEventListener('pointerenter', event => {
+          if (event.pointerType === 'mouse') prepareConnection();
+        });
+      }
       document.addEventListener('pointerdown', startWeekRead, { passive: true });
       document.addEventListener('pointercancel', cancelWeekRead);
       document.addEventListener('submit', handleSubmit);
