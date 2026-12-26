@@ -129,6 +129,7 @@ try {
         };
       } }
     };
+    window.__testDb = db;
     window.__controller = window.MinutaClientResults.createController({
       db,
       getContext: () => ({ userId: 'user-1', sessionGeneration: 1 }),
@@ -379,6 +380,57 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForFunction(() => document.querySelector('#offlineBookingVisitResultForm #bookingVisitResultFields [name="client_result_before_session"]'));
   assert.equal(await page.locator('#offlineBookingVisitResultForm>button[type="submit"]').isEnabled(), true, 'Saving is restored after online access verification');
+
+  const isolated = await page.evaluate(async ({ organizationId, bookingId }) => {
+    const controller = window.__controller, db = window.__testDb, original = db.rpc;
+    const form = document.querySelector('#offlineBookingVisitResultForm');
+    const field = name => form.querySelector('[name="client_result_'+name+'"]');
+    const text = () => field('before_session');
+    const phoneA = '79991112233', phoneB = '79990000000';
+    const bookingB = bookingId.slice(0,-2)+'72';
+    const tick = () => new Promise(ok => setTimeout(ok,0));
+    const open = (phone,id) => {
+      controller.setClient({phone});
+      form.dataset.bookingId = id;
+      controller.mount({form,bookingId:id,phone});
+    };
+    let releaseRead, releaseSave, saves=0;
+    db.rpc = async (name,payload) => {
+      if(name==='get_minuta_client_result_v171'){
+        if(payload.p_booking===bookingId) await new Promise(ok=>{releaseRead=ok;});
+        return {data:{enabled:true,result:{booking_id:payload.p_booking,
+          before_session:payload.p_booking===bookingId?'A':'B',private_storage_consent:true}}};
+      }
+      if(name==='save_minuta_client_result_v120'){
+        saves++;
+        await new Promise(ok=>{releaseSave=ok;});
+        return {data:{id:payload.p_id,private_storage_consent:true}};
+      }
+      return original(name,payload);
+    };
+    open(phoneA,bookingId);
+    const early=!!text();
+    open(phoneB,bookingB);
+    await tick();
+    releaseRead();await tick();
+    const after=text().value;
+    text().value='draft B';field('private_consent').checked=true;
+    const first=controller.save();
+    const locked=text().matches(':disabled');
+    const repeated=await controller.save();
+    open(phoneA,bookingId);
+    releaseRead();await tick();
+    text().value='draft A';
+    releaseSave();await first;
+    const draft=text().value;
+    const role={id:organizationId,current_role:'specialist'};
+    controller.setOrganization(role);
+    const cleared=!text();
+    releaseRead();await tick();
+    db.rpc=original;
+    return {early,after,locked,saves,repeated:repeated.ok,draft,cleared};
+  },{organizationId:ORGANIZATION_ID,bookingId:BOOKING_ID});
+  assert.deepEqual(isolated,{early:false,after:'B',locked:true,saves:1,repeated:false,draft:'draft A',cleared:true});
 
   console.log('Client results: private profile/editor/media 390/760/1440 PASS (browser fixture)');
 } finally {
