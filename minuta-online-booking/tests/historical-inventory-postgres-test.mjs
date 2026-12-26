@@ -157,6 +157,62 @@ try{
    const before=await bodies();await patchRefuse(forward,'historical_inventory_unknown_definition');assert.deepEqual(await bodies(),before);
    await patchRefuse(rollback,'historical_inventory_unknown_definition');assert.deepEqual(await bodies(),before);
  });
+ await db.exec(definition('supabase-migration-v164.sql','consume_minuta_inventory_for_booking'));
+ const hooks=read('recovery/historical-inventory-notifications.sql');
+ const undoHooks=hooks.replace("text := 'forward';","text := 'rollback';");
+ const v98=read('supabase-migration-v98.sql').replaceAll('\r','').split('create function public.create_minuta_historical_booking(')[1].split('$$;')[0];
+ await db.exec(`
+   drop function public.create_minuta_historical_booking(uuid,uuid,date,time,text,text,int);
+   create schema extensions;
+   create function extensions.gen_random_bytes(int) returns bytea language sql as $$select substring(uuid_send(gen_random_uuid()) from 1 for $1)$$;
+   alter table organization_memberships add is_bookable boolean default true;
+   alter table locations add is_primary boolean default true;
+   alter table services add performer_id uuid default '${actor}',add active boolean default true,add price_rub integer default 3000;
+   alter table bookings add booking_code text,add manage_token uuid,add client_name text,add client_phone text,
+     add original_price_rub int,add total_price_rub int,add status text,add deposit_amount_rub int,add payment_status text,
+     add payment_url text,add payment_due_at timestamptz,add expired_unpaid_at timestamptz,add refund_status text;
+   alter table bookings alter organization_id set default '${org}',alter location_id set default '${loc}';
+   create table notification_outbox(booking_id uuid);
+   create function queue_test_notification() returns trigger language plpgsql as $$begin
+     insert into public.notification_outbox values(new.id);return new;end;$$;
+   create trigger test_outbox after insert on bookings for each row execute function queue_test_notification();
+   create table test_http(code text);
+   create schema supabase_functions;
+   create function supabase_functions.http_request() returns trigger language plpgsql as $$begin
+     insert into public.test_http values(new.booking_code);return new;end;$$;
+   create trigger new_booking_telegram after insert on public.bookings for each row when (new.client_phone <> '0000000000')
+     execute function supabase_functions.http_request('https://fixture.invalid/telegram-booking-notify','POST');
+   create function public.create_minuta_historical_booking(${v98}$$;
+   update inventory_stock_balances set quantity=0;
+ `);
+ const hookState=()=>one(`select pg_get_triggerdef(oid) hook,(select md5(prosrc) from pg_proc where proname='create_minuta_historical_booking' and pronargs=7) rpc from pg_trigger where tgname='new_booking_telegram'`);
+ const beforeHook=await hookState();
+ const past=(day)=>create.replace('current_date-5','current_date-'+day);
+ const sent=async()=> (await one('select count(*)::int n from test_http')).n;
+ await db.exec(forward);
+ await check('v98 triggers HTTP before historical UPDATE despite empty outbox',async()=>{
+   await one(past(31));assert.equal(await sent(),1);
+   assert.equal((await one('select count(*)::int n from notification_outbox')).n,0);
+ });
+ await check('scoped suppression with paid v145, real v98 and stock shortage',async()=>{
+   await db.exec(hooks);await db.exec(hooks);
+   await db.exec("begin;select set_config('minuta.historical_code','prior',true)");
+   const {result}=await one(past(32));
+   assert.equal(result.amount_rub,2500);assert.equal(await sent(),1);
+   assert.equal((await one(`select booking_policy_snapshot->'stock_skipped' flag from bookings where id='${result.booking_id}'`)).flag,true);
+   assert.equal((await one("select current_setting('minuta.historical_code') v")).v,'prior');
+   await db.exec("insert into bookings(booking_code,client_phone) values('regular','1111111111'),('block','0000000000');commit");
+   assert.equal(await sent(),2);
+   await db.exec("insert into bookings(booking_code,client_phone) values('next','1111111111')");
+   assert.equal(await sent(),3);
+   assert.equal((await one("select count(*)::int n from notification_outbox q join bookings b on b.id=q.booking_id where b.booking_policy_snapshot->>'historical'='true'")).n,0);
+ });
+ await check('restore exact original and refuse unknown hook',async()=>{
+   await db.exec(rollback);await db.exec(undoHooks);await db.exec(undoHooks);
+   assert.deepEqual(await hookState(),beforeHook);
+   await db.exec(beforeHook.hook.replace('CREATE TRIGGER','CREATE OR REPLACE TRIGGER').replace('0000000000','2222222222'));
+   const drift=await hookState();await patchRefuse(hooks,'historical_hook_drift');assert.deepEqual(await hookState(),drift);
+ });
  console.log(`${passed}/${passed} embedded PostgreSQL checks; synthetic data, no production SQL or full restore proof`);
 }catch(error){
  console.error(JSON.stringify({message:error.message,code:error.code,context:error.where}));process.exitCode=1;

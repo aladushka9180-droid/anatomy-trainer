@@ -7,8 +7,9 @@ never create negative balances. No blanket bypass for ordinary/future visits.
 
 - Guarded forward/rollback payloads change only the existing inventory consumer.
   Expected source MD5 values were verified read-only against the current target:
-  consumer `4ce8a73e07e108bcd45db5a4f7b993b3`. The existing historical RPC
-  and its response contract are unchanged. Unknown definitions refuse modification.
+  consumer `4ce8a73e07e108bcd45db5a4f7b993b3`. The separate notification
+  guard changes the seven-argument RPC and INSERT hook together. The paid
+  wrapper and response contracts stay unchanged. Unknown definitions abort.
 - Only exact SQLSTATE 55000 / insufficient_inventory_stock_for_completed_visit
   in an authenticated authorized historical completed visit enters the exception.
   PostgreSQL rolls back the entire attempted consumption subtransaction before
@@ -63,7 +64,16 @@ satisfy those gates. No production SQL was applied by this task.
 
 With main e28a1662 the measured core is 3890781/3890781 bytes (62 assets).
 The old signature function was superseded by the deep comparator in main.
-The 21 isolated SQL and 59 form/cache/readiness checks passed locally.
+The 24 isolated SQL and 59 form/cache/readiness checks passed locally.
+Production metadata matched the v98 body and sentinel-only hook. In the
+isolated restore with external egress disabled, apply historical-inventory-notifications.sql
+first, then historical-inventory-forward.sql. The transaction-local code spans
+only the historical INSERT. Verify a regular booking still queues its hook,
+the sentinel stays silent and the paid past booking queues neither HTTP nor
+outbox. Use a synthetic receiver during rehearsal. Never log trigger arguments.
+Undo inventory first, then use the notifications script with direction set
+to 'rollback'. Verify exact restoration before reapplying. Keep the guard
+in place if inventory rollback fails. Recheck for concurrent webhook changes.
 The historical v98 function sets its snapshot after INSERT. Outbox cleanup
 does not establish suppression for an independent AFTER INSERT HTTP trigger.
 Verify the deployed trigger condition without exposing its arguments before
