@@ -7,15 +7,16 @@ const help = { window:{} };
 vm.runInNewContext(read('help/help-data.js'), help);
 const articles = help.window.MINUTA_HELP_ARTICLES;
 const article = slug => articles.find(item => item.slug === slug);
-assert.equal(articles.length, 97);
-assert.equal(new Set(articles.map(item => item.slug)).size, 97);
+assert.equal(articles.length, 110);
+assert.equal(new Set(articles.map(item => item.slug)).size, 110);
 assert.equal(help.window.MINUTA_HELP_CATEGORIES.length, 16);
+assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 38);
 const revised = articles.filter(item => item.updatedAt === '6 октября 2026');
-assert.equal(revised.length, 6, 'Unchanged instructions retain their 6 October editorial date');
+assert.equal(revised.length, 4, 'Unchanged instructions retain their 6 October editorial date');
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '8 октября 2026'), item => item.slug).sort(),
-  ['refund-sale-accounting', 'reschedule', 'statistics-overview', 'statistics-sections']);
+  ['refund-sale-accounting', 'statistics-overview', 'statistics-sections']);
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '9 октября 2026'), item => item.slug).sort(),
-  ['add-staff-shift', 'booking-widget', 'calculate-payroll', 'employee-rights', 'inventory-count-adjustment', 'inventory-setup', 'payroll-advance-and-offset', 'payroll-plan']);
+  ['add-staff-shift', 'booking-widget', 'inventory-count-adjustment']);
 assert.ok(articles.every(item => item.reviewedAt === undefined), 'Editorial dates must not imply live acceptance');
 
 const mobileLabel = read('provider.html').match(/data-provider-view="more"[^>]*>[\s\S]*?<span>([^<]+)<\/span>/)?.[1];
@@ -114,4 +115,4 @@ for (const [slug, screen, topic] of [
   assert.ok(visual?.step, `${slug}: screenshot belongs to its instruction step`);
   assert.match(guide.steps[visual.step - 1].title, topic, `${slug}: screenshot matches the action described`);
 }
-console.log('Help editorial quality: 97 articles, 16 categories; financial examples, refund rounding, labels and access boundaries PASS.');
+console.log('Help editorial quality: 110 articles, 16 categories; financial examples, refund rounding, labels and access boundaries PASS.');

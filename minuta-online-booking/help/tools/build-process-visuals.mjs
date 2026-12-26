@@ -98,10 +98,12 @@ for (const article of articles) {
     const minimumHeight = article.slug === 'connect-telegram' && capture.component === 'telegram-connect' ? 44 : 100;
     if (!new RegExp(`^images/${folder}/[a-z0-9-]+\\.(webp|png)$`).test(capture.src)
       || capture.kind !== 'screenshot' || capture.coverageExact !== true
-      || capture.environment !== 'isolated-local-native-fixture'
+      || (capture.environment !== 'isolated-local-native-fixture'
+        && !(article.audience === 'client' && capture.environment === 'public-signed-out'
+          && /^images\/native-client\/guide-(catalog|my|signin|live)-1440\.webp$/.test(capture.src)))
       || capture.domModified !== false || capture.rendererModified !== false || capture.liveVerified !== false
       || typeof capture.alt !== 'string' || !capture.alt.trim()
-      || typeof capture.caption !== 'string' || !/учебные данные/i.test(capture.caption)
+      || typeof capture.caption !== 'string' || !(capture.environment === 'public-signed-out' ? /Экран без входа в аккаунт/ : /учебные данные/i).test(capture.caption)
       || !Number.isInteger(capture.width) || !Number.isInteger(capture.height)
       || capture.width < 200 || capture.height < minimumHeight
       || (capture.step && (!Number.isInteger(capture.step) || capture.step < 1 || capture.step > article.steps.length))) {
@@ -134,7 +136,7 @@ for (const article of articles) {
     });
   }
   const entry = { images };
-  if (captures.length) entry.capture = { status:'captured-local-native', liveVerified:false };
+  if (captures.length) entry.capture = { status:captures[0].environment === 'public-signed-out' ? 'captured-public-signed-out' : 'captured-local-native', liveVerified:false };
   if (priorVisual && !processOnly.has(article.slug) && !captures.length) entry.deferredCapture = {
     status: 'pending',
     reason: 'local_capture_pending',

@@ -54,8 +54,12 @@ try {
   if (screenshotRoot) await mkdir(screenshotRoot, { recursive:true });
   const capturePage = async name => {
     // Full-page capture starts at the top after loading lazy article images.
-    await page.evaluate(() => { window.scrollTo({ top:0, left:0, behavior:'instant' }); });
-    await page.waitForFunction(() => window.scrollY === 0);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.images].filter(img => img.loading !== 'lazy' || img.complete).map(img => img.decode().catch(() => {})));
+      window.scrollTo({ top:0, left:0, behavior:'instant' });
+    });
+    await page.waitForFunction(() => Math.abs(window.scrollY) < 1);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.screenshot({ path:path.join(screenshotRoot, name), fullPage:true });
   };
@@ -167,6 +171,15 @@ try {
     await page.locator('#articleToc summary').click();
     await page.locator('#articleToc nav a').first().click();
     verify(await page.url().includes('#step-1'), `${width}: переход к выбранному шагу`);
+    const deviceImage = page.locator('.article-visual picture img').first();
+    await deviceImage.scrollIntoViewIfNeeded();
+    const original = await deviceImage.evaluate(img => img.currentSrc);
+    for (const [label, expected] of [['Телефон', '-390.'], ['ПК', '-1440.'], ['Авто', original]]) {
+      await page.locator('.guide-devices').getByRole('button', { name:label, exact:true }).click();
+      await deviceImage.scrollIntoViewIfNeeded();
+      await deviceImage.evaluate(img => img.decode());
+      verify((await deviceImage.evaluate(img => img.currentSrc)).includes(expected), width + ': снимок ' + label);
+    }
     const zoom = page.locator('.article-visual button').first();
     verify(await zoom.count() > 0, `${width}: иллюстрация инструкции присутствует`);
     await zoom.locator('img').evaluate(image => image.decode());

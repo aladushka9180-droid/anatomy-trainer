@@ -2007,30 +2007,31 @@
   "telegram": {
     "images": [
       {
-        "src": "images/native-local/telegram-settings-1440.webp",
-        "alt": "Настройки Telegram",
-        "caption": "Настройки Telegram. Учебные данные.",
+        "src": "images/native-local/guide-tg-1440.webp",
+        "alt": "Два способа связи в настройках Telegram",
+        "caption": "Два способа связи в настройках Telegram. Учебные данные.",
         "kind": "screenshot",
         "width": 752,
-        "height": 704,
+        "height": 854,
+        "step": 1,
         "variants": [
           {
             "minWidth": 901,
-            "src": "images/native-local/telegram-settings-1440.webp",
+            "src": "images/native-local/guide-tg-1440.webp",
             "width": 752,
-            "height": 704
+            "height": 854
           },
           {
             "minWidth": 431,
-            "src": "images/native-local/telegram-settings-760.webp",
+            "src": "images/native-local/guide-tg-760.webp",
             "width": 721,
-            "height": 879
+            "height": 1040
           },
           {
             "minWidth": 0,
-            "src": "images/native-local/telegram-settings-390.webp",
+            "src": "images/native-local/guide-tg-390.webp",
             "width": 351,
-            "height": 830
+            "height": 1158
           }
         ]
       }
@@ -3329,25 +3330,67 @@
   "find-booking": {
     "images": [
       {
-        "src": "images/process/find-booking.svg",
-        "alt": "Схема этапов: Личная ссылка → Telegram или Gmail → Список записей.",
-        "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
-        "kind": "diagram",
-        "width": 560,
-        "height": 368
+        "src": "images/native-client/guide-my-1440.webp",
+        "alt": "Список визитов на устройстве без записей",
+        "caption": "Список визитов на устройстве без записей. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 872,
+        "height": 600,
+        "step": 1,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-my-1440.webp",
+            "width": 872,
+            "height": 600
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-my-760.webp",
+            "width": 760,
+            "height": 610
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-my-390.webp",
+            "width": 390,
+            "height": 860
+          }
+        ]
+      },
+      {
+        "src": "images/native-client/guide-live-1440.webp",
+        "alt": "Вход из личного раздела по ссылке мастера",
+        "caption": "Вход из личного раздела по ссылке мастера. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 520,
+        "height": 395,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-live-1440.webp",
+            "width": 520,
+            "height": 395
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-live-760.webp",
+            "width": 520,
+            "height": 379
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-live-390.webp",
+            "width": 370,
+            "height": 384
+          }
+        ]
       }
     ],
-    "deferredCapture": {
-      "status": "pending",
-      "reason": "local_capture_pending",
-      "requirement": "Нужен актуальный снимок текущего интерфейса с тестовыми данными. Схема объясняет этапы, но не расположение элементов.",
-      "sourceToReplace": "images/my-bookings.webp",
-      "targetArticle": "Как войти в раздел «Мои записи»",
-      "widths": [
-        390,
-        760,
-        1440
-      ]
+    "capture": {
+      "status": "captured-public-signed-out",
+      "liveVerified": false
     }
   },
   "join-booking-waitlist": {
@@ -3811,6 +3854,487 @@
         "step": 3
       }
     ]
+  },
+  "feedback-status": {
+    "images": [
+      {
+        "src": "images/native-local/guide-feedback-1440.webp",
+        "alt": "Номер обращения и его статус в списке команды",
+        "caption": "Номер обращения и его статус в списке команды. Учебные данные.",
+        "kind": "screenshot",
+        "width": 960,
+        "height": 362,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-feedback-1440.webp",
+            "width": 960,
+            "height": 362
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-feedback-760.webp",
+            "width": 721,
+            "height": 343
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-feedback-390.webp",
+            "width": 351,
+            "height": 387
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "personal-calendar": {
+    "images": [
+      {
+        "src": "images/native-local/guide-day-1440.webp",
+        "alt": "Личная лента с полосой дат и переключателем вида",
+        "caption": "Личная лента с полосой дат и переключателем вида. Учебные данные.",
+        "kind": "screenshot",
+        "width": 1086,
+        "height": 502,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-day-1440.webp",
+            "width": 1086,
+            "height": 502
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-day-760.webp",
+            "width": 721,
+            "height": 502
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-day-390.webp",
+            "width": 351,
+            "height": 425
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "messages-inbox": {
+    "images": [
+      {
+        "src": "images/native-local/guide-inbox-1440.webp",
+        "alt": "Поиск по клиенту или записи и фильтр непрочитанных диалогов",
+        "caption": "Поиск по клиенту или записи и фильтр непрочитанных диалогов. Учебные данные.",
+        "kind": "screenshot",
+        "width": 960,
+        "height": 445,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-inbox-1440.webp",
+            "width": 960,
+            "height": 445
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-inbox-760.webp",
+            "width": 721,
+            "height": 445
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-inbox-390.webp",
+            "width": 351,
+            "height": 500
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "message-booking": {
+    "images": [
+      {
+        "src": "images/native-local/guide-chat-1440.webp",
+        "alt": "Имя клиента и услуга в открытом диалоге",
+        "caption": "Имя клиента и услуга в открытом диалоге. Учебные данные.",
+        "kind": "screenshot",
+        "width": 960,
+        "height": 366,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-chat-1440.webp",
+            "width": 960,
+            "height": 366
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-chat-760.webp",
+            "width": 721,
+            "height": 366
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-chat-390.webp",
+            "width": 351,
+            "height": 425
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "contact-support": {
+    "images": [
+      {
+        "src": "images/native-local/guide-support-1440.webp",
+        "alt": "Проверка диагностики перед передачей обращения человеку",
+        "caption": "Проверка диагностики перед передачей обращения человеку. Учебные данные.",
+        "kind": "screenshot",
+        "width": 520,
+        "height": 430,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-support-1440.webp",
+            "width": 520,
+            "height": 430
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-support-760.webp",
+            "width": 521,
+            "height": 446
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-support-390.webp",
+            "width": 341,
+            "height": 468
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "external-calendars": {
+    "images": [
+      {
+        "src": "images/native-local/guide-draft-1440.webp",
+        "alt": "Поле идентификатора филиала и сохранение черновика",
+        "caption": "Поле идентификатора филиала и сохранение черновика. Учебные данные.",
+        "kind": "screenshot",
+        "width": 411,
+        "height": 162,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-draft-1440.webp",
+            "width": 411,
+            "height": 162
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-draft-760.webp",
+            "width": 641,
+            "height": 162
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-draft-390.webp",
+            "width": 279,
+            "height": 162
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "test-exchange": {
+    "images": [
+      {
+        "src": "images/native-local/guide-test-1440.webp",
+        "alt": "Тестовый контур, направление обмена и выбор действия",
+        "caption": "Тестовый контур, направление обмена и выбор действия. Учебные данные.",
+        "kind": "screenshot",
+        "width": 411,
+        "height": 410,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-local/guide-test-1440.webp",
+            "width": 411,
+            "height": 410
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-local/guide-test-760.webp",
+            "width": 641,
+            "height": 497
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-local/guide-test-390.webp",
+            "width": 279,
+            "height": 608
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "find-specialist": {
+    "images": [
+      {
+        "src": "images/native-client/guide-catalog-1440.webp",
+        "alt": "Поиск специалиста и выбор города",
+        "caption": "Поиск специалиста и выбор города. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 1440,
+        "height": 215,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-catalog-1440.webp",
+            "width": 1440,
+            "height": 215
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-catalog-760.webp",
+            "width": 760,
+            "height": 215
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-catalog-390.webp",
+            "width": 390,
+            "height": 116
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-public-signed-out",
+      "liveVerified": false
+    }
+  },
+  "client-free-time": {
+    "images": [
+      {
+        "src": "images/native-client/guide-times-1440.webp",
+        "alt": "Дни и свободные часы для выбранной услуги",
+        "caption": "Дни и свободные часы для выбранной услуги. Учебные данные.",
+        "kind": "screenshot",
+        "width": 720,
+        "height": 797,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-times-1440.webp",
+            "width": 720,
+            "height": 797
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-times-760.webp",
+            "width": 620,
+            "height": 909
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-times-390.webp",
+            "width": 370,
+            "height": 933
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "client-no-slots": {
+    "images": [
+      {
+        "src": "images/native-client/guide-times-1440.webp",
+        "alt": "Кнопка листа ожидания под доступным временем",
+        "caption": "Кнопка листа ожидания под доступным временем. Учебные данные.",
+        "kind": "screenshot",
+        "width": 720,
+        "height": 797,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-times-1440.webp",
+            "width": 720,
+            "height": 797
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-times-760.webp",
+            "width": 620,
+            "height": 909
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-times-390.webp",
+            "width": 370,
+            "height": 933
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-local-native",
+      "liveVerified": false
+    }
+  },
+  "client-login-help": {
+    "images": [
+      {
+        "src": "images/native-client/guide-signin-1440.webp",
+        "alt": "Восстановление доступа с помощью отдельно выданного кода",
+        "caption": "Восстановление доступа с помощью отдельно выданного кода. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 872,
+        "height": 668,
+        "step": 2,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-signin-1440.webp",
+            "width": 872,
+            "height": 668
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-signin-760.webp",
+            "width": 760,
+            "height": 650
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-signin-390.webp",
+            "width": 390,
+            "height": 740
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-public-signed-out",
+      "liveVerified": false
+    }
+  },
+  "client-reminder": {
+    "images": [
+      {
+        "src": "images/native-client/guide-live-1440.webp",
+        "alt": "Вход в личный раздел для проверки визита",
+        "caption": "Вход в личный раздел для проверки визита. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 520,
+        "height": 395,
+        "step": 1,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-live-1440.webp",
+            "width": 520,
+            "height": 395
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-live-760.webp",
+            "width": 520,
+            "height": 379
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-live-390.webp",
+            "width": 370,
+            "height": 384
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-public-signed-out",
+      "liveVerified": false
+    }
+  },
+  "contact-specialist": {
+    "images": [
+      {
+        "src": "images/native-client/guide-my-1440.webp",
+        "alt": "Раздел «Мои записи» в каталоге Eldion",
+        "caption": "Раздел «Мои записи» в каталоге Eldion. Экран без входа в аккаунт.",
+        "kind": "screenshot",
+        "width": 872,
+        "height": 600,
+        "step": 1,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/guide-my-1440.webp",
+            "width": 872,
+            "height": 600
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/guide-my-760.webp",
+            "width": 760,
+            "height": 610
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/guide-my-390.webp",
+            "width": 390,
+            "height": 860
+          }
+        ]
+      }
+    ],
+    "capture": {
+      "status": "captured-public-signed-out",
+      "liveVerified": false
+    }
   }
 };
   window.MINUTA_HELP_VISUAL_MANIFEST = manifest;

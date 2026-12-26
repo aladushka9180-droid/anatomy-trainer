@@ -18,7 +18,7 @@ const approvedPath = join(root, 'tools', 'native-article-visuals.json');
 const approved = existsSync(approvedPath) ? JSON.parse(readFileSync(approvedPath, 'utf8')) : {};
 const processOnly = new Set(['first-booking', 'settings-quick-start', 'voice-assistant-actions']);
 const processSlugs = readdirSync(join(root, 'images', 'process')).filter(name => name.endsWith('.svg')).map(name => name.slice(0, -4));
-assert.equal(processSlugs.length, 46, 'Original diagrams, eleven additional explanatory diagrams and the updated booking sign-in diagram remain available');
+assert.ok(processSlugs.length >= 46 && processSlugs.every(slug => articles.some(article => article.slug === slug)), 'Keep existing diagrams and reject orphaned files');
 let diagramCount = 0, pending = 0, screenshotCount = 0, replacedArticles = 0;
 function rasterDimensions(bytes) {
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return { width:bytes.readUInt32BE(16), height:bytes.readUInt32BE(20) };
@@ -50,8 +50,13 @@ for (const article of articles) {
     if (image.kind === 'screenshot') {
       assert.match(image.src, /^images\/native-(?:local|client)\/[a-z0-9-]+\.(?:webp|png)$/);
       const capture = approved[article.slug]?.find(capture => capture.src === image.src && capture.step === image.step);
-      assert.ok(capture?.coverageExact && capture.domModified === false && capture.rendererModified === false && capture.liveVerified === false, 'Screenshots need native local capture evidence');
-      assert.match(image.caption, /учебные данные/i);
+      assert.ok(capture?.coverageExact && capture.domModified === false && capture.rendererModified === false && capture.liveVerified === false, 'Screenshots need native capture evidence');
+      const signedOut = capture.environment === 'public-signed-out';
+      if (signedOut) {
+        assert.equal(article.audience, 'client');
+        assert.match(image.src, /^images\/native-client\/guide-(catalog|my|signin|live)-1440\.webp$/);
+      } else assert.equal(capture.environment, 'isolated-local-native-fixture');
+      assert.match(image.caption, signedOut ? /Экран без входа в аккаунт/ : /учебные данные/i);
       const bytes = readFileSync(join(root, image.src));
       assert.equal(createHash('sha256').update(bytes).digest('hex'), capture.sha256, 'Screenshot must match reviewed bytes');
       assert.deepEqual(rasterDimensions(bytes), { width:image.width, height:image.height }, 'Raster dimensions must match its displayed aspect ratio');
@@ -64,7 +69,7 @@ for (const article of articles) {
         assert.deepEqual(rasterDimensions(variantBytes), { width:variant.width, height:variant.height });
         verifyDetail(variant, evidence);
       }
-      assert.equal(entry.capture?.status, 'captured-local-native');
+      assert.equal(entry.capture?.status, signedOut ? 'captured-public-signed-out' : 'captured-local-native');
       assert.equal(entry.capture?.liveVerified, false);
       screenshotCount++;
       continue;
