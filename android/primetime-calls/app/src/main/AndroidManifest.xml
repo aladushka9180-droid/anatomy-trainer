@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
 
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
@@ -11,8 +14,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.PrimeTimeCalls"
         android:usesCleartextTraffic="false">
+        <service android:name=".CallerService" android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
         <activity
-            android:name=".MainActivity"
+            android:name=".MainActivity" android:launchMode="singleTop"
             android:exported="true"
             android:screenOrientation="unspecified">
             <intent-filter>

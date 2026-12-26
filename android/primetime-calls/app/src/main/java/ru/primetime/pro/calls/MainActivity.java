@@ -40,12 +40,36 @@ public final class MainActivity extends Activity {
     private static final int MAX_RECENT_CALLS = 20;
     private final ExecutorService callsExecutor = Executors.newSingleThreadExecutor();
     private WebView webView;
+    private CallerController caller;
+
+    @Override protected void onResume() {
+        super.onResume();
+        caller.resume(getIntent());
+    }
+
+    @Override protected void onPause() {
+        caller.pause();
+        super.onPause();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        caller.resume(intent);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request == 843 && result == RESULT_OK) caller.permissions();
+    }
+
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.rgb(24, 76, 112));
         configureWebView();
+        caller = new CallerController(this,webView);
         setContentView(webView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
