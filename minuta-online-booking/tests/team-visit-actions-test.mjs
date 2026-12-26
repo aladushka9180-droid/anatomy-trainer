@@ -18,7 +18,7 @@ function test(linked){
   const ctx={$,Option:function(label,value){this.value=value;this.label=label;},document:{createElement:()=>field('extra')},
     organization:{id:'org',current_role:'owner'},state:{organization_id:'org',inventory_enabled:true,finance_enabled:true,bookings:linked?[{...visit,client_account_id:'account'}]:[]},
     activeWrites:new Set(),loading:null,notify(){},getCurrentUser:()=>({id:'owner'}),
-    clearSaleClaimResult(){},renderItemControls(){},syncSaleFocusMode(){},updateSaleValidity(){},
+    refreshCatalogMode(){},clearSaleClaimResult(){},renderItemControls(){},syncSaleFocusMode(){},updateSaleValidity(){},
     dateText:String,selectOptions:items=>items.map(i=>'<option value="'+i.id+'"></option>').join('')};
   vm.createContext(ctx);vm.runInContext(parts,ctx);
   const store={id:'w1',active:true,location_id:'L1',organization_id:'org'};
