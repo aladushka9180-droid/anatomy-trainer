@@ -64,6 +64,8 @@ for (const failure of ['headers', 'body', 'network', 'http']) {
   assert.equal(calls, 2);
 }
 for (const [path, method] of [
+  ['/rest/v1/rpc/set_minuta_yookassa_settings','POST'], ['/rest/v1/rpc/apply_minuta_payment_sandbox_v144','POST'],
+  ['/rest/v1/rpc/configure_minuta_integration_connection_v142','POST'], ['/functions/v1/yookassa-refund','POST'],
   ['/rest/v1/bookings', 'POST'], ['/rest/v1/bookings', 'PATCH'], ['/rest/v1/bookings', 'DELETE'],
   ['/rest/v1/rpc/book_appointment', 'POST'], ['/rest/v1/rpc/create_minuta_team_booking_v102', 'POST'],
   ['/rest/v1/rpc/get_unknown_operation', 'POST'], ['/rest/v1/rpc/get_unknown_operation', 'GET'],
@@ -111,6 +113,17 @@ for (const cancel of ['caller', 'session']) {
   h.document.hidden = true;
   await h.fetch(`${baseUrl}/rest/v1/bookings`);
   assert.equal(calls, 1, 'do not retry in the background');
+}
+for (const name of ['get_minuta_payment_workspace','get_minuta_provider_connector_read_model_v144','get_minuta_payment_sandbox_journal_v144']) {
+  let aborted=0;
+  const h=harness(async (url,init)=>{
+    assert.ok(init.signal);
+    init.signal.addEventListener('abort',()=>aborted++);
+    return new Promise(()=>{});
+  });
+  const res=await h.fetch(baseUrl+'/rest/v1/rpc/'+name,{method:'POST',body:'{}'});
+  assert.equal((await res.json()).code,'MINUTA_READ_TIMEOUT');
+  assert.equal(aborted,1,'stalled panel reads return control for manual retry');
 }
 const provider = read('provider.js');
 assert.match(provider, /db: \{ retry:false \}/, 'SDK retries must not multiply transport attempts');

@@ -17,6 +17,9 @@ for (const args of [[], ['--failed']]) {
   assert.equal(result.status, 0, result.stderr);
   for (const secret of [first, second, 'test client', '+79991234567']) assert.equal(result.stdout.includes(secret), false);
   assert.equal(JSON.parse(result.stdout.split('\n')[0]).status, args.length ? 'failure' : 'degraded');
+  const annotations = result.stdout.split('\n').filter(line => line.startsWith('::warning'));
+  assert.equal(annotations.length, args.length ? 0 : 1);
+  if (!args.length) assert.match(annotations[0], /Уникальных пропущенных визитов: 2\b/u);
 }
 const workflow = readFileSync(new URL('../.github/workflows/minuta-unpaid-booking-expiry.yml', import.meta.url), 'utf8');
 assert.ok(workflow.includes('auto-complete-summary.mjs --failed'));

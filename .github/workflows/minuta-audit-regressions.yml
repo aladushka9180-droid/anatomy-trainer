@@ -1,0 +1,54 @@
+name: Minuta isolated schema and visit checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/minuta-audit-regressions.yml'
+      - '.github/workflows/minuta-v123-schema-audit.yml'
+      - '.github/scripts/minuta-v123-schema-audit-test.mjs'
+      - '.github/workflows/minuta-unpaid-booking-expiry.yml'
+      - 'minuta-online-booking/auto-complete-summary*.mjs'
+      - 'minuta-online-booking/tests/auto-complete-inventory-v181-db-test.mjs'
+      - 'minuta-online-booking/supabase-migration-v181*.sql'
+      - 'minuta-online-booking/supabase-migration-v164.sql'
+      - 'minuta-online-booking/supabase-migration-v124.sql'
+      - 'minuta-online-booking/supabase-migration-v82.sql'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/minuta-audit-regressions.yml'
+      - '.github/workflows/minuta-v123-schema-audit.yml'
+      - '.github/scripts/minuta-v123-schema-audit-test.mjs'
+      - '.github/workflows/minuta-unpaid-booking-expiry.yml'
+      - 'minuta-online-booking/auto-complete-summary*.mjs'
+      - 'minuta-online-booking/tests/auto-complete-inventory-v181-db-test.mjs'
+      - 'minuta-online-booking/supabase-migration-v181*.sql'
+      - 'minuta-online-booking/supabase-migration-v164.sql'
+      - 'minuta-online-booking/supabase-migration-v124.sql'
+      - 'minuta-online-booking/supabase-migration-v82.sql'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install in-memory PostgreSQL outside the checkout
+        run: |
+          npm install --prefix "$RUNNER_TEMP/audit" --ignore-scripts --no-package-lock --no-audit --no-fund @electric-sql/pglite@0.3.14
+          echo "MINUTA_PGLITE_PACKAGE=$RUNNER_TEMP/audit/node_modules/@electric-sql/pglite" >> "$GITHUB_ENV"
+      - name: Check trigger conditions and argument redaction
+        run: node --test .github/scripts/minuta-v123-schema-audit-test.mjs
+      - name: Check partial completion, retry counts and rollback
+        run: |
+          node minuta-online-booking/auto-complete-summary-test.mjs
+          node minuta-online-booking/tests/auto-complete-inventory-v181-db-test.mjs

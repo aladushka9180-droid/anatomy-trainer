@@ -156,10 +156,28 @@ async function appearance(page, width) {
   assert.equal(state.activeFill,'rgba(0, 0, 0, 0)');
   assert.equal(state.sectionWeight,'500');
   assert.equal(state.underline,'2px');
-  assert.equal(state.groupColumns,width<=580?2:4);
+  assert.equal(state.groupColumns,width<380?2:4);
 }
 
 try {
+  const compact=await fixture({width:390,theme:'sage',longPanels:true});
+  try {
+    await choose(compact.page,'sales','loyaltyPanel');
+    for(const width of [320,375,380,390,420,580]) for(const scale of ['default','comfortable','large']){
+      await compact.page.setViewportSize({width,height:844});
+      const metrics=await compact.page.evaluate(scale=>{
+        document.body.dataset.providerTextScale=scale;
+        const shell=document.querySelector('.organization-group-navigation');
+        const buttons=[...shell.querySelectorAll('.organization-section-groups button:not([hidden])')];
+        return {rows:new Set(buttons.map(b=>b.offsetTop)).size,height:shell.offsetHeight,
+          fits:buttons.every(b=>b.offsetHeight>=44&&b.scrollWidth<=b.clientWidth+1),
+          pageFits:document.documentElement.scrollWidth<=innerWidth+1};
+      },scale);
+      const rows=width<380||(scale==='large'&&width<420)?2:1;
+      assert.ok(metrics.rows===rows&&metrics.fits&&metrics.pageFits&&metrics.height<=(rows===1?106:152),
+        JSON.stringify({width,scale,metrics}));
+    }
+  } finally {await compact.page.close();}
   for(const width of[390,760,1440])for(const theme of['pink-porcelain','midnight','sage']){
     const f=await fixture({width,theme,longPanels:true});try{
       for(const[group,sections]of Object.entries(grouping))for(const section of sections){

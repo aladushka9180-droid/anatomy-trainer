@@ -54,22 +54,47 @@
     document.body.append(dialog);
   }
 
+  const professionIcons = {
+    massage_therapist: 'M3 16h18M4 20h16M6 12c1-3 3-4 6-4s5 1 6 4zM9 7c0-2 1-3 3-3s3 1 3 3',
+    nail_artist: 'M7 21V8a5 5 0 0 1 10 0v13M9 11V8a3 3 0 0 1 6 0v3zM19 3v4m-2-2h4',
+    hair_stylist: 'M9 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 9l13 10M8 15 21 5',
+    barber: 'M7 3h10v10l-2 3H9l-2-3zM7 7h10M10 3v4m4-4v4M9 16v5h6v-5',
+    brow_artist: 'M2 10Q7 4 14 7l8 4Q10 7 2 13zM5 16q6 4 13-1',
+    lash_artist: 'M2 10Q12 20 22 10M5 13l-2 3m6-1-1 4m6-4 1 4m4-6 2 3',
+    esthetician: 'M5 8q0 12 7 13 7-1 7-13Q12 0 5 8M8 12h1m6 0h1m-6 4q2 2 4 0M19 2v5m-2-3h4',
+    makeup_artist: 'M6 21h12v-8H6zM8 13V6l8-4v11M8 9h8',
+    depilation_artist: 'M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-13M9 15q0 3 3 3',
+    tattoo_piercing_artist: 'M3 21l4-7L17 4l3 3-10 10zM7 14l3 3M5 4v6M2 7h6M17 14v6m-3-3h6',
+    spa_body_care: 'M12 20Q4 11 12 3q8 8 0 17M12 20Q2 20 2 9q4 0 7 4m3 7q10 0 10-11-4 0-7 4',
+    fitness_yoga_coach: 'M2 10v4m20-4v4M5 6h3v12H5zm11 0h3v12h-3zM8 12h8',
+    tire_fitter: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 11v2',
+    auto_mechanic: 'M21 7a6 6 0 0 1-8 7l-7 7-3-3 7-7a6 6 0 0 1 7-8l-4 4 4 4z',
+    auto_detailer: 'M3 17V11l3-6h12l3 6v6H3zm1-7h16M6 14h2m8 0h2M5 17v3m14-3v3',
+    pet_groomer: 'M6 16Q12 5 18 16q3 6-6 3-9 3-6-3M5 9a1.5 2 0 1 1-3 0 1.5 2 0 1 1 3 0M10 5a1.5 2 0 1 1-3 0 1.5 2 0 1 1 3 0M17 5a1.5 2 0 1 1-3 0 1.5 2 0 1 1 3 0M22 9a1.5 2 0 1 1-3 0 1.5 2 0 1 1 3 0',
+    tutor: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+    photographer: 'M2 8h5l2-3h6l2 3h5v12H2zM16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    device_repair: 'M4 5h16v12H4zM2 20h20M9 11h6m-3-3v6',
+    cleaner: 'M11 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9M19 2v5m-2-2h4'
+  };
+  const pickerIcon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+
   function professionStep() {
+    const matches = catalog.searchProfessions(state.professionSearch);
     return `
-      <div class="service-presets-heading">
-        <small>Добавление услуг</small>
-        <h2 id="servicePresetsTitle">Чем вы занимаетесь?</h2>
-        <p>Выберите профессию и готовые услуги или сразу создайте свою.</p>
+      <h2 id="servicePresetsTitle">Чем вы занимаетесь?</h2>
+      <p>Можно выбрать несколько профессий</p>
+      <div class="profession-tools">
+        <label>${pickerIcon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6')}<input aria-label="Поиск профессии" type="search" value="${escapeHtml(state.professionSearch)}" placeholder="Найти профессию" data-service-professions-search></label>
+        <button type="button" data-start-custom-service>${pickerIcon('M5 12h14M12 5v14')}Своя услуга</button>
       </div>
-      <button class="service-presets-own service-presets-own-start" type="button" data-start-custom-service>+ Своя услуга</button>
-      <label class="service-presets-search"><span class="sr-only">Поиск профессии</span><input type="search" value="${escapeHtml(state.professionSearch)}" placeholder="Найти профессию, например шиномонтажник" data-service-professions-search></label>
+      <div class="profession-results"><strong>${state.professionSearch ? 'Результаты поиска' : 'Все профессии'}</strong><span>${matches.length} из ${catalog.professions.length}</span></div>
       <fieldset class="service-profession-grid">
         <legend class="sr-only">Направления работы</legend>
-        ${catalog.searchProfessions(state.professionSearch).map(item => {
+        ${matches.map(item => {
           const selected = state.professionIds.includes(item.id);
-          return `<label class="service-profession-chip${selected ? ' is-selected' : ''}"><input type="checkbox" value="${item.id}" data-service-profession ${selected ? 'checked' : ''}><span>${escapeHtml(item.label)}</span><i aria-hidden="true">✓</i></label>`;
+          return `<label class="service-profession-chip${selected ? ' is-selected' : ''}"><input type="checkbox" value="${item.id}" data-service-profession ${selected ? 'checked' : ''}>${pickerIcon(professionIcons[item.id] || "M5 12h14M12 5v14")}<span>${escapeHtml(item.label)}</span><i aria-hidden="true">✓</i></label>`;
         }).join('')}
-      </fieldset>${catalog.searchProfessions(state.professionSearch).length ? '' : '<p class="service-presets-empty">Профессия не найдена. Можно создать свою услугу выше.</p>'}`;
+      </fieldset>${matches.length ? '' : '<p class="service-presets-empty">Профессия не найдена. Можно создать свою услугу выше.</p>'}`;
   }
 
   function presetButton(item) {
@@ -151,10 +176,15 @@
     const first = state.step === 1 && !state.custom;
     const last = state.step === 3;
     const nextLabel = last ? 'Добавить услуги' : 'Продолжить';
+    dialog.classList.toggle("profession-picker", first);
     dialog.innerHTML = `<div class="service-presets-shell">
-      <header class="service-presets-top"><button type="button" data-service-presets-back ${first ? 'hidden' : ''} aria-label="Назад">←</button><span>${state.custom ? 'Своя услуга' : `Шаг ${state.step} из 3`}</span><button type="button" data-close-service-presets aria-label="Закрыть">×</button></header>
+      ${first ? `<header class="profession-head">
+        <strong>Добавить услугу</strong>
+        <ol aria-label="Этапы добавления"><li aria-current="step">Профессия</li><li>Услуги</li><li>Проверка</li></ol>
+        <button type="button" data-close-service-presets aria-label="Закрыть">${pickerIcon('M6 6l12 12M18 6 6 18')}</button>
+      </header>` : `<header class="service-presets-top"><button type="button" data-service-presets-back ${first ? 'hidden' : ''} aria-label="Назад">←</button><span>${state.custom ? 'Своя услуга' : `Шаг ${state.step} из 3`}</span><button type="button" data-close-service-presets aria-label="Закрыть">×</button></header>`}
       <main>${state.custom ? '<div class="service-presets-heading compact"><h2 id="servicePresetsTitle">Своя услуга</h2><p>Укажите название, длительность и цену. Дополнения к карточке — по желанию.</p></div><div data-custom-service-slot></div>' : first ? professionStep() : state.step === 2 ? serviceStep() : reviewStep()}</main>
-      ${state.custom ? '<footer data-custom-service-footer><span></span></footer>' : `<footer>${state.error ? `<p role="alert" tabindex="-1">${escapeHtml(state.error)}</p>` : '<span></span>'}<button class="primary" type="button" data-service-presets-next ${busy ? 'disabled' : ''}>${busy ? 'Добавляем…' : nextLabel}</button></footer>`}
+      ${state.custom ? '<footer data-custom-service-footer><span></span></footer>' : `<footer>${state.error ? `<p role="alert" tabindex="-1">${escapeHtml(state.error)}</p>` : first ? `<span aria-live="polite" data-profession-count>Выбрано: ${state.professionIds.length}</span>` : '<span></span>'}<button class="primary" type="button" data-service-presets-next ${busy ? 'disabled' : ''}>${busy ? 'Добавляем…' : nextLabel}${first ? pickerIcon('M3 12h17m-7-7 7 7-7 7') : ''}</button></footer>`}
     </div>`;
     if (state.custom && customForm) dialog.querySelector('[data-custom-service-slot]').append(customForm);
     if (state.custom && customSubmit) {
@@ -287,6 +317,10 @@
         if (!state.professionIds.includes(id)) state.expanded.delete(id);
       }
       state.error = '';
+      const footer = dialog.querySelector('footer');
+      footer.querySelector('[role="alert"]')?.remove();
+      if (!footer.querySelector('[data-profession-count]')) footer.insertAdjacentHTML('afterbegin', '<span aria-live="polite" data-profession-count></span>');
+      footer.querySelector('[data-profession-count]').textContent = 'Выбрано: ' + chosen.size;
       target.closest('label')?.classList.toggle('is-selected', target.checked);
       return;
     }
@@ -320,7 +354,7 @@
     busy = false;
     render();
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector('[data-service-professions-search]')?.focus();
+    dialog.querySelector('[data-close-service-presets]')?.focus({ preventScroll:true });
   }
 
   document.addEventListener('click', async event => {

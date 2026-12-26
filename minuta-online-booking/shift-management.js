@@ -46,6 +46,36 @@
     let copyPending = false;
     let copyUncertain = false;
     const presentation = () => window.MinutaTeamSchedule;
+    let pressedWeek;
+    const pressLimitMs = 400;
+    const periodDays = () => Math.max(1, Math.min(62, Number($('#shiftPeriod').value || 14)));
+    function cancelWeekRead() {
+      if (!pressedWeek) return;
+      clearTimeout(pressedWeek.timer);
+      pressedWeek.abort.abort();
+      pressedWeek = null;
+    }
+
+    // One touch gesture, never a cache of previously visited weeks.
+    function startWeekRead(event) {
+      cancelWeekRead();
+      if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0 ||
+          !payload || pending || copyPending || !organization?.id || !getCurrentUser()?.id) return;
+      const button = event.target.closest?.('.ts-navigation [data-shift-week]');
+      if (!button || button.disabled || $('#shiftsPanel').inert || !$('#shiftsPanel').contains(button)) return;
+      const start = addDays($('#shiftStartDate').value || isoToday(), Number(button.dataset.shiftWeek) * 7);
+      const end = addDays(start, periodDays() - 1);
+      const abort = new AbortController();
+      const read = { button, start, end, abort, revision, organizationId: organization.id,
+        userId: getCurrentUser().id, generation: getSessionGeneration(), time: performance.now() };
+      try {
+        const request = db.rpc('get_minuta_shift_workspace', { p_organization: organization.id, p_start: start, p_end: end });
+        read.response = Promise.resolve(request.abortSignal ? request.abortSignal(abort.signal) : request)
+          .catch(error => ({ error }));
+      } catch (error) { read.response = Promise.resolve({ error }); }
+      pressedWeek = read;
+      read.timer = setTimeout(cancelWeekRead, pressLimitMs);
+    }
 
     function clearCopy() {
       copyRevision += 1; copyPlan = null; copyRequestId = null; copyScope = null; copyUncertain = false;
@@ -67,6 +97,7 @@
     }
 
     function reset() {
+      cancelWeekRead();
       clearCopy();
       presentation()?.reset();
       revision += 1;
@@ -106,8 +137,11 @@
       return load();
     }
 
-    async function load() {
-      if (pending || !organization?.id || !getCurrentUser()?.id) return { ok: false, optional: true };
+    async function load(weekButton) {
+      if (pending || !organization?.id || !getCurrentUser()?.id) {
+        cancelWeekRead();
+        return { ok: false, optional: true };
+      }
       const userId = getCurrentUser().id;
       const generation = getSessionGeneration();
       const organizationId = organization.id;
@@ -116,7 +150,7 @@
       const keepWorkspace = loadedContext === currentContext && !$('#shiftWorkspace').hidden;
       presentation()?.beforeLoad();
       const start = $('#shiftStartDate').value || isoToday();
-      const days = Math.max(1, Math.min(62, Number($('#shiftPeriod').value || 14)));
+      const days = periodDays();
       $('#shiftsPanel').hidden = false;
       $('#shiftsLoading').hidden = keepWorkspace;
       $('#shiftsUnavailable').hidden = true;
@@ -126,8 +160,17 @@
       let timeoutId;
       let response;
       try {
+        const end = addDays(start, days - 1);
+        const read = pressedWeek;
+        const reuse = read && read.button === weekButton && read.revision === currentRevision - 1 &&
+          read.userId === userId && read.generation === generation && read.organizationId === organizationId &&
+          read.start === start && read.end === end && performance.now() - read.time < pressLimitMs;
+        if (reuse) {
+          clearTimeout(read.timer);
+          pressedWeek = null;
+        } else cancelWeekRead();
         response = await Promise.race([
-          db.rpc('get_minuta_shift_workspace', { p_organization: organizationId, p_start: start, p_end: addDays(start, days - 1) }),
+          reuse ? read.response : db.rpc('get_minuta_shift_workspace', { p_organization: organizationId, p_start: start, p_end: end }),
           new Promise(resolve => { timeoutId = setTimeout(() => resolve({ error: { code: 'SHIFT_LOAD_TIMEOUT' } }), loadTimeoutMs); })
         ]);
       } catch (error) {
@@ -169,7 +212,8 @@
     }
 
     function nameOf(items, id, fallback) { return items.find(item => item.id === id)?.display_name || items.find(item => item.id === id)?.name || fallback; }
-    function dateLabel(value) { const date = new Date(`${value}T12:00:00`); return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', weekday: 'short' }); }
+    const dayLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', weekday: 'short', timeZone: 'UTC' });
+    function dateLabel(value) { const date = new Date(`${value}T12:00:00Z`); return Number.isNaN(date.getTime()) ? value : dayLabel.format(date); }
     function shortTime(value) { return String(value || '').slice(0, 5); }
     function renderOptions(items, selected, label) { return items.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selected ? 'selected' : ''}>${escapeHtml(label(item))}</option>`).join(''); }
     function empty(title, text) { return `<div class="provider-empty compact-empty"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(text)}</small></div>`; }
@@ -291,7 +335,8 @@
           : empty('Смен пока нет', 'Добавьте первую смену.');
       $('#absencesList').innerHTML = payload.absences.length ? payload.absences.map(absenceCard).join('') : empty('Отсутствий нет', 'Отпуск и больничный можно добавить заранее.');
       $('#shiftUtilization').innerHTML = payload.utilization.length ? payload.utilization.map(utilizationCard).join('') : empty('Занятость появится после добавления смен', 'Покажем, какая часть рабочего времени занята записями.');
-      renderWeekOverview();
+      // The enhanced calendar replaces the legacy seven-day grid.
+      if (!presentation() || !$('#teamScheduleCalendar')) renderWeekOverview();
       renderSubstitution(canManage);
       $('#shiftAuditPanel').hidden = !canManage;
       $('#shiftAuditCount').textContent = String(payload.audit.length);
@@ -502,7 +547,7 @@
       const weekButton = event.target.closest('[data-shift-week]');
       if (weekButton) {
         $('#shiftStartDate').value = addDays($('#shiftStartDate').value || isoToday(), Number(weekButton.dataset.shiftWeek) * 7);
-        await load();
+        await load(weekButton);
         return;
       }
       const reload = event.target.closest('#reloadShifts');
@@ -659,6 +704,8 @@
     }
 
     function bind() {
+      document.addEventListener('pointerdown', startWeekRead, { passive: true });
+      document.addEventListener('pointercancel', cancelWeekRead);
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', handleClick);
       document.addEventListener('change', handleChange);

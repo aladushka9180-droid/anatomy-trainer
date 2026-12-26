@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { summarizeAutoCompletion } from '../auto-complete-summary.mjs';
 
 if (!process.env.MINUTA_PGLITE_PACKAGE) {
   throw new Error('Set MINUTA_PGLITE_PACKAGE to an isolated @electric-sql/pglite package directory');
@@ -12,10 +13,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sql = name => fs.readFileSync(path.join(root, name), 'utf8');
 const expiryWorkflow = fs.readFileSync(path.join(root, '..', '.github', 'workflows',
   'minuta-unpaid-booking-expiry.yml'), 'utf8');
-assert.match(expiryWorkflow, /grep -c 'auto_completion_inventory_shortfall booking_id='/,
-  'the workflow detects only the domain shortfall warning');
-assert.match(expiryWorkflow, /::warning title=Складской дефицит/,
-  'skipped visits remain visible as a workflow annotation');
+assert.match(expiryWorkflow, /printf '%s' "\$warning_log" \| node minuta-online-booking\/auto-complete-summary\.mjs\s*$/m,
+  'the workflow sends warnings to the privacy-preserving summary');
 assert.match(expiryWorkflow, /if: failure\(\)/,
   'unexpected failures retain the existing Telegram path');
 const definition = (source, name) => {
@@ -34,7 +33,7 @@ const safeService = '10000000-0000-4000-8000-000000000006';
 const warehouse = '10000000-0000-4000-8000-000000000005';
 const item = n => `30000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const booking = n => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const scalar = async query => (await db.query(query)).rows[0].value;
+const scalar = async (query, options) => (await db.query(query, [], options)).rows[0].value;
 
 try {
   await db.exec(`
@@ -127,7 +126,13 @@ try {
   assert.equal(await scalar(`select has_function_privilege('authenticated',
     'public.process_minuta_auto_completed_visits_v106(integer)','EXECUTE') as value`), false,
   'browser role cannot invoke the batch');
-  assert.equal(await scalar('select public.process_minuta_auto_completed_visits_v106(1) as value'), 1,
+  const warnings = [];
+  const runBatch = () => scalar('select public.process_minuta_auto_completed_visits_v106(1) as value', {
+    onNotice: notice => {
+      if (notice.severity === 'WARNING') warnings.push(notice.message);
+    },
+  });
+  assert.equal(await runBatch(), 1,
     'short visit does not consume the limit; the later stocked visit completes');
   assert.equal(await scalar('select count(*)::integer as value from public.inventory_movements'), 1,
     'earlier item deduction in failed visit rolls back');
@@ -140,8 +145,11 @@ try {
   assert.equal(await scalar(`select count(*)::integer as value from public.booking_outcomes where booking_id='${booking(2)}'`),
     0);
 
-  assert.equal(await scalar('select public.process_minuta_auto_completed_visits_v106(1) as value'), 0,
+  assert.equal(await runBatch(), 0,
     'retry leaves the blocked visit incomplete');
+  assert.deepEqual(summarizeAutoCompletion(warnings.join('\n')), {
+    status: 'degraded', uniqueSkippedVisits: 1, warningCount: 2, unclassifiedWarnings: 0,
+  }, 'retries of the same shortfall must count as one skipped visit');
   await db.exec(`update public.inventory_stock_balances set quantity=1 where inventory_item_id='${item(2)}'`);
   assert.equal(await scalar('select public.process_minuta_auto_completed_visits_v106(1) as value'), 1,
     'restored stock permits normal completion');

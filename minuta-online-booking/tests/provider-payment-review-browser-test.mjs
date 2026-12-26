@@ -92,6 +92,10 @@ try {
         rpc:async (name, args) => {
           reviewCalls.push({ name, args });
           if (reviewError) return { data:null, error:{ code:'temporary_error' } };
+          if (name === 'get_minuta_payment_workspace' && window.holdReviewRead) {
+            window.holdReviewRead = false;
+            await new Promise(resolve=>{ window.finishReviewRead=resolve; });
+          }
           if (name === 'get_minuta_payment_workspace') return { data:{
             organization_id:args.p_organization, current_role:reviewRole, settings:reviewSettingsByOrg[args.p_organization] || { enabled:false, environment:'test', fiscalization_enabled:false },
             recent_attempts:[], recent_refunds:[], recent_reconciliations:[]
@@ -100,7 +104,7 @@ try {
             const settings = { enabled:args.p_enabled, environment:args.p_environment,
               fiscalization_enabled:args.p_fiscalization_enabled, taxation:args.p_taxation,
               vat_code:args.p_vat_code, payment_mode:args.p_payment_mode };
-            reviewSettingsByOrg[args.p_organization] = settings;
+            if (!window.skipReviewSave) reviewSettingsByOrg[args.p_organization] = settings;
             return { data:{organization_id:args.p_organization,settings},error:null };
           }
           throw new Error(`Unexpected RPC: ${name}`);
@@ -231,6 +235,29 @@ try {
       await page.evaluate(async id => { reviewRole = 'admin'; await reviewController.setOrganization({ id, current_role:'admin' }); }, organizationId);
       assert.match(await page.locator('#paymentProviderReviewRights').textContent(), /администратор может просматривать/);
       assert.equal(await page.locator('#paymentProviderSettingsForm').isVisible(), false);
+    }
+    if(width===760 && theme==='pink-porcelain'){
+      await page.locator('#paymentProviderEnvironment').selectOption('test');
+      await page.locator('#paymentProviderEnabled').uncheck();
+      const fiscal=page.locator('#paymentFiscalizationEnabled');
+      const save=page.locator('#paymentProviderSettingsForm button[type=submit]');
+      await fiscal.check();
+      await page.evaluate(()=>{window.holdReviewRead=true});
+      await save.click();
+      await page.waitForFunction(()=>typeof window.finishReviewRead==='function');
+      assert.equal(await fiscal.isDisabled(),true);
+      assert.equal(await save.isDisabled(),true);
+      await page.evaluate(()=>window.finishReviewRead());
+      await page.waitForFunction(()=>!document.querySelector('#paymentFiscalizationEnabled').disabled);
+      assert.equal(await fiscal.isChecked(),true);
+      await fiscal.uncheck();
+      await page.evaluate(()=>{window.skipReviewSave=true});
+      await save.click();
+      await page.locator('#paymentProviderUnavailable').waitFor({state:'visible'});
+      assert.equal(await page.locator('#paymentProviderWorkspace').isVisible(),false);
+      await page.locator('#reloadPaymentProvider').click();
+      await page.locator('#paymentProviderWorkspace').waitFor({state:'visible'});
+      assert.equal(await fiscal.isChecked(),true);
     }
     await page.close();
   }

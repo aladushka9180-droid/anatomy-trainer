@@ -21,6 +21,36 @@ async function pageFor(options = {}, role = 'owner') {
   return { page, errors };
 }
 try {
+  {
+    const { page, errors } = await pageFor({ hasTouch: true });
+    const next = page.locator('.ts-navigation [data-shift-week="1"]');
+    await page.evaluate(async () => {
+      document.querySelector('#shiftStartDate').value = '2099-10-15';
+      await controller.load();
+      calls.length = 0;
+    });
+    const press = () => next.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
+    await press();
+    assert.equal(await page.evaluate(() => calls[0].parameters.p_start), '2099-10-22');
+    assert.equal(await page.locator('#shiftStartDate').inputValue(), '2099-10-15');
+    await next.dispatchEvent('pointercancel');
+    await next.tap();
+    await page.waitForFunction(() => document.querySelector('#shiftWorkspace').dataset.loadedStart === '2099-10-22');
+    assert.equal(await page.evaluate(() => calls.length), 2, 'one cancelled press and one touch read');
+    assert.equal(await page.locator('#shiftWeekGrid').count(), 0);
+    await press();
+    await page.evaluate(() => { generation++; });
+    await next.evaluate(button => button.click());
+    await page.waitForFunction(() => document.querySelector('#shiftWorkspace').dataset.loadedStart === '2099-10-29');
+    assert.equal(await page.evaluate(() => calls.length), 4, 'session change discards the speculative response');
+    await press();
+    await page.evaluate(() => controller.reset());
+    assert.equal(await page.locator('#shiftWorkspace').isVisible(), false);
+    assert.ok(await page.evaluate(() => calls.every(call => call.name === 'get_minuta_shift_workspace')));
+    assert.deepEqual(errors, []);
+    results.push({ touchRead: 'PASS', cancelled: 'PASS', session: 'PASS' });
+    await page.close();
+  }
   for (const role of ['owner', 'admin', 'specialist']) {
     const { page, errors } = await pageFor({}, role);
     for (let i = 0; i < 2; i++) {
