@@ -28,18 +28,27 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Prepare the container checkout and evidence directory
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "MINUTA_THEME_OUTPUT=$RUNNER_TEMP/theme-regression" >> "$GITHUB_ENV"
           echo "MINUTA_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/organization-groups" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
       - name: Install the Chrome channel required by the existing overview test
         run: npx playwright install chrome
+      - run: node minuta-online-booking/tests/code-scanner-browser-test.cjs
+      - run: node minuta-online-booking/tests/inventory-scanner-context-browser-test.mjs
+      - run: node minuta-online-booking/tests/new-booking-card-browser-test.mjs
+        env:
+          MINUTA_SCREENSHOT_DIR: ${{ runner.temp }}/theme-regression/approved-safe-routes/new-booking
+      - name: Capture the isolated existing Appearance fixture
+        run: node minuta-online-booking/tests/appearance-menu-browser-test.mjs
+        env:
+          MINUTA_APPEARANCE_SCREENSHOT_DIR: ${{ runner.temp }}/theme-regression/approved-safe-routes/appearance
       - run: node minuta-online-booking/tests/booking-delete-diagnostic-test.mjs
       - run: node minuta-online-booking/tests/eldion-connection-browser-test.mjs
       - name: Verify one-release PWA update and stale-tab recovery
@@ -50,16 +59,39 @@ jobs:
           node minuta-online-booking/tests/site-update-notice-browser-test.mjs fdae2ae2a4b9f7e65ae9cb5db2ad9126f0e1032d
       - name: Verify pending navigation cannot block the next worker
         run: node minuta-online-booking/tests/site-update-pending-navigation-browser-test.mjs
+      - name: Verify client More Escape and existing directory controls
+        run: node minuta-online-booking/tests/client-directory-browser-test.mjs
       - name: Check theme colours and marked card states
         run: node minuta-online-booking/tests/theme-card-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-status-theme-browser-test.mjs
+      - run: node minuta-online-booking/tests/pro-settings-soft-browser-test.mjs
       - name: Keep layout picker geometry independent
         run: node minuta-online-booking/tests/provider-layout-picker-geometry-browser-test.mjs
       - run: node minuta-online-booking/tests/flat-schedule-icons-browser-test.mjs
       - run: node minuta-online-booking/tests/compact-mobile-schedule-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-autobreak-alignment-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-short-grid-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-appearance-layout-browser-test.mjs
       - run: node minuta-online-booking/tests/shift-load-timeout-browser-test.mjs
       - run: node minuta-online-booking/tests/shift-presentation-controller-test.mjs
+      - run: node minuta-online-booking/tests/shift-mutation-recovery-test.mjs
+      - run: node minuta-online-booking/tests/shift-enable-review-browser-test.mjs
       - run: node minuta-online-booking/tests/team-schedule-integration-browser-test.mjs
+      - run: node minuta-online-booking/tests/team-schedule-refresh-browser-test.mjs
+      - run: node minuta-online-booking/tests/team-schedule-end-boundary-test.mjs
+      - run: node minuta-online-booking/tests/team-schedule-pdf-test.mjs
+      - name: Verify filtered schedule PDF and permission changes
+        env:
+          SHIFT_PDF_OUT: ${{ env.MINUTA_THEME_OUTPUT }}/schedule-pdf-evidence
+        run: |
+          mkdir -p "$SHIFT_PDF_OUT"
+          node minuta-online-booking/tests/team-schedule-pdf-browser-test.cjs
+      - name: Retain isolated schedule PDF evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: schedule-pdf-evidence
+          path: ${{ env.MINUTA_THEME_OUTPUT }}/schedule-pdf-evidence/
+          if-no-files-found: error
       - run: node minuta-online-booking/tests/provider-master-profile-link-static-test.mjs
       - run: node minuta-online-booking/tests/provider-magnetic-schedule-browser-test.mjs
       - run: node minuta-online-booking/provider-services-organization-browser-test.cjs
@@ -80,11 +112,11 @@ jobs:
       - run: node minuta-online-booking/tests/provider-client-appearance-save-proximity-browser-test.mjs
       - run: node minuta-online-booking/tests/benefit-issue-recovery-browser-test.mjs
       - run: node minuta-online-booking/tests/loyalty-program-v166-browser-test.mjs
+      - run: node minuta-online-booking/tests/loyalty-audit-hardening-browser-test.mjs
       - run: node minuta-online-booking/tests/notification-status-clarity-browser-test.mjs
       - run: node minuta-online-booking/tests/code-scanner-camera-browser-test.mjs
       - run: node minuta-online-booking/tests/client-contact-picker-browser-test.mjs
       - run: node minuta-online-booking/tests/client-profile-from-booking-browser-test.mjs
-      - run: node minuta-online-booking/tests/new-booking-card-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-offday-label-browser-test.mjs
       - run: node minuta-online-booking/tests/client-page-settings-v118-pglite-test.mjs
       - run: node minuta-online-booking/tests/pink-porcelain-v177-pglite-test.mjs
@@ -97,6 +129,7 @@ jobs:
       - run: node minuta-online-booking/tests/statistics-heatmap-scroll-hint-browser-test.mjs
       - run: node minuta-online-booking/tests/statistics-heatmap-drilldown-browser-test.mjs --project-root .
       - run: node minuta-online-booking/tests/retention-copy-a10-browser-test.mjs
+      - run: node minuta-online-booking/tests/retention-audit-fixes-browser-test.mjs
       - run: node minuta-online-booking/tests/organization-roles-a02-browser-test.mjs
       - run: node minuta-online-booking/tests/organization-overview-browser-test.mjs
       - name: Verify organization groups, roles and sticky navigation
@@ -121,11 +154,48 @@ jobs:
       - run: node minuta-online-booking/tests/provider-brand-signature-browser-test.mjs
       - run: node minuta-online-booking/tests/eldion-messages-brand-browser-test.mjs
       - run: node minuta-online-booking/tests/settings-search-navigation-browser-test.mjs
+      - run: node minuta-online-booking/tests/provider-sections-soft-browser-test.mjs
       - run: node minuta-online-booking/tests/provider-help-workspace-browser-test.mjs
       - run: node minuta-online-booking/tests/contextual-help-labels-browser-test.mjs
+      - run: node minuta-online-booking/help/tools/verify-process-visuals.mjs
+      - run: node minuta-online-booking/tests/help-knowledge-rose-browser-test.mjs
+      - name: Require all 15 approved route screenshots
+        env:
+          SAFE_VISUAL_DIR: ${{ runner.temp }}/theme-regression/approved-safe-routes
+        run: |
+          for theme in pink-porcelain noir-rose midnight sage; do
+            for width in 390 760 1440; do
+              test -s "$SAFE_VISUAL_DIR/new-booking/service-trigger-$theme-$width.png" || exit 1
+            done
+          done
+          for width in 390 760 1440; do
+            test -s "$SAFE_VISUAL_DIR/appearance/appearance-settings-$width.png" || exit 1
+          done
+      - name: Retain approved isolated route screenshots after success
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: minuta-approved-safe-routes
+          path: |
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-pink-porcelain-390.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-pink-porcelain-760.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-pink-porcelain-1440.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-noir-rose-390.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-noir-rose-760.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-noir-rose-1440.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-midnight-390.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-midnight-760.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-midnight-1440.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-sage-390.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-sage-760.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/new-booking/service-trigger-sage-1440.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/appearance/appearance-settings-390.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/appearance/appearance-settings-760.png
+            ${{ env.MINUTA_THEME_OUTPUT }}/approved-safe-routes/appearance/appearance-settings-1440.png
+          if-no-files-found: error
       - name: Upload visual regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: minuta-theme-regression
           path: ${{ runner.temp }}/theme-regression
@@ -136,7 +206,7 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Prepare the container checkout and evidence directory
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -145,7 +215,7 @@ jobs:
           echo "MINUTA_HOURS_SCREENSHOTS=$RUNNER_TEMP/theme-regression/work-hours" >> "$GITHUB_ENV"
           echo "MINUTA_HOURS_OVERFLOW_OUTPUT=$RUNNER_TEMP/theme-regression/work-hours-regressions" >> "$GITHUB_ENV"
           echo "RETENTION_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/retention-delta" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
@@ -160,23 +230,41 @@ jobs:
       - run: node minuta-online-booking/tests/work-hours-weekly-overflow-browser-test.mjs
       - run: node minuta-online-booking/tests/work-hours-save-hit-browser-test.mjs
       - run: node minuta-online-booking/tests/portfolio-soft-ui-browser-test.mjs
+      - name: Verify group archive and scoped delivery exports
+        env:
+          GROUP_QA_OUTPUT: ${{ runner.temp }}/workspace-regression/groups
+          DELIVERY_TEST_OUT: ${{ runner.temp }}/workspace-regression/delivery
+          NATIVE_CAPTURE_DATE: '2026-12-14'
+        run: |
+          export GROUP_NATIVE_FIXTURE="$GITHUB_WORKSPACE/minuta-online-booking/help/tools/native-capture-fixture.mjs"
+          export MINUTA_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/playwright/index.mjs"
+          mkdir -p "$GROUP_QA_OUTPUT" "$DELIVERY_TEST_OUT"
+          node minuta-online-booking/tests/group-workspace-browser-test.mjs
+          node minuta-online-booking/tests/delivery-report-browser-test.cjs
+      - name: Retain isolated workspace evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: workspace-regression-evidence
+          path: ${{ runner.temp }}/workspace-regression/
+          if-no-files-found: error
       - name: Upload layout regression evidence
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: minuta-layout-regression
           path: ${{ runner.temp }}/theme-regression
           if-no-files-found: ignore
   header-states:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         section: [geometry, tools, appearance]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10

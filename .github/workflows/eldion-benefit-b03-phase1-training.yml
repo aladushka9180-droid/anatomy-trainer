@@ -1,0 +1,40 @@
+name: Eldion B03 phase 1 training acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  accept:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: refs/tags/b03-phase1-retry-20261221
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this phase-1 training acceptance and the reviewed guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = f55863fc89bde3a853b76033ae2593e45cb3e2c6
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/eldion-benefit-b03-phase1-training.yml minuta-online-booking/scripts/benefit-b03-phase1-training.cjs)"
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          test "$(git rev-parse HEAD:minuta-online-booking/scripts/benefit-b03-phase1-training.cjs)" = 2c96fd20dab7dc453063693004b556c14d3ea4cf
+          command -v psql >/dev/null
+      - name: Run the one-pass B03 phase-1 training acceptance and seal the evidence
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export B03T_COMMIT="$(git rev-parse HEAD)"
+          node minuta-online-booking/scripts/benefit-b03-phase1-training.cjs

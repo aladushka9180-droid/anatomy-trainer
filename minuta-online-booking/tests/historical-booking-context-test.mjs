@@ -72,7 +72,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   }
   renderFixtureForm('Клиент A', createdDate);
   const state = {
-    currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
+    providerFourController:null,currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
     localStorage:{setItem(){},getItem:()=>null},
     clientNotes:new Map([['79990000001', 'Ранее сохранённая заметка']]),
     activeClientOrganizationId:orgId, newBookingRepeatVisit:null,
@@ -85,7 +85,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
     $:selector => nodes.get(selector),
     document:{ body:{ classList } }, requireBookingWrites:() => true,
     window:{ addEventListener:(name, callback) => { if (name === 'minuta:provider-session-reset') resetListeners.push(callback); } },
-    organizationFlowController:null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} }, providerReadFetch:{ cancelPendingReads(){} },
     normalizePhone:phone => String(phone).replace(/\D/g, ''),
     money:value => `${new Intl.NumberFormat('ru-RU').format(Number(value || 0))} ₽`,
@@ -117,7 +117,8 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   };
   state.refreshNewBookingCard = () => {}; // Presentation is covered by the isolated booking-card browser test.
   const context = vm.createContext(state);
-  vm.runInContext(lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
+  const history = source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+  vm.runInContext(history + lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
   const originalForm = nodes.get('#newBookingForm'), button = nodes.get('#newBookingSubmit');
   nodes.get('#bookingSheet').hidden = hidden;
   storage.set(context.bookingDraftKey(actorA), 'original A draft');

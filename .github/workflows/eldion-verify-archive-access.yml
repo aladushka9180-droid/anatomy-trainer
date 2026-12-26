@@ -1,0 +1,345 @@
+name: Eldion isolated access verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-verify-archive-access.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check pinned encrypted recovery files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49555649273/artifacts" |
+            jq -e 'any(.artifacts[]; .id==16886882526 and .name=="eldion-full-49555649273-1" and .expired==false and .workflow_run.head_sha=="bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16886882526/zip" > recovery.zip
+          echo "d655a92646fadfee74f7281fa62ef3c52be0c62b3e88237c418cf1d474de0b66  recovery.zip" | sha256sum --strict -c -
+          mkdir encrypted
+          unzip -qq recovery.zip -d encrypted
+          cd encrypted
+          echo "a1642d90e0ffc0e75b9742caffb47810833b0b16aa1c35bc96a9f0519713b2fc  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict -c SHA256SUMS
+          docker pull postgres:17 >/dev/null
+          docker pull supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8 >/dev/null
+      - name: Verify access on isolated PostgreSQL with no network
+        env:
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          img=supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8
+          start_cluster(){
+            test -z "$(docker ps -aq --filter name=^/${db}$)"
+            POSTGRES_PASSWORD="$(openssl rand -hex 28)" docker run -d --name "$db" --network none --no-healthcheck --pids-limit 256 \
+              --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=1073741824 -e POSTGRES_PASSWORD "$img" postgres \
+              -c shared_preload_libraries=pg_cron,pg_net -c max_worker_processes=0 \
+              -c cron.database_name=eldion_rehearsal -c cron.launch_active_jobs=off >/dev/null
+            test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$db")" = none
+            test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$db")" = 0
+            for i in $(seq 1 60); do
+              if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            docker exec "$db" createdb -U postgres -T template0 eldion_rehearsal
+          }
+          sql(){ docker exec -i "$db" psql -X -qAt -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U supabase_admin -d eldion_rehearsal "$@"; }
+          render(){ docker run --rm -i --network none --read-only postgres:17 pg_restore --exit-on-error "$@"; }
+          db="eldion-verify-access-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cd "$RUNNER_TEMP"
+          private="$(mktemp -d "$RUNNER_TEMP/acl.XXXXXXXX")"
+          cd "$private"
+          test -z "$(docker ps -aq --filter name=^/${db}$)"
+          cleanup(){
+            docker rm -fv "$db" >/dev/null 2>&1 || true
+            if [[ "$private" == "$RUNNER_TEMP"/acl.???????? ]]; then
+              find "$private" -depth -delete
+            fi
+          }
+          trap cleanup EXIT
+          stage=decrypt
+          trap 'printf "Stopped at %s. Sensitive output suppressed.\n" "$stage" >&2' ERR
+          password="$BACKUP_ENCRYPTION_PASSWORD"
+          unset BACKUP_ENCRYPTION_PASSWORD
+          test -n "$password"
+          decrypt(){ gpg --batch --no-symkey-cache --pinentry-mode loopback --passphrase-fd 3 --decrypt "$RUNNER_TEMP/encrypted/$1.gpg" 3< <(printf '%s\n' "$password") 2>/dev/null; }
+          decrypt database.dump > local.dump
+          decrypt access.json > target.json
+          unset password
+          stage=bootstrap
+          cat > roles.sql <<'ROLES'
+          begin read only;
+          select jsonb_build_object(
+           'roles',(select jsonb_agg(jsonb_build_array(rolname,rolsuper,rolinherit,rolcreaterole,rolcreatedb,rolcanlogin,rolreplication,rolbypassrls) order by rolname) from pg_roles where rolname !~ '^pg_'),
+           'memberships',(select jsonb_agg(jsonb_build_array(pg_get_userbyid(roleid),pg_get_userbyid(member),pg_get_userbyid(grantor),admin_option,inherit_option,set_option)) from pg_auth_members),
+           'db',(select jsonb_build_array(datname,pg_get_userbyid(datdba),datacl) from pg_database where datname=current_database()),
+           'defaults',(select jsonb_agg(jsonb_build_array(pg_get_userbyid(defaclrole),defaclnamespace::regnamespace::text,defaclobjtype,defaclacl)) from pg_default_acl),
+           'routines',(select jsonb_agg(jsonb_build_array(oid::regprocedure::text,pg_get_userbyid(proowner),proacl)) from pg_proc where pronamespace in ('public'::regnamespace,'storage'::regnamespace)),
+           'relations',(select jsonb_agg(jsonb_build_array(oid::regclass::text,pg_get_userbyid(relowner),relacl)) from pg_class where relnamespace in ('public'::regnamespace,'storage'::regnamespace) and relkind in ('r','p','S','v','m')));
+          rollback;
+          ROLES
+          cat > prepare.py <<'PY'
+          import json, re
+          from pathlib import Path
+          src, init = [json.loads(Path(f+'.json').read_text()) for f in ('target','initial')]
+          def ident(x):
+              assert re.fullmatch('[a-z_][a-z0-9_]{0,62}',x)
+              return '"'+x+'"'
+          def boolean(x):
+              assert type(x) is bool
+              return str(x).lower()
+          def index(d):
+              return {name:vals for name,*vals in d['roles']}
+          roles,base=index(src),index(init)
+          assert base.keys()<=roles.keys()
+          assert all(roles[n]==base[n] for n in base)
+          print("BEGIN;\nDO $$ BEGIN IF current_database() <> 'eldion_rehearsal' OR current_setting('cron.launch_active_jobs') <> 'off' THEN RAISE EXCEPTION 'isolation guard'; END IF; END $$;")
+          for n in sorted(roles.keys()-base.keys()):
+              flags=roles[n]
+              assert n in ('cli_login_postgres','supabase_functions_admin','supabase_realtime_admin')
+              assert all(type(f) is bool for f in flags) and len(flags)==7
+              assert not any(flags[i] for i in [0,3,5,6])
+              assert not flags[2] or n=='supabase_functions_admin'
+              clauses=' '.join(('' if flags[i] else 'NO')+opt for i,opt in [(1,'INHERIT'),(2,'CREATEROLE'),(4,'LOGIN')])
+              print(f'CREATE ROLE {ident(n)} {clauses} PASSWORD NULL;')
+          assert all(m in src['memberships'] for m in init['memberships'])
+          for m in src['memberships']:
+              if m in init['memberships']: continue
+              r,u,g,a,i,s=m
+              assert r in roles and u in roles and g=='supabase_admin' and a is False
+              assert (u=='supabase_realtime_admin' and r in ('anon','authenticated','service_role')) or (r,u) in [('postgres','cli_login_postgres'),('supabase_functions_admin','postgres')]
+              print(f'GRANT {ident(r)} TO {ident(u)} WITH ADMIN {boolean(a)}, INHERIT {boolean(i)}, SET {boolean(s)} GRANTED BY {ident(g)};')
+          _,owner,acl=src['db']
+          assert owner==init['db'][1]=='postgres'
+          if acl is not None:
+              assert init['db'][2] is None
+              print('REVOKE ALL ON DATABASE eldion_rehearsal FROM PUBLIC, postgres;')
+              for item in acl:
+                  hit=re.fullmatch(r'([a-z0-9_]*)=([CTc*]+)/postgres',item)
+                  assert hit
+                  to,privs=hit.groups()
+                  assert to in roles or to==''
+                  for p,grant in re.findall(r'([CTc])(\*?)',privs):
+                      word={'C':'CREATE','T':'TEMPORARY','c':'CONNECT'}[p]
+                      print('GRANT '+word+' ON DATABASE eldion_rehearsal TO '+(ident(to) if to else 'PUBLIC')+(' WITH GRANT OPTION' if grant else '')+';')
+          print('COMMIT;')
+          PY
+          cat > compare.py <<'PY'
+          from pathlib import Path
+          from collections import Counter
+          import json
+          a,b=[json.loads(Path(f+'.json').read_text()) for f in ('target','result')]
+          assert set(a)==set(b)=={'roles','memberships','db','routines','relations','defaults'}
+          assert b['db'][0]=='eldion_rehearsal'
+          def rows(d,k):
+              data=[d[k][1:]] if k=='db' else d[k]
+              assert data
+              result=[]
+              for row in data:
+                  if k not in ('roles','memberships') and row[-1] is not None:
+                      row=row[:-1]+[sorted(row[-1])]
+                  result.append(json.dumps(row,separators=(',',':'),ensure_ascii=True))
+              return Counter(result)
+          failed=False
+          for k in sorted(a):
+              x,y=rows(a,k),rows(b,k)
+              left,right=sum((x-y).values()),sum((y-x).values())
+              print(k,'matched',sum((x&y).values()),'missing or changed',left,'unexpected or changed',right)
+              failed |= x!=y
+          if failed: raise SystemExit('Access comparison failed')
+          print('All captured owner, role, membership, database, default, relation and routine grants verified.')
+          PY
+          start_cluster
+          sed "s/'storage'::regnamespace/to_regnamespace('storage')/g" roles.sql | sql > initial.json
+          stage=roles
+          python3 prepare.py > init.sql 2> prepare.log
+          sql -f - < init.sql >init.log 2>&1
+          stage=restore
+          render --list < local.dump > archive.toc
+          grep -q ' ACL ' archive.toc
+          if grep -Eq ' SCHEMA - public ' archive.toc; then sql -c 'DROP SCHEMA public' </dev/null; fi
+          classify(){
+            python3 - "$1" <<'PY'
+          from pathlib import Path
+          import re,sys
+          log=Path(sys.argv[1]).read_text(errors='replace')
+          m=re.search(r'(?m)^psql:(?:<stdin>|-):(\d+):\s+(?:ERROR|FATAL):\s+([A-Z0-9]{5})\s*$',log)
+          print('SQLSTATE:',m[2] if m else 'unknown')
+          if m and sys.argv[1]=='load.log':
+              ops=('ALTER DEFAULT PRIVILEGES','ALTER TABLE','ALTER SCHEMA','ALTER FUNCTION','ALTER SEQUENCE','ALTER TYPE','ALTER VIEW','ALTER PUBLICATION','ALTER EVENT TRIGGER','ALTER EXTENSION','GRANT','REVOKE','CREATE EXTENSION','CREATE POLICY','CREATE EVENT TRIGGER','CREATE TRIGGER','CREATE PUBLICATION','CREATE FUNCTION','CREATE TABLE','COPY','SET')
+              op='other'
+              with open('native.sql',errors='replace') as f:
+                  for i,line in enumerate(f,1):
+                      if i>int(m[1]): break
+                      if line.startswith('-- Name: '): op='other'
+                      op=next((x for x in ops if line.startswith(x+' ')),op)
+              print('Native statement category:',op)
+          PY
+          }
+          render --file=- < local.dump >native.sql 2>render.log
+          if sql -1 -f - < native.sql >load.log 2>&1; then
+          stage=compare
+          sql < roles.sql > result.json
+          if python3 compare.py >exact.log 2>&1; then
+            cat exact.log
+          else
+            echo 'Checking for explicit ACLs equivalent to PostgreSQL defaults'
+            stage=preserve-explicit-defaults
+          cat > explicit.sql <<'SQL'
+          BEGIN;
+
+          DO $$
+          BEGIN
+           IF current_database()<>'eldion_rehearsal' OR current_setting('cron.launch_active_jobs')<>'off' THEN
+            RAISE EXCEPTION 'isolation guard';
+           END IF;
+          END $$;
+          CREATE TEMP TABLE saved (data jsonb) ON COMMIT DROP;
+          \copy saved(data) FROM STDIN WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02')
+          @json@
+          \.
+          DO $$
+          DECLARE r record;
+          BEGIN
+           FOR r IN
+             SELECT c.oid::regclass AS target, c.relkind AS kind
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'relations') t(item)
+             JOIN pg_class c ON c.oid::regclass::text=t.item->>0 JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname IN ('public','storage') AND c.relacl IS NULL
+               AND c.relkind IN ('r','p','S','v','m') AND t.item->>1=pg_get_userbyid(c.relowner)
+               AND t.item->2=to_jsonb(acldefault(CASE WHEN c.relkind='S' THEN 's'::"char" ELSE 'r'::"char" END,c.relowner))
+           LOOP
+             EXECUTE format('GRANT SELECT ON %s %s TO %I', CASE WHEN r.kind='S' THEN 'SEQUENCE' ELSE 'TABLE' END,r.target,
+                (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid=r.target));
+           END LOOP;
+           FOR r IN
+             SELECT p.oid::regprocedure AS target, pg_get_userbyid(p.proowner) AS owner
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'routines') t(item)
+             JOIN pg_proc p ON p.oid::regprocedure::text=t.item->>0 JOIN pg_namespace n ON n.oid=p.pronamespace
+             WHERE n.nspname IN ('public','storage') AND p.proacl IS NULL
+               AND t.item->>1=pg_get_userbyid(p.proowner)
+               AND (SELECT array_agg(v ORDER BY v) FROM jsonb_array_elements_text(NULLIF(t.item->2,'null'::jsonb)) j(v)) =
+                   (SELECT array_agg(v::text ORDER BY v::text) FROM unnest(acldefault('f',p.proowner)) j(v))
+               AND jsonb_typeof(t.item->2)='array'
+           LOOP
+             EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO %I',r.target,r.owner);
+           END LOOP;
+          END $$;
+          COMMIT;
+          SQL
+          python3 - <<'PY' | sql -f - > explicit.log 2>&1
+          import json,pathlib
+          data=json.loads(pathlib.Path("target.json").read_text())
+          print(pathlib.Path("explicit.sql").read_text().replace("@json@",json.dumps(data,ensure_ascii=True)))
+          PY
+          sql < roles.sql > result.json
+          stage=final-compare
+          python3 compare.py 2>check.log
+          fi
+            echo 'Native restore verified against the captured access inventory.'
+          else
+            classify load.log
+            echo 'Native transaction rolled back. Retrying with the separate encrypted permissions snapshot.'
+            # This is the same empty, network-isolated database. The preceding load used one transaction.
+            test "$(sql -c "select to_regclass('public.bookings') is null and to_regclass('storage.objects') is null" </dev/null)" = t
+          stage=load-portable-dump
+          render --no-owner --no-acl --file=- < local.dump 2>render.log | sql -1 -f - > portable.log 2>&1 || { classify portable.log; exit 1; }
+          stage=apply-saved-grants
+          cat > replay.sql <<'SQL'
+          BEGIN;
+          SET LOCAL statement_timeout = '120s';
+          DO $guard$
+          BEGIN
+           IF current_database()<>'eldion_rehearsal' OR current_setting('cron.launch_active_jobs')<>'off' THEN
+            RAISE EXCEPTION 'isolation guard';
+           END IF;
+          END $guard$;
+          CREATE TEMP TABLE saved (data jsonb) ON COMMIT DROP;
+          \copy saved(data) FROM STDIN WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02')
+          @json@
+          \.
+          DO $apply$
+          DECLARE obj record; priv record; stmt text; grants aclitem[]; current_owner text;
+          BEGIN
+           FOR obj IN
+             SELECT 1 rank, format('ALTER DEFAULT PRIVILEGES FOR ROLE %I ', item->>0) ||
+               CASE WHEN item->>1='-' THEN '' ELSE format('IN SCHEMA %I ',n.nspname) END prefix,
+               CASE item->>2 WHEN 'S' THEN 'SEQUENCES' WHEN 'f' THEN 'FUNCTIONS' WHEN 'r' THEN 'TABLES'
+                 WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS' END target,
+               NULL::text alter_target, item->>0 owner_name, item->3 acl, NULL::oid oid, NULL::text group_name
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'defaults') t(item)
+             LEFT JOIN pg_namespace n ON n.oid::regnamespace::text=item->>1
+             WHERE item->>1='-' OR n.oid IS NOT NULL
+             UNION ALL
+             SELECT CASE c.relkind WHEN 'S' THEN 3 ELSE 2 END,'',
+               format('%s %s',CASE WHEN c.relkind='S' THEN 'SEQUENCE' ELSE 'TABLE' END,c.oid::regclass),
+               format('%s %s',CASE c.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END,c.oid::regclass),
+               item->>1,item->2,c.oid,'relations'
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'relations') t(item)
+             JOIN pg_class c ON c.oid::regclass::text=item->>0 JOIN pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname IN ('public','storage') AND c.relkind IN ('r','p','S','v','m')
+             UNION ALL
+             SELECT 4,'', format('ROUTINE %s',p.oid::regprocedure),format('ROUTINE %s',p.oid::regprocedure),
+                item->>1,item->2,p.oid,'routines'
+             FROM saved s CROSS JOIN LATERAL jsonb_array_elements(s.data->'routines') t(item)
+             JOIN pg_proc p ON p.oid::regprocedure::text=item->>0 JOIN pg_namespace n ON n.oid=p.pronamespace
+             WHERE n.nspname IN ('public','storage')
+             ORDER BY 1
+           LOOP
+             IF obj.alter_target IS NOT NULL THEN
+               IF obj.group_name='relations' THEN
+                 SELECT pg_get_userbyid(relowner) INTO current_owner FROM pg_class WHERE oid=obj.oid;
+               ELSE
+                 SELECT pg_get_userbyid(proowner) INTO current_owner FROM pg_proc WHERE oid=obj.oid;
+               END IF;
+               IF current_owner IS DISTINCT FROM obj.owner_name THEN
+                 EXECUTE format('ALTER %s OWNER TO %I',obj.alter_target,obj.owner_name);
+               END IF;
+             END IF;
+             IF jsonb_typeof(obj.acl)='null' THEN CONTINUE; END IF;
+             SELECT coalesce(array_agg(v::aclitem),ARRAY[]::aclitem[]) INTO grants FROM jsonb_array_elements_text(obj.acl) j(v);
+             IF obj.alter_target IS NULL THEN
+               -- A global entry replaces built-in defaults. Schema entries are additive.
+               IF position(' IN SCHEMA ' IN obj.prefix)=0 THEN
+                 EXECUTE format('%sREVOKE ALL PRIVILEGES ON %s FROM PUBLIC, %I',obj.prefix,obj.target,obj.owner_name);
+               END IF;
+             ELSE
+               EXECUTE format('REVOKE ALL PRIVILEGES ON %s FROM PUBLIC, %I',obj.target,obj.owner_name);
+             END IF;
+             FOR priv IN
+               SELECT grantor,grantee,is_grantable,string_agg(privilege_type,', ' ORDER BY privilege_type) AS permissions
+               FROM aclexplode(grants) GROUP BY grantor,grantee,is_grantable
+             LOOP
+               IF pg_get_userbyid(priv.grantor)<>obj.owner_name THEN RAISE EXCEPTION 'unexpected grantor'; END IF;
+               stmt:=format('%sGRANT %s ON %s TO %s%s',obj.prefix,priv.permissions,obj.target,
+                 CASE WHEN priv.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(priv.grantee)) END,
+                 CASE WHEN priv.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
+               EXECUTE stmt;
+             END LOOP;
+           END LOOP;
+          END $apply$;
+          COMMIT;
+          SQL
+          python3 - <<'PY' | sql -f - > replay.log 2>&1 || { classify replay.log; exit 1; }
+          import json,pathlib
+          data=json.loads(pathlib.Path("target.json").read_text())
+          print(pathlib.Path("replay.sql").read_text().replace("@json@",json.dumps(data,ensure_ascii=True)))
+          PY
+          stage=verify-replayed-grants
+          sql < roles.sql > result.json
+          python3 compare.py 2>check.log
+            echo 'Separate restore verified. Coverage is limited to the captured access inventory.'
+          fi

@@ -1,0 +1,119 @@
+name: Minuta journal app events Edge release
+run-name: Minuta journal app events Edge - ${{ inputs.commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Exact 40-character current main commit SHA
+        required: true
+        type: string
+      confirmation:
+        description: Enter DEPLOY_JOURNAL_APP_EVENTS
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minuta-production-edge-functions
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: minuta-production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      SHA: ${{ inputs.commit_sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin exact current main commit and release intent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          test "$CONFIRMATION" = DEPLOY_JOURNAL_APP_EVENTS
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test "$PROJECT_REF" = cawexmmrqjvothcbgjxr
+          test "$(git hash-object --no-filters minuta-online-booking/supabase/functions/journal-app-events/handler.ts)" = "$(git rev-parse "HEAD:minuta-online-booking/supabase/functions/journal-app-events/handler.ts")"
+          grep -qx 'verify_jwt = true' <(grep -A1 '^\[functions.journal-app-events\]$' minuta-online-booking/supabase/config.toml | tail -1)
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: 24 }
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with: { deno-version: v2.x }
+      - name: Verify the exact journal app event function without external side effects
+        run: |
+          set -euo pipefail
+          deno check minuta-online-booking/supabase/functions/journal-app-events/index.ts
+          deno test minuta-online-booking/supabase/functions/journal-app-events/handler_test.ts
+          node minuta-online-booking/tests/journal-app-events-preflight-test.mjs
+      - uses: supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf # v1
+        with: { version: 2.117.0 }
+      - name: Deploy only the journal app events function
+        working-directory: minuta-online-booking
+        run: supabase functions deploy journal-app-events --project-ref "$PROJECT_REF" --use-api
+      - name: Prove production preflight grants the exact SDK headers and refuses foreign origins
+        run: |
+          set -euo pipefail
+          url="https://$PROJECT_REF.supabase.co/functions/v1/journal-app-events"
+          trusted="https://aladushka9180-droid.github.io"
+          work="$RUNNER_TEMP/journal-app-events-edge"
+          mkdir -m 700 "$work"
+          sdk_headers='apikey, authorization, content-type, x-client-info'
+          # Supabase Edge gateway must authorize CORS preflight itself when verify_jwt is on;
+          # poll the deployed route briefly because a new version can take a few seconds to become current.
+          for n in $(seq 1 20); do
+            code="$(curl --silent --show-error --output "$work/trusted.headers" --dump-header "$work/trusted.head" --write-out '%{http_code}' \
+              --request OPTIONS --header "Origin: $trusted" --header 'Access-Control-Request-Method: POST' \
+              --header "Access-Control-Request-Headers: $sdk_headers" "$url")"
+            if [ "$code" != 404 ] && [ "$code" != 502 ] && [ "$code" != 503 ]; then break; fi
+            sleep 3
+          done
+          echo "trusted preflight status: $code"
+          cat "$work/trusted.head"
+          test "$code" = 204
+          hdr() { tr -d '\r' < "$work/$1.head" | awk -v name="$2" 'BEGIN{IGNORECASE=1} tolower($1)==(name":"){ $1=""; sub(/^ /,""); print; exit }'; }
+          test "$(hdr trusted access-control-allow-origin)" = "$trusted"
+          test "$(hdr trusted access-control-allow-methods | tr ',' '\n' | tr -d ' ' | grep -cx 'POST')" = 1
+          hdr trusted access-control-allow-headers | tr ',' '\n' | tr 'A-Z' 'a-z' | tr -d ' ' | sort > "$work/allowed.txt"
+          printf '%s\n' apikey authorization content-type x-client-info | sort > "$work/sdk.txt"
+          cmp -s "$work/allowed.txt" "$work/sdk.txt"
+          foreign_code="$(curl --silent --show-error --output "$work/foreign.body" --dump-header "$work/foreign.head" --write-out '%{http_code}' \
+            --request OPTIONS --header 'Origin: https://evil.invalid' --header 'Access-Control-Request-Method: POST' \
+            --header "Access-Control-Request-Headers: $sdk_headers" "$url")"
+          echo "foreign preflight status: $foreign_code"
+          cat "$work/foreign.head"
+          test "$foreign_code" = 403
+          test -z "$(hdr foreign access-control-allow-origin)"
+          anon_code="$(curl --silent --show-error --output "$work/anon.body" --write-out '%{http_code}' \
+            --request POST --header "Origin: $trusted" --header 'Content-Type: application/json' \
+            --data '{"appId":"22222222-2222-4222-8222-222222222222","eventId":"33333333-3333-4333-8333-333333333333","kind":"use"}' "$url")"
+          echo "anonymous post status: $anon_code"
+          test "$anon_code" = 401
+          jq -n --arg sha "$SHA" --arg url "$url" --arg origin "$trusted" \
+            '{status:"success",commitSha:$sha,route:$url,trustedOrigin:$origin,trustedPreflight:204,foreignPreflight:403,anonymousPost:401,allowedHeaders:["apikey","authorization","content-type","x-client-info"],eventsRecorded:false,productionDatabaseChanged:false}' \
+            > "$work/journal-app-events-edge-release.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: journal-app-events-edge-release-${{ github.run_id }}
+          path: ${{ runner.temp }}/journal-app-events-edge/journal-app-events-edge-release.json
+          if-no-files-found: error
+          retention-days: 90

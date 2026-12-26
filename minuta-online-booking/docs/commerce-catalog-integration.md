@@ -16,9 +16,7 @@ The author of this sales task is the sole writer of the catalog hook in
 writer was found. The reviewed `commerce-catalog-controller.patch` is now
 applied to that branch. It must not be applied a second time. The publisher
 still owns final common-file composition, main, PWA versions and release.
-`commerce-catalog-controller-hook.mjs` uses the actual integrated controller
-when present, or the unique-anchor transformation in the baseline fixture.
-Changed baseline anchors are reviewed instead of guessing a replacement.
+The integration test runs the actual controller. Team calendar sales retain visit verification and their dedicated form until detached.
 
 The hook loads the adapter on demand after an authorized v151 workspace read;
 context/reset/startSale operations invalidate the old scope. Modern inventory
@@ -28,9 +26,7 @@ Permission/network/malformed responses do not allow legacy writes. Benefits,
 sale-claim access, refund controls and account creation retain existing handlers.
 
 The original controller startup budget is fully occupied. New modules remain
-lazy; their URLs inherit the controller's release query. The render/load/submit/
-lifecycle blocks lose only indentation, offsetting the hook (-9 UTF-8 bytes
-against normalized LF baseline). No unrelated assets are packed, no budget is
+lazy; their URLs inherit the controller's release query. The team and sales blocks use compact indentation to offset the lazy hook. No unrelated assets are packed, no budget is
 raised. Publisher must remeasure its final PWA tree and coordinate versioning.
 
 ## New files and adapter

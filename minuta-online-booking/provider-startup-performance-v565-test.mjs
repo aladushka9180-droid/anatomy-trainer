@@ -49,7 +49,7 @@ assert.match(provider, /organizationFeatureDefinitions/,
   'Heavy organization workspaces must have an on-demand registry');
 
 const lazyScripts = [
-  'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
+  'telegram-account-qr.js', 'voice-assistant.js', 'help/help-data.js', 'contextual-help.js', 'settings-nav-scroll.js', 'settings-smart-search.js',
   'resource-management.js', 'shift-management.js', 'payroll-management.js', 'benefit-management.js',
   'loyalty-management.js', 'loyalty-program-v166.js', 'inventory-management.js', 'retention-management.js'
 ];
@@ -60,7 +60,7 @@ for (const script of lazyScripts) {
 
 const assetBlock = worker.match(/const ASSETS = \[([\s\S]*?)\];/)?.[1] || '';
 const assets = [...assetBlock.matchAll(/'([^']+)'/g)].map(match => match[1]);
-const onlineOnlyScripts = ['notification-center.js', 'telegram-auth.js', 'integration-management.js', 'provider-feedback.js'];
+const onlineOnlyScripts = ['notification-center.js', 'telegram-auth.js', 'integration-management.js', 'provider-test-contour.js', 'provider-feedback.js'];
 assert.ok(assets.length > 0 && assets.length <= 75, `Unexpected core precache size: ${assets.length}`);
 for (const asset of assets) {
   assert.ok(!asset.startsWith('./help/images/'), 'Help screenshots must be runtime-cached');
@@ -90,7 +90,31 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1048 X01 adds 825 measured bytes (0.022%) for closed-day rendering and late-load refresh.
 // These schedule rules must also work offline; no assets or unmeasured reserve are added.
 // v1049 adds 417 measured CSS bytes for visible desktop closed-day labels; no reserve.
-assert.ok(precacheBytes <= 3_799_094, `Core precache is too large: ${precacheBytes} bytes`);
+// Individual visit rates keep validation and retry handling in the booking controller.
+// Cap the measured integrated shell size. The core asset list is unchanged.
+// Certificate navigation and client hooks only. Editor, fonts and OCR stay out of the core.
+// v1118 adds 482 bytes for the statistics shell. No change to core asset count.
+// v1122 adds 2,209 bytes to v1119 for the account button and session checks. The QR module stays lazy.
+// Reusing the existing price formatter adds exactly 13 bytes to its core export.
+// Four approved functions add 3,449 measured shell bytes; their controllers stay lazy.
+// v1130 group filters add 6,295 bytes and weak-device control batching adds 969; exact integrated total.
+// v1131 archive navigation and recent contacts add 10235 measured bytes without adding a core file.
+// v1132 calendar title reuse adds 402 measured bytes without adding a core file.
+// v1133 owner report history adds 5872 measured bytes without adding a core file.
+// v1134 team contact and visit-linked sale add 16193 measured bytes without adding a core file.
+// v1135 on-demand history panels add 5303 measured bytes without adding a core file.
+// v1136 benefit lifecycle URL adds one byte.
+// v1138 visit controls and integration add 18835 measured bytes without adding a core file.
+// Lazy service offers add 1,419 measured bytes to the shell without adding a core file.
+// Telegram and Gmail client sign-in add 3,579 measured bytes to social-auth.js, styles, config and HTML
+// (3,877,988 on 7c2e84c91 -> 3,881,567 integrated total); no core file is added.
+// Same-workspace history refresh adds 1,111 LF bytes to client-import.js (62 assets, no new files).
+// v1148 journal app developer and organization plan cabinet screens add 367 measured bytes
+// (provider.html 46, provider.js 321; 62 assets, no new core files).
+// v1149 isolated provider integration contour adds 7,729 measured bytes to provider.html
+// (62 assets, no new core files; contour module stays runtime-cached).
+// The initial hidden attribute on the integration disclosure adds 7 bytes (3,890,774 -> 3,890,781).
+assert.ok(precacheBytes <= 3_890_781, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

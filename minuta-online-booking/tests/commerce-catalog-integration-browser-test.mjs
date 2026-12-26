@@ -4,14 +4,13 @@ import assert from 'node:assert/strict';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {connectCatalog} from './commerce-catalog-controller-hook.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const provider=readFileSync(resolve(root,'provider.html'),'utf8');
 const begin=provider.indexOf('<section class="panel organization-section commerce-panel"'),end=provider.indexOf('<section class="panel organization-section organization-benefits"',begin);
 assert.ok(begin>0&&end>begin);
 const panel=provider.slice(begin,end).replace('id="commercePanel" hidden','id="commercePanel"');
 const controller=readFileSync(resolve(root,'commerce-management.js'),'utf8').replaceAll('\r\n','\n');
-const hooked=connectCatalog(controller);assert.ok(Buffer.byteLength(hooked)<=Buffer.byteLength(controller),'Do not increase startup bytes');new Function(hooked);
+assert.match(controller,/async function syncCatalog\(/);
 const output=resolve(process.env.MINUTA_CATALOG_SCREENSHOTS||resolve(root,'outputs','sales-catalog-integration'));mkdirSync(output,{recursive:true});
 const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
 const browser=await chromium.launch({headless:true,channel:process.env.BROWSER_CHANNEL||'msedge'});
@@ -44,13 +43,26 @@ window.manager=window.MinutaCommerce.createController({db:{rpc},$:s=>document.qu
 window.ready=false;window.manager.bind();window.manager.setOrganization({id:org,current_role:'owner'}).then(()=>{window.ready=true;});
 </script></body></html>`;
 async function pageFor(width,{holdAdapter=false}={}){const page=await browser.newPage({viewport:{width,height:1050},serviceWorkers:'block'});page.setDefaultTimeout(8000);page.on('pageerror',e=>pageErrors.push(e.message));let adapterRoute;const adapterRequested=new Promise(resolve=>adapterRoute=resolve);
-await page.route('**/*',route=>{const u=new URL(route.request().url());requested.push(u.href);if(u.hostname!=='localhost'){unexpected.push(u.href);return route.abort();}if(u.pathname==='/')return route.fulfill({body:fixture,contentType:'text/html'});if(u.pathname==='/commerce-management.js')return route.fulfill({body:hooked,contentType:'text/javascript'});if(holdAdapter&&u.pathname==='/commerce-catalog-adapter.js'){adapterRoute(route);return;}if(!/^\/[a-z0-9./-]+$/.test(u.pathname)||u.pathname.includes('..'))return route.abort();try{return route.fulfill({body:readFileSync(resolve(root,u.pathname.slice(1))),contentType:extname(u.pathname)==='.css'?'text/css':extname(u.pathname)==='.svg'?'image/svg+xml':'text/javascript'});}catch{return route.abort();}});
+await page.route('**/*',route=>{const u=new URL(route.request().url());requested.push(u.href);if(u.hostname!=='localhost'){unexpected.push(u.href);return route.abort();}if(u.pathname==='/')return route.fulfill({body:fixture,contentType:'text/html'});if(u.pathname==='/commerce-management.js')return route.fulfill({body:controller,contentType:'text/javascript'});if(holdAdapter&&u.pathname==='/commerce-catalog-adapter.js'){adapterRoute(route);return;}if(!/^\/[a-z0-9./-]+$/.test(u.pathname)||u.pathname.includes('..'))return route.abort();try{return route.fulfill({body:readFileSync(resolve(root,u.pathname.slice(1))),contentType:extname(u.pathname)==='.css'?'text/css':extname(u.pathname)==='.svg'?'image/svg+xml':'text/javascript'});}catch{return route.abort();}});
 await page.goto('http://localhost:47823/',{waitUntil:holdAdapter?'domcontentloaded':'load'});if(holdAdapter)return {page,adapterRequested};await page.waitForFunction(()=>window.ready);return page;}
 const writeCalls=page=>page.evaluate(()=>window.calls.filter(x=>!x.name.startsWith('get_')));
 const saleCalls=page=>page.evaluate(()=>window.calls.filter(x=>x.name.startsWith('sell_minuta_')));
 async function open(page){await page.evaluate(()=>window.manager.startSale({clientId:window.ids.client}));await page.waitForFunction(()=>!document.querySelector('#commerceCatalogMount')?.hidden&&Boolean(document.querySelector('#commerceCatalogMount button[aria-label="Добавить Массажный мяч"]')));}
 async function add(page,name){await page.getByRole('button',{name:'Добавить '+name,exact:true}).click();}
 try{
+const team=await pageFor(390);
+assert.ok(await team.evaluate(()=>{
+ const {org,actor,warehouse}=window.ids;
+ document.querySelector('#commerceSaleCreator').open=false;
+ return window.manager.startTeamSale({id:'visit',performer_id:actor,location_id:'L1',client_name:'Тест',booking_date:'2026-12-16',booking_time:'09:00',status:'confirmed'},org,'owner',{id:warehouse,location_id:'L1',active:true,organization_id:org});
+}));
+assert.equal(await team.locator('#commerceCatalogMount').isVisible(),false);
+assert.ok(await team.locator('#commerceSaleSubmit').isVisible());
+await team.locator('#commerceTeamVisit button').click();
+assert.ok(await team.locator('#commerceCatalogMount').isVisible());
+assert.equal(await team.locator('#commerceSaleSubmit').isVisible(),false);
+assert.equal((await writeCalls(team)).length,0);
+await team.close();
 for(const width of [390,760,1440]){
  const page=await pageFor(width);assert.equal(await page.locator('#commerceCatalogMount').count(),1);assert.equal((await writeCalls(page)).length,0);await open(page);
  assert.equal(await page.locator('#commerceItem').isVisible(),false);assert.equal(await page.locator('#commerceSaleSubmit').isVisible(),false);assert.equal(await page.locator('#commerceAccountSetup').count(),1);

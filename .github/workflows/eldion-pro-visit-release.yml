@@ -1,0 +1,267 @@
+name: Eldion Pro approved visit changes PR 178
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-pro-visit-release.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  schema:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == '92d955be392e13202e37883e4b3f8ba9c8930abd' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact CI, source, encrypted backup, restore and rollback evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 92d955be392e13202e37883e4b3f8ba9c8930abd
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-pro-visit-release.yml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA 92d955be392e13202e37883e4b3f8ba9c8930abd"
+          test "$(git hash-object --no-filters .github/workflows/eldion-full-recovery-check.yml)" = 8bb20802ba6ee2e09064d394677dd1b29602a222
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          umask 077
+          dir="$RUNNER_TEMP/visit-178"
+          mkdir -m 700 "$dir"
+          cat > "$dir/gate.py" <<'PY'
+          from pathlib import Path
+          import datetime, hashlib, subprocess, sys, json, os, re
+          X={'main': '92d955be392e13202e37883e4b3f8ba9c8930abd', 'rc': 'f7c36cbdc645a41d9922d390abaf82313d260245', 'reh': 'b3e52066c1a314140d3b829e51594a87eea7906f', 'workflow': '.github/workflows/eldion-full-recovery-check.yml', 'workflowHash': 'b655622356b2c6bd0090fb593b397841c7e113873152d57f5080b857c6d93bb9', 'src': {'links-up.sql': 'minuta-online-booking/recovery/candidates/visit-tools/links.sql', 'links-down.sql': 'minuta-online-booking/recovery/candidates/visit-tools/links-rollback.sql', 'fields-up.sql': 'minuta-online-booking/recovery/candidates/visit-tools/fields.sql', 'fields-down.sql': 'minuta-online-booking/recovery/candidates/visit-tools/fields-rollback.sql', 'action-history-up.sql': 'minuta-online-booking/scripts/action-history-candidate.sql', 'action-history-down.sql': 'minuta-online-booking/scripts/action-history-rollback.sql', 'visit-materials-up.sql': 'minuta-online-booking/scripts/visit-materials-candidate.sql', 'visit-materials-down.sql': 'minuta-online-booking/scripts/visit-materials-rollback.sql', 'finance-up.sql': 'minuta-online-booking/recovery/candidates/group-participant/finance-candidate.sql', 'finance-down.sql': 'minuta-online-booking/recovery/candidates/group-participant/finance-rollback.sql', 'reminder-up.sql': 'minuta-online-booking/recovery/candidates/group-participant/reminder-candidate.sql', 'reminder-down.sql': 'minuta-online-booking/recovery/candidates/group-participant/reminder-rollback.sql', 'archive-up.sql': 'minuta-online-booking/recovery/candidates/group-participant/archive-candidate.sql', 'archive-down.sql': 'minuta-online-booking/recovery/candidates/group-participant/archive-rollback.sql', 'portfolio-reviews-up.sql': 'minuta-online-booking/recovery/candidates/portfolio-reviews/candidate.sql', 'portfolio-reviews-down.sql': 'minuta-online-booking/recovery/candidates/portfolio-reviews/rollback.sql', 'named-roles-up.sql': 'minuta-online-booking/scripts/named-roles-candidate.sql', 'named-roles-down.sql': 'minuta-online-booking/scripts/named-roles-rollback.sql'}, 'pins': {'links-up.sql': 'ec516aa511d8c946bca89fb9fbc6a11ff48d6665eae1ed734012940ee4fc02c4', 'links-down.sql': '3ba947c5a7e380fed4fbca9e1b32c3862636d24d93a9db3d43fd2dca09836d46', 'fields-up.sql': '7009c6bb81ea52c733d560f0363c5ed8d093f2ba65857202e1a8b3ec651cdce8', 'fields-down.sql': '601e487e1b5a10f6cf9aed50be5d918ec284134675fa012ac0fdff2deef3c8e1', 'action-history-up.sql': '36b09f80fdd88a5b026fe6d68ca3a0611eb41c52455958eba3016e96bf34f5e6', 'action-history-down.sql': 'be970b5d4bfeb0ed32ff0e4dd7f63f40854bb767a7a40172baee7504db51eaef', 'visit-materials-up.sql': '2852502fa8de0a2a4f4799eadc7f1c6c9b1545c9a9f0d1cacdf875804618a34b', 'visit-materials-down.sql': 'd6cabf4855e704d017e9b275bdc387985b9eb1efce099cb5f450ca0f812726a1', 'finance-up.sql': 'bb778faa9abdd75d49456c5a841219ef696b70c8d4d680df84222111d9f97289', 'finance-down.sql': '06e169b37ea8156d367fa4027028e840969df94bd83ffc03fcbf5b689e9e0867', 'reminder-up.sql': 'b1fa79878f33be2368af68068e72a432aefd1ce8c66d4e074808327201cd16b9', 'reminder-down.sql': 'd590afae3e844f6cfecf2bb2bb9b9b37bb5dde0618f221a3b43f3ac6d2a38dc5', 'archive-up.sql': '964ae026d106e4773b534ea5fba949d65337ba30f93b8415010ec209999181b2', 'archive-down.sql': 'f92fef0cfe661c567eb32230c78fbeb48f61efa2eac1cb88b03a15456c1e6f65', 'portfolio-reviews-up.sql': 'd436665e9bf42621e490828361b83072f262058a251177e9c0cd1ebb36432fa4', 'portfolio-reviews-down.sql': '4844f75993db9db241f43fb4919485b3700e9378f2bfd06c5b1a5ec02d2e8140', 'named-roles-up.sql': '32d2f0f06c5d224cd7106de72274ddc00be66e816307a7ec14472f1152951c54', 'named-roles-down.sql': '00f6ee0e64e5b182b7f8d01f8d53ed91021865b313420d5cbb1ba03b00ff60a5', 'acl.sql': '99608aa5de966075cc33ec1c4f8d5155aeea22f5839f0dc796990e5404ec887f', 'legacy.sql': '6ea7a6ecad5ae59976ee2da3b03e9e2bc92f5237b2845abd34dfb6cbf76a88c3', 'catalog.sql': '37513de8398795c65ec3d932c080782c03a2e4b3e9fe44767a7959ebbf5d571c', 'cases.sql': 'd0c27ddc07196374bc5a79ba6ffb80e3153ae0217a43eb3398b2bb711e4ed08d'}, 'run': 50037860358, 'steps': ['Set up job', 'Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09', 'Prepare pinned verification and isolated restore tools', 'Read and encrypt source database, settings, grants and six files', 'Restore isolated database, Auth, REST and Storage from encrypted files', 'Store only encrypted recovery files and checksums', 'Prepare pinned offline visit changes from the reviewed candidate', 'Prepare pinned offline acl.sql', 'Prepare pinned offline catalog.sql', 'Prepare pinned offline legacy.sql', 'Prepare pinned offline cases.sql', 'Rehearse pinned visit changes on a fresh isolated ACL clone', 'Post Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09', 'Complete job'], 'ci': [[50042091094, 'pull_request', '.github/workflows/minuta-acquisition-integration.yml', 1, ['acquisition_integration', 'browser']], [50042090965, 'pull_request', '.github/workflows/minuta-booking-recovery.yml', 1, ['browser', 'recovery']], [50042091041, 'pull_request', '.github/workflows/minuta-certificate-designer.yml', 1, ['browser', 'native-postgres']], [50042090980, 'pull_request', '.github/workflows/minuta-loyalty-soft-ui.yml', 1, ['loyalty-soft-ui']], [50042090984, 'pull_request', '.github/workflows/minuta-online-booking-smoke.yml', 1, ['smoke']], [50042091034, 'pull_request', '.github/workflows/minuta-organization-people.yml', 1, ['people']], [50042090983, 'pull_request', '.github/workflows/minuta-recovery-and-refund.yml', 1, ['controllers', 'native']], [50042091058, 'pull_request', '.github/workflows/minuta-resource-reliability.yml', 1, ['regression']], [50042091154, 'pull_request', '.github/workflows/minuta-retention-recovery.yml', 1, ['retention']], [50042091055, 'pull_request', '.github/workflows/minuta-session-editor-ui.yml', 1, ['session-editor-ui']], [50042091147, 'pull_request', '.github/workflows/minuta-statistics-clarity.yml', 1, ['clarity']], [50042091067, 'pull_request', '.github/workflows/minuta-statistics-financial-overview.yml', 1, ['financial-scenarios']], [50042091084, 'pull_request', '.github/workflows/minuta-theme-cards.yml', 1, ['card-regressions', 'card-states', 'header-states (appearance)', 'header-states (geometry)', 'header-states (tools)', 'layout-regressions']], [50042091101, 'pull_request', '.github/workflows/minuta-widget-browser.yml', 1, ['widget_browser']], [50042091012, 'pull_request', '.github/workflows/service-delete-history.yml', 1, ['focused']], [50042083152, 'push', '.github/workflows/minuta-loyalty-soft-ui.yml', 1, ['loyalty-soft-ui']], [50042083467, 'push', '.github/workflows/minuta-online-booking-smoke.yml', 1, ['smoke']]], 'branch': 'codex/pro-remaining-11-1216', 'release': '.github/workflows/eldion-pro-visit-release.yml', 'guard': 'minuta-online-booking/scripts/production-db-target-guard.mjs', 'guard_oid': '61d2a6122447fb40c61301a92554d376a16a3d00', 'wf_oid': '8bb20802ba6ee2e09064d394677dd1b29602a222', 'tree': '846fac03f986aecb00b7442a5cc0e6034e6d70e9', 'digest': 'sha256:1d7202ed023356ac72feab8dd90de0e7d12c92d165211845f559b2b3b3f95ee8', 'outputs': {'before.sql': '66a4daa8530731995d1986f42251561f89974b27fc2b83ff92f6a09d194618d1', 'apply.sql': 'fa3719f40b95aa50591105fa074bf7ab2dd5958282f56270d3bd6a2ed95c1d27', 'after.sql': '503e9b2ff52650a7584d554d9c596e45b804552d4e5ad67aa0e580e7cb5ecf6b'}}
+          P=Path(__file__).parent
+          repo='aladushka9180-droid/anatomy-trainer'
+          def need(ok,name):
+              if not ok: raise SystemExit('Stop: '+name)
+          def call(*args):
+              return subprocess.check_output(args,stderr=subprocess.DEVNULL,timeout=35)
+          def api(path):
+              return json.loads(call('gh','api','repos/'+repo+'/'+path))
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def at(s):return datetime.datetime.fromisoformat(s.replace('Z','+00:00')).timestamp()
+          def read(ref,path):return call('git','show',ref+':'+path)
+          def refs():
+              actual=os.environ['GITHUB_SHA']
+              need(call('git','rev-parse','HEAD').decode().strip()==actual and call('git','rev-list','--parents','-n1','HEAD').decode().strip()==actual+' '+X['main'],'parent')
+              need(call('git','diff','--name-only','HEAD^','HEAD').decode().strip()==X['release'],'workflow only')
+              need(api('git/ref/heads/main')['object']['sha']==actual,'main moved')
+              pr=api('pulls/178')
+              need(pr['head']['sha']==X['rc'] and pr['head']['ref']==X['branch'] and pr['state']=='open' and not pr['merged'] and pr['base']['ref']=='main' and pr['head']['repo']['full_name']==repo,'PR changed')
+              need(api('git/ref/heads/'+X['branch'])['object']['sha']==X['rc'],'reviewed source changed')
+              need(call('git','hash-object','--no-filters',X['guard']).decode().strip()==X['guard_oid'],'target guard')
+          def run(num,event,path,head,attempt):
+              path0='actions/runs/'+str(num)
+              info=api(path0)
+              need(info['head_sha']==head and info['event']==event and info['path']==path and info['conclusion']=='success' and info['status']=='completed' and info['run_attempt']==attempt,'run '+str(num))
+              rr=api(path0+'/jobs?per_page=100')
+              jobs=rr['jobs']
+              need(0<len(jobs)==rr['total_count'] and all(j['run_id']==num and j['head_sha']==head and j['status']=='completed' and j['conclusion']=='success' for j in jobs),'jobs '+str(num))
+              return info,jobs
+          def backup():
+              info,jobs=run(X['run'],'push',X['workflow'],X['reh'],1)
+              need(len(jobs)==1 and jobs[0]['id']==154252045850,'recovery job')
+              steps=[s['name'] for s in jobs[0]['steps'] if s['conclusion']=='success']
+              need(steps==X['steps'],'specific capture, restore, rollback, rehearsal')
+              data=api('actions/runs/'+str(X['run'])+'/artifacts?per_page=100')
+              matches=[a for a in data['artifacts'] if a['id']==17107782174]
+              need(len(matches)==1,'checkpoint')
+              a=matches[0]
+              now=datetime.datetime.now(datetime.timezone.utc).timestamp()
+              need(a['name']=='eldion-full-50037860358-1' and a['size_in_bytes']>0 and not a['expired'] and a['digest']==X['digest'] and a['workflow_run']['head_sha']==X['reh'] and at(a['expires_at'])>now and 0<=now-at(a['created_at'])<=now-at(info['created_at'])<7200,'fresh encrypted backup')
+              return at(info['created_at'])
+          def ci():
+              need(len(X['ci'])==17 and len(set(t[0] for t in X['ci']))==17 and sum(len(t[-1]) for t in X['ci'])==26,'workflow coverage')
+              for num,event,path,attempt,expected in X['ci']:
+                  info,jobs=run(num,event,path,X['rc'],attempt)
+                  need(sorted(j['name'] for j in jobs)==expected,'incomplete CI')
+          def sources():
+              need(api('git/commits/'+X['rc'])['tree']['sha']==X['tree'],'tree')
+              wf=read('HEAD',X['workflow'])
+              need(sha(wf)==X['workflowHash'] and api('contents/'+X['workflow']+'?ref='+X['reh'])['sha']==X['wf_oid'],'recovery source')
+              pairs=dict(line.split() for line in wf.decode().split("done <<'VISIT_SOURCES'\n")[1].split('          VISIT_SOURCES\n')[0].splitlines())
+              need(pairs==X['src'] and len(pairs)==18,'18 paths')
+              pins={n:h for h,n in re.findall(r'^          ([a-f0-9]{64})  ([a-z0-9-]+\.sql)$',wf.decode(),re.M)}
+              for n,h in X['pins'].items():
+                  need(pins[n]==h,'rehearsal sum')
+                  if n in pairs:
+                      f=pairs[n]
+                      data=read('HEAD',f)
+                      blob=call('git','rev-parse','HEAD:'+f).decode().strip()
+                      need(api('contents/'+f+'?ref='+X['rc'])['sha']==blob and api('contents/'+f+'?ref='+X['reh'])['sha']==blob,'SQL source mismatch')
+                  else:
+                      body=wf.split(("cat > "+n+" <<'END_VISIT_SQL'\n").encode())[1].split(b"          END_VISIT_SQL\n")[0]
+                      data=b''.join(line.removeprefix(b'          ') for line in body.splitlines(keepends=True))
+                  need(sha(data)==h,'pinned input '+n)
+                  (P/n).write_bytes(data)
+              (P/'source.json').write_text(json.dumps(X),encoding='utf8')
+              call('python3',str(P/'compose.py'))
+          def verify():
+              for name,h in X['outputs'].items():need(sha((P/name).read_bytes())==h,'assembled '+name)
+              need(len(X['outputs'])==3,'staged files')
+          refs()
+          if sys.argv[1:] == ['stage']:
+              backup()
+              sources()
+              ci()
+              verify()
+              print('PASS 18 SQL blobs, 22 recovery hashes, 17 runs, 26 jobs and atomic SQL digest')
+          else:
+              need(sys.argv[1:]==['final'],'mode')
+              ci()
+              start=backup()
+              refs()
+              verify()
+              need(0<=datetime.datetime.now(datetime.timezone.utc).timestamp()-start<7200,'last freshness check')
+              print('PASS final main, candidate, checks, archive and bytes')
+          PY
+          cat > "$dir/compose.py" <<'PY'
+          from pathlib import Path
+          import hashlib,json,re
+          P=Path(__file__).parent
+          X=json.loads((P/'source.json').read_text(encoding='utf8'))
+          def read(f):
+           b=(P/f).read_bytes()
+           if hashlib.sha256(b).hexdigest()!=X['pins'][f]:raise ValueError(f)
+           return b.decode()
+          def cut(s,a,b):
+           if s.count(a)!=1 or s.count(b)!=1: raise ValueError(a)
+           return s.split(a)[1].split(b)[0]
+          def text(f):
+           s=read(f)
+           if [x.lower() for x in re.findall(r'^(?:begin;|commit;|rollback;)',s,re.M|re.I)]!=['begin;','commit;'] or re.search(r'^\s*\\',s,re.M):raise ValueError(f)
+           return cut('\n'+s,'\nbegin;\n','\ncommit;')
+          ups=[n for n in X['src'] if n.endswith('-up.sql')]
+          assert len(ups)==9
+          body='\n'.join(text(n) for n in ups)
+          def mand(s,expr):
+           result=re.search(expr,s,re.M|re.S)
+           if not result:raise ValueError(expr)
+           return result[1]
+          acl=cut(read('acl.sql'),'begin read only;\n','\nrollback;')
+          old="if current_database()<>'eldion_rehearsal' or current_user<>'postgres' then raise exception 'offline_only';end if;"
+          assert acl.count(old)==1
+          acl=acl.replace(old,"if current_database()<>'postgres' or current_user<>'postgres' or pg_is_in_recovery() then raise exception 'unexpected_target';end if;")
+          tables=mand(acl,r'foreach n in array (array\[.*?\]::text\[\]) loop')
+          funcs=mand(read('legacy.sql'),r'not proname=any\((array\[.*?\]::text\[\])\)')
+          assert tables.count("'")==54 and funcs.count("'")==80
+          legacy=cut(read('legacy.sql'),'begin read only;\n','\nrollback;').strip().removesuffix(';')
+          counts='do $data$'+cut(read('catalog.sql'),'do $data$','end $data$;')+'end $data$;'
+          target="""do $target$
+          begin
+           if current_database()<>'postgres' or current_user<>'postgres' or pg_is_in_recovery()
+              or not has_schema_privilege('postgres','public','CREATE')
+              or not has_schema_privilege('postgres','public','USAGE')
+              or not has_schema_privilege('postgres','auth','USAGE')
+              or not has_table_privilege('postgres','auth.users','REFERENCES') and not has_column_privilege('postgres','auth.users','id','REFERENCES')
+              or not has_schema_privilege('authenticated','public','USAGE')
+              or not has_schema_privilege('authenticated','auth','USAGE')
+              or not has_function_privilege('authenticated','auth.uid()','EXECUTE')
+              then raise exception 'unexpected_database_or_privileges'; end if;
+          end $target$;"""
+          pre=target+"""
+          do $absence$
+          begin
+           if exists(select from pg_class where relnamespace='public'::regnamespace and relname=any("""+tables+"""))
+             or exists(select from pg_proc where pronamespace='public'::regnamespace and proname=any("""+funcs+"""))
+             or exists(select from pg_attribute where not attisdropped and attnum>0 and
+              ((attrelid='public.booking_reviews'::regclass and attname in ('portfolio_removed','widget_approved','widget_context','moderation_revision'))
+                or (attrelid='public.inventory_movements'::regclass and attname='visit_origin')
+                or (attrelid='public.notification_outbox'::regclass and attname='group_participant_id')))
+             or to_regprocedure('public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid)') is null
+           then raise exception 'unexpected_baseline'; end if;
+          end $absence$;"""
+          triggers=re.findall(r'(?im)^create trigger (\w+) [^;]*? on public\.(\w+)\s+[^;]*?execute (?:function|procedure) public\.(\w+)\(',body)
+          if len(triggers)!=16:raise ValueError(triggers)
+          values=','.join("('%s','public.%s','public.%s()')"%t for t in triggers)
+          structure="""
+          do $verify$
+          begin
+           if exists(select from (values """+values+""") t(n,rel,func) where not exists(
+             select from pg_trigger where tgrelid=to_regclass(t.rel) and tgname=t.n and tgfoid=to_regprocedure(t.func) and tgenabled='O' and not tgisinternal))
+           then raise exception 'missing_trigger'; end if;
+           if (select count(*) from public.minuta_review_sources)<>6 or exists(select from public.minuta_review_sources src
+             left join pg_proc p on p.oid=to_regprocedure(src.signature)
+             where p.oid is null or p.proowner<>src.owner_id or p.proacl is distinct from src.grants
+             or pg_get_functiondef(p.oid) is distinct from src.patched)
+           then raise exception 'review_sources_changed'; end if;
+          end $verify$;
+          """
+          detached="""
+          do $privacy$
+          begin
+           if exists(select from public.booking_reviews r join public.bookings b on b.id=r.booking_id
+             where b.client_account_id is null and r.published and public.minuta_review_matches(r,b) is not false)
+           or exists(select from public.booking_reviews r left join public.bookings b on b.id=r.booking_id
+             where public.minuta_review_matches(r,b) is not true and (r.widget_approved or r.widget_context is not null
+               or b.id is null or b.client_account_id is not null or r.client_account_id is null))
+           or exists(select from public.booking_reviews r where not exists (select from public.minuta_review_bindings k
+               where k.review_id=r.id and k.booking_id=r.booking_id and k.client_account_id=r.client_account_id and k.service_id=r.service_id and k.performer_id=r.performer_id))
+           then raise exception 'review_binding_result'; end if;
+           if exists(select from public.group_reminder_settings_candidate) then raise exception 'group_reminders_not_off';end if;
+          end $privacy$;
+          """
+          before_data=counts+"\ndo $remember$ begin perform set_config('qa.original',current_setting('qa.records'),true);perform set_config('qa.routines',("+legacy+"),true); end $remember$;"
+          after_data=counts+"\ndo $compare$ begin if current_setting('qa.original') is distinct from current_setting('qa.records') or current_setting('qa.routines') is distinct from ("+legacy+") then raise exception 'legacy_rows_or_permissions_changed';end if;end $compare$;"
+          readonly_acl=acl.split(" if exists(select from public.booking_reviews where widget_approved")[0]+"end $acl$;"
+          assert 'unexpected_seed' in acl and 'unexpected_seed' not in readonly_acl
+          session="set local row_security=off;\nset local lock_timeout='3s';\nset local statement_timeout='30s';\n"
+          def ro(block):return 'begin read only;\n'+session+block+'\nrollback;\n'
+          atomic='begin;\n'+session+pre+'\n'+before_data+'\n'+body+'\n'+acl+'\n'+structure+detached+after_data+"\nnotify pgrst,'reload schema';\ncommit;\n"
+          post=ro(target+'\n'+readonly_acl+'\n'+structure)
+          staged={'before.sql':ro(pre),'apply.sql':atomic,'after.sql':post}
+          for name,content in staged.items():
+           if name=='apply.sql':
+            assert re.findall('(?im)^(begin;|rollback;|commit;)',content)==['begin;','commit;']
+            assert content.count('unexpected_seed')==1
+            for f in ups:assert content.count(text(f))==1
+           (P/name).write_bytes(content.encode())
+          print({f:len(s.encode()) for f,s in staged.items()})
+          PY
+          python3 "$dir/gate.py" stage
+      - name: Apply nine changes atomically and verify read-only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/visit-178"
+          log="$dir/private.log"
+          trap 'rm -f -- "$log"' EXIT
+          guard=minuta-online-booking/scripts/production-db-target-guard.mjs
+          node "$guard"
+          db="$(node "$guard" --session-url)"
+          unset SUPABASE_DB_URL
+          for phase in before apply after; do
+            access=on
+            if [[ "$phase" == apply ]]; then
+              python3 "$dir/gate.py" final
+              unset GH_TOKEN
+              access=off
+            fi
+            if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=2000 -c statement_timeout=30000" psql "$db" -XAtqw -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$dir/$phase.sql" >"$log" 2>&1; then
+              case "$phase" in
+                before) echo "Stopped before DDL. Prerequisites not confirmed." ;;
+                apply) echo "Apply result not confirmed. Inspect read-only. Never replay automatically." ;;
+                after) echo "COMMIT succeeded. Read-only postcheck failed. Do not replay." ;;
+              esac
+              grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+              exit 1
+            fi
+            echo "PASS PR178 schema $phase"
+          done
+          # Never run the offline down scripts on live data. Preserve review filters and history.

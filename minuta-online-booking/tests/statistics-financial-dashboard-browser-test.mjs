@@ -27,9 +27,17 @@ try {
     assert.equal(money(await overview.locator('[data-finance-expense]').textContent()),'40000₽');
     assert.equal(money(await overview.locator('[data-finance-rent]').textContent()),'20000₽');
     assert.equal((await overview.locator('[data-finance-goods]').textContent()).trim(),'8 шт.');
-    assert.equal((await overview.locator('[data-finance-profit]').textContent()).trim(),'—');
+    assert.equal(money(await overview.locator('[data-finance-profit]').textContent()),'20000₽');
     assert.equal(await overview.locator('.finance-dashboard__surface polyline').count(),1);
     assert.doesNotMatch(await overview.innerText(),/%/);
+    assert.equal(await overview.locator('.finance-dashboard__tooltip').count(),0,'only one date and amount readout');
+    assert.equal(await overview.locator('.finance-dashboard__selected').count(),1);
+    assert.ok(await overview.evaluate(node=>{
+      const metric=name=>node.querySelector('[data-finance-detail="'+name+'"]');
+      const balance=metric('profit'), received=metric('received'), costs=metric('expense');
+      return getComputedStyle(balance).backgroundColor!==getComputedStyle(received).backgroundColor &&
+        received.getBoundingClientRect().right<costs.getBoundingClientRect().left;
+    }),'balance is highlighted and the adjacent cards are separate');
     assert.ok(await page.locator('#reportTabOverview').evaluate(node=>{
       const style=getComputedStyle(node);
       return parseFloat(style.borderBottomWidth)>0 && style.borderBottomStyle==='solid' && style.borderBottomColor!=='rgba(0, 0, 0, 0)' && style.boxShadow==='none';
@@ -45,8 +53,11 @@ try {
     for(const button of geometry.buttons)assert.ok(button.rect.width>=43.5 && button.rect.height>=43.5,`${width}: small touch target ${button.label}`);
 
     const category=overview.locator('[data-finance-overview-categories] button').first();
-    await category.scrollIntoViewIfNeeded();
-    const scrollBefore=await page.evaluate(()=>window.scrollY), periodBefore=await page.locator('#reportPeriodLabel').textContent();
+    assert.deepEqual(await overview.locator('[data-finance-overview-categories] .finance-center__cost-track i').evaluateAll(nodes=>nodes.map(node=>parseFloat(node.style.width))),[100,60,30,10]);
+    await category.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    const positioned=await page.evaluate(()=>window.scrollY);
+    await category.evaluate(el=>el.addEventListener('pointerdown',()=>{window.detailStartY=scrollY;},{once:true}));
+    const periodBefore=await page.locator('#reportPeriodLabel').textContent();
     await category.click();
     assert.ok(await dialog.isVisible());
     assert.match(await dialog.innerText(),/Аренда/);assert.match(money(await dialog.innerText()),/20000₽/);
@@ -54,7 +65,9 @@ try {
     await dialog.locator('[data-finance-detail-close]').click();
     await page.waitForFunction(()=>document.activeElement?.matches('[data-finance-overview-categories] button'));
     assert.equal(await page.locator('#reportPeriodLabel').textContent(),periodBefore);
-    assert.ok(Math.abs(await page.evaluate(()=>window.scrollY)-scrollBefore)<=2,`${width}: return scroll moved`);
+    const [scrollBefore,scrollAfter]=await page.evaluate(()=>[window.detailStartY,scrollY]);
+    assert.ok(Math.abs(positioned-scrollBefore)<=2,`${width}: category moved before interaction ${positioned} -> ${scrollBefore}`);
+    assert.ok(Math.abs(scrollAfter-scrollBefore)<=2,`${width}: return scroll moved ${scrollBefore} -> ${scrollAfter}`);
     assert.ok(await category.evaluate(node=>node===document.activeElement),`${width}: return focus lost`);
 
     await overview.locator('[data-finance-overview-operations] button').first().click();
@@ -75,7 +88,7 @@ try {
     await page.locator('#reportTabMoney').click();await page.locator('#reportTabOverview').click();
     assert.equal(await overview.locator('[data-finance-received]').textContent(),moneyBefore);
     assert.equal(await overview.locator('polyline').getAttribute('points'),path);
-    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
     if(output)await page.screenshot({path:resolve(output,`dashboard-${width}.png`),fullPage:true});
     await page.evaluate(()=>document.documentElement.style.fontSize='200%');
     const enlarged=await overview.evaluate(node=>({overflow:document.documentElement.scrollWidth>window.innerWidth+1,
@@ -120,6 +133,7 @@ try {
     assert.equal((await overview.locator('[data-finance-goods]').textContent()).trim(),'2 шт.');
     assert.match(await overview.locator('[data-finance-goods-note]').textContent(),/2\s000/);
     await overview.getByRole('slider').press('End');
+    await overview.locator('.finance-dashboard__selected').evaluate(button=>button.scrollIntoView({block:'center',behavior:'instant'}));
     await overview.locator('.finance-dashboard__selected').click();
     assert.match(money(await dialog.innerText()),/3500₽/);assert.equal(await dialog.locator('.finance-center__operation').count(),3);
     assert.match(await dialog.innerText(),/Возврат/);
@@ -153,9 +167,36 @@ try {
     assert.equal(await overview.locator('polyline').count(),1);
     if(output)await page.screenshot({path:resolve(output,`dashboard-${width}-zero-200.png`),fullPage:true});
     await page.evaluate(()=>document.documentElement.style.fontSize='');
-    assert.match(await overview.locator('[data-finance-overview-chart]').innerText(),/0 ₽/);
+    assert.match(await overview.locator('[data-finance-overview-chart]').innerText(),/0\s₽/);
     assert.match(await overview.locator('[data-finance-overview-categories]').innerText(),/расходов.*нет/);
     assert.match(await overview.locator('[data-finance-overview-operations]').innerText(),/Операций.*нет/);
+    // Six completed visits with payment marks but no matching journal receipts.
+    await page.evaluate(async () => {
+      fixtureVisits.splice(0, fixtureVisits.length, ...[3000,3000,2500,2500,2500,2000].map((paid,i) =>
+        fixtureVisit('paid-'+i,'2026-10-02',4000,'cash',paid)));
+      const modes=document.querySelector('#fixtureMode');
+      modes.add(new Option('Оплаты по визитам без поступлений', 'paymentsOnly'));
+      modes.value=fixtureMode='paymentsOnly';
+      reportPerformerFilter=fixtureMaster;
+      reportPeriod='last30';
+      sessionGeneration++;
+      renderAnalytics();
+      await financeController.load(reportRange(),{force:true,masterId:reportPerformerFilter});
+    });
+    const paid = overview.locator('[data-finance-detail="visit-paid"]');
+    await page.waitForFunction(()=>document.querySelector('[data-visit-paid]')?.textContent.replace(/\s/g,'')==='15500₽',{},{timeout:5000});
+    await page.waitForFunction(()=>document.querySelector('#reportFinanceOverview [data-finance-data-state]')?.textContent==='Суммы различаются');
+    assert.equal(money(await overview.locator('[data-finance-received]').textContent()),'0₽');
+    await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+    if(output)await page.screenshot({path:resolve(output,`visits-${width}.png`)});
+    await paid.click();
+    assert.match(await dialog.locator('[data-finance-detail-scope]').innerText(),/Сотрудник/);
+    assert.match(await dialog.innerText(),/6 визитов · 15\s500\s₽/);
+    assert.equal(await dialog.locator('.finance-center__operation').count(),6);
+    await dialog.locator('[data-finance-detail-close]').click();
+    await overview.locator('[data-finance-detail="completeness"]').click();
+    assert.match(await dialog.innerText(),/По датам визитов отмечено 15\s500\s₽.*получено 0\s₽/);
+    await dialog.locator('[data-finance-detail-close]').click();
     await page.locator('#fixtureMode').selectOption('unavailable');
     await page.waitForFunction(()=>document.querySelector('#reportFinanceOverview [data-finance-received]')?.textContent==='—');
     assert.equal(await overview.locator('polyline').count(),0);assert.equal(await overview.locator('.finance-dashboard__row').count(),0);
@@ -167,4 +208,6 @@ try {
     console.log(`PASS: dashboard ${width}px, cash/date detail, scoped return, empty/unavailable states`);
   }
   assert.deepEqual(failures,[]);assert.deepEqual(unexpected,[]);
+  const {checkNativeStatistics}=await import('./statistics-financial-native.mjs');
+  await checkNativeStatistics(browser,output);
 }finally{await browser.close();await new Promise(resolve=>fixture.server.close(resolve));}

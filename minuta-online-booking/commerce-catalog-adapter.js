@@ -211,7 +211,7 @@ export function createCatalogAdapter(options) {
   }
   function setMode(value) {
     legacy = value; onLegacyMode?.(value); restore();
-    const goods = type.value === 'inventory_item' && !value;
+    const goods = type.value === 'inventory_item' && !value && !options.teamSale?.();
     status.hidden = !goods || Boolean(view);
     if (mount) mount.hidden = !goods;
     if (goods) {
@@ -226,7 +226,7 @@ export function createCatalogAdapter(options) {
   type?.addEventListener('change', () => setMode(legacy));
   // Keep the older benefit/claim path; modern goods never fall through to v151.
   form?.addEventListener('submit', event => {
-    if (event.target === form && type.value === 'inventory_item' && !legacy) {
+    if (event.target === form && type.value === 'inventory_item' && !legacy && !options.teamSale?.()) {
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
@@ -342,5 +342,5 @@ export function createCatalogAdapter(options) {
     try { const history = await rpc.history(s); if (current(s,ticket)) renderHistory(history); }
     catch (e) { if (current(s,ticket)) { historyUnavailable('История покупок не загружена. Состав и итог продаж пока не подтверждены.'); options.notify('История покупок не обновилась. Повторите загрузку продаж.'); } }
   }
-  return { sync, destroy, getView:() => view };
+  return { sync, destroy, refreshMode:()=>setMode(legacy), getView:() => view };
 }
