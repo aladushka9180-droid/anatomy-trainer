@@ -128,7 +128,7 @@ assert.match(provider, /PROVIDER_CACHE_MAX_AGE = 7 \* 24 \* 60 \* 60 \* 1000/, '
 assert.doesNotMatch(provider, /removeMatching\?\.\('provider:', ':bookings'\)/, 'Офлайн-копия записей периодически удаляется');
 assert.match(provider, /async function loadBookings\([^]*?if \(!navigator\.onLine\) \{\s*const cached = await readProviderCache\('bookings', userId\);[^]*?applyCachedBookings\(cached,[^]*?return \{ ok:false, cached:true,[^]*?await queryAllProviderBookings\(/, 'Офлайн-журнал должен показать локальные записи до сетевого запроса');
 assert.match(provider, /bookingReady = primaryResults\.every[\s\S]*setBookingCreationReady\(bookingReady && providerSessionTrust === 'verified'\)[\s\S]*const secondaryResults/, 'Создание записи зависит от необязательных разделов кабинета или неподтверждённой сессии');
-assert.match(provider, /Связь прервалась\. Данные остались в форме/, 'Черновик записи теряется при обрыве связи');
+assert.match(provider, /Связь прервалась: создание не подтверждено\. Данные остались в форме\./, 'Клиент не предупреждён о неподтверждённом создании и сохранённом черновике');
 assert.match(providerHtml, /id="syncState"[\s\S]*id="manualSyncButton"/, 'В кабинете нет понятного ручного обновления');
 assert.match(providerHtml, /class="requires-top-level provider-booting"/, 'Кабинет не защищён нейтральным состоянием до проверки входа');
 assert.match(providerHtml, /id="providerBoot"[\s\S]*Открываем кабинет/, 'При обновлении нет нейтрального экрана загрузки');

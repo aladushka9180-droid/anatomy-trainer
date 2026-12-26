@@ -1,0 +1,57 @@
+#bookingSheet.new-booking-card .series-native-select {position:absolute;width:1px;height:1px;padding:0;margin:0;clip-path:inset(50%);overflow:hidden;}
+#bookingSheet.new-booking-card .new-booking-recurrence {display:grid;gap:16px;padding:0;border:0;background:none;}
+#bookingSheet.new-booking-card .new-booking-recurrence>div:first-child {display:none;}
+#bookingSheet.new-booking-card .new-booking-recurrence>label {display:block;min-width:0;color:var(--card-muted);font-size:14px;font-weight:400;}
+#bookingSheet.new-booking-card .series-stepper {display:flex;align-items:center;justify-content:space-between;max-width:290px;margin-top:8px;border-radius:14px;background:var(--card-soft);}
+#bookingSheet.new-booking-card .series-stepper button {width:48px;height:48px;padding:0;border:0;background:transparent;color:var(--card-accent);font-size:24px;cursor:pointer;}
+#bookingSheet.new-booking-card .series-stepper input {width:62px;height:48px;min-height:0;margin:0;padding:0;border:0;background:transparent;color:var(--card-ink);text-align:center;font-size:20px;font-weight:500;appearance:textfield;}
+#bookingSheet.new-booking-card .series-stepper input::-webkit-inner-spin-button {appearance:none;}
+#bookingSheet.new-booking-card #seriesCountCaption {display:block;margin-top:5px;color:var(--card-muted);font-size:13px;font-weight:400;}
+#bookingSheet.new-booking-card .series-interval-choices {display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;}
+#bookingSheet.new-booking-card .series-interval-choices button {min-height:42px;padding:8px 13px;border:1px solid transparent;border-radius:12px;background:var(--card-soft);color:var(--card-ink);font-size:14px;font-weight:400;cursor:pointer;}
+#bookingSheet.new-booking-card .series-interval-choices button.selected {border-color:var(--card-accent);color:var(--card-accent);}
+#bookingSheet.new-booking-card .series-other-weeks {display:block;margin-top:8px;}
+#bookingSheet.new-booking-card .series-other-weeks[hidden],#bookingSheet.new-booking-card .series-summary[hidden],#bookingSheet.new-booking-card .series-overlay[hidden] {display:none;}
+#bookingSheet.new-booking-card .series-other-weeks input {width:100px;margin-top:7px;}
+#bookingSheet.new-booking-card .series-summary {display:grid;gap:6px;padding:15px 0;border-top:1px solid var(--card-line);color:var(--card-ink);font-size:14px;line-height:1.4;}
+#bookingSheet.new-booking-card .series-summary button {justify-self:start;min-height:38px;padding:0;border:0;background:none;color:var(--card-accent);font-size:14px;cursor:pointer;}
+#bookingSheet.new-booking-card .series-summary small {color:var(--card-muted);font-size:12px;}
+#bookingSheet.new-booking-card .series-summary .series-conflict,.series-conflict {color:#a74359!important;}
+#bookingSheet.new-booking-card .series-overlay {position:fixed;inset:0;z-index:80;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(24,20,24,.44);}
+#bookingSheet.new-booking-card .series-overlay-panel {display:flex;flex-direction:column;width:min(580px,100%);max-height:min(88dvh,800px);border:1px solid var(--card-line);border-radius:24px;background:var(--theme-surface);color:var(--card-ink);overflow:hidden;}
+#bookingSheet.new-booking-card .series-overlay-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:18px 20px;border-bottom:1px solid var(--card-line);}
+#bookingSheet.new-booking-card .series-overlay-head h3 {margin:0;font-size:20px;font-weight:600;}
+#bookingSheet.new-booking-card .series-overlay-head button {width:44px;height:44px;padding:0;border:0;background:none;color:var(--card-ink);font-size:25px;cursor:pointer;}
+#bookingSheet.new-booking-card .series-overlay-body {min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 20px 24px;}
+#bookingSheet.new-booking-card .series-sheet-hint {margin:0 0 14px;color:var(--card-muted);font-size:13px;line-height:1.45;}
+#bookingSheet.new-booking-card .series-visit-list {display:grid;}
+#bookingSheet.new-booking-card .series-visit {display:grid;grid-template-columns:26px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;min-height:66px;padding:8px 0;border:0;border-bottom:1px solid var(--card-line);background:none;color:var(--card-ink);text-align:left;cursor:pointer;}
+#bookingSheet.new-booking-card .series-visit strong {display:block;font-size:15px;font-weight:400;}
+#bookingSheet.new-booking-card .series-visit small {display:block;margin-top:3px;color:var(--card-muted);font-size:13px;}
+#bookingSheet.new-booking-card .series-visit em {color:var(--card-accent);font-size:12px;font-style:normal;white-space:nowrap;}
+#bookingSheet.new-booking-card .series-visit.busy em {color:#a74359;}
+#bookingSheet.new-booking-card .series-number {color:var(--card-muted);font-size:13px;}
+#bookingSheet.new-booking-card .series-overlay-footer {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;flex:none;padding:13px 20px max(16px,env(safe-area-inset-bottom));border-top:1px solid var(--card-line);font-size:13px;}
+#bookingSheet.new-booking-card .series-overlay-footer button {min-height:43px;padding:8px 14px;border:0;border-radius:11px;background:var(--card-soft);color:var(--card-ink);cursor:pointer;}
+#bookingSheet.new-booking-card .series-overlay-footer [data-series-apply] {background:var(--card-accent);color:var(--theme-accent-contrast,#fff);}
+#bookingSheet.new-booking-card .series-edit-field {display:grid;gap:8px;color:var(--card-muted);font-size:14px;}
+#bookingSheet.new-booking-card .series-edit-field input {margin:0;}
+#bookingSheet.new-booking-card .series-time-field {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;width:100%;margin-top:18px;padding:14px;border:1px solid var(--card-line);border-radius:14px;background:var(--card-soft);color:var(--card-ink);text-align:left;cursor:pointer;}
+#bookingSheet.new-booking-card .series-time-field span {grid-column:1/-1;color:var(--card-muted);font-size:13px;}
+#bookingSheet.new-booking-card .series-time-field strong {font-size:17px;font-weight:400;}
+#bookingSheet.new-booking-card .series-time-field em {color:var(--card-accent);font-size:13px;font-style:normal;}
+#bookingSheet.new-booking-card .series-time-list {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+#bookingSheet.new-booking-card .series-time-list button {min-height:46px;padding:6px;border:1px solid transparent;border-radius:11px;background:var(--card-soft);color:var(--card-ink);cursor:pointer;}
+@media(max-width:430px) {#bookingSheet.new-booking-card .series-overlay {padding:0;}#bookingSheet.new-booking-card .series-overlay-panel {width:100%;max-height:94dvh;border-radius:24px 24px 0 0;}#bookingSheet.new-booking-card .series-visit {grid-template-columns:22px minmax(0,1fr);gap:8px;}#bookingSheet.new-booking-card .series-visit em {grid-column:2;}#bookingSheet.new-booking-card .series-time-list {grid-template-columns:repeat(2,minmax(0,1fr));}}
+#bookingSheet.new-booking-card .series-stepper {max-width:none;}
+#bookingSheet.new-booking-card .series-stepper>span {display:flex;align-items:center;gap:2px;font-size:15px;}
+#bookingSheet.new-booking-card .series-stepper input {width:40px;font-size:17px;}
+#bookingSheet.new-booking-card .series-stepper button:disabled {opacity:.4;cursor:default;}
+#bookingSheet.new-booking-card .series-interval-choices [aria-pressed="true"] {border-color:var(--card-accent);color:var(--card-accent);}
+#bookingSheet.new-booking-card .series-text-button {padding:8px 0;min-height:44px;border:0;background:none;color:var(--card-accent);font-size:14px;font-weight:400;}
+#bookingSheet.new-booking-card dialog.series-overlay {width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;background:transparent;box-sizing:border-box;}
+#bookingSheet.new-booking-card dialog.series-overlay:not([open]) {display:none;}
+#bookingSheet.new-booking-card dialog.series-overlay::backdrop {background:rgba(24,20,24,.44);}
+#bookingSheet.new-booking-card .series-overlay-footer button:disabled {opacity:.45;cursor:default;}
+#bookingSheet.new-booking-card #seriesRetry[hidden] {display:none;}
+#bookingSheet.new-booking-card .series-overlay-footer>span {flex-basis:100%;min-height:40px;line-height:1.4;}
