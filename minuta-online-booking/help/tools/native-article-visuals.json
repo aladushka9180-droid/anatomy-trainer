@@ -75,6 +75,44 @@
           "sha256": "563f3bad870b29132de3e8a7efdd91442a701546323a2851e50899c14447542a"
         }
       ]
+    },
+    {
+      "src": "images/native-client/novice-booking-confirmation-1440.webp",
+      "kind": "screenshot",
+      "alt": "Действия после записи и ссылка «Управлять записью»",
+      "caption": "«Управлять записью» находится под кнопкой «Все мои записи». Учебные данные.",
+      "width": 564,
+      "height": 221,
+      "step": 4,
+      "environment": "isolated-local-native-fixture",
+      "coverageExact": true,
+      "domModified": false,
+      "rendererModified": false,
+      "liveVerified": false,
+      "sha256": "c0ad355b4ae416917c6c18e77e97b42522554e35689fff6a2614fb0694fcd84c",
+      "variants": [
+        {
+          "src": "images/native-client/novice-booking-confirmation-1440.webp",
+          "width": 564,
+          "height": 221,
+          "minWidth": 901,
+          "sha256": "c0ad355b4ae416917c6c18e77e97b42522554e35689fff6a2614fb0694fcd84c"
+        },
+        {
+          "src": "images/native-client/novice-booking-confirmation-760.webp",
+          "width": 564,
+          "height": 221,
+          "minWidth": 431,
+          "sha256": "094d4948566e75a84ae938f8a02a1c9dd34309b5c0ef0bc1567fc54b3367bae3"
+        },
+        {
+          "src": "images/native-client/novice-booking-confirmation-390.webp",
+          "width": 364,
+          "height": 219,
+          "minWidth": 0,
+          "sha256": "0e4609385623a721c9dbc3e997547319d5e85d8fcbdff99004b3f141fef54187"
+        }
+      ]
     }
   ],
   "join-booking-waitlist": [
@@ -382,6 +420,44 @@
         }
       ],
       "component": "telegram-connect"
+    },
+    {
+      "src": "images/native-client/novice-telegram-connected-1440.webp",
+      "kind": "screenshot",
+      "alt": "Статус «Telegram подключён» в карточке визита",
+      "caption": "После подключения на месте кнопки появится «Telegram подключён». Учебные данные.",
+      "width": 682,
+      "height": 158,
+      "step": 3,
+      "environment": "isolated-local-native-fixture",
+      "coverageExact": true,
+      "domModified": false,
+      "rendererModified": false,
+      "liveVerified": false,
+      "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162",
+      "variants": [
+        {
+          "src": "images/native-client/novice-telegram-connected-1440.webp",
+          "width": 682,
+          "height": 158,
+          "minWidth": 901,
+          "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162"
+        },
+        {
+          "src": "images/native-client/novice-telegram-connected-760.webp",
+          "width": 726,
+          "height": 158,
+          "minWidth": 431,
+          "sha256": "73483d89bb8e3b9b0bcfc9c42df5ce1b064b0145495995b6e97180552ca83154"
+        },
+        {
+          "src": "images/native-client/novice-telegram-connected-390.webp",
+          "width": 364,
+          "height": 175,
+          "minWidth": 0,
+          "sha256": "fc7e6e766ea993c91a091dff3a792ff0a12a54658f77f3240a1429feee492cdd"
+        }
+      ]
     }
   ],
   "block-time-in-schedule": [
@@ -4503,80 +4579,80 @@
   ],
   "client-reminder": [
     {
-      "src": "images/native-client/guide-live-1440.webp",
-      "width": 520,
-      "height": 395,
-      "sha256": "ec07ffa0c783008301ff89d91a58101742e1a9e81fbc0f2c4b1c47ef8e5bd6cb",
+      "src": "images/native-client/novice-telegram-connected-1440.webp",
       "kind": "screenshot",
-      "alt": "Вход в личный раздел для проверки визита",
-      "caption": "Вход в личный раздел для проверки визита. Экран без входа в аккаунт.",
-      "step": 1,
-      "environment": "public-signed-out",
+      "alt": "Статус уведомлений Telegram на странице визита",
+      "caption": "«Telegram подключён» означает, что подключение настроено. Доставку напоминания проверьте в самом Telegram. Учебные данные.",
+      "width": 682,
+      "height": 158,
+      "step": 2,
+      "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
       "rendererModified": false,
       "liveVerified": false,
+      "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162",
       "variants": [
         {
-          "src": "images/native-client/guide-live-1440.webp",
-          "width": 520,
-          "height": 395,
+          "src": "images/native-client/novice-telegram-connected-1440.webp",
+          "width": 682,
+          "height": 158,
           "minWidth": 901,
-          "sha256": "ec07ffa0c783008301ff89d91a58101742e1a9e81fbc0f2c4b1c47ef8e5bd6cb"
+          "sha256": "06db1dcead208042726b01eed12bf39d5fb969c6907ca26525c827278d970162"
         },
         {
-          "src": "images/native-client/guide-live-760.webp",
-          "width": 520,
-          "height": 379,
+          "src": "images/native-client/novice-telegram-connected-760.webp",
+          "width": 726,
+          "height": 158,
           "minWidth": 431,
-          "sha256": "85a3e7e378371dce3566bade09adf0863215444c6e006402d9f27053a9e31888"
+          "sha256": "73483d89bb8e3b9b0bcfc9c42df5ce1b064b0145495995b6e97180552ca83154"
         },
         {
-          "src": "images/native-client/guide-live-390.webp",
-          "width": 370,
-          "height": 384,
+          "src": "images/native-client/novice-telegram-connected-390.webp",
+          "width": 364,
+          "height": 175,
           "minWidth": 0,
-          "sha256": "2226db82bcf7d7821b270af0ef0afa1cba8eee9055bc073327aecc64f06176fa"
+          "sha256": "fc7e6e766ea993c91a091dff3a792ff0a12a54658f77f3240a1429feee492cdd"
         }
       ]
     }
   ],
   "contact-specialist": [
     {
-      "src": "images/native-client/guide-my-1440.webp",
-      "width": 872,
-      "height": 600,
-      "sha256": "1dffb659c21bcd4803fcdf98727f645f0a1de0291b19786dc9212ee93d049d9a",
+      "src": "images/native-client/novice-contact-specialist-1440.webp",
       "kind": "screenshot",
-      "alt": "Раздел «Мои записи» в каталоге Eldion",
-      "caption": "Раздел «Мои записи» в каталоге Eldion. Экран без входа в аккаунт.",
-      "step": 1,
-      "environment": "public-signed-out",
+      "alt": "Кнопка «Сообщения» под визитом в разделе «Мои записи»",
+      "caption": "В карточке визита «Сообщения» находятся слева от «Записаться снова». Учебные данные.",
+      "width": 359,
+      "height": 117,
+      "step": 2,
+      "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
       "rendererModified": false,
       "liveVerified": false,
+      "sha256": "5789ab203bcceb0e90df47cb7b6a45d7f56a5e7f0db081cbbef86c17cf504f58",
       "variants": [
         {
-          "src": "images/native-client/guide-my-1440.webp",
-          "width": 872,
-          "height": 600,
+          "src": "images/native-client/novice-contact-specialist-1440.webp",
+          "width": 359,
+          "height": 117,
           "minWidth": 901,
-          "sha256": "1dffb659c21bcd4803fcdf98727f645f0a1de0291b19786dc9212ee93d049d9a"
+          "sha256": "5789ab203bcceb0e90df47cb7b6a45d7f56a5e7f0db081cbbef86c17cf504f58"
         },
         {
-          "src": "images/native-client/guide-my-760.webp",
-          "width": 760,
-          "height": 610,
+          "src": "images/native-client/novice-contact-specialist-760.webp",
+          "width": 680,
+          "height": 117,
           "minWidth": 431,
-          "sha256": "e7382cf456268493f0bfd0d442c0c12d0ae72ecbd918897045f8d130e8b56b37"
+          "sha256": "6360fa041393f4dbc1c1217366d53ed2a0374a23db22cbd3da1ea1b7ed2fb18e"
         },
         {
-          "src": "images/native-client/guide-my-390.webp",
-          "width": 390,
-          "height": 860,
+          "src": "images/native-client/novice-contact-specialist-390.webp",
+          "width": 322,
+          "height": 117,
           "minWidth": 0,
-          "sha256": "f40fc64b42132ddc92d3b4bf3929ea5d38153e47b5edacba0139021442850059"
+          "sha256": "5727dcb698555e3c3b0a7621272e61163f7f31b0475eea70c9e02dc9673c4034"
         }
       ]
     }

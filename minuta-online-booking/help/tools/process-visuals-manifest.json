@@ -3121,6 +3121,35 @@
             "height": 759
           }
         ]
+      },
+      {
+        "src": "images/native-client/novice-booking-confirmation-1440.webp",
+        "alt": "Действия после записи и ссылка «Управлять записью»",
+        "caption": "«Управлять записью» находится под кнопкой «Все мои записи». Учебные данные.",
+        "kind": "screenshot",
+        "width": 564,
+        "height": 221,
+        "step": 4,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/novice-booking-confirmation-1440.webp",
+            "width": 564,
+            "height": 221
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/novice-booking-confirmation-760.webp",
+            "width": 564,
+            "height": 221
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/novice-booking-confirmation-390.webp",
+            "width": 364,
+            "height": 219
+          }
+        ]
       }
     ],
     "capture": {
@@ -3455,6 +3484,35 @@
             "src": "images/native-client/client-telegram-connect-rose-20261007-390.webp",
             "width": 340,
             "height": 78
+          }
+        ]
+      },
+      {
+        "src": "images/native-client/novice-telegram-connected-1440.webp",
+        "alt": "Статус «Telegram подключён» в карточке визита",
+        "caption": "После подключения на месте кнопки появится «Telegram подключён». Учебные данные.",
+        "kind": "screenshot",
+        "width": 682,
+        "height": 158,
+        "step": 3,
+        "variants": [
+          {
+            "minWidth": 901,
+            "src": "images/native-client/novice-telegram-connected-1440.webp",
+            "width": 682,
+            "height": 158
+          },
+          {
+            "minWidth": 431,
+            "src": "images/native-client/novice-telegram-connected-760.webp",
+            "width": 726,
+            "height": 158
+          },
+          {
+            "minWidth": 0,
+            "src": "images/native-client/novice-telegram-connected-390.webp",
+            "width": 364,
+            "height": 175
           }
         ]
       }
@@ -4262,74 +4320,74 @@
   "client-reminder": {
     "images": [
       {
-        "src": "images/native-client/guide-live-1440.webp",
-        "alt": "Вход в личный раздел для проверки визита",
-        "caption": "Вход в личный раздел для проверки визита. Экран без входа в аккаунт.",
+        "src": "images/native-client/novice-telegram-connected-1440.webp",
+        "alt": "Статус уведомлений Telegram на странице визита",
+        "caption": "«Telegram подключён» означает, что подключение настроено. Доставку напоминания проверьте в самом Telegram. Учебные данные.",
         "kind": "screenshot",
-        "width": 520,
-        "height": 395,
-        "step": 1,
+        "width": 682,
+        "height": 158,
+        "step": 2,
         "variants": [
           {
             "minWidth": 901,
-            "src": "images/native-client/guide-live-1440.webp",
-            "width": 520,
-            "height": 395
+            "src": "images/native-client/novice-telegram-connected-1440.webp",
+            "width": 682,
+            "height": 158
           },
           {
             "minWidth": 431,
-            "src": "images/native-client/guide-live-760.webp",
-            "width": 520,
-            "height": 379
+            "src": "images/native-client/novice-telegram-connected-760.webp",
+            "width": 726,
+            "height": 158
           },
           {
             "minWidth": 0,
-            "src": "images/native-client/guide-live-390.webp",
-            "width": 370,
-            "height": 384
+            "src": "images/native-client/novice-telegram-connected-390.webp",
+            "width": 364,
+            "height": 175
           }
         ]
       }
     ],
     "capture": {
-      "status": "captured-public-signed-out",
+      "status": "captured-local-native",
       "liveVerified": false
     }
   },
   "contact-specialist": {
     "images": [
       {
-        "src": "images/native-client/guide-my-1440.webp",
-        "alt": "Раздел «Мои записи» в каталоге Eldion",
-        "caption": "Раздел «Мои записи» в каталоге Eldion. Экран без входа в аккаунт.",
+        "src": "images/native-client/novice-contact-specialist-1440.webp",
+        "alt": "Кнопка «Сообщения» под визитом в разделе «Мои записи»",
+        "caption": "В карточке визита «Сообщения» находятся слева от «Записаться снова». Учебные данные.",
         "kind": "screenshot",
-        "width": 872,
-        "height": 600,
-        "step": 1,
+        "width": 359,
+        "height": 117,
+        "step": 2,
         "variants": [
           {
             "minWidth": 901,
-            "src": "images/native-client/guide-my-1440.webp",
-            "width": 872,
-            "height": 600
+            "src": "images/native-client/novice-contact-specialist-1440.webp",
+            "width": 359,
+            "height": 117
           },
           {
             "minWidth": 431,
-            "src": "images/native-client/guide-my-760.webp",
-            "width": 760,
-            "height": 610
+            "src": "images/native-client/novice-contact-specialist-760.webp",
+            "width": 680,
+            "height": 117
           },
           {
             "minWidth": 0,
-            "src": "images/native-client/guide-my-390.webp",
-            "width": 390,
-            "height": 860
+            "src": "images/native-client/novice-contact-specialist-390.webp",
+            "width": 322,
+            "height": 117
           }
         ]
       }
     ],
     "capture": {
-      "status": "captured-public-signed-out",
+      "status": "captured-local-native",
       "liveVerified": false
     }
   }

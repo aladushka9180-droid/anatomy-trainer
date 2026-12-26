@@ -27,8 +27,22 @@ const readHandlers = {
  get_minuta_phone_auth_capability:()=>true
 };
 const telemetry = new Set(['track_public_booking_funnel_event','upsert_public_booking_presence','register_public_booking_visit']);
-export async function serveNativeClientCaptureFixture() {
+export async function serveNativeClientCaptureFixture({ novice = false } = {}) {
  const requests=[],unsupported=[],blockedMutations=[],discardedTelemetry=[],servedSourceHashes={};
+ const sessionToken = 'c'.repeat(64);
+ let captureBooking = { ...booking };
+ const captureSlots=parameters=>slots(parameters).map(slot=>({...slot,booking_time:slot.booking_time==='13:00:00'?'14:00:00':slot.booking_time}));
+ // Optional screenshot scenario: responses stay in memory; there is no DB or delivery transport.
+ const noviceHandlers = novice ? {
+  get_public_minuta_available_slots_v101:captureSlots,get_available_slots_v101:captureSlots,get_reschedule_slots_v101:captureSlots,
+  book_minuta_appointment:parameters=>{captureBooking={...booking,client_name:parameters.p_client_name,booking_date:parameters.p_date,booking_time:parameters.p_time};return [{booking_code:captureBooking.booking_code,manage_token:ids.token}];},
+  get_booking_management:()=>[captureBooking],get_booking_management_v2:()=>[captureBooking],
+  bootstrap_client_access:()=>[{session_token:sessionToken}],
+  restore_client_session:()=>[{normalized_phone:'70000000000',session_expires_at:'2027-10-05T00:00:00Z'}],
+  get_client_bookings_v3:()=>[{...captureBooking,manage_token:ids.token,service_active:true,review_eligible:false}],
+  record_minuta_booking_legal_acceptance_v110:()=>true,
+  set_minuta_booking_client_timezone:()=>true
+ } : {};
  const csp="default-src 'self'; script-src 'self' https://telegram.org/js/telegram-widget.js; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'";
  const mime={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.woff2':'font/woff2','.json':'application/json'};
  const server=createServer(async(req,res)=>{
@@ -38,9 +52,11 @@ export async function serveNativeClientCaptureFixture() {
   let body='';for await(const part of req)body+=part;
   if(pathname==='/auth/v1/settings'&&req.method==='GET')return send(200,'application/json',JSON.stringify({external:{phone:true}}));
   if(pathname==='/auth/v1/user'&&req.method==='GET')return send(401,'application/json',JSON.stringify({message:'No client auth session in fixture'}));
-  if(pathname==='/functions/v1/telegram-client-notify/auth-config'&&req.method==='GET')return send(200,'application/json',JSON.stringify({ok:true,bot_id:'123456789',connected:false}));
+  if(pathname==='/functions/v1/telegram-client-notify/auth-config'&&req.method==='GET')return send(200,'application/json',JSON.stringify({ok:true,bot_id:'123456789',connected:novice}));
+  if(novice&&pathname==='/functions/v1/telegram-client-notify/event'&&req.method==='POST'){discardedTelemetry.push('telegram-event');return send(200,'application/json','{"ok":true,"fixture_only":true}');}
   if(pathname.startsWith('/rest/v1/rpc/')&&req.method==='POST') {
    const rpc=pathname.split('/').at(-1);record.rpc=rpc;
+   if(noviceHandlers[rpc])return send(200,'application/json',JSON.stringify(noviceHandlers[rpc](JSON.parse(body||'{}'))));
    if(readHandlers[rpc])return send(200,'application/json',JSON.stringify(readHandlers[rpc](JSON.parse(body||'{}'))));
    if(telemetry.has(rpc)){discardedTelemetry.push(rpc);return send(200,'application/json','true');}
    unsupported.push(rpc);if(!rpc.startsWith('get_'))blockedMutations.push(rpc);
