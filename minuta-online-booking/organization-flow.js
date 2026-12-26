@@ -50,6 +50,7 @@
     let request = null, form, observer, draft = null, submitted = null, scopeId = '', sessionKey = '';
     let start = '', end = '', dayTimer, copyRevision = 0;
     const drafts = new Map();
+    let retryDraft = null;
     const find = selector => root?.querySelector(selector);
     const visible = () => Boolean(root && !root.closest('[hidden]') && root.getAttribute('aria-hidden') !== 'true');
 
@@ -73,6 +74,7 @@
       find('.of-support-slot').append(support);
       if (help) find('.of-help-slot').append(help);
       root.addEventListener('click', handleClick);
+      root.addEventListener('minuta:workspace-read-interrupted', resumeCheck);
       form.addEventListener('input', () => { draft = find('#organizationName').value; });
       form.addEventListener('submit', event => {
         if (saveButton.disabled || !organization?.can_manage) { event.preventDefault(); event.stopPropagation(); return; }
@@ -82,6 +84,11 @@
       document.addEventListener('visibilitychange', checkDay);
       observer = new MutationObserver(checkVisibility);
       [root, root.closest('[data-provider-panel]'), document.getElementById('organizationWorkspace'), document.getElementById('dashboard')].filter(Boolean).forEach(node => observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'class'] }));
+    }
+
+    function resumeCheck() {
+      submitted = null;
+      if (organization && visible() && state === 'loading' && !request) void load();
     }
 
     function checkVisibility() {
@@ -173,7 +180,16 @@
 
     function setOrganization(next) {
       const nextSessionKey = `${getCurrentUser()?.id || ''}:${getSessionGeneration()}`;
-      if (sessionKey !== nextSessionKey || !next) { drafts.clear(); clearTimeout(dayTimer); scopeId = ''; draft = null; submitted = null; if (form) form.hidden = true; }
+      if (sessionKey !== nextSessionKey || !next) {
+        const retry = !next && sessionKey === nextSessionKey && root?.dataset.retryWorkspace === 'true';
+        if (!retry) { drafts.clear(); retryDraft = null; }
+        else if (scopeId && organization?.can_manage && draft !== null && draft !== organization.name) {
+          retryDraft = { id: scopeId, text: draft };
+        }
+        clearTimeout(dayTimer);
+        scopeId = ''; draft = null; submitted = null;
+        if (form) form.hidden = true;
+      }
       sessionKey = nextSessionKey;
       const changed = Boolean(next && scopeId !== next.id);
       if (changed && scopeId && draft !== null && draft !== organization?.name) drafts.set(scopeId, draft);
@@ -187,6 +203,9 @@
       organization = next ? { ...next, locations: (next.locations || []).map(item => ({ ...item })), members: (next.members || []).map(item => ({ ...item })) } : null;
       if (changed) { selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; if (form) form.hidden = true; }
       if (!next) { wasVisible = false; return; }
+      // Only the first successful recovery can restore this temporary draft.
+      if (retryDraft?.id === next.id && next.can_manage) drafts.set(next.id, retryDraft.text);
+      retryDraft = null;
       scopeId = next.id;
       if (!next.can_manage) {
         draft = null; submitted = null; form.hidden = true;
@@ -263,8 +282,8 @@
         catch { if (token === copyRevision) notify('Не удалось скопировать код. Его можно выделить в данных для поддержки.'); }
       }
     }
-    function reset() { clearTimeout(dayTimer); drafts.clear(); copyRevision++; revision += 1; request = null; organization = null; payload = null; state = 'idle'; selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; scopeId = ''; if (form) form.hidden = true; }
-    function dispose() { reset(); disposed = true; document.removeEventListener('visibilitychange', checkDay); observer?.disconnect(); root?.removeEventListener('click', handleClick); document.removeEventListener('click', handleBrandClick, true); }
+    function reset() { clearTimeout(dayTimer); drafts.clear(); retryDraft = null; copyRevision++; revision += 1; request = null; organization = null; payload = null; state = 'idle'; selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; scopeId = ''; if (form) form.hidden = true; }
+    function dispose() { reset(); disposed = true; document.removeEventListener('visibilitychange', checkDay); observer?.disconnect(); root?.removeEventListener('click', handleClick); root?.removeEventListener('minuta:workspace-read-interrupted', resumeCheck); document.removeEventListener('click', handleBrandClick, true); }
     return { bind: mount, setOrganization, load, reset, dispose };
   }
   window.MinutaOrganizationFlow = { createController, configuration };

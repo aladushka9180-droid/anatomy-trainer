@@ -76,7 +76,11 @@
       edit.title = configuredName ? `Изменить название «${configuredName}»` : 'Указать название бизнеса';
     }
 
-    function emitActiveOrganization() {
+    function emitActiveOrganization(temporaryFailure = false) {
+      // The host forwards just the organization. Distinguish a retryable read
+      // from a confirmed empty workspace or a session reset.
+      const overview = $('#organizationOverviewSection');
+      if (overview) overview.dataset.retryWorkspace = temporaryFailure ? 'true' : 'false';
       const organization = getActiveOrganization();
       renderProviderBrand(organization);
       onActiveOrganizationChange?.(organization);
@@ -101,11 +105,11 @@
       emitActiveOrganization();
     }
 
-    function setUnavailable(message, unsupported = false) {
+    function setUnavailable(message, unsupported = false, temporaryFailure = false) {
       availability = unsupported ? 'unsupported' : 'error';
       organizations = [];
       pendingInvitations = [];
-      activeOrganizationId = '';
+      if (!temporaryFailure) activeOrganizationId = '';
       $('#organizationLoading').hidden = true;
       $('#organizationLoading').removeAttribute('aria-busy');
       $('#organizationWorkspace').hidden = true;
@@ -114,7 +118,7 @@
       $('#organizationUnavailableText').textContent = message;
       $('#organizationRoleBadge').textContent = unsupported ? 'Не активировано' : 'Нет связи';
       if ($('#teamBadge')) $('#teamBadge').textContent = '0';
-      emitActiveOrganization();
+      emitActiveOrganization(temporaryFailure);
     }
 
     function applyPayload(payload) {
@@ -150,13 +154,17 @@
       const error = transportError || (!Array.isArray((data?.workspace || data)?.organizations) ? { code: 'INVALID_WORKSPACE' } : null);
       if (!sessionIsCurrent(userId, generation) || revision !== requestRevision) return { ok: false, optional: true, stale: true };
       if (error) {
+        const unsupported = isUnsupportedError(error);
+        const accessDenied = [401, 403].includes(response?.status)
+          || ['42501', 'PGRST301', 'PGRST302', 'PGRST303'].includes(error.code);
         setUnavailable(
-          isUnsupportedError(error)
+          unsupported
             ? 'База ещё не обновлена до версии команды. Старые записи, услуги и расписание продолжают работать.'
             : 'Не удалось безопасно загрузить команду. Другие разделы кабинета не заблокированы.',
-          isUnsupportedError(error)
+          unsupported,
+          !unsupported && !accessDenied
         );
-        return { ok: false, optional: true, unsupported: isUnsupportedError(error) };
+        return { ok: false, optional: true, unsupported };
       }
       writeUnconfirmed = false;
       applyPayload(data);
@@ -312,6 +320,7 @@
       if (!requireWrites()) return false;
       const userId = getCurrentUser()?.id;
       const generation = getSessionGeneration();
+      const interruptedRead = !$('#organizationLoading').hidden;
       ++requestRevision;
       if (!userId) return false;
       const text = button?.textContent;
@@ -348,6 +357,13 @@
           : 'Изменение не сохранено. Проверьте данные и повторите.');
         if (errorSelector) showError(errorSelector, message); else notify(message);
         people?.announce(message);
+        if (interruptedRead) {
+          // This write invalidated the in-flight workspace response. Do not
+          // replay the write or let that response replace the current form.
+          $('#organizationLoading').hidden = true;
+          $('#organizationLoading').removeAttribute('aria-busy');
+          $('#organizationOverviewSection')?.dispatchEvent(new Event('minuta:workspace-read-interrupted'));
+        }
         return false;
       }
       people?.saved(form, submitted);

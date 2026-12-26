@@ -54,7 +54,15 @@ async function fixture(width = 390, role = 'owner', visible = true) {
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
     const db={rpc:async(name,params)=>{
       calls.push({name,params});
-      if(name==='get_minuta_workspace')return{data:{organizations:[structuredClone(orgData)],pending_invitations:[]}};
+      if(name==='get_minuta_workspace'){
+        if(window.workspaceMode==='retry')return{error:{code:'NETWORK_ERROR'}};
+        const current=structuredClone(orgData);
+        if(window.workspaceMode==='refused'){
+          current.name='Запоздалый ответ';
+          await new Promise(resolve=>window.releaseWorkspace=resolve);
+        }
+        return{data:{organizations:[current],pending_invitations:[]}};
+      }
       if(name==='get_minuta_shift_workspace'){
         const data=structuredClone(shiftData);
         if(shiftPending)await new Promise(resolve=>window.releaseShift=resolve);
@@ -201,6 +209,58 @@ try {
     assert.equal(await page.locator('#organizationName').inputValue(),'Следующая сессия');assert.equal(await page.locator('#organizationForm').isVisible(),false);checks+=2;
     await f.check();console.log('PASS rename refused/pending/changed draft; actual organization reset/logout');
   }finally{await page.close();}
+  // Exercise both overlapping transitions against the actual overview controllers.
+  const regression = [];
+  for (const scenario of ['retry', 'refused']) {
+    const f = await fixture(390);
+    const p = f.page;
+    try {
+      await p.locator('[data-org-action="rename"]').click();
+      await p.locator('#organizationName').fill('Локальный черновик');
+      await p.evaluate(() => chooseSection('organizationPeopleSection'));
+      await p.locator('#organizationOverviewSection').waitFor({ state: 'hidden' });
+      await p.evaluate(mode => {
+        window.workspaceMode = mode;
+        enterOverview();
+      }, scenario);
+      if (scenario === 'retry') {
+        await p.locator('#organizationUnavailable').waitFor({ state: 'visible' });
+        await p.evaluate(() => { window.workspaceMode = ''; });
+        await p.locator('#reloadOrganization').click();
+        await p.waitForFunction(() => document.querySelector('.of-count').textContent === '4 из 4');
+      } else {
+        await p.waitForFunction(() => Boolean(window.releaseWorkspace));
+        await p.evaluate(() => { renameFailure = true; });
+        await p.locator('#organizationForm button[type="submit"]').click();
+        await p.locator('#organizationError').waitFor({ state: 'visible' });
+        await p.evaluate(() => { window.workspaceMode = ''; releaseWorkspace(); });
+        await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      const state = await p.evaluate(() => ({
+        shown: !document.querySelector('#organizationForm').hidden,
+        text: document.querySelector('#organizationName').value,
+        loading: !document.querySelector('#organizationLoading').hidden,
+        busy: document.querySelector('#organizationLoading').hasAttribute('aria-busy'),
+        checking: !document.querySelector('.of-read-state').hidden,
+        count: document.querySelector('.of-count').textContent,
+        error: !document.querySelector('#organizationError').hidden,
+        writes: calls.filter(call => call.name === 'update_minuta_organization').length,
+        shifts: calls.filter(call => call.name === 'get_minuta_shift_workspace').length,
+        title: document.querySelector('#organizationTitle').textContent
+      }));
+      console.log(scenario, JSON.stringify(state));
+      regression.push(state);
+      await f.check();
+    } finally { await p.close(); }
+  }
+  const restored = {
+    shown: true, text: 'Локальный черновик', loading: false, busy: false,
+    checking: false, count: '4 из 4', error: false, writes: 0, shifts: 2, title: 'Синтетическая организация'
+  };
+  assert.deepEqual(regression[0], restored);
+  assert.deepEqual(regression[1], { ...restored, error: true, writes: 1 });
+  checks += 2;
+
   const refresh = await fixture(390);
   try {
     const p = refresh.page;
