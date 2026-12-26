@@ -484,11 +484,31 @@ def read(path):
 
 def main():
     need(len(sys.argv)==3)
-    a,x = read(sys.argv[1])
-    b,y = read(sys.argv[2])
+    try:
+        a,x = read(sys.argv[1])
+    except Exception:
+        return 'ADDON210_PRIVATE_SOURCE_FORM'
+    try:
+        b,y = read(sys.argv[2])
+    except Exception:
+        return 'ADDON210_PRIVATE_CLONE_FORM'
     need(a != b)
     if x != y:
-        return 'ADDON210_PRIVATE_MISMATCH'
+        def column(data, *fields):
+            return [tuple(row[k] for k in fields) for row in data['inventory']]
+        if column(x,'kind','identity_text') != column(y,'kind','identity_text'):
+            return 'ADDON210_PRIVATE_OBJECTS'
+        flags = []
+        if (column(x,'owner_name') != column(y,'owner_name') or
+                any(x[k] != y[k] for k in ('schema_owner_postgres','target_owner_postgres'))):
+            flags.append('OWNER')
+        if any(x[k] != y[k] for k in ('postgres_usage','postgres_create')):
+            flags.append('ROLE')
+        if (column(x,'entries','implicit_acl') != column(y,'entries','implicit_acl') or
+                column(x,'ordered_proacl') != column(y,'ordered_proacl') or
+                x['target_acl_pin'] != y['target_acl_pin']):
+            flags.append('ACL')
+        return 'ADDON210_PRIVATE_' + ('_'.join(flags) or 'MISMATCH')
     if not all(x[k] for k in ('postgres_usage','postgres_create','target_owner_postgres','target_acl_pin')):
         return 'ADDON210_PRIVATE_PREREQUISITE_REFUSED'
     return 'ADDON210_PRIVATE_MATCH'
@@ -503,19 +523,69 @@ if __name__ == '__main__':
 ADDON210_PRIVATE_INVENTORY_COMPARE
 )
 test "$(sha256sum "$private/inventory210.sql" | cut -d' ' -f1)" = ea7e326ebf89725458cf1b1b5a920e5c9b8b85fc42d8207368b225d351096044
-test "$(sha256sum "$private/inventory210-compare.py" | cut -d' ' -f1)" = 198988061c05db3f4e16420b436903f1edfc0496c0dddd0ab95fe1ecdcd66b91
+test "$(sha256sum "$private/inventory210-compare.py" | cut -d' ' -f1)" = 77df0b18e40265760f3ab8001e3f1622810c4993dbf877a1cf8347987e6b71a1
 inventory210_check(){
- test "$#" = 1
+ test "$#" = 1 || return 74
  case "$1" in before|after-final) ;; *) return 1 ;; esac
- # A new clone-side file for each read, never a copy or hardlink of source.
- (set -C; sql -f - < "$private/inventory210.sql" > "$private/inventory210-$1.json" 2> "$private/inventory210-$1.err")
- test ! -s "$private/inventory210-$1.err"
- (set -C; env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$private/inventory210-compare.py" "$private/inventory210-source.json" "$private/inventory210-$1.json" > "$private/inventory210-$1.check" 2> "$private/inventory210-$1.compare.err")
- test ! -s "$private/inventory210-$1.compare.err"
- printf '%s\n' ADDON210_PRIVATE_MATCH | cmp -s - "$private/inventory210-$1.check"
+ local rc=0
+ (set -C; sql -f - < "$private/inventory210.sql" > "$private/inventory210-$1.json" 2> "$private/inventory210-$1.err") || return 71
+ test ! -s "$private/inventory210-$1.err" || return 72
+ (set -C; env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$private/inventory210-compare.py" "$private/inventory210-source.json" "$private/inventory210-$1.json" > "$private/inventory210-$1.check" 2> "$private/inventory210-$1.compare.err") || rc=$?
+ test ! -s "$private/inventory210-$1.compare.err" || return 73
+ if (( rc == 0 )); then
+  printf '%s\n' ADDON210_PRIVATE_MATCH | cmp -s - "$private/inventory210-$1.check" || return 74
+  return 0
+ fi
+ (( rc == 1 )) || return 73
+ if printf '%s\n' ADDON210_PRIVATE_SOURCE_FORM | cmp -s - "$private/inventory210-$1.check"; then return 76; fi
+ if printf '%s\n' ADDON210_PRIVATE_CLONE_FORM | cmp -s - "$private/inventory210-$1.check"; then return 77; fi
+ if printf '%s\n' ADDON210_PRIVATE_OBJECTS | cmp -s - "$private/inventory210-$1.check"; then return 78; fi
+ if printf '%s\n' ADDON210_PRIVATE_OWNER | cmp -s - "$private/inventory210-$1.check"; then return 79; fi
+ if printf '%s\n' ADDON210_PRIVATE_ROLE | cmp -s - "$private/inventory210-$1.check"; then return 80; fi
+ if printf '%s\n' ADDON210_PRIVATE_ACL | cmp -s - "$private/inventory210-$1.check"; then return 81; fi
+ if printf '%s\n' ADDON210_PRIVATE_OWNER_ROLE | cmp -s - "$private/inventory210-$1.check"; then return 82; fi
+ if printf '%s\n' ADDON210_PRIVATE_OWNER_ACL | cmp -s - "$private/inventory210-$1.check"; then return 83; fi
+ if printf '%s\n' ADDON210_PRIVATE_ROLE_ACL | cmp -s - "$private/inventory210-$1.check"; then return 84; fi
+ if printf '%s\n' ADDON210_PRIVATE_OWNER_ROLE_ACL | cmp -s - "$private/inventory210-$1.check"; then return 85; fi
+ if printf '%s\n' ADDON210_PRIVATE_MISMATCH | cmp -s - "$private/inventory210-$1.check"; then return 86; fi
+ if printf '%s\n' ADDON210_PRIVATE_INPUT_REFUSED | cmp -s - "$private/inventory210-$1.check"; then return 87; fi
+ if printf '%s\n' ADDON210_PRIVATE_PREREQUISITE_REFUSED | cmp -s - "$private/inventory210-$1.check"; then return 88; fi
+ return 74
 }
 stage=inventory-before
-(inventory210_check before)
+if printf '%s\n' native | cmp -s - "$RUNNER_TEMP/addon210-restore-branch"; then
+ inv_branch=native
+elif printf '%s\n' portable | cmp -s - "$RUNNER_TEMP/addon210-restore-branch"; then
+ inv_branch=portable
+else
+ stage=inventory-before-branch
+ false
+fi
+inv_rc=0
+(inventory210_check before) || inv_rc=$?
+if (( inv_rc != 0 )); then
+ case "$inv_rc" in
+  71) stage="inventory-before-$inv_branch-collect" ;;
+  72) stage="inventory-before-$inv_branch-stderr" ;;
+  73) stage="inventory-before-$inv_branch-comparator" ;;
+  74) stage="inventory-before-$inv_branch-output" ;;
+  76) stage="inventory-before-$inv_branch-source-form" ;;
+  77) stage="inventory-before-$inv_branch-clone-form" ;;
+  78) stage="inventory-before-$inv_branch-objects" ;;
+  79) stage="inventory-before-$inv_branch-owner" ;;
+  80) stage="inventory-before-$inv_branch-role" ;;
+  81) stage="inventory-before-$inv_branch-acl" ;;
+  82) stage="inventory-before-$inv_branch-owner-role" ;;
+  83) stage="inventory-before-$inv_branch-owner-acl" ;;
+  84) stage="inventory-before-$inv_branch-role-acl" ;;
+  85) stage="inventory-before-$inv_branch-owner-role-acl" ;;
+  86) stage="inventory-before-$inv_branch-mismatch" ;;
+  87) stage="inventory-before-$inv_branch-input-refused" ;;
+  88) stage="inventory-before-$inv_branch-prerequisite-refused" ;;
+  *) stage="inventory-before-$inv_branch-comparator" ;;
+ esac
+ false
+fi
 stage=addon210-inputs
 test "$(sha256sum "$ADDON210_INPUT_DIR/restore.psql" | cut -d' ' -f1)" = b289cb6d548b866016bcad9dca2c0628d011a54e73b4157cf8200344f920232e
 test "$(sha256sum "$ADDON210_INPUT_DIR/measure.sql" | cut -d' ' -f1)" = a8a941e08df08eb450ce8a359190482bc0249b7e3a406023852ba581f3b33ce9
@@ -566,7 +636,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 ADDON210_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 488c8fd6cb0c59d330329e30b6e4eae55d67b70ab5e56f6bfb1881e984ed0ca3
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 68c3e1ac86a2428e7ba50d41fb228f2a8a5372febd048680d036d735780d01ae
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$addon210_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset addon210_backup
