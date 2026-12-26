@@ -95,6 +95,10 @@ try {
               : { data:null, error:{ message:'sandbox_payment_not_found' } };
           }
           if (name !== 'apply_minuta_payment_sandbox_v144') return { data:null, error:{ code:'PGRST202' } };
+          if (window.loseCreate && args.p_command === 'create') {
+            window.loseCreate = false;
+            return {data:null,error:{message:'synthetic connection loss'}};
+          }
           const previous = sandboxLedger;
           if (args.p_command === 'create') sandboxLedger = {
             ok:true, sandbox:true, ledgerId:args.p_ledger, bookingId:args.p_booking,
@@ -176,8 +180,21 @@ try {
       document.body.dataset.providerTheme = 'midnight';
       document.body.dataset.providerLayout = 'bento';
     });
+    if (width === 1440) {
+      await page.evaluate(()=>{window.loseCreate=true});
+      await submit.click();
+      await page.waitForFunction(()=>document.querySelector('#paymentSandboxAmount').readOnly);
+      assert.equal(await page.locator('#paymentSandboxBooking').isDisabled(),true);
+      assert.equal(await page.locator('#paymentSandboxAmount').inputValue(),'1250.00');
+      assert.match(await submit.innerText(), /Повторить/);
+    }
     await submit.click();
     await page.waitForFunction(() => window.sandboxLedger?.status === 'created');
+    if (width === 1440) {
+      const sent = await page.evaluate(()=>sandboxCalls.filter(x=>x.args.p_command==='create').map(x=>x.args));
+      assert.equal(sent.length,2);
+      assert.deepEqual(sent[0],sent[1]);
+    }
     assert.equal(await page.locator('#paymentSandboxState').innerText(), 'Создан');
     if (width === 390) {
       await page.locator('[data-payment-sandbox-action="authorize"]').click();

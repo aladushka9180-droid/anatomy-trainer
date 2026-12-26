@@ -6,8 +6,9 @@ import { fixtureHtml } from './team-schedule-fixture.mjs';
 const { chromium } = await import(process.env.MINUTA_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href : 'playwright');
 const browser = await chromium.launch({ headless: true });
 const results = [];
-async function pageFor(options = {}, role = 'owner') {
+async function pageFor(options = {}, role = 'owner', configure) {
   const page = await browser.newPage({ viewport: { width: 390, height: 780 }, serviceWorkers: 'block', ...options });
+  if (configure) await configure(page);
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -21,6 +22,32 @@ async function pageFor(options = {}, role = 'owner') {
   return { page, errors };
 }
 try {
+  {
+    const { page, errors } = await pageFor({ hasTouch: true }, 'owner', page => page.addInitScript(() => {
+      window.MINUTA_CONFIG = { supabaseUrl: 'https://schedule.test/api/' };
+      const now = Date.now;
+      window.elapsed = 0;
+      Date.now = () => now() + window.elapsed;
+    }));
+    await page.locator('.ts-navigation').scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const hints = page.locator('link[rel=preconnect][href="https://schedule.test"]');
+    const reads = await page.evaluate(() => calls.length);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    assert.equal(await hints.count(), 0);
+    await page.evaluate(() => {
+      window.elapsed = 31000;
+      document.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    assert.equal(await hints.count(), 1);
+    assert.equal(await hints.getAttribute('crossorigin'), 'anonymous');
+    assert.equal(await page.evaluate(() => calls.length), reads);
+    await page.evaluate(() => controller.reset());
+    assert.equal(await hints.count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
   {
     const { page, errors } = await pageFor({ hasTouch: true });
     const next = page.locator('.ts-navigation [data-shift-week="1"]');

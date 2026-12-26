@@ -12,7 +12,7 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
   response = null, serverBalance = undefined } = {}) {
   const elements = new Map();
   const listeners = new Map();
-  const notifications = [];
+  const notifications = [], prompts = [];
   const invocations = [];
   const rpcCalls = [];
   let uuidCount = 0;
@@ -39,14 +39,14 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
   };
   const payload = {
     organization_id:'org-1', current_role: 'owner', settings: { enabled: true, environment: 'test' },
-    recent_attempts: [{ id: 'attempt-1', status: attemptStatus, amount_minor: captured,
+    recent_attempts: [{ environment:'test', id: 'attempt-1', status: attemptStatus, amount_minor: captured,
       captured_amount_minor: captured, refunded_amount_minor: refunded, created_at: '2026-09-05T00:00:00Z' }],
     recent_refunds:pendingRefunds,
     recent_reconciliations:reconciliations,
   };
   const context = {
     TextEncoder,
-    window: { crypto: { randomUUID: () => `request-${++uuidCount}`, subtle:webcrypto.subtle }, confirm:() => confirmed,
+    window: { crypto: { randomUUID: () => `request-${++uuidCount}`, subtle:webcrypto.subtle }, confirm:message => { prompts.push(message); return confirmed; },
       localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)} },
     document: { addEventListener: (name, callback) => listeners.set(name, callback) },
   };
@@ -79,7 +79,7 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
   await controller.setOrganization({ id: 'org-1', current_role: 'owner' });
   const initialRpcCount = rpcCalls.length;
   return {
-    select, controller, payload, notifications, invocations, rpcCalls, storage,
+    select, controller, payload, prompts, notifications, invocations, rpcCalls, storage,
     newRefund:()=>listeners.get('click')({target:{closest:selector=>selector==='#paymentRefundNew'?{id:'paymentRefundNew',dataset:{}}:null}}),
     get uuidCount() { return uuidCount; }, get resets() { return resets; },
     get extraRpcCount() { return rpcCalls.length - initialRpcCount; },
@@ -232,6 +232,47 @@ test('pending refunds reserve balance and recent refunds/reconciliations are vis
   await ui.submit('6.01');
   assert.equal(ui.invocations.length, 0);
   assert.match(ui.notifications.at(-1), /Выберите платёж/);
+});
+
+test('mark original store and require another confirmation for a different store', async () => {
+  const ui = await harness();
+  ui.payload.recent_attempts[0].environment='production';
+  await ui.controller.load();
+  assert.match(ui.select('#paymentRefundAttempt').innerHTML,/Рабочий магазин/);
+  await ui.submit('1.00');
+  assert.equal(ui.prompts.length,2);
+  assert.match(ui.prompts[0],/Рабочий магазин/);
+  assert.match(ui.prompts[1],/Рабочий магазин/);
+  assert.equal(ui.invocations.length,1);
+});
+
+test('disabled settings prevent new refunds and preserve exact status checks', async () => {
+  const ui=await harness();
+  ui.payload.settings.enabled=false;
+  await ui.controller.load();
+  assert.equal(ui.select('#paymentRefundForm').hidden,true);
+  await ui.submit('1.00');
+  assert.equal(ui.prompts.length,0);
+  assert.equal(ui.invocations.length,0);
+  assert.equal(ui.storage.size,0);
+  const stored=await harness({response:{error:{message:'lost'}}});
+  await stored.submit('1.00');
+  const saved=await harness({storage:stored.storage});
+  saved.payload.settings.enabled=false;
+  await saved.controller.load();
+  await saved.submit('1.00');
+  assert.ok(saved.rpcCalls.some(([kind])=>kind==='exact-refund'));
+  assert.equal(saved.invocations.length,0);
+  assert.equal(saved.storage.size,1);
+});
+
+test('unknown original store cannot be mistaken for a test payment', async () => {
+  const ui=await harness();
+  delete ui.payload.recent_attempts[0].environment;
+  await ui.controller.load();
+  await ui.submit('1.00');
+  assert.equal(ui.invocations.length,0);
+  assert.equal(ui.prompts.length,0);
 });
 
 test('refund requires a separate explicit confirmation', async () => {

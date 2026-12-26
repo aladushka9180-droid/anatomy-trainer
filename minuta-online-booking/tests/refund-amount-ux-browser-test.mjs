@@ -33,8 +33,8 @@ async function fixture(captured = 1000, refunded = 0, existingPage = null) {
   await page.addScriptTag({ content:source });
   await page.evaluate(async ({ captured, refunded }) => {
     const state = window.testState = { calls:[], notices:[], loads:0, checks:[], order:[], checkRow:null, loseResponse:false };
-    const payload = { organization_id:'org-a', current_role:'owner', settings:{ enabled:false, environment:'test' },
-      recent_attempts:[{ id:'attempt-a', amount_minor:captured, captured_amount_minor:captured,
+    const payload = { organization_id:'org-a', current_role:'owner', settings:{ enabled:true, environment:'test' },
+      recent_attempts:[{ environment:'test', id:'attempt-a', amount_minor:captured, captured_amount_minor:captured,
         refunded_amount_minor:refunded, status:'succeeded', created_at:'2026-09-01T12:00:00Z' }] };
     state.payload = payload;
     const db = {

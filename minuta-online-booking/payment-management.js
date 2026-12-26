@@ -213,6 +213,23 @@
     let payload = null;
     let available = null;
     let busy = false;
+    let savedFields = null;
+    const settingsFields = ['paymentProviderEnabled','paymentProviderEnvironment','paymentFiscalizationEnabled','paymentTaxation','paymentVatCode','paymentMode'];
+    function settingsValues() {
+      return settingsFields.map((id,i) => $('#'+id)[i === 0 || i === 2 ? 'checked' : 'value']);
+    }
+    function syncSettings(settings) {
+      const previous = savedFields;
+      const draft = settingsValues();
+      savedFields = [Boolean(settings.enabled), settings.environment || 'test', Boolean(settings.fiscalization_enabled),
+        settings.taxation || 'usn_income', String(settings.vat_code || 1), settings.payment_mode || 'full_prepayment'];
+      settingsFields.forEach((id,i) => {
+        if (previous && draft[i] !== previous[i]) return;
+        $('#'+id)[i === 0 || i === 2 ? 'checked' : 'value'] = savedFields[i];
+      });
+      const form = $('#paymentProviderSettingsForm');
+      if (form?.dataset) form.dataset.savedSettings = JSON.stringify(savedFields);
+    }
     let refundSelectionInitialized = false;
     let contextRevision = 0;
     let loadRevision = 0;
@@ -332,6 +349,9 @@
     }
     function invalidateContext() {
       if(global.Event)global.document?.dispatchEvent?.(new global.Event('payment-settings-reset'));
+      savedFields = null;
+      const form = $('#paymentProviderSettingsForm');
+      if (form?.dataset) delete form.dataset.saveState;
       contextRevision += 1;
       loadRevision += 1;
       setBusy(false);
@@ -370,6 +390,21 @@
       if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
       const amount = Number(value);
       return Number.isSafeInteger(amount) && amount >= 0 ? amount : null;
+    }
+    function storeLabel(environment) {
+      return environment === 'production' ? 'Рабочий магазин' : environment === 'test' ? 'Тестовый магазин' : 'Магазин неизвестен';
+    }
+    function allowRefund(environment) {
+      if (payload?.settings?.enabled !== true) {
+        notify('Приём оплаты выключен. Доступна только проверка ранее отправленного возврата.');
+        return false;
+      }
+      if (!['test','production'].includes(environment)) {
+        notify('Не удалось определить магазин платежа. Возврат не отправлен.');
+        return false;
+      }
+      if (environment === payload.settings.environment) return true;
+      return Boolean(global.confirm?.(storeLabel(environment) + ' отличается от текущего режима. Продолжить возврат в исходном магазине?'));
     }
     function refundRemaining() {
       const attempts = Array.isArray(payload?.recent_attempts) ? payload.recent_attempts : [];
@@ -435,6 +470,8 @@
           || !SANDBOX_UUID.test(String(parsed.bookingId || ''))) throw new Error('invalid_sandbox_reference');
         if (parsed.pending && (typeof parsed.pending !== 'object'
           || !['create','authorize','capture','refund','cancel'].includes(parsed.pending.action)
+          || (parsed.pending.action === 'create' && (!Number.isSafeInteger(parsed.pending.amountMinor)
+            || parsed.pending.amountMinor < 100 || parsed.pending.amountMinor > SANDBOX_MAX_AMOUNT_MINOR))
           || !SANDBOX_IDEMPOTENCY.test(String(parsed.pending.idempotencyKey || ''))
           || !Number.isSafeInteger(parsed.pending.expectedVersion) || parsed.pending.expectedVersion < 0
           || (parsed.pending.amountMinor !== null && (!Number.isSafeInteger(parsed.pending.amountMinor) || parsed.pending.amountMinor < 1)))) {
@@ -480,6 +517,7 @@
       if (unavailable) unavailable.hidden = usable;
       if (workspace) workspace.hidden = !usable;
       if (!usable) {
+        $('#paymentSandboxState').textContent = 'Статус не проверен';
         const reload = disclosure.querySelector('[data-payment-sandbox-action="reload"]');
         if (reload) { reload.hidden = false; reload.disabled = busy; }
         if ($('#paymentSandboxUnavailableText')) $('#paymentSandboxUnavailableText').textContent = sandboxStorageFailed
@@ -490,9 +528,14 @@
       }
       const bookings = sandboxBookings();
       const select = $('#paymentSandboxBooking');
-      const chosen = select?.value || '';
+      const creating = sandboxReference?.pending?.action === 'create' ? sandboxReference.pending : null;
+      const chosen = creating ? sandboxReference.bookingId : select?.value;
+      if (creating && !bookings.some(item => item.id === chosen)) {
+        bookings.push({ id:chosen, clientName:'Исходная запись ' + chosen });
+      }
       if (select) {
         select.innerHTML = bookings.map(item => `<option value="${escapeHtml(item.id)}" data-amount="${escapeHtml(String(item.totalPriceRub || 0))}">${escapeHtml(item.clientName || 'Клиент')} · ${escapeHtml(item.date || '')} ${escapeHtml(item.time || '')}</option>`).join('');
+        select.disabled = busy || Boolean(creating);
         select.value = bookings.some(item => item.id === chosen) ? chosen : bookings[0]?.id || '';
       }
       const setup = $('#paymentSandboxForm');
@@ -503,9 +546,19 @@
         $('#paymentSandboxState').textContent = sandboxReference?.pending ? 'Проверяем запуск' : 'Не запускался';
         const amount = $('#paymentSandboxAmount');
         const booking = bookings.find(item => item.id === select?.value);
-        if (amount && !amount.value) amount.value = String(Math.max(1, booking?.totalPriceRub || 1));
-        if (setup?.querySelector('button[type="submit"]')) setup.querySelector('button[type="submit"]').disabled = !bookings.length || busy;
-        if ($('#paymentSandboxHelp')) $('#paymentSandboxHelp').textContent = bookings.length
+        if (amount) {
+          amount.readOnly = Boolean(creating);
+          if (creating) amount.value = minorInputValue(creating.amountMinor);
+          else if (!amount.value) amount.value = String(Math.max(1, booking?.totalPriceRub || 1));
+        }
+        const start = setup?.querySelector('button[type="submit"]');
+        if (start) {
+          start.disabled = !bookings.length || busy;
+          start.textContent = creating ? 'Повторить запуск' : 'Создать проверочную операцию';
+        }
+        if ($('#paymentSandboxHelp')) $('#paymentSandboxHelp').textContent = creating
+          ? 'Ответ не получен. Повторится тот же запрос для выбранной записи и суммы.'
+          : bookings.length
           ? 'Проверка проходит внутри Eldion Pro. ЮKassa и банк не участвуют; клиент не получит уведомление.'
           : 'Нет доступных записей для проверки. Подходят записи текущего специалиста в этой организации, кроме отменённых и блокировок расписания.';
         return;
@@ -546,6 +599,7 @@
       if (!organization?.id || !manager()) return;
       if (sandboxStorageFailed) { renderSandbox(); return; }
       if (!sandboxReference) { sandboxAvailable = true; renderSandbox(); return; }
+      $('#paymentSandboxState').textContent = 'Проверяем журнал…';
       const organizationId = organization.id;
       const current = currentContext();
       const reference = sandboxReference;
@@ -600,6 +654,12 @@
       let pending = reference?.pending || null;
       if (pending && pending.action !== action) {
         notify('Сначала подтвердите предыдущий шаг проверочной операции');
+        return;
+      }
+      if (pending?.action === 'create' && ($('#paymentSandboxBooking').value !== reference.bookingId
+        || parseRefundAmount($('#paymentSandboxAmount').value) !== pending.amountMinor)) {
+        renderSandbox();
+        notify('Проверьте исходную запись и сумму перед повтором.');
         return;
       }
       if (pending?.action === 'refund' && parseRefundAmount($('#paymentSandboxRefundAmount').value) !== pending.amountMinor) {
@@ -712,6 +772,7 @@
           return { ok:false, optional:true, scopeMismatch:true };
         }
         if (String(result.data?.current_role || organization.current_role || '') !== currentRole()) invalidateContext();
+        if (expectedSettings) savedFields = null;
         if (expectedSettings && !settingsMatch(result.data.settings, expectedSettings)) {
           available = null;
           render({code:'settings_mismatch'});
@@ -739,6 +800,7 @@
       }
       organization = next?.id ? next : null;
       if (changed) { restoreRefundIntent(); restoreSandboxReference(); }
+      if (!changed && busy && $('#paymentProviderSettingsForm')?.dataset?.saveState) return;
       payload = null;
       available = null;
       if (!organization) { reset(); return; }
@@ -779,12 +841,7 @@
         return;
       }
       const settings = payload.settings || {};
-      $('#paymentProviderEnabled').checked = Boolean(settings.enabled);
-      $('#paymentProviderEnvironment').value = settings.environment || 'test';
-      $('#paymentFiscalizationEnabled').checked = Boolean(settings.fiscalization_enabled);
-      $('#paymentTaxation').value = settings.taxation || 'usn_income';
-      $('#paymentVatCode').value = String(settings.vat_code || 1);
-      $('#paymentMode').value = settings.payment_mode || 'full_prepayment';
+      syncSettings(settings);
       const attempts = Array.isArray(payload.recent_attempts) ? payload.recent_attempts : [];
       const refunds = Array.isArray(payload.recent_refunds) ? payload.recent_refunds : [];
       const reconciliations = Array.isArray(payload.recent_reconciliations) ? payload.recent_reconciliations : [];
@@ -807,7 +864,7 @@
           const balance = remaining !== null && item.refund_in_progress
             ? 'зарезервировано ' + moneyMinor(item.reserved_refund_amount_minor)
             : remaining > 0 ? 'доступно к возврату ' + moneyMinor(remaining) : '';
-          return row(item.created_at, 'Платёж · ' + moneyMinor(item.amount_minor), statusLabel(item.status), balance);
+          return row(item.created_at, 'Платёж · ' + moneyMinor(item.amount_minor), statusLabel(item.status) + ' · ' + storeLabel(item.environment), balance);
         }),
         ...refunds.map(item => row(item.created_at, 'Возврат · ' + moneyMinor(item.amount_minor),
           refundStatusLabel(item.status) + ' · ' + (item.reason || 'Без пояснения'),
@@ -816,13 +873,14 @@
           item.object_kind || 'операция', item.amount_minor == null ? '' : moneyMinor(item.amount_minor)))
       ].sort((a,b) => b.stamp - a.stamp).map(item => item.html);
       $('#paymentAttemptsList').innerHTML = operationRows.length ? operationRows.join('') : '<div class="provider-empty compact-empty"><strong>Недавних операций нет</strong><small>Здесь появятся платежи, возвраты и сверки ЮKassa.</small></div>';
-      const refundable = attempts.filter(item => !item.refund_in_progress && attemptRemaining(item) >= 100);
+      const refundable = settings.enabled === true ? attempts.filter(item =>
+        ['test','production'].includes(item.environment) && !item.refund_in_progress && attemptRemaining(item) >= 100) : [];
       const previousAttempt = $('#paymentRefundAttempt').value;
       const maySelectInitial = !refundSelectionInitialized
         && !$('#paymentRefundAmount').value && !$('#paymentRefundReason').value;
       $('#paymentRefundAttempt').innerHTML = refundable.map((item) => {
         const remaining = attemptRemaining(item);
-        return `<option value="${escapeHtml(item.id)}" data-remaining="${remaining}">${escapeHtml(moneyMinor(remaining))} · ${escapeHtml(String(item.id).slice(0, 8))}</option>`;
+        return `<option value="${escapeHtml(item.id)}" data-remaining="${remaining}">${storeLabel(item.environment)} · ${escapeHtml(moneyMinor(remaining))} · ${escapeHtml(String(item.id).slice(0, 8))}</option>`;
       }).join('');
       if (!maySelectInitial) {
         const stillRefundable = refundable.some((item) => item.id === previousAttempt);
@@ -834,7 +892,7 @@
       refundSelectionInitialized = true;
       $('#paymentRefundForm').hidden = !manager() || !refundable.length;
       if (refundIntent && !refundable.some(item => item.id === refundIntent.attempt_id)) {
-        $('#paymentRefundAttempt').innerHTML += `<option value="${escapeHtml(refundIntent.attempt_id)}">Сохранённый возврат · ${escapeHtml(moneyMinor(refundIntent.amount_minor))}</option>`;
+        $('#paymentRefundAttempt').innerHTML += `<option value="${escapeHtml(refundIntent.attempt_id)}">Сохранённый возврат · ${storeLabel(refundIntent.environment)} · ${escapeHtml(moneyMinor(refundIntent.amount_minor))}</option>`;
       }
       if (refundIntent) $('#paymentRefundAttempt').value = refundIntent.attempt_id;
       updateRefundAmount();
@@ -873,6 +931,7 @@
       if (event.target.id === 'paymentProviderSettingsForm') {
         event.preventDefault();
         if (available !== true || !organization || !owner() || busy || !requireWrites()) return;
+        if (savedFields && settingsValues().every((value,i) => value === savedFields[i])) return;
         if($('#paymentProviderEnabled').checked && $('#paymentProviderEnvironment').value==='production' && !global.MinutaPaymentProductionReview?.canEnable?.()) { notify('Сначала подтвердите внешний тест ЮKassa'); return; }
         const isCurrent = beginOperation();
         const fiscal = $('#paymentFiscalizationEnabled').checked;
@@ -884,8 +943,13 @@
           vat_code:fiscal ? Number($('#paymentVatCode').value) : null,
           payment_mode:fiscal ? $('#paymentMode').value : null
         };
+        const form = $('#paymentProviderSettingsForm');
+        const progress = text => { if (form?.dataset && isCurrent()) form.dataset.saveState = text; };
+        progress('Сохраняем настройки…');
+        const slow = global.setTimeout?.(() => progress('Ответ задерживается. Повторно отправлять не нужно.'), 3000);
+        let deadline;
         try {
-          const result = await db.rpc('set_minuta_yookassa_settings', {
+          const request = db.rpc('set_minuta_yookassa_settings', {
             p_organization:organization.id,
             p_enabled:expected.enabled,
             p_environment:expected.environment,
@@ -894,23 +958,42 @@
             p_vat_code:expected.vat_code,
             p_payment_mode:expected.payment_mode
           });
+          // Bound the wait, never retry a write. Read the actual settings even if the reply was lost.
+          const abort = global.AbortController && request.abortSignal ? new global.AbortController() : null;
+          const write = abort ? request.abortSignal(abort.signal) : request;
+          const result = await Promise.race([write, new Promise(resolve => {
+            deadline = global.setTimeout?.(() => {
+              resolve({error:true});
+              abort?.abort();
+            }, 15000);
+          })]);
+          global.clearTimeout?.(slow);
+          progress('Проверяем сохранённые настройки…');
           if (!isCurrent()) return;
-          if (result.error || !scopeMatches(result.data, organization.id)) {
-            await load();
-            if (isCurrent()) notify('Сохранение настроек ЮKassa не подтверждено. Показано последнее подтверждённое состояние.');
+          const acknowledged = !result.error && scopeMatches(result.data, organization.id);
+          const verified = await load(expected);
+          if (!acknowledged && isCurrent() && !verified?.stale) {
+            notify(verified?.ok ? 'Настройки подтверждены при повторном чтении.'
+              : 'Сохранение не подтверждено. Обновите настройки перед следующей операцией.');
             return;
           }
-          const verified = await load(expected);
           if (!isCurrent() || verified?.stale) return;
           if (verified?.ok) notify('Настройки ЮKassa сохранены и проверены');
           else notify('Сохранение настроек ЮKassa не удалось сверить. Платёжные действия заблокированы до обновления.');
         } catch {
           if (isCurrent()) {
-            await load();
-            if (isCurrent()) notify('Сохранение настроек ЮKassa не подтверждено. Показано последнее подтверждённое состояние.');
+            global.clearTimeout?.(slow);
+            progress('Проверяем сохранённые настройки…');
+            await load(expected);
+            if (isCurrent()) notify('Сохранение настроек ЮKassa не подтверждено. Проверьте состояние перед следующей операцией.');
           }
         } finally {
-          if (isCurrent()) setBusy(false);
+          global.clearTimeout?.(slow);
+          global.clearTimeout?.(deadline);
+          if (isCurrent()) {
+            if (form?.dataset) delete form.dataset.saveState;
+            setBusy(false);
+          }
         }
         return;
       }
@@ -934,12 +1017,16 @@
             return;
           }
           if (!isCurrent()) return;
-          if (!global.confirm?.(`Проверка не подтвердила завершение. Повторить тот же возврат ${moneyMinor(intent.amount_minor)}? Новая операция создана не будет.`)) return;
+          const original = payload?.recent_attempts?.find(item => item.id === intent.attempt_id);
+          const environment = original?.environment ?? intent.environment;
+          if (!allowRefund(environment)) return;
+          if (!global.confirm?.(`${storeLabel(environment)}. Проверка не подтвердила завершение. Повторить тот же возврат ${moneyMinor(intent.amount_minor)}? Новая операция создана не будет.`)) return;
           await sendRefund(intent, reason, isCurrent);
         } catch { if (isCurrent()) notify('Не удалось сверить возврат. Новая операция заблокирована; повторите проверку позже.'); }
         finally { if (isCurrent()) setBusy(false); }
         return;
       }
+      if (payload?.settings?.enabled !== true) { notify('Приём оплаты выключен. Новый возврат недоступен.'); return; }
       if (!$('#paymentRefundAttempt').value) {
         notify('Выберите платёж для возврата. Сумма и причина не изменены.');
         return;
@@ -978,15 +1065,16 @@
       }
       const attempt = payload?.recent_attempts?.find(item => String(item.id) === String($('#paymentRefundAttempt').value));
       if (!attempt) { notify('Обновите журнал и выберите платёж.'); return; }
+      if (!allowRefund(attempt.environment)) return;
       const confirmedByUser = typeof global.confirm === 'function'
-        && global.confirm(`Возврат через ЮKassa?\n\nПлатёж: ${attempt.id}\nПолучено: ${moneyMinor(attempt.captured_amount_minor)}\nВернуть: ${moneyMinor(amountMinor)}\nДоступно: ${moneyMinor(remaining)}\nПричина: ${reason}\n\nПосле отправки отменить возврат нельзя. Отмена ничего не отправит.`);
+        && global.confirm(`Возврат через ЮKassa?\n${storeLabel(attempt.environment)}\n\nПлатёж: ${attempt.id}\nПолучено: ${moneyMinor(attempt.captured_amount_minor)}\nВернуть: ${moneyMinor(amountMinor)}\nДоступно: ${moneyMinor(remaining)}\nПричина: ${reason}\n\nПосле отправки отменить возврат нельзя. Отмена ничего не отправит.`);
       if (!confirmedByUser) {
         notify('Возврат не отправлен');
         return;
       }
       const isCurrent = beginOperation();
       try {
-        const intent = { organization_id:organization.id, attempt_id:$('#paymentRefundAttempt').value,
+        const intent = { organization_id:organization.id, environment:attempt.environment, attempt_id:$('#paymentRefundAttempt').value,
           request_id:requestId(), amount_minor:amountMinor, reason_hash:await reasonHash(reason) };
         if (!isCurrent()) return;
         try { persistRefundIntent(intent); }
@@ -1023,6 +1111,7 @@
     function change(event) {
       if (event.target.id === 'paymentFiscalizationEnabled' || event.target.id === 'paymentRefundAttempt') updateRefundAmount();
       if (event.target.id === 'paymentSandboxBooking') {
+        if (sandboxReference?.pending?.action === 'create') { renderSandbox(); return; }
         const booking = sandboxBookings().find(item => item.id === event.target.value);
         if ($('#paymentSandboxAmount')) $('#paymentSandboxAmount').value = String(Math.max(1, booking?.totalPriceRub || 1));
       }
