@@ -211,7 +211,7 @@
         return { ok: false, optional: true, pending: true };
       }
       if (!normalized) { reset(); return { ok: false, optional: true }; }
-      if (organization?.id !== normalized.id) { disclosureBaselines = new WeakMap(); clearError('#payrollEnabledError'); }
+      if (organization?.id !== normalized.id) { disclosureBaselines = new WeakMap(); clearError('#payrollEnabledError'); clearError('#payrollPeriodError'); }
       organization = normalized; pendingOrganization = undefined;
       const bounds = monthBounds();
       if (!$('#payrollStartDate').value) $('#payrollStartDate').value = bounds.start;
@@ -285,7 +285,10 @@
         $('#payrollWorkspace').hidden = true;
         availability = unsupported(error) ? 'unsupported' : 'error';
         if (availability === 'unsupported') { $('#payrollPanel').hidden = true; return { ok: false, optional: true, unsupported: true }; }
-        $('#payrollUnavailable').hidden = false; $('#payrollUnavailableText').textContent = 'Команда и записи продолжают работать. Не удалось загрузить только зарплаты.'; return { ok: false, optional: true };
+        $('#payrollUnavailable').hidden = false;
+        $('#payrollUnavailableText').textContent = ['financial_manager_role_required', 'payroll_manager_role_required'].includes(error.message)
+          ? 'Журнал зарплат доступен владельцу и администратору организации.'
+          : 'Команда и записи продолжают работать. Не удалось загрузить только зарплаты.'; return { ok: false, optional: true };
       }
       if (!scopeMatches(data, organizationId)) {
         $('#payrollWorkspace').hidden = true;
@@ -333,7 +336,8 @@
       let status = isDraft ? 'Черновик · ещё не начислено' : 'Готов к начислению';
       if (amounts.accruedRecorded && amounts.debt > 0 && amounts.paid > 0) status = 'Частично выплачено'; else if (amounts.accruedRecorded && amounts.debt > 0) status = 'К выплате'; else if (amounts.accruedRecorded) status = 'Выплачено';
       if (!amounts.accruedRecorded && period.status === 'approved') status = 'Нужно восстановить начисление';
-      const action = canManage && enabled && isDraft
+      if (canManage && enabled && isDraft && payload.current_role === 'admin') status = 'Черновик · утверждает владелец';
+      const action = canManage && enabled && isDraft && payload.current_role === 'owner'
         ? `<button class="secondary-button payroll-accrue-button" type="button" data-payroll-approve-accrue="${escapeHtml(period.id)}" data-payroll-write>Утвердить и начислить</button>`
         : (canManage && enabled && !amounts.accruedRecorded && period.status === 'approved'
           ? `<button class="secondary-button payroll-accrue-button" type="button" data-payroll-accrue="${escapeHtml(period.id)}" data-payroll-write>Восстановить начисление</button>` : '');
@@ -373,6 +377,36 @@
       const openAdvances = payload.advances.reduce((sum, advance) => sum + Math.max(0, minor(advance, 'remaining_minor', 'open_minor', 'amount_remaining_minor')), 0);
       return { accrued: minor(summary, 'accrued_minor', 'total_accrued_minor') || periodTotals.accrued, paid: minor(summary, 'paid_minor', 'total_paid_minor') || periodTotals.paid, debt: minor(summary, 'debt_minor', 'outstanding_minor', 'total_debt_minor') || periodTotals.debt, advance: minor(summary, 'advance_open_minor', 'open_advance_minor', 'advances_minor') || openAdvances };
     }
+    // A gap matters only if a visit occurred on that date. Never block preparation here.
+    function planWarning({ start, end }) {
+      const byMember = new Map();
+      for (const plan of payload.plans) {
+        if (plan.active === false || !plan.effective_from || plan.effective_from > end || (plan.effective_to && plan.effective_to < start)) continue;
+        if (!byMember.has(plan.performer_id)) byMember.set(plan.performer_id, []);
+        byMember.get(plan.performer_id).push(plan);
+      }
+      const gaps = [];
+      for (const member of payload.members) {
+        if (member.is_bookable === false) continue;
+        let day = start;
+        const plans = byMember.get(member.id) || [];
+        plans.sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+        for (const plan of plans) {
+          if (plan.effective_from > day) break;
+          if (!plan.effective_to || plan.effective_to >= end) { day = null; break; }
+          if (plan.effective_to >= day) day = new Date(Date.parse(plan.effective_to) + 86400000).toISOString().slice(0, 10);
+        }
+        if (day) gaps.push((member.display_name || 'Специалист') + ' — ' + dateLabel(day));
+      }
+      if (!gaps.length) return '';
+      const names = escapeHtml(gaps.slice(0, 3).join(' · '));
+      const rest = gaps.length > 3
+        ? '<details><summary>Ещё ' + (gaps.length - 3) + '</summary><small>' + escapeHtml(gaps.slice(3).join(' · ')) + '</small></details>'
+        : '';
+      return '<div role="status" class="provider-empty compact-empty" data-payroll-plan-warning><strong>Есть дни без правила начисления</strong><small>Первый день без правила: ' +
+        names + '. Проверьте «Правила начисления» на даты визитов.</small>' + rest + '</div>';
+    }
+
     function render(reconcile = true) {
       if (availability !== 'ready' || !payload) return;
       const role = payload.current_role || '', canManage = Boolean(payload.can_manage) && (role === 'owner' || role === 'admin'), owner = role === 'owner', enabled = Boolean(payload.enabled), totals = summaryTotals();
@@ -388,11 +422,13 @@
           ? 'Учёт зарплаты выключен. Включите его выше, затем подготовьте расчёт.'
           : 'Учёт зарплаты выключен. Сначала включите его выше, затем добавьте правило начисления для сотрудника и подготовьте расчёт.'
         : 'Выберите даты выше и подготовьте расчёт. Начисление и выплата — отдельные действия.';
-      $('#payrollPeriodsList').innerHTML = payload.periods.length ? payload.periods.map(item => periodCard(item, canManage, enabled)).join('') : empty('Расчётов пока нет', emptyPeriodHint);
+      const periodRange = validRange();
+      const warning = canManage && enabled && periodRange ? planWarning(periodRange) : '';
+      const cards = payload.periods.map(item => periodCard(item, canManage, enabled)).join('');
+      $('#payrollPeriodsList').innerHTML = (warning + cards) || empty('Расчётов пока нет', emptyPeriodHint);
       $('#payrollItemsList').innerHTML = payload.items.length ? payload.items.map(itemCard).join('') : empty('Начислений по визитам нет', 'Детализация появится после подготовки расчёта.');
       $('#payrollPlanCreator').hidden = !canManage; $('#payrollPeriodCreator').hidden = !canManage || !enabled; $('#payrollLedgerActions').hidden = !canManage || !enabled;
       $('#payrollPlanPerformer').innerHTML = optionList(payload.members.filter(item => item.is_bookable !== false), '', item => item.display_name); $('#payrollPeriodLocation').innerHTML = `<option value="">Все филиалы</option>${optionList(payload.locations, '', item => item.name)}`;
-      const periodRange = validRange();
       $('#payrollPeriodScope').textContent = `Период: ${dateLabel(periodRange.start)} — ${dateLabel(periodRange.end)}. Кнопка создаст или пересчитает черновик в журнале; начисление и выплата выполняются отдельно.`;
       $('#payrollAdjustmentPeriod').innerHTML = optionList(payload.periods, '', item => item.name || `${item.starts_on} — ${item.ends_on}`); $('#payrollAdjustmentPerformer').innerHTML = optionList(payload.members, '', item => item.display_name);
       $('#payrollAdvancePerformer').innerHTML = optionList(payload.members, '', item => item.display_name); $('#payrollAdvanceAccount').innerHTML = optionList(payload.payment_accounts, '', item => item.name || item.system_key || 'Счёт');
@@ -411,7 +447,9 @@
       if (source.includes('finance_disabled')) return 'Сначала включите единый финансовый учёт в разделе «Продажи», затем повторите включение зарплат.';
       if (source.includes('payroll_ledger_historical_reconciliation_required')) return 'Для включения нужна сверка ранее утверждённых расчётов. Обратитесь к владельцу организации.';
       if (source.includes('payroll_setting_unconfirmed')) return 'Результат изменения настройки не подтверждён. Обновите данные и проверьте положение переключателя.';
-      const messages = [['payroll_ledger_disabled','Сначала включите учёт зарплаты.'],['payroll_disabled','Сначала включите учёт зарплаты.'],['payroll_period_not_accrued','Сначала зафиксируйте начисление этого периода.'],['payroll_period_already_accrued','Этот период уже начислен. Повторная запись не создана.'],['payroll_debt_exceeded','Сумма выплаты больше текущего долга.'],['payroll_advance_exceeded','Сумма зачёта больше остатка аванса или долга.'],['payroll_adjustment_kind_invalid','Выберите премию или удержание.'],['payroll_amount_invalid','Введите положительную сумму в целых рублях.'],['payroll_transaction_not_reversible','Эту запись нельзя отменить. История не изменена.'],['payroll_period_overlap','Для этого филиала уже есть пересекающийся расчёт.'],['payroll_plan_overlap','У сотрудника уже действует правило начисления на этот период.'],['payroll_plan_missing_for_completed_booking','Для завершённого визита не найдено правило начисления.'],['payroll_requires_completed_bookings','В периоде нет завершённых записей для расчёта.'],['owner_required','Это действие доступно только владельцу.'],['organization_access_denied','Недостаточно прав для этой организации.']];
+      if (source.includes('payroll_source_changed_recalculate_required')) return 'После расчёта изменились данные. Подготовьте черновик заново за те же даты и по тому же филиалу, затем проверьте сумму.';
+      if (source.includes('payroll_period_immutable')) return 'Этот расчёт уже утверждён. Пересчитать можно только черновик.';
+      const messages = [['payroll_ledger_disabled','Сначала включите учёт зарплаты.'],['payroll_disabled','Сначала включите учёт зарплаты.'],['payroll_period_not_accrued','Сначала зафиксируйте начисление этого периода.'],['payroll_period_already_accrued','Этот период уже начислен. Повторная запись не создана.'],['payroll_debt_exceeded','Сумма выплаты больше текущего долга.'],['payroll_advance_exceeded','Сумма зачёта больше остатка аванса или долга.'],['payroll_adjustment_kind_invalid','Выберите премию или удержание.'],['payroll_amount_invalid','Введите положительную сумму в целых рублях.'],['payroll_transaction_not_reversible','Эту запись нельзя отменить. История не изменена.'],['payroll_period_overlap','Для этого филиала уже есть пересекающийся расчёт.'],['payroll_plan_overlap','У сотрудника уже действует правило начисления на этот период.'],['payroll_plan_missing_for_completed_booking','Для завершённого визита нет правила. Проверьте сотрудника и срок действия правила на дату визита.'],['payroll_requires_completed_bookings','Сервер не нашёл завершённых визитов. Проверьте даты и филиал. В «Записях» откройте «Результат и оплата» и проверьте статус визита и синхронизацию.'],['owner_required','Это действие доступно только владельцу.'],['organization_access_denied','Недостаточно прав для этой организации.']];
       return messages.find(([key]) => source.includes(key))?.[1] || 'Операция не записана. Проверьте данные и повторите.';
     }
     async function mutateAdjustment(parameters, button, errorSelector) {
@@ -633,6 +671,7 @@
       }
       const approve = event.target.closest('[data-payroll-approve-accrue]');
       if (approve) {
+        if (!payload?.can_manage || payload.current_role !== 'owner' || !payload.enabled) return;
         const period = payload?.periods.find(item => String(item.id) === String(approve.dataset.payrollApproveAccrue));
         if (!period || !periodRecipients(period.id)) { notify('Состав расчёта недоступен. Обновите зарплатный журнал.'); return; }
         const review = `Утвердить расчёт и начислить зарплату?\n\nПолучатели: ${periodRecipients(period.id)}\nПериод: ${periodName(period.id)} · ${dateLabel(period.starts_on)} — ${dateLabel(period.ends_on)}\nСумма: ${moneyMinor(periodAmounts(period).accrued)}\n\nПосле подтверждения расчёт будет утверждён, начисление появится в неизменяемом журнале и сформирует долг. Для отмены потребуется обратная операция.`;
@@ -641,7 +680,10 @@
       }
     }
     async function handleChange(event) {
-      if (event.target.id === 'payrollStartDate' || event.target.id === 'payrollEndDate') await load();
+      if (['payrollStartDate', 'payrollEndDate', 'payrollPeriodLocation'].includes(event.target.id)) {
+        clearError('#payrollPeriodError');
+        if (event.target.id !== 'payrollPeriodLocation') await load();
+      }
       if (event.target.id === 'payrollEnabled') {
         if (!$('#payrollEnabledError')) {
           const error = document.createElement('small'); error.id = 'payrollEnabledError'; error.className = 'form-error'; error.hidden = true; error.setAttribute('role', 'status');
