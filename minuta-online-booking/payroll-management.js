@@ -197,7 +197,26 @@
       }
       if (!disclosureBaselines.has(opened)) disclosureBaselines.set(opened, disclosureState(opened));
     }
+    let renderedScope = null;
+    function clearDrafts() {
+      renderedScope = null;
+      showRangeOnly(false);
+      for (const form of $('#payrollWorkspace')?.getElementsByTagName?.('form') || []) form.reset();
+      // Hidden form fields keep their current value across a native reset.
+      if ($('#payrollPlanId')) $('#payrollPlanId').value = '';
+      for (const field of ['AdjustmentReason', 'AdjustmentAmount', 'AdvanceAmount', 'PaymentAmount', 'OffsetAmount']) {
+        const input = $('#payroll' + field);
+        if (input) input.value = '';
+      }
+      for (const error of $('#payrollWorkspace')?.getElementsByClassName?.('form-error') || []) {
+        error.hidden = true;
+        error.textContent = '';
+      }
+      restoredFinancialScope = null;
+      disclosureBaselines = new WeakMap();
+    }
     function reset() {
+      clearDrafts();
       requestRevision += 1; organization = null; payload = null; availability = null; writePending = false; pendingOrganization = undefined; activeAdjustmentWrite = null; activeFinancialWrite = null;
       disclosureBaselines = new WeakMap(); restoredFinancialScope = null;
       clearError('#payrollEnabledError');
@@ -211,6 +230,7 @@
         return { ok: false, optional: true, pending: true };
       }
       if (!normalized) { reset(); return { ok: false, optional: true }; }
+      if (organization && organization.id !== normalized.id) clearDrafts();
       if (organization?.id !== normalized.id) { disclosureBaselines = new WeakMap(); clearError('#payrollEnabledError'); clearError('#payrollPeriodError'); }
       organization = normalized; pendingOrganization = undefined;
       const bounds = monthBounds();
@@ -240,6 +260,9 @@
           debt_minor: debts.reduce((sum, item) => sum + Math.max(0, Number(item.debt_minor || 0)), 0)
         } : period;
       });
+      const reversals = new Map(result.audit
+        .filter(event => event.action === 'payroll_financial_transaction_reversed' && event.details?.reversal_of)
+        .map(event => [event.details.reversal_of, event.details.reason]));
       const typedHistory = result.typed_adjustments.map(item => ({ ...item, operation_type: item.kind, reversible: false }));
       const accrualHistory = result.accruals.map(item => ({ ...item, id: item.transaction_id, source_id: item.id, operation_type: 'payroll_accrual' }));
       const paymentHistory = result.payments.map(item => ({ ...item, id: item.transaction_id, source_id: item.id, period_id: accrualById.get(String(item.accrual_source_id))?.period_id, operation_type: 'payroll_payment' }));
@@ -247,6 +270,9 @@
       const offsetHistory = result.advance_offsets.map(item => ({ ...item, id: item.transaction_id, source_id: item.id, period_id: accrualById.get(String(item.accrual_source_id))?.period_id, operation_type: 'payroll_advance_offset' }));
       result.transactions = [...typedHistory, ...accrualHistory, ...paymentHistory, ...advanceHistory, ...offsetHistory, ...result.transactions]
         .sort((left, right) => String(right.occurred_at || right.created_at || '').localeCompare(String(left.occurred_at || left.created_at || '')));
+      for (const entry of result.transactions) {
+        if (entry.reversed && reversals.has(entry.id)) entry.reversalReason = reversals.get(entry.id);
+      }
       if (!result.transactions.length) result.transactions = result.history.length ? result.history : result.audit;
       const accountCandidates = [...result.payment_accounts, ...result.cash_accounts, ...result.ledger_accounts];
       result.payment_accounts = accountCandidates.filter((item, index) => item?.active !== false
@@ -263,14 +289,36 @@
       if (!payload?.transactions.some(item => transactionRequestId(item) === intent.requestId)) return false;
       rememberIntent(null); clearError('#payrollAdjustmentError'); notify('Корректировка подтверждена по журналу зарплат'); return true;
     }
+    // The presentation observer owns the hidden flags of the period and setup cards.
+    const rangeDisplay = new Map();
+    function showRangeOnly(invalid) {
+      if (!invalid) {
+        for (const [node, display] of rangeDisplay) node.style.display = display;
+        rangeDisplay.clear();
+        return;
+      }
+      const workspace = $('#payrollWorkspace');
+      for (const child of [...(workspace?.children || []), $('#payrollEnabledField')]) {
+        if (!child?.style || child.classList?.contains('payroll-toolbar') || rangeDisplay.has(child)) continue;
+        rangeDisplay.set(child, child.style.display);
+        child.style.setProperty('display', 'none', 'important');
+      }
+    }
     async function load({ reconcile = true, preserveWorkspace = false } = {}) {
       if (writePending) return { ok: false, optional: true, pending: true };
       const userId = getCurrentUser()?.id, generation = getSessionGeneration(), organizationId = organization?.id, range = validRange(), revision = ++requestRevision;
       if (!userId || !organizationId) { reset(); return { ok: false, optional: true }; }
       if (!range) {
-        availability = 'error'; $('#payrollPanel').hidden = false; $('#payrollWorkspace').hidden = true; $('#payrollUnavailable').hidden = false;
-        $('#payrollUnavailableText').textContent = 'Выберите период не более 366 дней.'; return { ok: false, optional: true, validation: true };
+        availability = 'error'; payload = null;
+        $('#payrollPanel').hidden = false;
+        $('#payrollLoading').hidden = true;
+        $('#payrollUnavailable').hidden = false;
+        showRangeOnly(true);
+        $('#payrollWorkspace').hidden = false;
+        $('#payrollUnavailableText').textContent = 'Проверьте обе даты. Конец периода должен быть не раньше начала, разница — не более 366 дней.';
+        return { ok: false, optional: true, validation: true };
       }
+      showRangeOnly(false);
       const keepWorkspace = preserveWorkspace && availability === 'ready' && scopeMatches(payload, organizationId);
       const planPerformer = keepWorkspace ? $('#payrollPlanPerformer').value : null;
       availability = 'loading'; payload = null; $('#payrollPanel').hidden = false; $('#payrollLoading').hidden = keepWorkspace; $('#payrollUnavailable').hidden = true; $('#payrollWorkspace').hidden = !keepWorkspace;
@@ -347,6 +395,17 @@
       const value = minor(item, 'payroll_minor', 'amount_minor') || Math.round(Number(item.payroll_rub || 0) * 100);
       return `<article class="organization-row payroll-item-row"><div class="organization-row-main"><strong>${escapeHtml(item.service_name || 'Услуга')} · ${escapeHtml(moneyMinor(value))}</strong><small>${escapeHtml(memberName(item.performer_id))} · ${escapeHtml(dateLabel(item.booking_date))}${item.rate_bps ? ` · ${escapeHtml(percent(item.rate_bps))}` : ''}</small></div></article>`;
     }
+    function itemList(items) {
+      if (items.length <= 200) return items.map(itemCard).join('');
+      // Keep all detail rows searchable, but skip layout for offscreen groups.
+      const groups = [];
+      for (let start = 0; start < items.length; start += 40) {
+        const chunk = items.slice(start, start + 40);
+        groups.push('<div class="organization-list" style="content-visibility:auto;contain-intrinsic-block-size:auto ' +
+          (chunk.length * 88) + 'px">' + chunk.map(itemCard).join('') + '</div>');
+      }
+      return groups.join('');
+    }
     function transactionType(item) { return String(item.transaction_type || item.operation_type || item.kind || item.type || item.action || 'payroll_operation').toLowerCase(); }
     function transactionCard(item, canManage) {
       const type = transactionType(item), audit = Boolean(item.action), auditDetails = item.details && typeof item.details === 'object' ? item.details : {};
@@ -359,7 +418,9 @@
         : type === 'payroll_period_status_changed'
           ? (auditDetails.to === 'approved' ? 'Расчёт утверждён' : auditDetails.to === 'draft' ? 'Черновик расчёта' : '')
           : '';
+      const account = item.cash_or_bank_account_id && payload.payment_accounts.find(row => row.id === item.cash_or_bank_account_id);
       const details = [performer ? memberName(performer) : '', period ? periodName(period) : '', context,
+        account?.name, item.reversalReason && 'Причина отмены: ' + item.reversalReason,
         dateTimeLabel(item.occurred_at || item.paid_at || item.created_at), item.reason || item.note || auditDetails.reason].filter(Boolean).join(' · ');
       const reversed = Boolean(item.reversed || item.reversed_at || item.reversal_transaction_id || item.reversed_by_transaction_id), isReversal = type.includes('reversal');
       const canReverse = canManage && payload.enabled && !audit && item.id && item.reversible !== false && !reversed && !isReversal;
@@ -369,13 +430,13 @@
           : transactionLabels[type] || 'Событие учёта зарплаты';
       const amountText = !audit || type === 'payroll_adjustment_added' && (auditDetails.amount_minor != null || auditDetails.amount_rub != null)
         ? `<strong>${escapeHtml(moneyMinor(amount))}</strong>` : '';
-      return `<article class="payroll-history-row ${reversed ? 'is-reversed' : ''}"><span class="payroll-history-kind">${escapeHtml(label)}</span><div>${amountText}<small>${escapeHtml(details || 'Системная запись')}</small></div>${reversed ? '<span class="organization-status">Отменено</span>' : reverse}</article>`;
+      return `<article class="payroll-history-row ${reversed ? 'is-reversed' : ''}"><span class="payroll-history-kind">${escapeHtml(label)}</span><div>${amountText}<small style="white-space:normal;overflow-wrap:anywhere">${escapeHtml(details || 'Системная запись')}</small></div>${reversed ? '<span class="organization-status">Отменено</span>' : reverse}</article>`;
     }
     function summaryTotals() {
       const summary = payload.summary || {};
       const periodTotals = payload.periods.reduce((totals, period) => { const value = periodAmounts(period); totals.accrued += value.accruedRecorded ? value.accrued : 0; totals.paid += value.paid; totals.debt += value.accruedRecorded ? value.debt : 0; return totals; }, { accrued: 0, paid: 0, debt: 0 });
-      const openAdvances = payload.advances.reduce((sum, advance) => sum + Math.max(0, minor(advance, 'remaining_minor', 'open_minor', 'amount_remaining_minor')), 0);
-      return { accrued: minor(summary, 'accrued_minor', 'total_accrued_minor') || periodTotals.accrued, paid: minor(summary, 'paid_minor', 'total_paid_minor') || periodTotals.paid, debt: minor(summary, 'debt_minor', 'outstanding_minor', 'total_debt_minor') || periodTotals.debt, advance: minor(summary, 'advance_open_minor', 'open_advance_minor', 'advances_minor') || openAdvances };
+      const openAdvances = payload.advances.reduce((sum, advance) => advance.reversed ? sum : sum + Math.max(0, minor(advance, 'remaining_minor', 'open_minor', 'amount_remaining_minor')), 0);
+      return { accrued: minor(summary, 'accrued_minor', 'total_accrued_minor') || periodTotals.accrued, paid: minor(summary, 'paid_minor', 'total_paid_minor') || periodTotals.paid, debt: minor(summary, 'debt_minor', 'outstanding_minor', 'total_debt_minor') || periodTotals.debt, advance: Number(summary.advance_open_minor ?? summary.open_advance_minor ?? summary.advances_minor ?? openAdvances) };
     }
     // A gap matters only if a visit occurred on that date. Never block preparation here.
     function planWarning({ start, end }) {
@@ -426,8 +487,13 @@
       const warning = canManage && enabled && periodRange ? planWarning(periodRange) : '';
       const cards = payload.periods.map(item => periodCard(item, canManage, enabled)).join('');
       $('#payrollPeriodsList').innerHTML = (warning + cards) || empty('Расчётов пока нет', emptyPeriodHint);
-      $('#payrollItemsList').innerHTML = payload.items.length ? payload.items.map(itemCard).join('') : empty('Начислений по визитам нет', 'Детализация появится после подготовки расчёта.');
+      $('#payrollItemsList').innerHTML = payload.items.length ? itemList(payload.items) : empty('Начислений по визитам нет', 'Детализация появится после подготовки расчёта.');
       $('#payrollPlanCreator').hidden = !canManage; $('#payrollPeriodCreator').hidden = !canManage || !enabled; $('#payrollLedgerActions').hidden = !canManage || !enabled;
+      // A background refresh must not redirect an entered amount to the first option.
+      const scope = adjustmentKey();
+      const selections = scope !== renderedScope ? [] : Array.from($('#payrollWorkspace').getElementsByTagName?.('select') || [])
+        .filter(field => field.options?.length)
+        .map(field => [field, field.value]);
       $('#payrollPlanPerformer').innerHTML = optionList(payload.members.filter(item => item.is_bookable !== false), '', item => item.display_name); $('#payrollPeriodLocation').innerHTML = `<option value="">Все филиалы</option>${optionList(payload.locations, '', item => item.name)}`;
       $('#payrollPeriodScope').textContent = `Период: ${dateLabel(periodRange.start)} — ${dateLabel(periodRange.end)}. Кнопка создаст или пересчитает черновик в журнале; начисление и выплата выполняются отдельно.`;
       $('#payrollAdjustmentPeriod').innerHTML = optionList(payload.periods, '', item => item.name || `${item.starts_on} — ${item.ends_on}`); $('#payrollAdjustmentPerformer').innerHTML = optionList(payload.members, '', item => item.display_name);
@@ -435,6 +501,8 @@
       const debtOptions = debtRows.map(item => ({ id: `${item.accrual_source_id}|${item.performer_id}`, ...item }));
       $('#payrollPaymentDebt').innerHTML = optionList(debtOptions, '', item => `${memberName(item.performer_id)} · ${periodName(item.period_id)} · долг ${moneyMinor(item.debt_minor)}`); $('#payrollPaymentAccount').innerHTML = optionList(payload.payment_accounts, '', item => item.name || item.system_key || 'Счёт');
       $('#payrollOffsetAdvance').innerHTML = optionList(openAdvances, '', item => `${memberName(item.performer_id)} · остаток ${moneyMinor(minor(item, 'remaining_minor', 'open_minor', 'amount_remaining_minor'))}`); $('#payrollOffsetDebt').innerHTML = optionList(debtOptions, '', item => `${memberName(item.performer_id)} · ${periodName(item.period_id)} · долг ${moneyMinor(item.debt_minor)}`);
+      for (const [field, value] of selections) field.value = value;
+      renderedScope = scope;
       $('#payrollAdvancePanel').hidden = !payload.payment_accounts.length; $('#payrollPaymentPanel').hidden = !debtRows.length || !payload.payment_accounts.length; $('#payrollOffsetPanel').hidden = !debtRows.length || !openAdvances.length; $('#payrollAuditPanel').hidden = !canManage;
       $('#payrollAuditCount').textContent = String(payload.transactions.length); $('#payrollAuditList').innerHTML = payload.transactions.length ? payload.transactions.map(item => transactionCard(item, canManage)).join('') : empty('Операций пока нет', 'Начисления, выплаты, авансы и отмены появятся здесь.');
       window.MinutaPayrollPresentation?.refresh?.();
@@ -596,16 +664,21 @@
     }
     function parseTiers(text) {
       if (!String(text || '').trim()) return [];
+      const seen = new Set();
       return String(text).split(/\r?\n/).filter(line => line.trim()).map(line => {
-        const parts = line.trim().split(/\s*(?:=|—|-)\s*/), threshold = Number(parts[0].replace(/\s/g, '').replace(',', '.')), rate = Number((parts[1] || '').replace(',', '.'));
-        if (!Number.isFinite(threshold) || threshold < 0 || !Number.isFinite(rate) || rate < 0 || rate > 100) throw new Error('invalid_tier');
-        return { threshold_rub: Math.round(threshold), rate_bps: Math.round(rate * 100) };
+        const match = line.trim().match(/^(\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,]0+)?\s*(?:=|—|-)\s*(\d+)(?:[.,](\d{1,2}))?$/);
+        if (!match) throw new Error('invalid_tier');
+        const threshold = Number(match[1].replace(/\s/g, ''));
+        const rate = Number(match[2]) * 100 + Number((match[3] || '').padEnd(2, '0'));
+        if (threshold > 1000000000 || rate > 10000 || seen.has(threshold)) throw new Error('invalid_tier');
+        seen.add(threshold);
+        return { threshold_rub: threshold, rate_bps: rate };
       }).sort((a, b) => a.threshold_rub - b.threshold_rub);
     }
     async function handleSubmit(event) {
       if (!event.target.closest('#payrollPanel')) return;
       if (event.target.id === 'payrollPlanForm') {
-        event.preventDefault(); let tiers; try { tiers = parseTiers($('#payrollPlanTiers').value); } catch { showError('#payrollPlanError', 'Укажите каждую ступень с новой строки: выручка, ₽ — процент. Например: 100000 — 45.'); return; }
+        event.preventDefault(); let tiers; try { tiers = parseTiers($('#payrollPlanTiers').value); } catch { showError('#payrollPlanError', 'Укажите на каждой строке уникальный порог в целых рублях и ставку от 0 до 100% с точностью до сотых. Например, 100000 — 45.'); return; }
         const saved = await mutate('upsert_minuta_payroll_plan', { p_organization: organization.id, p_plan: $('#payrollPlanId').value || null, p_performer: $('#payrollPlanPerformer').value, p_name: $('#payrollPlanName').value.trim(), p_effective_from: $('#payrollPlanFrom').value, p_effective_to: $('#payrollPlanTo').value || null, p_base_rate_bps: Math.round(Number($('#payrollPlanRate').value) * 100), p_tiers: tiers }, event.submitter, 'Правило начисления сохранено', '#payrollPlanError');
         if (saved) { event.target.reset(); $('#payrollPlanId').value = ''; disclosureBaselines.delete($('#payrollPlanCreator')); $('#payrollPlanCreator').open = false; } return;
       }
@@ -614,7 +687,9 @@
         await mutate('calculate_minuta_payroll_period', { p_organization: organization.id, p_period: null, p_location: $('#payrollPeriodLocation').value || null, p_starts_on: range.start, p_ends_on: range.end, p_name: $('#payrollPeriodName').value.trim() }, event.submitter, 'Расчёт подготовлен. Проверьте сумму и зафиксируйте начисление.', '#payrollPeriodError'); return;
       }
       if (event.target.id === 'payrollAdjustmentForm') {
-        event.preventDefault(); const amount = rublesToMinor($('#payrollAdjustmentAmount'), '#payrollAdjustmentError'); if (amount === null) return;
+        event.preventDefault();
+        if (adjustmentIntents.has(adjustmentKey())) { syncAdjustmentLock(); return; }
+        const amount = rublesToMinor($('#payrollAdjustmentAmount'), '#payrollAdjustmentError'); if (amount === null) return;
         await mutate(RPC.adjustment, { p_organization: organization.id, p_period: $('#payrollAdjustmentPeriod').value, p_performer: $('#payrollAdjustmentPerformer').value, p_kind: $('#payrollAdjustmentKind').value, p_amount_minor: amount, p_reason: $('#payrollAdjustmentReason').value.trim() }, event.submitter, 'Корректировка записана', '#payrollAdjustmentError', true); return;
       }
       if (event.target.id === 'payrollAdvanceForm') {
@@ -633,7 +708,13 @@
       }
       if (event.target.id === 'payrollOffsetForm') {
         event.preventDefault(); const amount = rublesToMinor($('#payrollOffsetAmount'), '#payrollOffsetError'); if (amount === null) return;
-        const [accrualSource] = String($('#payrollOffsetDebt').value || '').split('|');
+        const [accrualSource, performer] = String($('#payrollOffsetDebt').value || '').split('|');
+        const advance = payload?.advances.find(row => String(row.id) === $('#payrollOffsetAdvance').value);
+        const debt = payload?.debts.find(row => String(row.accrual_source_id) === accrualSource && String(row.performer_id) === performer);
+        if (!advance || advance.reversed || !debt || !performer || String(advance.performer_id) !== performer) {
+          showError('#payrollOffsetError', 'Выберите аванс и долг одного сотрудника.');
+          return;
+        }
         await mutate(RPC.offset, { p_organization: organization.id, p_advance_source: $('#payrollOffsetAdvance').value, p_accrual_source: accrualSource, p_amount_minor: amount }, event.submitter, 'Аванс зачтён, долг обновлён', '#payrollOffsetError', true); return;
       }
       const reversal = event.target.closest('[data-payroll-reversal-form]');
