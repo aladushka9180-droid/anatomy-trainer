@@ -68,7 +68,7 @@ jobs:
           bash "$script_path" --metadata-only
       - name: Addon210 source gate before checkpoint
         id: i210
-        if: github.event_name == 'push' && github.event.before == '8fd065d3a31b01732c005be07b05ccb3e715dbd3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '8db440091677481b0938a4922648ed36b1cb5367' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           M210: ${{ github.token }}
         run: |
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           m="$M210"; export -n m; unset M210
           p=.github/scripts/eldion-addon210-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 9ef602b55f49c2d72e462f9b1eadc99f24e54eaa93f285f98b519f7f8d958ce6
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 3978699b3de41ab332e3ed7b39a2fa890289aa3c53a9082ce272c910a762b411
           ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
@@ -6042,7 +6042,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
       - name: Addon210 exact isolated copy public3
-        if: github.event_name == 'push' && github.event.before == '8fd065d3a31b01732c005be07b05ccb3e715dbd3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '8db440091677481b0938a4922648ed36b1cb5367' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           K210: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
           M210: ${{ github.token }}
@@ -6053,5 +6053,5 @@ jobs:
           export -n addon210_backup addon210_metadata
           unset K210 M210
           p=.github/scripts/eldion-addon210-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = c719e200f012a41f6819f0b69c9b1e062ef5a5b4f48b3dcba2fd1ed1e7b37f60
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 5f434eb266a4cc60b30863120180bd82444aad928e3812dbfd22f8cf35690b70
           source "$p"

@@ -562,10 +562,13 @@ else
  false
 fi
 if [[ "$inv_branch" == portable ]]; then
- stage=inventory-before
- test -f "$private/inventory210-source.json" && test ! -L "$private/inventory210-source.json" || exit 1
+ stage=portable-file
+ test -f "$private/inventory210-source.json"
+ test ! -L "$private/inventory210-source.json"
  test "$(stat -c '%a:%h:%u' "$private/inventory210-source.json")" = "600:1:$(id -u)"
+ stage=portable-source
  test "$(sha256sum "$private/inventory210-source.json" | cut -d' ' -f1)" = 5fa2cbbaabd68c692a0c2a7563582f0fcb6c560c10b9a015ffe038dd7d3fc86d
+ stage=portable-script
  (set -C; cat > "$private/repair210.sql" <<'PORTABLE210_FIXED_SQL'
 \set ON_ERROR_STOP on
 \set VERBOSITY sqlstate
@@ -577,7 +580,7 @@ SET LOCAL lock_timeout = '2s';
 SELECT 1/coalesce((current_database()='eldion_rehearsal' AND inet_server_addr() IS NULL
  AND current_user='supabase_admin' AND session_user=current_user
  AND current_setting('server_version_num')::integer / 10000=17
- AND current_setting('max_worker_processes')='0'
+ AND current_setting('max_worker_processes')='0' AND (pg_has_role('postgres','pg_read_all_data','USAGE') OR pg_has_role('postgres','pg_write_all_data','USAGE'))
  AND :'isolated210'='portable_verified_source'
  AND (SELECT datdba='postgres'::regrole FROM pg_database WHERE datname=current_database())
  AND (SELECT relrowsecurity AND NOT relispartition AND relkind='r' FROM pg_class
@@ -626,7 +629,7 @@ SELECT jsonb_build_object(
 AS payload FROM ns CROSS JOIN target;
 -- Pin immutable synthetic PG17.6 fixtures including the newline added by psql.
 SELECT 1/(count(*)=1 AND bool_and(encode(sha256(convert_to(payload||chr(10),'UTF8')),'hex')=
- '8f9399ae06a8255ffaf3475817ea159d954901d954c65607797e79027eae8911'))::int
+ '3894325ccb5214a986e6598ad26c5f134a4b07588cf6b455f984c93ecfd765a6'))::int
  FROM pg_temp.portable210_snapshot;
 ALTER SCHEMA minuta_offer_private OWNER TO postgres;
 ALTER TABLE ONLY minuta_offer_private.booking_requests OWNER TO postgres;
@@ -656,11 +659,30 @@ COMMIT;
 SELECT 'ADDON210_PORTABLE_MATCH';
 PORTABLE210_FIXED_SQL
  )
- test "$(sha256sum "$private/repair210.sql" | cut -d' ' -f1)" = ce92e524d461c74669256977294e7d950d0313edf4034993d24acd114da4a85d
- (set -C; sql -v isolated210=portable_verified_source -f - < "$private/repair210.sql" > "$private/repair210.out" 2> "$private/repair210.err")
+ test "$(sha256sum "$private/repair210.sql" | cut -d' ' -f1)" = 2044b48b990964b2c0406c3ce6c3e6ddeeb88ff1b110b54decbd5d4ec083df6a
+ stage=portable-sql
+ repair_rc=0
+ (set -C; sql -v isolated210=portable_verified_source -f - < "$private/repair210.sql" > "$private/repair210.out" 2> "$private/repair210.err") || repair_rc=$?
+ if (( repair_rc != 0 )); then
+  if [[ "$repair_rc" == 3 && -f "$private/repair210.err" ]]; then
+   if LC_ALL=C grep -Eq '^psql:(<stdin>|-):18: ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-context
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):19: ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-lock
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):57: ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-view
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):61: ERROR:  *22012$' "$private/repair210.err"; then stage=portable-pre
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):(6[2-9]|70): ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-owner
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):(7[1-9]|8[01]): ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-acl
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):84: ERROR:  *22012$' "$private/repair210.err"; then stage=portable-post
+   elif LC_ALL=C grep -Eq '^psql:(<stdin>|-):(85|86|87): ERROR:  *[A-Z0-9]{5}$' "$private/repair210.err"; then stage=portable-final
+   fi
+  fi
+  false
+ fi
+ stage=portable-stderr
  test ! -s "$private/repair210.err"
+ stage=portable-result
  printf '%s\n' 1 1 1 ADDON210_PORTABLE_MATCH | cmp -s - "$private/repair210.out"
 fi
+stage=inventory-before
 inv_rc=0
 (inventory210_check before) || inv_rc=$?
 if (( inv_rc != 0 )); then
@@ -736,7 +758,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 ADDON210_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = d99984b27f9fa9098006f90fe39ff52c4f297b1bdb2096f1c0ec88daf7babb84
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = ebeb18c62eb389eab11e80236ea7a332a6064a15e4b39c1211d4ca2cf7c6d962
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$addon210_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset addon210_backup
