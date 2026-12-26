@@ -91,7 +91,6 @@
   .ls-track { display:flex; align-items:center; gap:clamp(3px,1vw,7px); max-width:264px; color:var(--ls-muted); }
   .ls-track .ui-icon { flex:0 1 19px; min-width:0; height:19px; }
   .ls-track .is-earned { color:var(--theme-accent); }
-  .ls-track .is-earned use { fill:currentColor; }
   .ls-track.is-complete .ui-icon:last-child { color:var(--theme-accent); }
   .ls-track progress { flex:1; min-width:0; height:8px; accent-color:var(--theme-accent); }
   .loyalty-operation:not([open]) { border:0; width:fit-content; max-width:100%; background:transparent; }

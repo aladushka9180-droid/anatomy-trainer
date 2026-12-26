@@ -121,7 +121,7 @@ try {
   });
   const row=page.locator('#loyaltyBalancesList .loyalty-client-row').first();
   assert.equal(await row.locator('.is-earned').count(),6);
-  assert.notEqual(await row.locator('.is-earned use').first().evaluate(node=>getComputedStyle(node).fill),'none');
+  assert.notEqual(await row.locator('.is-earned path').first().evaluate(node=>getComputedStyle(node).fill),'none');
   assert.equal(await row.locator('.ls-track svg').count(),10);
   assert.equal(await row.locator('small').textContent(),'Награда доступна');
   await page.evaluate(async () => {

@@ -2,9 +2,11 @@
   'use strict';
 
   const moduleUrl = document.currentScript?.src;
-  const icon = (name, earned = false) => name === 'gift'
+  const icon = name => name === 'gift'
     ? '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11h16v9H4zM3 7h18v4H3zM12 7v13"/><path d="M12 7H8.5A2.5 2.5 0 1 1 11 4.5L12 7Zm0 0h3.5A2.5 2.5 0 1 0 13 4.5L12 7Z"/></svg>'
-    : `<svg class="ui-icon${earned ? ' is-earned' : ''}" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
+    : `<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
+  // The shared sprite forces fill:none on symbols. Earned visits also need a shape cue.
+  const earnedHeart = '<svg class="ui-icon is-earned" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M20 8.8c0 5-8 10.2-8 10.2S4 13.8 4 8.8A4.3 4.3 0 0 1 12 6.6a4.3 4.3 0 0 1 8 2.2Z"/></svg>';
 
   function mountSoftView($) {
     const panel = $('#loyaltyPanel'), form = $('#loyaltyProgramForm'), fields = $('#loyaltyProgramFields');
@@ -345,7 +347,7 @@
       if (!target) return '';
       const marks = target <= 10
         ? Array.from({length:target}, (_,i) => i === target-1
-          ? icon('gift') : icon('heart', i < progress)).join('')
+          ? icon('gift') : i < progress ? earnedHeart : icon('heart')).join('')
         : `<progress value="${progress}" max="${target}"></progress>${icon('gift')}`;
       return `<div class="ls-track${progress === target ? ' is-complete' : ''}" aria-hidden="true">${marks}</div>`;
     }
