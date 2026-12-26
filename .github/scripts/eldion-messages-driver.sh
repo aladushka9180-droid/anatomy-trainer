@@ -523,7 +523,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 MESSAGES_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = f506b076a4ba5fb00d7a5b2cb71f8aaefe401b9bd6c648ba72d1646b83fa68ba
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = b6b3b9dc6a36ddfc2d4863bb1e38829b152197841fa3447152b8bfc18a30381e
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$messages_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset messages_backup
