@@ -123,7 +123,7 @@ try {
       ['как посчитать прибыль', ['statistics-overview', 'statistics-sections']],
       ['как сделать возврат', ['refund-sale-accounting', 'yookassa-refund']],
       ['как отправить напоминание', ['notification-queue', 'telegram']],
-      ['как поменять цвет', ['cabinet-layout-theme', 'client-page-appearance']]
+      ['как поменять цвет', ['cabinet-layout-theme']]
     ]) {
       await input.fill(query);
       const firstSlug = await page.locator('#searchResults a').first().getAttribute('href');
@@ -471,7 +471,7 @@ try {
   }
   verify(await page.locator('#step-2 .article-image-detail').count() === 1, 'Шаблон недели показан рядом с шагом выбора шаблона');
   await page.goto(`${base}category.html?category=services`);
-  verify(await page.locator('#categoryList a').count() >= 5, 'Услуги: создание, изменение, скрытие/удаление, прайс и виджет');
+  verify(await page.locator('#categoryList a').count() >= 5, 'Услуги: создание, изменение, скрытие/удаление, прайс и ссылка на профиль');
   await page.goto(`${base}article.html?slug=does-not-exist`);
   verify(await page.locator('#articleTitle').innerText() === 'Инструкция не найдена', 'Повреждённая ссылка объяснена');
   verify(await page.locator('#articleToc').isHidden(), 'Не существует пустого содержания неизвестной статьи');

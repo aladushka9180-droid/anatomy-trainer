@@ -10,7 +10,8 @@
         "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
         "kind": "diagram",
         "width": 560,
-        "height": 368
+        "height": 368,
+        "step": 1
       }
     ]
   },
@@ -694,7 +695,7 @@
         "kind": "screenshot",
         "width": 567,
         "height": 431,
-        "step": 1,
+        "step": 3,
         "variants": [
           {
             "minWidth": 901,
@@ -800,8 +801,8 @@
     "images": [
       {
         "src": "images/native-local/client-online-block-20261008-1440.webp",
-        "alt": "Проверка клиента перед блокировкой",
-        "caption": "Проверка клиента перед блокировкой. Учебные данные.",
+        "alt": "Подтверждение блокировки онлайн-записи",
+        "caption": "Подтверждение блокировки онлайн-записи. Учебные данные.",
         "kind": "screenshot",
         "width": 390,
         "height": 335,
@@ -1057,11 +1058,11 @@
     "images": [
       {
         "src": "images/process/organization-structure.svg",
-        "alt": "Схема этапов: Организация → Филиал и часовой пояс → Сотрудник и услуга → Часы, смены и ресурсы → Свободное время.",
-        "caption": "Схема, не снимок интерфейса. Как настройки связаны со свободным временем.",
+        "alt": "Схема этапов: Организация и филиал → Онлайн-запись включена → Сотрудник и услуга → Часы, смены и ресурсы → Опубликованный профиль Eldion → Проверка свободного времени.",
+        "caption": "Схема, не снимок интерфейса. Заполнение филиалов, услуг и смен не включает онлайн-запись команды. Для проверки клиентского пути нужен опубликованный профиль в Eldion.",
         "kind": "diagram",
         "width": 560,
-        "height": 540,
+        "height": 644,
         "step": 1
       }
     ]
@@ -1107,11 +1108,11 @@
     "images": [
       {
         "src": "images/process/branches-and-employees.svg",
-        "alt": "Схема этапов: Приглашение принято → Доступ открыт → Принимает клиентов → Услуга и часы готовы.",
-        "caption": "Схема, не снимок интерфейса. Что нужно сотруднику для появления в онлайн-записи.",
+        "alt": "Схема этапов: Филиал и включённая онлайн-запись → Приглашение принято → Доступ и приём включены → Услуга и часы готовы → Профиль опубликован в Eldion → Проверка свободного времени.",
+        "caption": "Схема, не снимок интерфейса. Доступ к организации и приём клиентов — разные настройки. Онлайн-запись команды должна быть включена. Результат проверяют в опубликованном профиле в Eldion без создания записи.",
         "kind": "diagram",
         "width": 560,
-        "height": 436,
+        "height": 644,
         "step": 3
       }
     ]
@@ -1244,11 +1245,11 @@
     "images": [
       {
         "src": "images/process/booking-visibility-diagnostics.svg",
-        "alt": "Схема этапов: Организация и филиал → Сотрудник и услуга → Часы и смены → Правила и ресурсы → Проверка времени.",
-        "caption": "Схема, не снимок интерфейса. Порядок проверки, когда свободное время не видно.",
+        "alt": "Схема этапов: Организация и онлайн-запись → Доступ, приём и услуга → Филиал, часы и смены → Правила и ресурсы → Опубликованный профиль Eldion → Проверка нужной даты.",
+        "caption": "Схема, не снимок интерфейса. Сначала проверьте, включена ли онлайн-запись команды. Если она выключена или профиль не опубликован, уточните подключение. Не создавайте запись ради проверки.",
         "kind": "diagram",
         "width": 560,
-        "height": 540,
+        "height": 644,
         "step": 1
       }
     ]
@@ -1570,7 +1571,7 @@
         "kind": "screenshot",
         "width": 916,
         "height": 317,
-        "step": 1,
+        "step": 2,
         "variants": [
           {
             "minWidth": 901,
@@ -1643,7 +1644,7 @@
         "kind": "screenshot",
         "width": 918,
         "height": 479,
-        "step": 2,
+        "step": 4,
         "variants": [
           {
             "minWidth": 901,
@@ -2524,7 +2525,8 @@
         "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
         "kind": "diagram",
         "width": 560,
-        "height": 484
+        "height": 484,
+        "step": 1
       }
     ]
   },
@@ -2843,31 +2845,31 @@
   "client-page-appearance": {
     "images": [
       {
-        "src": "images/native-local/client-page-theme-20261008-1440.webp",
-        "alt": "Предпросмотр нежно-розовой клиентской страницы",
-        "caption": "Предпросмотр нежно-розовой клиентской страницы. Учебные данные.",
+        "src": "images/native-local/eldion-profile-connect-1440.webp",
+        "alt": "Подключение профиля через кнопку «Подключить к Eldion»",
+        "caption": "Подключение профиля через кнопку «Подключить к Eldion». Учебные данные.",
         "kind": "screenshot",
-        "width": 253,
-        "height": 497,
-        "step": 4,
+        "width": 752,
+        "height": 224,
+        "step": 3,
         "variants": [
           {
             "minWidth": 901,
-            "src": "images/native-local/client-page-theme-20261008-1440.webp",
-            "width": 253,
-            "height": 497
+            "src": "images/native-local/eldion-profile-connect-1440.webp",
+            "width": 752,
+            "height": 224
           },
           {
             "minWidth": 431,
-            "src": "images/native-local/client-page-theme-20261008-760.webp",
-            "width": 665,
-            "height": 403
+            "src": "images/native-local/eldion-profile-connect-760.webp",
+            "width": 721,
+            "height": 204
           },
           {
             "minWidth": 0,
-            "src": "images/native-local/client-page-theme-20261008-390.webp",
-            "width": 295,
-            "height": 403
+            "src": "images/native-local/eldion-profile-connect-390.webp",
+            "width": 351,
+            "height": 228
           }
         ]
       }
@@ -3061,7 +3063,8 @@
         "caption": "Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.",
         "kind": "diagram",
         "width": 560,
-        "height": 484
+        "height": 484,
+        "step": 1
       }
     ]
   },
@@ -3663,31 +3666,31 @@
   "booking-widget": {
     "images": [
       {
-        "src": "images/native-local/booking-widget-code-20261008-1440.webp",
-        "alt": "Код выбранного виджета и кнопка копирования",
-        "caption": "Код выбранного виджета и кнопка копирования. Учебные данные.",
+        "src": "images/native-local/eldion-profile-open-1440.webp",
+        "alt": "Подключённый профиль и кнопка «Открыть свой профиль»",
+        "caption": "Подключённый профиль и кнопка «Открыть свой профиль». Учебные данные.",
         "kind": "screenshot",
-        "width": 467,
-        "height": 446,
-        "step": 4,
+        "width": 752,
+        "height": 186,
+        "step": 3,
         "variants": [
           {
             "minWidth": 901,
-            "src": "images/native-local/booking-widget-code-20261008-1440.webp",
-            "width": 467,
-            "height": 446
+            "src": "images/native-local/eldion-profile-open-1440.webp",
+            "width": 752,
+            "height": 186
           },
           {
             "minWidth": 431,
-            "src": "images/native-local/booking-widget-code-20261008-760.webp",
-            "width": 675,
-            "height": 471
+            "src": "images/native-local/eldion-profile-open-760.webp",
+            "width": 721,
+            "height": 166
           },
           {
             "minWidth": 0,
-            "src": "images/native-local/booking-widget-code-20261008-390.webp",
-            "width": 305,
-            "height": 471
+            "src": "images/native-local/eldion-profile-open-390.webp",
+            "width": 351,
+            "height": 166
           }
         ]
       }

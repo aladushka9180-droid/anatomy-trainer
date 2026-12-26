@@ -288,7 +288,6 @@
     steps.append(section);
   });
   if (article.chooseAction) {
-    document.querySelector('#articleToc summary').textContent = 'Открыть запись и выбрать действие';
     const openAnchoredChoice = () => {
       const target = document.getElementById(location.hash.slice(1));
       if (target?.classList.contains('article-action-choice')) {

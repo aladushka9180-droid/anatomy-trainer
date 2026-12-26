@@ -59,18 +59,16 @@ try {
    'inventory-transfer-form':async()=>{await inventory('transfer');await page.locator('#inventoryTransferDestination').selectOption('15151515-1515-4515-8515-151515151515');await page.locator('#inventoryMovementQuantity').fill('50');},
    'inventory-count-form':async()=>{await inventory('inventory');await page.locator('#inventoryCountedQuantity').fill('990');},
    'inventory-history':async()=>{await section('inventoryPanel');await page.locator('[data-inventory-section=history]').click();},
-   'client-page-theme':async()=>{await navigate('settings');const b=page.locator('[data-provider-panel=settings] [data-section-target=clientAppearanceSettingsCard]');if(await b.isVisible())await b.click();else{await details('.settings-section-picker');await page.locator('[data-settings-section-target=clientAppearanceSettingsCard]').click();}await page.locator('input[name=providerClientTheme][value=pink-porcelain]').waitFor({state:'attached'});assert.equal(await page.locator('input[name=providerClientTheme][value=pink-porcelain]').isChecked(),true);},
    'service-editor':async()=>{await navigate('services');await page.locator('[data-edit-service]').first().click();},
    'service-actions':()=>navigate('services'),
    'service-price-list':async()=>{await navigate('services');await page.locator('#openPriceList').click();},
-   'booking-widget-code':async()=>{await setups['client-page-theme']();await page.locator('#openBookingWidgets').focus();await page.locator('#openBookingWidgets').press('Enter');await page.locator('[data-booking-widget-mode=widget]').click();},
    'commerce-sale':async()=>{await section('commercePanel');await details('#commerceSaleCreator');await page.locator('#commerceUnitPrice').fill('2500');const options=page.locator('#commerceSaleOptions');if(await options.getAttribute('open')!==null)await options.locator('summary').click();},
    'commerce-refund':async()=>{await section('commercePanel');await page.locator('[data-commerce-refund]').first().click();await page.locator('#commerceRefundQuantity').fill('1');},
    'payroll-advance':async()=>{await section('payrollPanel');if(await page.locator('#payrollOperationsDisclosure').count())await details('#payrollOperationsDisclosure');await details('#payrollAdvancePanel');await page.locator('#payrollAdvanceAmount').fill('1000');},
    'payroll-offset':async()=>{await section('payrollPanel');if(await page.locator('#payrollOperationsDisclosure').count())await details('#payrollOperationsDisclosure');await details('#payrollOffsetPanel');},
    'provider-waitlist':()=>navigate('waitlist')
   };
-  for (const screen of plan.screens.filter(s=>!selected||selected.includes(s.id))) {
+  for (const screen of plan.screens.filter(s=>!s.id.startsWith('eldion-profile-')&&(!selected||selected.includes(s.id)))) {
    try {
     await setups[screen.id]();const target=page.locator(screen.target);await target.waitFor({state:'visible'});await page.waitForTimeout(250);await target.scrollIntoViewIfNeeded();
     assert.equal(await page.locator('body').getAttribute('data-provider-theme'),'pink-porcelain');

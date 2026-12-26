@@ -8,6 +8,8 @@ assert.equal(process.env.NATIVE_ADDITIONAL_REVIEWED,'1','Review all originals be
 const plan=JSON.parse(readFileSync(resolve(root,'tools/additional-visual-plan.json')));
 const manifest=JSON.parse(readFileSync(resolve(root,'../../outputs/knowledge-all-visuals-20261008/additional-capture-manifest.json')));
 assert.deepEqual(manifest.failures,[]);assert.equal(manifest.deniedMutations,0);assert.equal(manifest.productionRequests,0);assert.equal(manifest.transportFailures,0);assert.deepEqual(manifest.unsupportedReads,[]);
+const profile = JSON.parse(readFileSync(resolve(root,'tools/eldion-profile-captures.json')));
+manifest.captures.push(...profile.captures);
 assert.equal(manifest.captures.length,plan.screens.length*3);
 const approved=JSON.parse(readFileSync(resolve(root,'tools/native-article-visuals.json')));
 for(const screen of plan.screens){

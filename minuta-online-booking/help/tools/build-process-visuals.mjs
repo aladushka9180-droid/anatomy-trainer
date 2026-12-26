@@ -132,7 +132,7 @@ for (const article of articles) {
       alt: `Схема ${additionalDiagram?.parallel ? 'сравнения' : 'этапов'}: ${labels.join(additionalDiagram?.parallel ? '; ' : ' → ')}.`,
       caption: additionalDiagram ? `Схема, не снимок интерфейса. ${additionalDiagram.caption}` : 'Схема процесса, не снимок интерфейса. Подробные действия — в инструкции.',
       kind: 'diagram', width: 560, height: additionalDiagram ? 36 + labels.length * 88 + (labels.length - 1) * 16 : 48 + labels.length * 88 + (labels.length - 1) * 28,
-      ...(additionalDiagram ? { step:additionalDiagram.step } : {})
+      ...(additionalDiagram ? { step:additionalDiagram.step } : processOnly.has(article.slug) ? { step:1 } : {})
     });
   }
   const entry = { images };
