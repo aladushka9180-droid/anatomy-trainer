@@ -18,9 +18,9 @@ import sys
 import time
 import uuid
 
-SCRIPT_PINS={'eldion-addon210-metadata.py': '700d2e7604da92e747cef0c0104d1f6815ca0c64f4a0c9c42ed1f09379eea645', 'eldion-addon210-checkpoint.py': '6dd036961318094289f7dbba0e084080148c4f5fbbd3e2f3c3e987a70b6d1b79', 'eldion-addon210-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-addon210-inputs.py': 'ccb13a5e2df26ba90b2bfc8ac1cc9a6a89e8d5ce5433d3f79df565875689b7ec', 'eldion-addon210-result.py': 'e311b71027d63244f10e5604ce84978603e6a000979b91edfb390d7e1c4d32a8', 'eldion-addon210-mounts.py': '57b4bb423cc68ba01d2afb703f830c287495152f698794575d2994a4d73c51c5', 'eldion-addon210-driver.sh': '1b628142a6f8ec96dce02c248824652e0930c0f49023d95d537e211b157bdc63'}
+SCRIPT_PINS={'eldion-addon210-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-addon210-checkpoint.py': '6dd036961318094289f7dbba0e084080148c4f5fbbd3e2f3c3e987a70b6d1b79', 'eldion-addon210-driver.sh': '1c65554c6fd89f60734873aece4b2d636c20368553095f0a61e8775422ff1280', 'eldion-addon210-inputs.py': 'ccb13a5e2df26ba90b2bfc8ac1cc9a6a89e8d5ce5433d3f79df565875689b7ec', 'eldion-addon210-metadata.py': 'caa923ae15280d6da28397646c312051162ab924e0728c0557fa2bb162d59b8c', 'eldion-addon210-mounts.py': '57b4bb423cc68ba01d2afb703f830c287495152f698794575d2994a4d73c51c5', 'eldion-addon210-result.py': 'e311b71027d63244f10e5604ce84978603e6a000979b91edfb390d7e1c4d32a8', 'eldion-addon210-sql-diagnostic.py': '276423211b2f04705e5ae41188ebcb2252af7143430139fea03afd3b58542f11', 'eldion-addon210-capture.sh': '8b9e5bc91300c8aba55be452227934dd1e9b08f396f0914188868754d6253074'}
 IMAGE='supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8'
-DRIVER_TIMEOUT=900
+DRIVER_TIMEOUT=1260
 CLEANUP_RESERVE=240
 
 
@@ -31,9 +31,10 @@ DIAG_HELPER = 'not_observed'
 DIAG_MOUNTS = 'not_observed'
 DIAG_CLEANUP = 'not_started'
 DIAG_PROOF = 'not_verified'
+SQL_DIAG_LINE = None
 STAGES = frozenset(['boot', 'runtime', 'environment', 'paths', 'script_pins', 'budget_open', 'budget_proof', 'budget_time', 'fd_contract', 'key_read', 'owned_paths', 'image_module', 'image_inspect', 'image_guard', 'volume_inventory', 'owned_name_absence', 'private_root', 'private_identity', 'private_directories', 'image_proof_write', 'input_stage', 'input_proof', 'driver_launch', 'driver_wait', 'driver_group', 'driver_status', 'driver_stdout', 'complete'])
 DRIVERS = frozenset(['not_started', 'launching', 'running', 'exit_zero', 'exit_nonzero', 'timeout_or_interrupt', 'descendants_refused'])
-HELPERS = frozenset(['decrypt', 'bootstrap', 'roles', 'restore', 'compare', 'preserve-explicit-defaults', 'final-compare', 'load-portable-dump', 'apply-saved-grants', 'verify-replayed-grants', 'addon210-checkpoint', 'addon210-access', 'addon210-inputs', 'addon210-container-inputs', 'addon210-sql', 'addon210-result', 'addon210-result-proof', 'addon210-post-parity'])
+HELPERS = frozenset(['decrypt', 'bootstrap', 'roles', 'restore', 'compare', 'preserve-explicit-defaults', 'final-compare', 'load-portable-dump', 'apply-saved-grants', 'verify-replayed-grants', 'addon210-checkpoint', 'addon210-access', 'addon210-inputs', 'addon210-container-inputs', 'addon210-sql', 'addon210-result', 'addon210-result-proof', 'addon210-post-parity', 'inventory-before', 'inventory-after'])
 CLEANUPS = frozenset(['not_started', 'group', 'agent', 'id_inventory', 'label_inventory', 'name_identity', 'volume_evidence', 'object_identity', 'volume_claims', 'object_remove', 'object_absence', 'name_label_absence', 'volume_residue', 'process_proof', 'private_tree', 'finished'])
 PROOFS = frozenset(['not_verified', 'daemon_absence', 'verified'])
 
@@ -115,7 +116,7 @@ def stop_group(proc):
     return had_group
 
 def main():
-    global DIAG_STAGE, DIAG_DRIVER, DIAG_HELPER, DIAG_MOUNTS, DIAG_CLEANUP, DIAG_PROOF
+    global DIAG_STAGE, DIAG_DRIVER, DIAG_HELPER, DIAG_MOUNTS, DIAG_CLEANUP, DIAG_PROOF, SQL_DIAG_LINE
     DIAG_STAGE = 'runtime'
     need(sys.platform=='linux' and len(sys.argv)==1)
     os.umask(0o077)
@@ -144,7 +145,7 @@ def main():
     DIAG_STAGE = 'budget_time'
     deadline=limits.get('deadline');need(type(deadline) in (int,float) and math.isfinite(deadline))
     remaining=int(deadline-time.time()-CLEANUP_RESERVE)
-    need(remaining>=60)
+    need(remaining>=900)
     driver_timeout=min(DRIVER_TIMEOUT,remaining)
     DIAG_STAGE = 'fd_contract'
     need(stat.S_ISFIFO(os.fstat(4).st_mode))
@@ -236,6 +237,11 @@ def main():
         driver=repository/'.github/scripts/eldion-addon210-driver.sh'
         DIAG_STAGE = 'driver_launch'
         with open(work/'driver.stdout','xb') as out,open(work/'driver.stderr','xb') as err:
+            # Same absolute owner197 budget, re-evaluated immediately before Popen.
+            DIAG_STAGE = 'budget_time'
+            remaining=int(deadline-time.time()-CLEANUP_RESERVE)
+            need(remaining>=900)
+            driver_timeout=min(DRIVER_TIMEOUT,remaining)
             driver_started=True
             DIAG_DRIVER = 'launching'
             proc=subprocess.Popen(['/bin/bash',str(driver)],stdin=subprocess.DEVNULL,stdout=out,stderr=err,env=driver_env,cwd=work,close_fds=True,start_new_session=True)
@@ -255,6 +261,14 @@ def main():
                     DIAG_DRIVER = 'descendants_refused'
         DIAG_HELPER = read_helper_hint(work/'helper.err')
         DIAG_MOUNTS = read_mounts_hint(work)
+        receipt_path=work/'addon210-sql-diagnostic.json'
+        if receipt_path.exists() or receipt_path.is_symlink():
+            try:
+                path=repository/'.github/scripts/eldion-addon210-sql-diagnostic.py'
+                spec=importlib.util.spec_from_file_location('addon210_fixed_sql_diagnostic',path)
+                diagnostic=importlib.util.module_from_spec(spec);spec.loader.exec_module(diagnostic)
+                SQL_DIAG_LINE=diagnostic.public_line(diagnostic.read_receipt(receipt_path))
+            except Exception:SQL_DIAG_LINE='ADDON210_SQL_DIAG stage=unknown kind=unknown restore=unknown last=UNKNOWN file=unknown line=0 sqlstate=UNKNOWN private_schema_owner=UNKNOWN private_schema_usage=UNKNOWN private_schema_create=UNKNOWN private_schema_acl=UNKNOWN private_function_owner=UNKNOWN private_function_acl=UNKNOWN'
         DIAG_STAGE = 'driver_status'
         need(rc==0 and not (work/'driver.stderr').read_bytes())
         DIAG_STAGE = 'driver_stdout'
@@ -360,5 +374,6 @@ if __name__=='__main__':
     try:main()
     except BaseException:
         print(diagnostic_line(),file=sys.stderr)
+        if SQL_DIAG_LINE is not None:print(SQL_DIAG_LINE,file=sys.stderr)
         print('ADDON210_FULL_COPY_REFUSED',file=sys.stderr)
         raise SystemExit(1) from None

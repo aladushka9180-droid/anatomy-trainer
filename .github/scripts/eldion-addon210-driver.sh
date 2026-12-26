@@ -69,6 +69,9 @@ decrypt access.json > target.json
 mkdir -m 700 "$RUNNER_TEMP/source-config"
 decrypt configuration.tgz | tar -xzOf - source-config/v204-rights > "$RUNNER_TEMP/source-config/v204-rights"
 decrypt configuration.tgz | tar -xzOf - source-config/series197-settings > "$RUNNER_TEMP/source-config/series197-settings"
+# Additional private source member. Never use this as clone-side evidence.
+(set -C; decrypt configuration.tgz | tar -xzOf - source-config/inventory210 > "$private/inventory210-source.json" 2> "$private/inventory210-source.err")
+test ! -s "$private/inventory210-source.err"
 unset password
 stage=bootstrap
 cat > roles.sql <<'ROLES'
@@ -241,6 +244,7 @@ stage=final-compare
 python3 compare.py 2>check.log
 fi
   echo 'Native restore verified against the captured access inventory.'
+  (set -C; printf '%s\n' native > "$RUNNER_TEMP/addon210-restore-branch")
 else
   classify load.log
   echo 'Native transaction rolled back. Retrying with the separate encrypted permissions snapshot.'
@@ -333,6 +337,7 @@ stage=verify-replayed-grants
 sql < roles.sql > result.json
 python3 compare.py 2>check.log
   echo 'Separate restore verified. Coverage is limited to the captured access inventory.'
+  (set -C; printf '%s\n' portable > "$RUNNER_TEMP/addon210-restore-branch")
 fi
 
 stage=addon210-checkpoint
@@ -379,6 +384,138 @@ stage=addon210-checkpoint
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-checkpoint.py" "$addon210_id" "$RUNNER_TEMP/source-config/series197-settings" "$private/target.json" "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-checkpoint-source.py" "$ADDON210_CONTAINER_OWNER" "$ADDON210_CONTAINER_NAME" > "$private/checkpoint.out" 2> "$private/checkpoint.err"
 test ! -s "$private/checkpoint.err"
 test "$(cat "$private/checkpoint.out")" = ADDON210_SOURCE_CHECKPOINT_OK
+# Pinned read-only object ACL inventory; no grant/replay is performed here.
+(set -C
+cat > "$private/inventory210.sql" <<'ADDON210_PRIVATE_INVENTORY_SQL'
+-- Private comparison input only. Never emit results to logs or artifacts.
+BEGIN READ ONLY;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL statement_timeout = '5s';
+SET LOCAL lock_timeout = '2s';
+WITH ns AS (
+ SELECT oid,nspowner,nspacl FROM pg_namespace
+ WHERE nspname='minuta_offer_private'
+), objects(kind,identity_text,owner_id,acl,acl_kind) AS (
+ SELECT 'schema'::text,'minuta_offer_private'::text,nspowner,nspacl,'n'::"char" FROM ns
+ UNION ALL
+ SELECT 'routine:'::text||p.prokind::text,p.oid::regprocedure::text,p.proowner,p.proacl,'f'::"char"
+ FROM pg_proc p JOIN ns ON ns.oid=p.pronamespace
+ UNION ALL
+ SELECT 'relation:'||c.relkind::text,c.oid::regclass::text,c.relowner,c.relacl,
+        (CASE WHEN c.relkind='S' THEN 's' ELSE 'r' END)::"char"
+ FROM pg_class c JOIN ns ON ns.oid=c.relnamespace WHERE c.relkind IN ('r','p','S','v','m','f')
+), normalized AS (
+ SELECT kind,identity_text,pg_get_userbyid(owner_id) AS owner_name,acl IS NULL AS implicit_acl,
+   CASE WHEN kind LIKE 'routine:%' THEN acl::text END AS ordered_proacl,
+   (SELECT coalesce(jsonb_agg(jsonb_build_array(pg_get_userbyid(a.grantor),
+       CASE WHEN a.grantee=0 THEN NULL ELSE pg_get_userbyid(a.grantee) END,
+       a.privilege_type,a.is_grantable) ORDER BY pg_get_userbyid(a.grantor)::text COLLATE "C",
+       (CASE WHEN a.grantee=0 THEN NULL ELSE pg_get_userbyid(a.grantee)::text END) COLLATE "C" NULLS FIRST,
+       a.privilege_type COLLATE "C",a.is_grantable),'[]'::jsonb)
+    FROM aclexplode(coalesce(acl,acldefault(acl_kind,owner_id))) a) AS entries
+ FROM objects
+), target AS (
+ SELECT p.proowner,p.proacl FROM pg_proc p JOIN ns ON ns.oid=p.pronamespace
+ WHERE p.oid=to_regprocedure('minuta_offer_private.interval_allowed(text,uuid,uuid,date,time,integer,uuid[])')
+)
+SELECT jsonb_build_object(
+ 'format','private210-v1',
+ 'schema_owner_postgres',pg_get_userbyid(ns.nspowner)='postgres',
+ 'postgres_usage',has_schema_privilege('postgres',ns.oid,'USAGE'),
+ 'postgres_create',has_schema_privilege('postgres',ns.oid,'CREATE'),
+ 'target_owner_postgres',pg_get_userbyid(target.proowner)='postgres',
+ 'target_acl_pin',coalesce(encode(sha256(convert_to(target.proacl::text,'UTF8')),'hex')=
+   'c027e95beca64045f15d2075c66162eeeeb192e6756be61c73f91c7ce14dd4f3',false),
+ 'inventory',(SELECT jsonb_agg(to_jsonb(n) ORDER BY kind COLLATE "C",identity_text COLLATE "C") FROM normalized n)
+)::text
+FROM ns CROSS JOIN target;
+ROLLBACK;
+ADDON210_PRIVATE_INVENTORY_SQL
+cat > "$private/inventory210-compare.py" <<'ADDON210_PRIVATE_INVENTORY_COMPARE'
+"""Private files only. stdout is one fixed marker; all refusals exit nonzero."""
+import json, os, stat, sys
+
+def need(value):
+    if not value:
+        raise ValueError()
+
+def unique(pairs):
+    obj = dict(pairs)
+    need(len(obj) == len(pairs))
+    return obj
+
+def read(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        st = os.fstat(fd)
+        need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid())
+        need(st.st_nlink == 1 and stat.S_IMODE(st.st_mode) == 0o600)
+        data = stream.read(1048577)
+        need(0 < len(data) <= 1048576 and data.count(b'\n') == 1 and data.endswith(b'\n'))
+    obj = json.loads(data.decode('utf8'), object_pairs_hook=unique)
+    flags = {'schema_owner_postgres','postgres_usage','postgres_create',
+             'target_owner_postgres','target_acl_pin'}
+    need(set(obj) == flags | {'inventory','format'} and obj['format'] == 'private210-v1')
+    need(all(type(obj[k]) is bool for k in flags))
+    rows = obj['inventory']
+    need(type(rows) is list and rows)
+    seen = set()
+    for row in rows:
+        need(set(row) == {'kind','identity_text','owner_name','implicit_acl','ordered_proacl','entries'})
+        kind, name = row['kind'], row['identity_text']
+        need(all(type(x) is str and x for x in (kind,name,row['owner_name'])))
+        need((kind,name) not in seen)
+        seen.add((kind,name))
+        need(type(row['implicit_acl']) is bool)
+        if kind.startswith('routine:') and not row['implicit_acl']:
+            need(type(row['ordered_proacl']) is str and row['ordered_proacl'])
+        else:
+            need(row['ordered_proacl'] is None)
+        need(type(row['entries']) is list)
+        for e in row['entries']:
+            need(type(e) is list and len(e)==4 and type(e[0]) is str and
+                 (e[1] is None or type(e[1]) is str) and type(e[2]) is str and type(e[3]) is bool)
+    schema = 'minuta_offer_private'
+    need(('schema',schema) in seen and ('relation:r',schema+'.booking_requests') in seen)
+    for sig in ('context(text,uuid,uuid)','terms(text,uuid,uuid,jsonb)',
+                'interval_allowed(text,uuid,uuid,date,time without time zone,integer,uuid[])','sync_resources()'):
+        need(('routine:f',schema+'.'+sig) in seen)
+    return (st.st_dev,st.st_ino), obj
+
+def main():
+    need(len(sys.argv)==3)
+    a,x = read(sys.argv[1])
+    b,y = read(sys.argv[2])
+    need(a != b)
+    if x != y:
+        return 'ADDON210_PRIVATE_MISMATCH'
+    if not all(x[k] for k in ('postgres_usage','postgres_create','target_owner_postgres','target_acl_pin')):
+        return 'ADDON210_PRIVATE_PREREQUISITE_REFUSED'
+    return 'ADDON210_PRIVATE_MATCH'
+
+if __name__ == '__main__':
+    try:
+        marker = main()
+    except Exception:
+        marker = 'ADDON210_PRIVATE_INPUT_REFUSED'
+    print(marker)
+    sys.exit(0 if marker == 'ADDON210_PRIVATE_MATCH' else 1)
+ADDON210_PRIVATE_INVENTORY_COMPARE
+)
+test "$(sha256sum "$private/inventory210.sql" | cut -d' ' -f1)" = ea7e326ebf89725458cf1b1b5a920e5c9b8b85fc42d8207368b225d351096044
+test "$(sha256sum "$private/inventory210-compare.py" | cut -d' ' -f1)" = 198988061c05db3f4e16420b436903f1edfc0496c0dddd0ab95fe1ecdcd66b91
+inventory210_check(){
+ test "$#" = 1
+ case "$1" in before|after-final) ;; *) return 1 ;; esac
+ # A new clone-side file for each read, never a copy or hardlink of source.
+ (set -C; sql -f - < "$private/inventory210.sql" > "$private/inventory210-$1.json" 2> "$private/inventory210-$1.err")
+ test ! -s "$private/inventory210-$1.err"
+ (set -C; env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$private/inventory210-compare.py" "$private/inventory210-source.json" "$private/inventory210-$1.json" > "$private/inventory210-$1.check" 2> "$private/inventory210-$1.compare.err")
+ test ! -s "$private/inventory210-$1.compare.err"
+ printf '%s\n' ADDON210_PRIVATE_MATCH | cmp -s - "$private/inventory210-$1.check"
+}
+stage=inventory-before
+(inventory210_check before)
 stage=addon210-inputs
 test "$(sha256sum "$ADDON210_INPUT_DIR/restore.psql" | cut -d' ' -f1)" = b289cb6d548b866016bcad9dca2c0628d011a54e73b4157cf8200344f920232e
 test "$(sha256sum "$ADDON210_INPUT_DIR/measure.sql" | cut -d' ' -f1)" = a8a941e08df08eb450ce8a359190482bc0249b7e3a406023852ba581f3b33ce9
@@ -396,12 +533,21 @@ test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum 
 test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum /tmp/addon210-public3/readback.sql | cut -d' ' -f1)" = f787096290ab1a193cc612e088f3f8b4d2864e8a3cc2bad07b4d422a06807b97
 test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum /tmp/addon210-public3/undo.sql | cut -d' ' -f1)" = 67e261f2049381abfc0fa9f8ceddb3c915dacd171989d2e8c2dcdc2b4247b8ce
 stage=addon210-sql
-env -i PATH="$PATH" HOME="$HOME" docker --host unix:///var/run/docker.sock exec -i "$addon210_id" env -i PATH=/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp psql -X -qAt -w -h /var/run/postgresql -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v isolated210=verified_acl_restore -f /tmp/addon210-public3/restore.psql < /dev/null > "$private/addon210.out" 2> "$private/addon210.err"
+addon210_sql_rc=0
+env -i PATH="$PATH" HOME="$HOME" docker --host unix:///var/run/docker.sock exec -i "$addon210_id" env -i PATH=/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp psql -X -qAt -w -h /var/run/postgresql -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v isolated210=verified_acl_restore -f /tmp/addon210-public3/restore.psql < /dev/null > "$private/addon210.out" 2> "$private/addon210.err" || addon210_sql_rc=$?
+if test "$addon210_sql_rc" != 0; then
+  # Diagnostic failure never converts the original psql failure into success.
+  env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-sql-diagnostic.py" --capture "$addon210_sql_rc" "$private/addon210.out" "$private/addon210.err" "$RUNNER_TEMP/addon210-restore-branch" "$RUNNER_TEMP/addon210-sql-diagnostic.json" > "$private/sql-diagnostic.out" 2> "$private/sql-diagnostic.err" || true
+  printf '%s\n' 'Stopped at addon210-sql. Sensitive output suppressed.' >&2
+  exit "$addon210_sql_rc"
+fi
 stage=addon210-result
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-result.py" "$private/addon210.out" "$private/addon210.err" > "$private/result.out" 2> "$private/result.err"
 stage=addon210-result-proof
 test ! -s "$private/result.err"
 test "$(cat "$private/result.out")" = ADDON210_FIVE_PHASES_TWO_UNDOS_OK
+stage=inventory-after
+(inventory210_check after-final)
 stage=addon210-post-parity
 sql < roles.sql > result.json
 python3 compare.py > "$private/post-access.out" 2> "$private/post-access.err"
@@ -420,7 +566,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 ADDON210_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 06bc8248dae953cfa089435a8985be5f63dd3abfa6482b0b39ab4a3feecffab1
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 488c8fd6cb0c59d330329e30b6e4eae55d67b70ab5e56f6bfb1881e984ed0ca3
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$addon210_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset addon210_backup

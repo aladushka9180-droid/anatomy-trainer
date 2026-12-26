@@ -66,17 +66,18 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
-      - name: Owner197-v2 source gate before checkpoint
-        if: github.event_name == 'push' && github.event.before == 'a7ec437644fccd9b16bdacf620047a28e3d5feb3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Addon210 source gate before checkpoint
+        id: i210
+        if: github.event_name == 'push' && github.event.before == 'dbe58193b723fce1211390fd41ac98f1af747252' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          MO197: ${{ github.token }}
+          M210: ${{ github.token }}
         run: |
           set +x
           set -euo pipefail
-          m="$MO197"; export -n m; unset MO197
-          p=.github/scripts/eldion-owner197-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 82dcc36566c1b04f8b001884ceaf13f30677d79474ece160ca11472ccbf83a4e
-          OWNER197_METADATA_TOKEN="$m" python3 -I -S -B "$p"
+          m="$M210"; export -n m; unset M210
+          p=.github/scripts/eldion-addon210-metadata.py
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = caa923ae15280d6da28397646c312051162ab924e0728c0557fa2bb162d59b8c
+          ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -218,6 +219,7 @@ jobs:
       - name: Read and encrypt source database, settings, grants and six files
         if: github.event.before != 'cd46a3fced60cf0b8092e01e4a2758967c9ec718'
         env:
+          I210: ${{ steps.i210.outcome == 'success' }}
           CHECK_PAYROLL_CONNECTIONS: ${{ github.event_name == 'push' && github.event.before == '5f868f37011c098849ad253155e545bbab1d2e89' }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.MINUTA_SUPABASE_SERVICE_ROLE_KEY }}
@@ -268,6 +270,11 @@ jobs:
           SQL
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < v204-rights.sql > source-config/v204-rights
           bash "$GITHUB_WORKSPACE/.github/scripts/eldion-series197-rehearsal.sh" --settings-sql > s197.sql
+          if [[ $I210 == true ]];then
+            q=$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-capture.sh
+            [[ $(sha256sum "$q"|cut -c1-64) == 8b9e5bc91300c8aba55be452227934dd1e9b08f396f0914188868754d6253074 ]]
+            . "$q"
+          fi
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < s197.sql > source-config/series197-settings
           stage=dump
           b=eldion-test-copy-input
@@ -287,6 +294,7 @@ jobs:
           cmp -s source-config/v204-rights rights.after
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < s197.sql > s197.after
           cmp -s source-config/series197-settings s197.after
+          if [[ $I210 == true ]];then inv210 after;fi
           unset SUPABASE_DB_URL
           cmp -s checkpoint checkpoint.after
           (cd "$b" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
@@ -6033,17 +6041,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
-      - name: Owner197-v2 exact isolated full copy
-        if: github.event_name == 'push' && github.event.before == 'a7ec437644fccd9b16bdacf620047a28e3d5feb3' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Addon210 exact isolated copy public3
+        if: github.event_name == 'push' && github.event.before == 'dbe58193b723fce1211390fd41ac98f1af747252' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          KO197: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
-          MO197: ${{ github.token }}
+          K210: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          M210: ${{ github.token }}
         run: |
           set +x
           set -euo pipefail
-          owner197_backup="$KO197" owner197_metadata="$MO197"
-          export -n owner197_backup owner197_metadata
-          unset KO197 MO197
-          p=.github/scripts/eldion-owner197-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = f2078fc483043d2b2cc00050039238e1b1fa139cbac30925d66dfd9be553c7b8
+          addon210_backup="$K210" addon210_metadata="$M210"
+          export -n addon210_backup addon210_metadata
+          unset K210 M210
+          p=.github/scripts/eldion-addon210-entry.sh
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 503c3261bd10fd5e82e84873efefc8de4dbeaea7e4beca9c9cb10a34ceb73e91
           source "$p"
