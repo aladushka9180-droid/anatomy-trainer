@@ -90,7 +90,10 @@ try{
     console.log('PASS costed history and rollback; corrupted costed history blocked at installation');
   }else{
   await run(apply);
-  if(process.argv.includes('--recover-stock')){
+  if(process.argv.includes('--zero-stock')){
+    const {testZeroStock}=await import('./visit-stock-shortage-test.mjs');
+    await testZeroStock({run,val,read,org,wh,a,b,book,owner});
+  }else if(process.argv.includes('--recover-stock')){
     const {testRecovery}=await import('./visit-stock-recovery-test.mjs');
     await testRecovery({run,val,read,org,loc,owner,svc,book});
   }else if(process.argv.includes('--defer-stock')){
