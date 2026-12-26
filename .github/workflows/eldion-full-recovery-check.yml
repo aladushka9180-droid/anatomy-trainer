@@ -40,6 +40,19 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = eaa0195c62ba131bfb439f3202bd97afe07e49c1522178ff7c01bc8064536803
           bash "$script_path" --metadata-only
+      - name: Verify PR194 metadata access before creating the checkpoint
+        if: github.event_name == 'push' && github.event.before == 'b8eb30ae1496dbc2dd82b9ebfbc5e5fe1434b7b5' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          VISIT194_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-visit194-v1-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c"
+          test "$(git rev-parse "HEAD:$script_path")" = 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c
+          test "$(git hash-object --no-filters "$script_path")" = 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = f33430a741a92ad6f8e2dc2ee884bfd57f5463ce8e8dbf08955feb45af721d69
+          bash "$script_path" --metadata-only
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -5963,4 +5976,18 @@ jobs:
           test "$(git rev-parse "HEAD:$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
           test "$(git hash-object --no-filters "$script_path")" = 431ef50f2f285b849cd5e090f7a58bf9f99813b5
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = eaa0195c62ba131bfb439f3202bd97afe07e49c1522178ff7c01bc8064536803
+          bash "$script_path"
+      - name: Rehearse PR194 apply rollback and reapply on the verified isolated ACL clone
+        if: github.event_name == 'push' && github.event.before == 'b8eb30ae1496dbc2dd82b9ebfbc5e5fe1434b7b5' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          VISIT194_METADATA_TOKEN: ${{ github.token }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          script_path=.github/scripts/eldion-visit194-v1-rehearsal.sh
+          test "$(git ls-files -s -- "$script_path" | awk '{print $1" "$2}')" = "100644 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c"
+          test "$(git rev-parse "HEAD:$script_path")" = 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c
+          test "$(git hash-object --no-filters "$script_path")" = 77cf9edf09d9f80036e329e9ebb1724dc8ba3f8c
+          test "$(sha256sum "$script_path" | cut -d' ' -f1)" = f33430a741a92ad6f8e2dc2ee884bfd57f5463ce8e8dbf08955feb45af721d69
           bash "$script_path"
