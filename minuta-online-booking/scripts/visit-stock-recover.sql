@@ -11,6 +11,10 @@ declare
   org uuid; bank uuid; account_request uuid; row_item record; result jsonb;
   prior jsonb:='{}'; prior_rls text:=current_setting('row_security'); rel record;
   tab text; delta int; pk text; digest_rows jsonb; row_expr text;
+  revision_key constant text:='public.integration_booking_revisions_v142';
+  prev_rev public.integration_booking_revisions_v142%rowtype;
+  next_rev public.integration_booking_revisions_v142%rowtype;
+  started timestamptz; seen uuid[]:='{}';
   ids uuid[]; total bigint; actual text; existing int; verified int;
 begin
   if actor is null or first_day is null or last_day is null or first_day>last_day
@@ -54,6 +58,10 @@ begin
   -- All permanent business tables must be visible to the operator. Hash whole rows,
   -- indexed by primary key for append-only deltas. Do not persist private snapshots.
   perform set_config('row_security','off',true);
+  if exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where c.relkind='r' and n.nspname in ('public','net')
+        and (not has_schema_privilege(current_user,n.oid,'USAGE') or not has_table_privilege(current_user,c.oid,'SELECT')))
+    then raise exception 'recovery_snapshot_access_missing'; end if;
   for pass in 1..2 loop
     if pass=2 then set constraints all immediate; end if;
     for rel in select c.oid,n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
@@ -64,8 +72,8 @@ begin
         when tab='public.financial_postings' then 2*expected_count
         when tab in ('public.booking_outcomes','public.financial_transactions','public.booking_events','public.inventory_audit_log') then expected_count
         else 0 end;
-      if delta>0 then
-        pk:=case when tab='public.booking_outcomes' then 'booking_id' else 'id' end;
+      if delta>0 or tab=revision_key then
+        pk:=case when tab in ('public.booking_outcomes',revision_key) then 'booking_id' else 'id' end;
         execute format('select coalesce(jsonb_object_agg(t.%I::text,encode(sha256(convert_to(to_jsonb(t)::text,''UTF8'')),''hex'')),''{}'') from only %I.%I t',
           pk,rel.nspname,rel.relname) into digest_rows;
       else
@@ -93,9 +101,25 @@ begin
       result:=public.create_minuta_financial_account_v129(org,account_request,'Переводы','bank');
       bank:=(result->>'id')::uuid;
       for row_item in select * from public.bookings where id=any(ids) order by id loop
+        select * into strict prev_rev from public.integration_booking_revisions_v142 where booking_id=row_item.id for update;
+        if row_item.performer_id is distinct from actor or row_item.organization_id is distinct from org
+          or prev_rev.organization_id is distinct from org or prior->revision_key->>row_item.id::text is distinct from
+          encode(sha256(convert_to(to_jsonb(prev_rev)::text,'UTF8')),'hex') then raise exception 'unexpected_prior_revision'; end if;
+        started:=clock_timestamp();
         result:=public.save_minuta_visit_payment_v1(org,row_item.id,'transfer',row_item.total_price_rub,null,
           row_item.booking_date,bank,md5(expected||':'||row_item.id::text)::uuid);
         if result->>'replayed' is distinct from 'false' then raise exception 'unexpected_visit_replay'; end if;
+        -- v142 touches the revision even on a snapshot-only update. Pin this one row
+        -- within the call's time window. Any later change fails the full-table check.
+        select * into strict next_rev from public.integration_booking_revisions_v142 where booking_id=row_item.id;
+        if next_rev.revision is null or next_rev.revision=prev_rev.revision or next_rev.revision=any(seen)
+          or next_rev.updated_at is null or next_rev.updated_at<=prev_rev.updated_at
+          or next_rev.updated_at not between started and clock_timestamp()
+          or (to_jsonb(next_rev)-'revision'-'updated_at') is distinct from (to_jsonb(prev_rev)-'revision'-'updated_at')
+          then raise exception 'unexpected_visit_revision'; end if;
+        seen:=array_append(seen,next_rev.revision);
+        prior:=jsonb_set(prior,array[revision_key,row_item.id::text],
+          to_jsonb(encode(sha256(convert_to(to_jsonb(next_rev)::text,'UTF8')),'hex')),false);
       end loop;
     end if;
   end loop;

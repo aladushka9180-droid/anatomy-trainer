@@ -34,6 +34,14 @@ export async function testRecovery({run,val,read,org,loc,owner,svc,book}){
       date '2024-01-01'+i, time '11:00',case when i=49 then 900 else 3000 end,3000 from generate_series(1,49)i;
     update bookings set client_phone='0000000000',booking_date='2024-02-01' where id=${book};
   `);
+  const integration=read('supabase-migration-v142.sql').split('\n');
+  await run(`create function extensions.gen_random_uuid() returns uuid language sql as $$select pg_catalog.gen_random_uuid()$$;
+    create table integration_webhook_outbox_v142(id int);
+    create table integration_webhook_subscriptions_v142(connection_id uuid,organization_id uuid,enabled boolean,event_types text[]);
+    create table integration_connections_v142(id uuid,enabled boolean);
+    ${integration.slice(69,75).join('\n')}
+    ${integration.slice(381,408).join('\n')}
+    ${integration.slice(648,698).join('\n')}`);
   await run(read('supabase-migration-v129.sql'));
   const v=read('supabase-migration-v106.sql');
   await run(v.slice(v.indexOf('create or replace function public.save_minuta_booking_outcome_v106('),
@@ -58,6 +66,9 @@ export async function testRecovery({run,val,read,org,loc,owner,svc,book}){
   assert.equal(await val("count(*)::int from financial_accounts where account_type='bank'"),0);
   for (const [statement,reason] of [
     ['insert into public.notification_outbox values(1)',/unexpected_table_change/],
+    ['insert into public.integration_webhook_outbox_v142 values(1)',/unexpected_table_change/],
+    ["update public.integration_booking_revisions_v142 set revision=gen_random_uuid() where booking_id="+book,/unexpected_table_change/],
+    ["update public.integration_booking_revisions_v142 set updated_at='2001-01-01' where booking_id=new.source_id",/unexpected_visit_revision/],
     ["update public.bookings set client_phone='321' where id="+book,/unexpected_table_change/],
     ["update public.booking_events set actor_user_id=null",/unexpected_visit_audit/],
     ["update public.financial_accounts set name='Drift' where account_type='receivable'",/unexpected_append/]
