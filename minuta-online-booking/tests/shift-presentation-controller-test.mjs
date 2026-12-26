@@ -51,7 +51,14 @@ node('shiftSubstitutionPanel').querySelector = selector => {
 };
 submitter.disabled = false;
 workspace.can_manage_team = true;
+const instant = '2026-12-26T22:15:00Z';
+workspace.audit = [{ created_at: instant }, { created_at: 'invalid' }, { created_at: instant }];
 await controller.load();
+const localTime = new Date(instant).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+assert.deepEqual([...node('shiftAuditList').innerHTML.matchAll(/<small>(.*?)<\/small>/g)].map(match => match[1]), [localTime, '', localTime]);
+workspace.audit = [];
+await controller.load();
+assert.equal(node('shiftAuditList').innerHTML.includes(localTime), false, 'empty history must clear previous entries');
 assert.equal(submitter.disabled, true, 'no alternatives must disable the actual substitution submit');
 assert.equal(dropdownTrigger.disabled, false, 'select enhancement buttons must not be mistaken for the substitution submit');
 allowed = false; const resetsBefore = resets, writesBefore = calls.length;

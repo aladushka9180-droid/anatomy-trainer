@@ -258,9 +258,9 @@
       return `<article><span><strong>${escapeHtml(String(item.percent || 0))}%</strong><small>${escapeHtml(location)}</small></span><div><b style="width:${Math.max(0, Math.min(100, Number(item.percent || 0)))}%"></b></div><small>${escapeHtml(performer)} · ${escapeHtml(String(item.booked_minutes || 0))} из ${escapeHtml(String(item.shift_minutes || 0))} мин</small></article>`;
     }
 
-    function auditCard(item) {
+    function auditCard(item, formatter) {
       const created = new Date(item.created_at);
-      const time = Number.isNaN(created.getTime()) ? '' : created.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const time = Number.isNaN(created.getTime()) ? '' : formatter.format(created);
       return `<article><span></span><div><strong>${escapeHtml(auditLabels[item.action] || 'Изменение расписания')}</strong><small>${escapeHtml(time)}</small></div></article>`;
     }
 
@@ -361,7 +361,11 @@
       renderSubstitution(canManage);
       $('#shiftAuditPanel').hidden = !canManage;
       $('#shiftAuditCount').textContent = String(payload.audit.length);
-      $('#shiftAuditList').innerHTML = payload.audit.length ? payload.audit.map(auditCard).join('') : empty('Изменений пока нет', 'Здесь появится история смен, отсутствий и замен.');
+      // Share the formatter within this response, picking up timezone changes on the next load.
+      const auditTime = payload.audit.length && new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      });
+      $('#shiftAuditList').innerHTML = payload.audit.length ? payload.audit.map(item => auditCard(item, auditTime)).join('') : empty('Изменений пока нет', 'Здесь появится история смен, отсутствий и замен.');
       presentation()?.render(payload);
       applyWriteAvailability();
     }
