@@ -237,6 +237,7 @@
     let refundIntent = null;
     let refundVerifiedStatus = '';
     let refundStorageFailed = false;
+    let sandboxRead = 0;
     let sandboxState = null;
     let sandboxReference = null;
     let sandboxAvailable = true;
@@ -350,6 +351,7 @@
     function invalidateContext() {
       if(global.Event)global.document?.dispatchEvent?.(new global.Event('payment-settings-reset'));
       savedFields = null;
+      $('#reloadPaymentProvider').textContent = 'Повторить';
       const form = $('#paymentProviderSettingsForm');
       if (form?.dataset) delete form.dataset.saveState;
       contextRevision += 1;
@@ -598,12 +600,13 @@
     async function loadSandbox() {
       if (!organization?.id || !manager()) return;
       if (sandboxStorageFailed) { renderSandbox(); return; }
+      const read = ++sandboxRead;
       if (!sandboxReference) { sandboxAvailable = true; renderSandbox(); return; }
       $('#paymentSandboxState').textContent = 'Проверяем журнал…';
       const organizationId = organization.id;
       const current = currentContext();
       const reference = sandboxReference;
-      const contextIsCurrent = () => current() && reference === sandboxReference;
+      const contextIsCurrent = () => read === sandboxRead && current() && reference === sandboxReference;
       try {
         const response = await db.rpc('get_minuta_payment_sandbox_journal_v144', {
           p_organization:organizationId,
@@ -646,7 +649,14 @@
     }
     async function runSandboxCommand(action) {
       if (available !== true || busy || !manager()) return;
-      if (action === 'reload') { await loadSandbox(); return; }
+      if (action === 'reload') {
+        const button = $('#paymentSandboxDisclosure').querySelector('[data-payment-sandbox-action="reload"]');
+        if (button?.disabled) return;
+        if (button) button.disabled = true;
+        if (sandboxStorageFailed) restoreSandboxReference();
+        await loadSandbox();
+        return;
+      }
       if (action === 'new' && !sandboxReference?.pending) { clearSandboxReference(); renderSandbox(); return; }
       if (!organization?.id || !requireWrites()) return;
       const organizationId = organization.id;
@@ -733,7 +743,7 @@
     function setBusy(value) {
       busy = value;
       $('#paymentProviderPanel')?.querySelectorAll('button,input,select').forEach(item => {
-        if (!item.closest?.('#providerIntegrationsDisclosure')) item.disabled = value;
+        if (!item.closest || item.closest('#paymentProviderSettingsForm,#paymentRefundForm,#paymentRefundRecovery,#paymentSandboxDisclosure,#paymentProviderUnavailable')) item.disabled = value;
       });
       renderRefundRecovery();
       renderSandbox();
@@ -772,12 +782,12 @@
           return { ok:false, optional:true, scopeMismatch:true };
         }
         if (String(result.data?.current_role || organization.current_role || '') !== currentRole()) invalidateContext();
-        if (expectedSettings) savedFields = null;
         if (expectedSettings && !settingsMatch(result.data.settings, expectedSettings)) {
           available = null;
           render({code:'settings_mismatch'});
           return { ok:false, optional:true, mismatch:true };
         }
+        if (expectedSettings) savedFields = null;
         available = true;
         payload = result.data || {};
         render();
@@ -863,7 +873,8 @@
           const remaining = attemptRemaining(item);
           const balance = remaining !== null && item.refund_in_progress
             ? 'зарезервировано ' + moneyMinor(item.reserved_refund_amount_minor)
-            : remaining > 0 ? 'доступно к возврату ' + moneyMinor(remaining) : '';
+            : remaining >= 100 ? 'доступно к возврату ' + moneyMinor(remaining)
+            : remaining > 0 ? 'остаток ' + moneyMinor(remaining) + ' · минимум для возврата 1 ₽' : '';
           return row(item.created_at, 'Платёж · ' + moneyMinor(item.amount_minor), statusLabel(item.status) + ' · ' + storeLabel(item.environment), balance);
         }),
         ...refunds.map(item => row(item.created_at, 'Возврат · ' + moneyMinor(item.amount_minor),
@@ -931,7 +942,9 @@
       if (event.target.id === 'paymentProviderSettingsForm') {
         event.preventDefault();
         if (available !== true || !organization || !owner() || busy || !requireWrites()) return;
-        if (savedFields && settingsValues().every((value,i) => value === savedFields[i])) return;
+        const fields = settingsValues();
+        if (savedFields && fields.slice(0, fields[2] ? 6 : 3).every((value,i) => value === savedFields[i])) return;
+        if (fields[2] && !fields[5]) { notify('Выберите способ расчёта'); return; }
         if($('#paymentProviderEnabled').checked && $('#paymentProviderEnvironment').value==='production' && !global.MinutaPaymentProductionReview?.canEnable?.()) { notify('Сначала подтвердите внешний тест ЮKassa'); return; }
         const isCurrent = beginOperation();
         const fiscal = $('#paymentFiscalizationEnabled').checked;
@@ -1124,7 +1137,16 @@
         const sandboxAction = event.target.closest?.('[data-payment-sandbox-action]')?.dataset.paymentSandboxAction;
         if (sandboxAction) void runSandboxCommand(sandboxAction);
       });
-      $('#reloadPaymentProvider')?.addEventListener('click', () => { void load(); });
+      const retry = $('#reloadPaymentProvider');
+      retry?.addEventListener('click', async () => {
+        if (busy || retry.disabled) return;
+        const current = currentContext();
+        retry.disabled = true;
+        retry.textContent = 'Загружаем…';
+        try { await load(); } finally {
+          if (current()) { retry.disabled = busy; retry.textContent = 'Повторить'; }
+        }
+      });
     }
     return {
       bind,
