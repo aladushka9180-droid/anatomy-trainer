@@ -1,0 +1,101 @@
+name: HNP public PG17 parser Linux qualification
+on:
+  push:
+    branches: [codex/hnp-parser-linux-qualification-1226]
+    paths:
+      - .github/scripts/hnp-parser-linux-runtime.py
+      - .github/scripts/hnp-parser-qualification.py
+      - .github/scripts/hnp-parser-runtime-pins.json
+      - .github/workflows/hnp-parser-linux-qualification.yml
+permissions:
+  contents: read
+concurrency:
+  group: hnp-public-parser-linux-one-shot
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.event_name == 'push' && github.ref == 'refs/heads/codex/hnp-parser-linux-qualification-1226' && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Verify exact single commit and public file closure before setup or network
+        env:
+          HNP_HEAD: ${{ github.sha }}
+          HNP_BEFORE: ${{ github.event.before }}
+          HNP_ATTEMPT: ${{ github.run_attempt }}
+          HNP_CREATED: ${{ github.event.created }}
+          HNP_REF: ${{ github.ref }}
+        run: |
+          set +x
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/hnp-public-guard-home" LANG=C.UTF-8 HNP_HEAD="$HNP_HEAD" HNP_BEFORE="$HNP_BEFORE" HNP_ATTEMPT="$HNP_ATTEMPT" HNP_CREATED="$HNP_CREATED" HNP_REF="$HNP_REF" /bin/bash --noprofile --norc -euo pipefail <<'HNP_CLOSURE'
+          umask 077
+          mkdir -m 700 "$HOME"
+          test "$HNP_REF" = refs/heads/codex/hnp-parser-linux-qualification-1226
+          test "$HNP_ATTEMPT" = 1
+          test "$HNP_CREATED" = true
+          test "$HNP_BEFORE" = 0000000000000000000000000000000000000000
+          [[ "$HNP_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$HNP_HEAD"
+          test "$(git rev-parse HEAD^)" = 72cc515d740b9cf028c2efc28165431a7765f780
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 2
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git config --local --get-regexp 'credential|extraheader' || true)"
+          case "$(git config --local --get remote.origin.url)" in
+            https://github.com/aladushka9180-droid/anatomy-trainer|https://github.com/aladushka9180-droid/anatomy-trainer.git) ;;
+            *) exit 1 ;;
+          esac
+          expected="$(cat <<'HNP_PATHS'
+          A	.github/scripts/hnp-parser-linux-runtime.py
+          A	.github/scripts/hnp-parser-qualification.py
+          A	.github/scripts/hnp-parser-runtime-pins.json
+          A	.github/workflows/hnp-parser-linux-qualification.yml
+          HNP_PATHS
+          )"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD | sort)" = "$expected"
+          test "$(git ls-files -s -- .github/scripts/hnp-parser-linux-runtime.py | cut -d " " -f1-2)" = "100644 1bec841670473870bba1d92a764a4b028504491b"
+          test "$(git rev-parse HEAD:.github/scripts/hnp-parser-linux-runtime.py)" = 1bec841670473870bba1d92a764a4b028504491b
+          test "$(sha256sum .github/scripts/hnp-parser-linux-runtime.py | cut -d " " -f1)" = 5bff3e779f2a37c77ea890c60fe404272f265535eb00e79313da56799e5f1478
+          test "$(git ls-files -s -- .github/scripts/hnp-parser-qualification.py | cut -d " " -f1-2)" = "100644 a46bf6342e1ed0677155c973a752a569643764a4"
+          test "$(git rev-parse HEAD:.github/scripts/hnp-parser-qualification.py)" = a46bf6342e1ed0677155c973a752a569643764a4
+          test "$(sha256sum .github/scripts/hnp-parser-qualification.py | cut -d " " -f1)" = 8d5d3aa34750758b72d625ce3dde80fa20dc5b43a1093bdf8a0c60f88307787a
+          test "$(git ls-files -s -- .github/scripts/hnp-parser-runtime-pins.json | cut -d " " -f1-2)" = "100644 a7c557d4e30b4a3d2272802aed1f73b81a2e5663"
+          test "$(git rev-parse HEAD:.github/scripts/hnp-parser-runtime-pins.json)" = a7c557d4e30b4a3d2272802aed1f73b81a2e5663
+          test "$(sha256sum .github/scripts/hnp-parser-runtime-pins.json | cut -d " " -f1)" = 1fc0d7cccbbbc8dc3089e54a731bdf71e52dc895d3cd5dd6cddcddc86f5bd79f
+          echo HNP_PUBLIC_CLOSURE_PASS
+          HNP_CLOSURE
+      - name: Select exact public CPython patch
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+          check-latest: false
+          allow-prereleases: false
+          freethreaded: false
+          update-environment: false
+          token: ''
+          mirror-token: ''
+      - name: Qualify only the public pinned parser and fixed synthetic inputs
+        env:
+          HNP_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set +x
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/hnp-public-runtime-home" TMPDIR="$RUNNER_TEMP/hnp-public-runtime-temp" LANG=C.UTF-8 HNP_PYTHON="$HNP_PYTHON" /bin/bash --noprofile --norc -euo pipefail <<'HNP_RUNTIME'
+          umask 077
+          mkdir -m 700 "$HOME" "$TMPDIR"
+          [[ "$HNP_PYTHON" == /opt/hostedtoolcache/Python/3.12.16/x64/bin/python* ]]
+          test -x "$HNP_PYTHON"
+          python_root="${HNP_PYTHON%/bin/*}"
+          exec env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 LD_LIBRARY_PATH="$python_root/lib" /usr/bin/timeout --kill-after=5s 150s "$HNP_PYTHON" -I .github/scripts/hnp-parser-linux-runtime.py </dev/null
+          HNP_RUNTIME
