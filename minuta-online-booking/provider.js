@@ -1180,7 +1180,7 @@ function saveNewBookingDraft() {
     guest:providerFourController?.snapshot() || null,
     savedAt:Date.now(), name:$('#newBookingName')?.value || '', phone:$('#newBookingPhone')?.value || '', note:$('#newBookingNote')?.value || '',
     blockTitle:$('#newBookingBlockTitle')?.value || '', blockNote:$('#newBookingBlockNote')?.value || '', blockRequestId:form.dataset.blockRequestId || '', locationId:$('#newBookingLocation')?.value || '', serviceId:newBookingModeState.client.serviceId || $('#newBookingService')?.value || '', durationMinutes:newBookingModeState.client.durationMinutes || newBookingDurationMinutes(), blockDurationMinutes:newBookingModeState.block.durationMinutes,
-    seriesPlan:window.PrimeTimeRepeatSeries?.current(form)?.serialize(),
+    seriesPlan:globalThis.PrimeTimeRepeatSeries?.current(form)?.serialize(),
     occurrences:$('#newBookingOccurrences')?.value || '1', interval:$('#newBookingInterval')?.value || '1', color:$('[name="newBookingColor"]:checked')?.value || BOOKING_COLOR_DEFAULT,
     latestTime:$('#newBookingFlexibleEnd')?.value || '',
     visitMinuteRate:$('#newBookingMinuteRate')?.value || '',
@@ -11574,7 +11574,8 @@ function updateNewBookingSubmitCaption() {
   const creationAllowed = bookingDeferredMode() ? canQueueOfflineBooking()
     : Boolean(currentUser && (writesAllowed || bookingCreationReady));
   submit.textContent = editingOfflineBookingId ? 'Сохранить исправление' : newBookingHistoricalMode ? historicalCaption : bookingDeferredMode() && newBookingMode === 'client' ? 'Сохранить до подключения' : newBookingMode === 'block' ? 'Занять время' : occurrenceCount > 1 ? `Создать серию из ${occurrenceCount}` : 'Создать запись';
-  submit.disabled = !newBookingTime || !creationAllowed || (occurrenceCount > 1 && !window.PrimeTimeSeriesProvider);
+  submit.disabled = !newBookingTime || !creationAllowed;
+  if (occurrenceCount > 1 && !globalThis.PrimeTimeSeriesProvider) submit.disabled = true;
   if (newBookingHistoricalMode && historicalMethod !== 'unpaid' && !historicalAmountValid) submit.disabled = true;
   if (historicalOffline) submit.disabled = true;
   submit.title = historicalOffline
@@ -11582,7 +11583,7 @@ function updateNewBookingSubmitCaption() {
     : !creationAllowed
       ? (bookingDeferredMode() ? offlineBookingStatusText() : 'Дождитесь безопасной сверки записей и расписания')
       : submit.disabled ? 'Сначала выберите время в расписании' : '';
-  window.PrimeTimeSeriesProvider?.sync($('#newBookingForm'));
+  globalThis.PrimeTimeSeriesProvider?.sync($('#newBookingForm'));
 }
 
 function updateNewBookingConnectivity() {
