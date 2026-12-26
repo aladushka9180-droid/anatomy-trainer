@@ -90,6 +90,9 @@
     let contextRevision = 0;
     let bound = false;
     const pendingSaves = new Map();
+    const saving = new Map();
+    let verification = Promise.resolve();
+    const lockedFor = provider => busy || saving.has(provider) || !manager();
     const contourCache = new Map();
     const selected = { dikidi: null, yclients: null };
     const selectionReady = { dikidi: false, yclients: false };
@@ -246,7 +249,7 @@
       const submit = card.querySelector('[data-provider-contour-form] button[type="submit"]');
       if (!contourStatus || !summary || !errors || !history || !eventList || !toggle
         || !direction || !action || !submit) return;
-      const locked = busy || !manager();
+      const locked = lockedFor(provider);
       const disableExchange = (value) => {
         direction.disabled = value;
         action.disabled = value;
@@ -336,7 +339,7 @@
       if (selectHost) selectHost.hidden = testing.length === 0;
       if (select) {
         select.innerHTML = testing.map(item => `<option value="${item.connectionId}"${item.connectionId === selectedId ? ' selected' : ''}>${escapeHtml(item.externalAccountId)} — ${item.enabled ? 'включено вне стенда' : 'черновик'}</option>`).join('');
-        select.disabled = busy || !manager() || testing.length === 0;
+        select.disabled = lockedFor(provider) || testing.length === 0;
       }
       if (binding) {
         binding.textContent = connection ? `ID соединения: ${connection.connectionId}` : 'Соединение не выбрано';
@@ -346,11 +349,11 @@
       const draft = draftValues[provider];
       const shown = draft ?? connection?.externalAccountId ?? pendingForProvider(organizationId, provider)?.accountId ?? '';
       if (input && input.value !== shown) input.value = shown;
-      if (input) input.disabled = busy || !manager();
+      if (input) input.disabled = lockedFor(provider);
       const button = card.querySelector('[data-provider-integration-form] button[type="submit"]');
       if (button) {
-        button.textContent = 'Сохранить черновик';
-        button.disabled = busy || !manager();
+        button.textContent = saving.get(provider) || 'Сохранить черновик';
+        button.disabled = lockedFor(provider);
       }
       const state = card.querySelector('[data-provider-integration-state]');
       const note = card.querySelector('[data-provider-integration-note]');
@@ -373,7 +376,7 @@
         }
       }
       if (state) {
-        state.textContent = draft !== null && draft !== (connection?.externalAccountId || '')
+        state.textContent = saving.has(provider) ? 'Сохраняем…' : draft !== null && draft !== (connection?.externalAccountId || '')
           ? 'ID не сохранён' : connection
           ? (connection.enabled ? 'Включено вне стенда' : 'Черновик сохранён')
           : 'Черновика нет';
@@ -398,6 +401,7 @@
           item.provider === provider && item.environment === 'production'
           && item.externalAccountId === connection.externalAccountId)
           ? ' Есть рабочее соединение с этим ID: оно не затрагивается.' : '';
+        if (saving.has(provider)) statusText = 'Дождитесь проверки черновика. Повторно отправлять не нужно.';
         note.textContent = `${statusText} ${success}${seen}${productionNotice}`;
       }
       if (history) history.hidden = allEvents.length === 0;
@@ -488,6 +492,7 @@
       const nextOrganization = next?.id ? next : null;
       const organizationChanged = organization?.id !== nextOrganization?.id
         || organization?.current_role !== nextOrganization?.current_role;
+      if (!organizationChanged && saving.size) return;
       revision += 1;
       contextRevision += 1;
       organization = nextOrganization;
@@ -496,6 +501,8 @@
       busy = false;
       if (organizationChanged) {
         pendingSaves.clear();
+        saving.clear();
+        verification = Promise.resolve();
         contourCache.clear();
         selected.dikidi = null;
         selected.yclients = null;
@@ -516,6 +523,8 @@
       available = false;
       busy = false;
       pendingSaves.clear();
+      saving.clear();
+      verification = Promise.resolve();
       contourCache.clear();
       selected.dikidi = null;
       selected.yclients = null;
@@ -528,9 +537,9 @@
 
     async function submit(event) {
       const form = event.target.closest('[data-provider-integration-form]');
-      if (!form || !organization?.id || !manager() || busy) return;
+      if (!form) return;
       event.preventDefault();
-      if (!requireWrites()) return;
+      if (!organization?.id || available !== true || lockedFor(form.dataset.providerIntegrationForm) || !requireWrites()) return;
       const provider = form.dataset.providerIntegrationForm;
       if (!PROVIDERS.includes(provider)) return;
       const input = form.querySelector('[data-provider-integration-account]');
@@ -582,9 +591,16 @@
       pendingSaves.set(key, { connectionId });
       const operationContext = contextRevision;
       const isCurrent = () => operationContext === contextRevision && organization?.id === organizationId;
-      setBusy(true);
+      saving.set(provider, 'Сохраняем черновик…');
+      renderProvider(provider);
+      const slow = global.setTimeout?.(() => {
+        if (!isCurrent()) return;
+        saving.set(provider, 'Ответ задерживается…');
+        renderProvider(provider);
+      }, 3000);
+      let deadline;
       try {
-        await db.rpc('configure_minuta_integration_connection_v142', {
+        const request = db.rpc('configure_minuta_integration_connection_v142', {
           p_organization: organizationId,
           p_connection: connectionId,
           p_provider: provider,
@@ -592,12 +608,24 @@
           p_external_account_id: accountId,
           p_enabled: false,
         });
+        const abort = global.AbortController && request.abortSignal ? new global.AbortController() : null;
+        await Promise.race([abort ? request.abortSignal(abort.signal) : request, new Promise(resolve => {
+          deadline = global.setTimeout?.(() => { resolve(); abort?.abort(); }, 15000);
+        })]);
       } catch {
         // The server may have committed before the response was lost.
+      } finally {
+        global.clearTimeout?.(slow);
+        global.clearTimeout?.(deadline);
       }
       if (!isCurrent()) return;
-      await load();
+      saving.set(provider, 'Проверяем черновик…');
+      renderProvider(provider);
+      // Both providers share one read model. Verify their independent writes in order.
+      verification = verification.then(() => isCurrent() && load());
+      await verification;
       if (!isCurrent()) return;
+      saving.delete(provider);
       const saved = available === true
         ? testingConnections(provider).find(item => item.connectionId === connectionId)
         : null;
@@ -609,13 +637,12 @@
           ? 'Соединение включено вне стенда — не изменяется.'
           : `Черновик ${provider === 'dikidi' ? 'календаря 1' : 'календаря 2'} сохранён`;
       }
-      setBusy(false);
       renderProvider(provider);
       notify(message);
     }
 
     function toggleContour(provider) {
-      if (!organization?.id || !manager() || busy) return;
+      if (!organization?.id || lockedFor(provider)) return;
       const connection = testingConnections(provider).find(item => item.connectionId === selected[provider]);
       if (!connection) return;
       const entry = loadContour(connection);
@@ -656,7 +683,7 @@
       event.preventDefault();
       const card = form.closest('[data-provider-integration]');
       const provider = card?.dataset.providerIntegration;
-      if (!PROVIDERS.includes(provider)) return;
+      if (!PROVIDERS.includes(provider) || lockedFor(provider)) return;
       const connection = testingConnections(provider).find(item => item.connectionId === selected[provider]);
       if (!connection) return;
       const entry = loadContour(connection);
@@ -742,7 +769,7 @@
         const card = select.closest('[data-provider-integration]');
         const provider = card?.dataset.providerIntegration;
         if (!PROVIDERS.includes(provider)) return;
-        if (!testingConnections(provider).some(item => item.connectionId === select.value)) {
+        if (lockedFor(provider) || !testingConnections(provider).some(item => item.connectionId === select.value)) {
           select.value = selected[provider] || '';
           return;
         }
