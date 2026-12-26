@@ -5,13 +5,13 @@ import {startFixture} from './new-booking-card-fixture.mjs';
 const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
 const {server,url}=await startFixture();const browser=await chromium.launch();
 const provider=readFileSync(new URL('../provider.js',import.meta.url),'utf8');
-const avatarHook=provider.match(/renderClientAvatar:(conversation => \{[\s\S]*?\n    \}),\s*canManageSettings:/)?.[1];
+const avatarHook=provider.match(/renderClientAvatar:(conversation => \{[\s\S]*?\n\s*\}),\s*canManageSettings:/)?.[1];
 assert.ok(avatarHook,'Use the real provider avatar hook instead of a replacement callback');
 // Existing isolated message bridge: no backend, real records or outgoing messages.
 const html=readFileSync(new URL('../provider-messages-preview.html',import.meta.url),'utf8')
  .replace('<body>','<body class="provider-body">')
  .replace('</head>','<link rel="stylesheet" href="client-loyalty-frames.css"><script src="client-loyalty-frames.js"></script></head>')
- .replace('const ids=',`const organization={id:'fixture-org'};const allBookings=[{id:'44444444-4444-4444-8444-444444444444',organization_id:'fixture-org',client_phone:'test-phone',client_name:'Test'}];const clientFramedAvatarMarkup=()=>PrimeTimeLoyaltyFrames.compact({total:100,content:'А'});const ids=`)
+ .replace('const ids=',`const organizationId='fixture-org';const allBookings=[{id:'44444444-4444-4444-8444-444444444444',organization_id:'fixture-org',client_phone:'test-phone',client_name:'Test'}];const clientFramedAvatarMarkup=()=>PrimeTimeLoyaltyFrames.compact({total:100,content:'А'});const ids=`)
  .replace('createMessageCenter({root,bridge,',`createMessageCenter({root,bridge,renderClientAvatar:${avatarHook},`);
 try{
  for(const width of [390,760,1440]){

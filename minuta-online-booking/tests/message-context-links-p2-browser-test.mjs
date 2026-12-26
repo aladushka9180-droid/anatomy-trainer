@@ -11,7 +11,7 @@ runInNewContext(readFileSync(new URL('../theme-catalog.js', import.meta.url), 'u
 const themes = catalog.window.MinutaThemeCatalog.themes;
 const provider = readFileSync(new URL('../provider.js', import.meta.url),'utf8');
 assert.match(provider, /const view = event\.target\.closest\('\[data-provider-view\]'\)/);
-assert.match(provider, /setProviderView\(view\.dataset\.providerView\)/);
+assert.match(provider, /setProviderView\(view\.dataset\.providerView, \{ returnToSchedule:/);
 assert.match(provider, /if \(openNotificationTemplates\) \{[\s\S]*?renderNotificationTemplates\(\)/);
 const mime = { '.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml' };
 const server = createServer((request,response) => {
