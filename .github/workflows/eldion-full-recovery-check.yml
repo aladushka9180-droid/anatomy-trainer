@@ -66,6 +66,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
+      - name: Check PR197 metadata before checkpoint
+        if: github.event_name == 'push' && github.event.before == '485addf9328550b9e0263df2463996d46f848b11' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          SERIES197_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          p=.github/scripts/eldion-series197-rehearsal.sh
+          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ff6ca9bf2cb084f45cadcfd8d8dec6b0af8ac0f3"
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = a81c0b2be7210d2c49ef5dd6e54436338036bc5c0e85d622ca007a8acaa7a8c3
+          bash "$p" --metadata-only
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -256,6 +267,8 @@ jobs:
           rollback;
           SQL
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < v204-rights.sql > source-config/v204-rights
+          bash "$GITHUB_WORKSPACE/.github/scripts/eldion-series197-rehearsal.sh" --settings-sql > s197.sql
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < s197.sql > source-config/series197-settings
           stage=dump
           b=eldion-test-copy-input
           read_db pg_dump --format=custom --lock-wait-timeout=5s </dev/null | seal "$b/database.dump.gpg"
@@ -272,6 +285,8 @@ jobs:
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < audit.sql > checkpoint.after
           read_db psql -X -qAt -v ON_ERROR_STOP=1 < v204-rights.sql > rights.after
           cmp -s source-config/v204-rights rights.after
+          read_db psql -X -qAt -v ON_ERROR_STOP=1 < s197.sql > s197.after
+          cmp -s source-config/series197-settings s197.after
           unset SUPABASE_DB_URL
           cmp -s checkpoint checkpoint.after
           (cd "$b" && sha256sum database.dump.gpg storage-files.json.gpg > SHA256SUMS)
@@ -6018,3 +6033,15 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
+      - name: Rehearse PR197 history roles concurrency and rollback
+        if: github.event_name == 'push' && github.event.before == '485addf9328550b9e0263df2463996d46f848b11' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        env:
+          SERIES197_METADATA_TOKEN: ${{ github.token }}
+          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          p=.github/scripts/eldion-series197-rehearsal.sh
+          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 ff6ca9bf2cb084f45cadcfd8d8dec6b0af8ac0f3"
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = a81c0b2be7210d2c49ef5dd6e54436338036bc5c0e85d622ca007a8acaa7a8c3
+          bash "$p"
