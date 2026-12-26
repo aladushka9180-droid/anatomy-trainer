@@ -1,0 +1,86 @@
+name: Addon210 empty-image kernel check
+on:
+  push:
+    branches: [codex/addon210-empty-kernel-1226]
+    paths: ['.github/scripts/eldion-addon210-empty-mount-runtime.py', '.github/workflows/eldion-addon210-empty-mount-runtime.yml']
+permissions:
+  contents: read
+concurrency:
+  group: addon210-empty-mount-runtime-one-shot
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.event_name == 'push' && github.ref == 'refs/heads/codex/addon210-empty-kernel-1226' && github.run_attempt == 1 && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Verify exact two-file branch and immutable source before setup or Docker
+        env:
+          MOUNT_HEAD: ${{ github.sha }}
+          MOUNT_BEFORE: ${{ github.event.before }}
+          MOUNT_ATTEMPT: ${{ github.run_attempt }}
+          MOUNT_CREATED: ${{ github.event.created }}
+          MOUNT_REF: ${{ github.ref }}
+        run: |
+          set +x
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mount-public-guard-home" LANG=C.UTF-8 MOUNT_HEAD="$MOUNT_HEAD" MOUNT_BEFORE="$MOUNT_BEFORE" MOUNT_ATTEMPT="$MOUNT_ATTEMPT" MOUNT_CREATED="$MOUNT_CREATED" MOUNT_REF="$MOUNT_REF" /bin/bash --noprofile --norc -euo pipefail <<'MOUNT_CLOSURE'
+          umask 077
+          mkdir -m 700 "$HOME"
+          test "$MOUNT_REF" = refs/heads/codex/addon210-empty-kernel-1226
+          test "$MOUNT_ATTEMPT" = 1
+          test "$MOUNT_CREATED" = true
+          test "$MOUNT_BEFORE" = 0000000000000000000000000000000000000000
+          [[ "$MOUNT_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$MOUNT_HEAD"
+          test "$(git rev-parse HEAD^)" = 9e13a4aaf3b640090ee5636c488300585b3fc6de
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 2
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git config --local --get-regexp 'credential|extraheader' || true)"
+          expected="$(printf 'A\t.github/scripts/eldion-addon210-empty-mount-runtime.py\nA\t.github/workflows/eldion-addon210-empty-mount-runtime.yml')"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD | sort)" = "$expected"
+          test "$(git ls-files -s -- .github/scripts/eldion-addon210-empty-mount-runtime.py | cut -d " " -f1-2)" = "100644 cbc4badda29e610e0dda4e45ccbe633acb86fd85"
+          test "$(sha256sum .github/scripts/eldion-addon210-empty-mount-runtime.py | cut -d " " -f1)" = 3b67c8c1b66b64a3c4d1732b7c0c8e03340cf8036e0f39c89c646234469033a6
+          test "$(git rev-parse HEAD:.github/scripts/eldion-addon210-mounts.py)" = 1d3aeec6f25f836962fad2eead098dcce9974a11
+          test "$(sha256sum .github/scripts/eldion-addon210-mounts.py | cut -d " " -f1)" = cae1ce31bec5dabf8eaca06a496dbf700df288eef5efd1c7e7d3348f4daedf8f
+          test "$(git rev-parse HEAD:.github/scripts/eldion-addon210-driver.sh)" = 448b7e7e33dee7825e1849b3277cd35f9c053a0e
+          test "$(sha256sum .github/scripts/eldion-addon210-driver.sh | cut -d " " -f1)" = 1b628142a6f8ec96dce02c248824652e0930c0f49023d95d537e211b157bdc63
+          test "$(git rev-parse HEAD:.github/scripts/eldion-addon210-supervise.py)" = cb12797ced6355464c36429478595b4875c12457
+          test "$(sha256sum .github/scripts/eldion-addon210-supervise.py | cut -d " " -f1)" = f34114ba872bd6be2a03319fea9682529539c2fd52b9b5a3ff4b6f412412dfed
+          echo ADDON210_EMPTY_RUNTIME_CLOSURE_OK
+          MOUNT_CLOSURE
+      - name: Select exact public CPython patch
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.16'
+          architecture: x64
+          check-latest: false
+          allow-prereleases: false
+          freethreaded: false
+          update-environment: false
+          token: ''
+          mirror-token: ''
+      - name: Observe only one empty pinned image and verified owned cleanup
+        env:
+          MOUNT_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set +x
+          set -euo pipefail
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/mount-public-runtime-home" TMPDIR="$RUNNER_TEMP/mount-public-runtime-temp" LANG=C.UTF-8 MOUNT_PYTHON="$MOUNT_PYTHON" /bin/bash --noprofile --norc -euo pipefail <<'MOUNT_RUNTIME'
+          umask 077
+          mkdir -m 700 "$HOME" "$TMPDIR"
+          [[ "$MOUNT_PYTHON" == /opt/hostedtoolcache/Python/3.12.16/x64/bin/python* ]]
+          test -x "$MOUNT_PYTHON"
+          python_root="${MOUNT_PYTHON%/bin/*}"
+          exec env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$TMPDIR" LANG=C.UTF-8 LD_LIBRARY_PATH="$python_root/lib" /usr/bin/timeout --signal=TERM --kill-after=120s 240s "$MOUNT_PYTHON" -I -S -B .github/scripts/eldion-addon210-empty-mount-runtime.py </dev/null
+          MOUNT_RUNTIME
