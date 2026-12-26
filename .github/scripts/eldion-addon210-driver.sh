@@ -375,6 +375,7 @@ mirror "$uid" authenticated-uid 'GRANT EXECUTE ON FUNCTION auth.uid() TO authent
 check_rights
 cmp -s "$rights" "$private/observed-rights"
 
+stage=addon210-checkpoint
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-checkpoint.py" "$addon210_id" "$RUNNER_TEMP/source-config/series197-settings" "$private/target.json" "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-checkpoint-source.py" "$ADDON210_CONTAINER_OWNER" "$ADDON210_CONTAINER_NAME" > "$private/checkpoint.out" 2> "$private/checkpoint.err"
 test ! -s "$private/checkpoint.err"
 test "$(cat "$private/checkpoint.out")" = ADDON210_SOURCE_CHECKPOINT_OK
@@ -385,6 +386,7 @@ test "$(sha256sum "$ADDON210_INPUT_DIR/preflight.sql" | cut -d' ' -f1)" = 9da09a
 test "$(sha256sum "$ADDON210_INPUT_DIR/apply.sql" | cut -d' ' -f1)" = 79d9bade27a23787e886c0f81339d72b18f8f81d8c2c670fb02787b8287e78dd
 test "$(sha256sum "$ADDON210_INPUT_DIR/readback.sql" | cut -d' ' -f1)" = f787096290ab1a193cc612e088f3f8b4d2864e8a3cc2bad07b4d422a06807b97
 test "$(sha256sum "$ADDON210_INPUT_DIR/undo.sql" | cut -d' ' -f1)" = 67e261f2049381abfc0fa9f8ceddb3c915dacd171989d2e8c2dcdc2b4247b8ce
+stage=addon210-container-inputs
 docker --host unix:///var/run/docker.sock exec "$addon210_id" mkdir -m 700 /tmp/addon210-public3
 tar -C "$ADDON210_INPUT_DIR" -cf - restore.psql measure.sql preflight.sql apply.sql readback.sql undo.sql | docker --host unix:///var/run/docker.sock exec -i "$addon210_id" tar -C /tmp/addon210-public3 -xf -
 test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum /tmp/addon210-public3/restore.psql | cut -d' ' -f1)" = b289cb6d548b866016bcad9dca2c0628d011a54e73b4157cf8200344f920232e
@@ -395,7 +397,9 @@ test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum 
 test "$(docker --host unix:///var/run/docker.sock exec "$addon210_id" sha256sum /tmp/addon210-public3/undo.sql | cut -d' ' -f1)" = 67e261f2049381abfc0fa9f8ceddb3c915dacd171989d2e8c2dcdc2b4247b8ce
 stage=addon210-sql
 env -i PATH="$PATH" HOME="$HOME" docker --host unix:///var/run/docker.sock exec -i "$addon210_id" env -i PATH=/usr/lib/postgresql/17/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp psql -X -qAt -w -h /var/run/postgresql -U supabase_admin -d eldion_rehearsal -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v isolated210=verified_acl_restore -f /tmp/addon210-public3/restore.psql < /dev/null > "$private/addon210.out" 2> "$private/addon210.err"
+stage=addon210-result
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-addon210-result.py" "$private/addon210.out" "$private/addon210.err" > "$private/result.out" 2> "$private/result.err"
+stage=addon210-result-proof
 test ! -s "$private/result.err"
 test "$(cat "$private/result.out")" = ADDON210_FIVE_PHASES_TWO_UNDOS_OK
 stage=addon210-post-parity
@@ -416,7 +420,7 @@ cmp -s "$RUNNER_TEMP/source-config/series197-settings" "$private/post-checkpoint
 check_rights
 cmp -s "$RUNNER_TEMP/source-config/v204-rights" "$private/observed-rights"
 ADDON210_EXACT_HELPER
-test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 9b080fb152e86276bf740da3e1424afee1d87daaa29bc909b3774038db50b4df
+test "$(sha256sum "$RUNNER_TEMP/helper.sh" | cut -d' ' -f1)" = 06bc8248dae953cfa089435a8985be5f63dd3abfa6482b0b39ab4a3feecffab1
 helper_rc=0
 BACKUP_ENCRYPTION_PASSWORD="$addon210_backup" bash "$RUNNER_TEMP/helper.sh" > "$RUNNER_TEMP/helper.out" 2> "$RUNNER_TEMP/helper.err" || helper_rc=$?
 unset addon210_backup

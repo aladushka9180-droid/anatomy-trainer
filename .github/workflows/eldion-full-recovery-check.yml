@@ -66,17 +66,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
-      - name: Check PR197 metadata before checkpoint
-        if: github.event_name == 'push' && github.event.before == '72cc515d740b9cf028c2efc28165431a7765f780' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Addon210 source gate before checkpoint
+        if: github.event_name == 'push' && github.event.before == 'e2786c63b780974e0740f8d4b5c90c52efe617e6' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          SERIES197_METADATA_TOKEN: ${{ github.token }}
+          M210: ${{ github.token }}
         run: |
+          set +x
           set -euo pipefail
-          umask 077
-          p=.github/scripts/eldion-series197-rehearsal.sh
-          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 d03c39931f52bc0c5cc06b0c4d3c99adadd636c8"
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = e2fa347bc4e2b09bbc28648b70536ff786b5d16c6a27c5a4af523471c0fab88e
-          bash "$p" --metadata-only
+          m="$M210"; export -n m; unset M210
+          p=.github/scripts/eldion-addon210-metadata.py
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = c202c7a6fe125d2e7795bf124dbd841057650065a4e10b0f95fec3f340d49e5f
+          ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
@@ -6033,15 +6033,17 @@ jobs:
           test "$(git hash-object --no-filters "$script_path")" = 309cfe5a60efb27599e4e5fa81febd9019e0ce0b
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
-      - name: Rehearse PR197 history roles concurrency and rollback
-        if: github.event_name == 'push' && github.event.before == '72cc515d740b9cf028c2efc28165431a7765f780' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+      - name: Addon210 exact isolated copy public3
+        if: github.event_name == 'push' && github.event.before == 'e2786c63b780974e0740f8d4b5c90c52efe617e6' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
-          SERIES197_METADATA_TOKEN: ${{ github.token }}
-          BACKUP_ENCRYPTION_PASSWORD: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          K210: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
+          M210: ${{ github.token }}
         run: |
+          set +x
           set -euo pipefail
-          umask 077
-          p=.github/scripts/eldion-series197-rehearsal.sh
-          test "$(git ls-files -s -- "$p" | awk '{print $1" "$2}')" = "100644 d03c39931f52bc0c5cc06b0c4d3c99adadd636c8"
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = e2fa347bc4e2b09bbc28648b70536ff786b5d16c6a27c5a4af523471c0fab88e
-          bash "$p"
+          addon210_backup="$K210" addon210_metadata="$M210"
+          export -n addon210_backup addon210_metadata
+          unset K210 M210
+          p=.github/scripts/eldion-addon210-entry.sh
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 823f49adf760eb47c184812e84ca444f264c397e66ffcc0d6785835bd678f498
+          source "$p"

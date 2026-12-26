@@ -5,10 +5,10 @@ umask 077
 test -z "${K210+x}${M210+x}"
 test -n "$addon210_backup"; test -n "$addon210_metadata"
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')" = 16c012aee6f08ceb72baeff468714ea60ec4e0c5
+test "$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')" = e2786c63b780974e0740f8d4b5c90c52efe617e6
 test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-metadata.py")" = 84a27f0a78752347f7f16e4bbe8e5c0e0b23bb7d
-test "$(sha256sum ".github/scripts/eldion-addon210-metadata.py" | cut -d' ' -f1)" = d13822d4c18183a45871a042d704d14fb77b6fcb0c219f082ed84b0f2b3182d2
+test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-metadata.py")" = a9b693538cb7f95617141fad42e7bf648a1530ce
+test "$(sha256sum ".github/scripts/eldion-addon210-metadata.py" | cut -d' ' -f1)" = c202c7a6fe125d2e7795bf124dbd841057650065a4e10b0f95fec3f340d49e5f
 test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-checkpoint.py")" = 187757cfa4b450d869220eb35c11fb7e831c90c8
 test "$(sha256sum ".github/scripts/eldion-addon210-checkpoint.py" | cut -d' ' -f1)" = 6dd036961318094289f7dbba0e084080148c4f5fbbd3e2f3c3e987a70b6d1b79
 test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-checkpoint-source.py")" = de59f5d5decbdf196797ce30952f27bee344edf9
@@ -19,15 +19,15 @@ test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-result.py")" = dfa86
 test "$(sha256sum ".github/scripts/eldion-addon210-result.py" | cut -d' ' -f1)" = e311b71027d63244f10e5604ce84978603e6a000979b91edfb390d7e1c4d32a8
 test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-mounts.py")" = 8c6fcd40b9e27584e0ae004f49acf81b46a6ac6b
 test "$(sha256sum ".github/scripts/eldion-addon210-mounts.py" | cut -d' ' -f1)" = f3d48781ea8330aaa29e16056b94e330da8d79c34d77f2ec8e4433b5b9f248d4
-test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-driver.sh")" = fabc7546d400f205281e30d87e1da9d223cd9ba5
-test "$(sha256sum ".github/scripts/eldion-addon210-driver.sh" | cut -d' ' -f1)" = c4096a1f5c304422bfe45079008445c248e52becc2062a911c2a8c8489751483
-test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-supervise.py")" = 76c75092898c3e3c998c38fdf1aa2a8dd00a7fab
-test "$(sha256sum ".github/scripts/eldion-addon210-supervise.py" | cut -d' ' -f1)" = 1de8ec0cc45e72b6274f4a17382322ec53cc90ea046a14eb9b807d7700483592
+test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-driver.sh")" = 448b7e7e33dee7825e1849b3277cd35f9c053a0e
+test "$(sha256sum ".github/scripts/eldion-addon210-driver.sh" | cut -d' ' -f1)" = 1b628142a6f8ec96dce02c248824652e0930c0f49023d95d537e211b157bdc63
+test "$(git rev-parse "HEAD:.github/scripts/eldion-addon210-supervise.py")" = f353a2119cc25fa431b4c6687dd896b7d1db7a20
+test "$(sha256sum ".github/scripts/eldion-addon210-supervise.py" | cut -d' ' -f1)" = 8e65cfe9e9d804a465c8ab49430a781268bdc6398019d0c764bbaa5469985e51
 ADDON210_METADATA_TOKEN="$addon210_metadata" python3 -I -S -B .github/scripts/eldion-addon210-metadata.py
 unset addon210_metadata
-git fetch --no-tags --depth=1 origin 16c012aee6f08ceb72baeff468714ea60ec4e0c5 24b6114550c08b0e699aaa764e7b5c57da5a69b2 >/dev/null 2>&1
-test "$(git rev-parse 16c012aee6f08ceb72baeff468714ea60ec4e0c5:.github/workflows/eldion-full-recovery-check.yml)" = e694121ff98526b4aa9c2992692b52f8ee58d83b
-test "$(git diff --name-only 16c012aee6f08ceb72baeff468714ea60ec4e0c5 HEAD)" = "$(printf '%s\n' .github/scripts/eldion-addon210-checkpoint-source.py .github/scripts/eldion-addon210-checkpoint.py .github/scripts/eldion-addon210-driver.sh .github/scripts/eldion-addon210-entry.sh .github/scripts/eldion-addon210-inputs.py .github/scripts/eldion-addon210-metadata.py .github/scripts/eldion-addon210-mounts.py .github/scripts/eldion-addon210-result.py .github/scripts/eldion-addon210-supervise.py .github/workflows/eldion-full-recovery-check.yml)"
+git fetch --no-tags --depth=1 origin e2786c63b780974e0740f8d4b5c90c52efe617e6 24b6114550c08b0e699aaa764e7b5c57da5a69b2 >/dev/null 2>&1
+test "$(git rev-parse e2786c63b780974e0740f8d4b5c90c52efe617e6:.github/workflows/eldion-full-recovery-check.yml)" = e65c664fa854d646792ca5d6e3f6c8375925d222
+test "$(git diff --name-only e2786c63b780974e0740f8d4b5c90c52efe617e6 HEAD)" = "$(printf '%s\n' .github/scripts/eldion-addon210-driver.sh .github/scripts/eldion-addon210-entry.sh .github/scripts/eldion-addon210-metadata.py .github/scripts/eldion-addon210-supervise.py .github/workflows/eldion-full-recovery-check.yml)"
 test "$(git rev-parse 24b6114550c08b0e699aaa764e7b5c57da5a69b2:minuta-online-booking/addon-slot-fix/preflight.sql)" = 5c3bfbc4afd1333d1464856571c209db3b551409
 test "$(git rev-parse 24b6114550c08b0e699aaa764e7b5c57da5a69b2:minuta-online-booking/addon-slot-fix/apply.sql)" = ace771b46c0c01c2e75fcf4aa95540674be3ee48
 test "$(git rev-parse 24b6114550c08b0e699aaa764e7b5c57da5a69b2:minuta-online-booking/addon-slot-fix/readback.sql)" = d703757727aa662528d54af6ca8b3ed6a56249a9
