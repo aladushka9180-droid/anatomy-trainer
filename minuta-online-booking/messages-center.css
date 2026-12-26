@@ -30,6 +30,8 @@
 .message-center-context-links { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .message-center-context-links button { min-height:40px; padding:8px 12px; border:1px solid var(--mc-line); border-radius:11px; background:var(--mc-surface); color:var(--mc-ink); cursor:pointer; }
 .message-center-context-links button:hover { background:var(--mc-accent-soft); }
+.message-center-context-links a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border:1px solid var(--mc-line); border-radius:11px; color:var(--mc-ink); background:var(--mc-surface); text-decoration:none; }
+.message-center-context-links a:hover { background:var(--mc-accent-soft); }
 .message-center-state { display:flex; align-items:center; gap:7px; min-width:max-content; color:var(--mc-muted); font-size:12px; }
 .message-center-state::before { width:7px; height:7px; border-radius:50%; background:var(--mc-accent); content:""; }
 .message-center-state[data-state="offline"]::before,.message-center-state[data-state="error"]::before { background:var(--mc-warning); }

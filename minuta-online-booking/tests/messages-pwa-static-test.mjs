@@ -8,4 +8,9 @@ for(const asset of ['messages-center.css','messages-core.js','provider-messages-
  const ref=asset+'?v=1155';
  assert.ok(fs.existsSync(path.join(dir,asset))&&support.includes('"'+ref+'"')&&sw.includes("'./"+ref+"'"),ref);
 }
+import {runInNewContext} from 'node:vm';
+const route=runInNewContext('('+sw.slice(sw.indexOf('function navigationShell('),sw.indexOf('async function navigationResponse('))+')',{URL});
+for(const name of ['provider','messages','support','index']){
+ assert.equal(route({url:'https://example.invalid/minuta-online-booking/'+name+'.html?from=pro'}),'./'+name+'.html');
+}
 console.log('messages-pwa-static-test: ok');

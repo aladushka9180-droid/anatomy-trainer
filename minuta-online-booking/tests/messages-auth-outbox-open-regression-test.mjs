@@ -14,6 +14,32 @@ async function page(){
 }
 async function test(name,fn){try{await fn();passed++;console.log('PASS '+name);}catch(error){failures.push(name+': '+error.message);console.error('FAIL '+name+': '+error.message);}}
 try{
+ for(const role of ['provider','agent','retired'])await test('operator entry for '+role,async()=>{
+  const {p,check}=await page();
+  try{
+   await p.setViewportSize({width:390,height:900});
+   await p.evaluate(async role=>{
+    const root=document.querySelector('#supportMessagesRoot');
+    const db={auth:{getSession:async()=>({data:{session:{user:{id:'synthetic-provider'}}}})},rpc:async name=>{
+     if(name!=='get_minuta_support_capability_v1')throw Error(name);
+     if(role==='retired')await new Promise(resolve=>window.finishRole=resolve);
+     return {data:{enabled:role!=='provider'}};
+    }};
+    const controller=await MinutaProviderMessages.mount({root,db,organizationId:'test-org',bridge:{capability:async()=>({enabled:false})}});
+    if(role==='retired'){controller.destroy();window.finishRole();}
+    await new Promise(resolve=>setTimeout(resolve,0));
+   },role);
+   const link=p.getByRole('link',{name:'Обращения пользователей'});
+   assert.equal(await link.count(),role==='agent'?1:0);
+   if(role==='agent'){
+    assert.equal(await link.getAttribute('href'),'support.html');
+    await p.addStyleTag({content:read('messages-center.css')});
+    assert.ok(await link.isVisible());
+    assert.ok(await link.evaluate(node=>node.getBoundingClientRect().right<=innerWidth));
+   }
+   check();
+  }finally{await p.close();}
+ });
  for(const phase of ['session','capability','timeline'])for(const reset of ['SIGNED_OUT','actor-change'])await test('initial support '+phase+' '+reset+' drops late data',async()=>{
   const {p,check}=await page();try{
    await p.evaluate(({phase})=>{

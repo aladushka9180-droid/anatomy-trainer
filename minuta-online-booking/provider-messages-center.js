@@ -942,6 +942,18 @@
       entry.controller = controller;
       await controller.initialize();
       if (!isCurrent() || !controller.isActive()) { controller.destroy(); return null; }
+      if (options.db?.rpc && session?.data?.session?.user?.id) {
+        void (async () => {
+          const {data,error} = await options.db.rpc('get_minuta_support_capability_v1', {});
+          if (error || data?.enabled !== true || !controller.isActive()) return;
+          const links = root.querySelector('.message-center-context-links');
+          if (!links) return;
+          const link = document.createElement('a');
+          link.href = 'support.html';
+          link.textContent = 'Обращения пользователей';
+          links.append(link);
+        })().catch(() => { /* The operator entry is optional for ordinary providers. */ });
+      }
       return controller;
     } catch (error) {
       entry.controller?.destroy();

@@ -342,6 +342,7 @@ function navigationShell(request) {
   if (path.endsWith('/booking.html')) return './booking.html';
   if (path.endsWith('/my-bookings.html')) return './my-bookings.html';
   if (path.endsWith('/messages.html')) return './messages.html';
+  if (path.endsWith('/support.html')) return './support.html';
   if (path.endsWith('/waitlist.html')) return './waitlist.html';
   if (path.endsWith('/provider.html')) return './provider.html';
   if (path.endsWith('/privacy.html')) return './privacy.html';
