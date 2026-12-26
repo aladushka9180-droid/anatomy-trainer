@@ -92,18 +92,76 @@ $('#payrollEndDate').value = '2026-01-31';
 assert.ok((await controller.load()).ok);
 $('#payrollAdvanceAmount').value = '777';
 $('#payrollAdjustmentReason').value = 'Private note';
-const performer = $('#payrollAdvancePerformer');
+// Replacing the native options selects the first one. Assigning a missing value
+// clears selection, including when an intermediate refresh has no options.
+function nativeSelect(name) {
+  const field = $('#payroll' + name);
+  let value = '';
+  field.options = [];
+  Object.defineProperties(field, {
+    innerHTML: { set(html) {
+      field.options = [...html.matchAll(/<option value="([^"]*)"/g)].map(match => match[1]);
+      value = field.options[0] ?? '';
+    } },
+    value: { get: () => value, set(next) { value = field.options.includes(next) ? next : ''; } }
+  });
+  return field;
+}
+const selects = ['AdvancePerformer', 'AdvanceAccount', 'PaymentAccount', 'PaymentDebt',
+  'OffsetAdvance', 'OffsetDebt'].map(nativeSelect);
+const [performer, account, payAccount, payDebt, advance, debt] = selects;
+$('#payrollWorkspace').getElementsByTagName = tag => tag === 'select' ? selects : [];
+const [bank] = workspace.payment_accounts, [debtA] = workspace.debts;
+workspace.payment_accounts.push({ ...bank, id: 'bank2' });
+workspace.advances.push({ ...workspace.advances[0], id: 'advance-b', performer_id: 'b' });
+await controller.load();
+assert.equal(performer.value, 'a', 'first populated list has its default selection');
 performer.value = 'b';
-performer.options = ['a', 'b'];
-// Native selects start on their first option when innerHTML is replaced.
-Object.defineProperty(performer, 'innerHTML', {
-  set(html) { this.value = html.match(/<option value="([^"]*)"/)?.[1] || ''; }
-});
-$('#payrollWorkspace').getElementsByTagName = tag => tag === 'select' ? [performer] : [];
+account.value = payAccount.value = 'bank2';
+debt.value = payDebt.value = 'group|b';
+advance.value = 'advance-b';
+$('#payrollPaymentAmount').value = $('#payrollOffsetAmount').value = '77';
 await controller.load();
 assert.equal(performer.value, 'b', 'same organization retains the selected employee');
+assert.deepEqual(selects.map(field => field.value), ['b', 'bank2', 'bank2', 'group|b', 'advance-b', 'group|b']);
+workspace.debts = [];
+workspace.advances = [];
+workspace.payment_accounts = [];
+await controller.load();
+assert.ok(selects.slice(1).every(field => !field.options.length && !field.value));
+await controller.load();
+workspace.debts = [debtA];
+workspace.advances = [{ id: 'new-advance', performer_id: 'a', amount_minor: 10000, remaining_minor: 10000 }];
+workspace.payment_accounts = [bank];
+await controller.load();
+assert.equal($('#payrollOffsetAmount').value, '77');
+assert.deepEqual(advance.options, ['new-advance']);
+assert.deepEqual(debt.options, ['group|a']);
+await submit('Offset');
+assert.equal(writes.length, 0, 'B → empty → A must not redirect the draft to A');
+assert.deepEqual(selects.map(field => field.value), ['b', '', '', '', '', '']);
+await submit('Payment');
+assert.equal(writes.length, 0);
+advance.value = 'new-advance';
+debt.value = 'group|a';
+await controller.load();
+await submit('Offset');
+assert.equal(writes.length, 1, 'explicit reselection allows submission');
+assert.equal(writes.pop().args.p_advance_source, 'new-advance');
 await controller.setOrganization({ id: 'two' });
 assert.equal(performer.value, 'a', 'another organization starts from its own list');
+assert.equal(account.value, 'bank');
+assert.equal(debt.value, 'group|a');
+assert.equal($('#payrollOffsetAmount').value, '');
 assert.equal($('#payrollAdvanceAmount').value, '');
 assert.equal($('#payrollAdjustmentReason').value, '');
+workspace.debts = [];
+await controller.setOrganization({ id: 'three' });
+assert.equal(debt.options.length, 0);
+workspace.debts = [debtA];
+await controller.load();
+assert.equal(debt.value, 'group|a', 'first debt in a fresh context is selected normally');
+workspace.debts = [{ ...debtA, performer_id: 'b' }];
+await controller.load();
+assert.equal(debt.value, '', 'a different debt cannot replace the selection directly either');
 console.log('Payroll regression checks passed: offset, tiers, reversals, dates, context, history, detail order');

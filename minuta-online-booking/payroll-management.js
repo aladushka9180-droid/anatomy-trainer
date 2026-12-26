@@ -198,6 +198,7 @@
       if (!disclosureBaselines.has(opened)) disclosureBaselines.set(opened, disclosureState(opened));
     }
     let renderedScope = null;
+    let populatedSelects = new WeakSet();
     function clearDrafts() {
       renderedScope = null;
       showRangeOnly(false);
@@ -491,8 +492,9 @@
       $('#payrollPlanCreator').hidden = !canManage; $('#payrollPeriodCreator').hidden = !canManage || !enabled; $('#payrollLedgerActions').hidden = !canManage || !enabled;
       // A background refresh must not redirect an entered amount to the first option.
       const scope = adjustmentKey();
+      if (scope !== renderedScope) populatedSelects = new WeakSet();
       const selections = scope !== renderedScope ? [] : Array.from($('#payrollWorkspace').getElementsByTagName?.('select') || [])
-        .filter(field => field.options?.length)
+        .filter(field => field.options?.length || populatedSelects.has(field))
         .map(field => [field, field.value]);
       $('#payrollPlanPerformer').innerHTML = optionList(payload.members.filter(item => item.is_bookable !== false), '', item => item.display_name); $('#payrollPeriodLocation').innerHTML = `<option value="">Все филиалы</option>${optionList(payload.locations, '', item => item.name)}`;
       $('#payrollPeriodScope').textContent = `Период: ${dateLabel(periodRange.start)} — ${dateLabel(periodRange.end)}. Кнопка создаст или пересчитает черновик в журнале; начисление и выплата выполняются отдельно.`;
@@ -501,7 +503,11 @@
       const debtOptions = debtRows.map(item => ({ id: `${item.accrual_source_id}|${item.performer_id}`, ...item }));
       $('#payrollPaymentDebt').innerHTML = optionList(debtOptions, '', item => `${memberName(item.performer_id)} · ${periodName(item.period_id)} · долг ${moneyMinor(item.debt_minor)}`); $('#payrollPaymentAccount').innerHTML = optionList(payload.payment_accounts, '', item => item.name || item.system_key || 'Счёт');
       $('#payrollOffsetAdvance').innerHTML = optionList(openAdvances, '', item => `${memberName(item.performer_id)} · остаток ${moneyMinor(minor(item, 'remaining_minor', 'open_minor', 'amount_remaining_minor'))}`); $('#payrollOffsetDebt').innerHTML = optionList(debtOptions, '', item => `${memberName(item.performer_id)} · ${periodName(item.period_id)} · долг ${moneyMinor(item.debt_minor)}`);
-      for (const [field, value] of selections) field.value = value;
+      for (const [field, value] of selections) {
+        // Once a list had options, preserve even a blank choice across empty responses.
+        populatedSelects.add(field);
+        field.value = value;
+      }
       renderedScope = scope;
       $('#payrollAdvancePanel').hidden = !payload.payment_accounts.length; $('#payrollPaymentPanel').hidden = !debtRows.length || !payload.payment_accounts.length; $('#payrollOffsetPanel').hidden = !debtRows.length || !openAdvances.length; $('#payrollAuditPanel').hidden = !canManage;
       $('#payrollAuditCount').textContent = String(payload.transactions.length); $('#payrollAuditList').innerHTML = payload.transactions.length ? payload.transactions.map(item => transactionCard(item, canManage)).join('') : empty('Операций пока нет', 'Начисления, выплаты, авансы и отмены появятся здесь.');
