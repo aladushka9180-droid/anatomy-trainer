@@ -90,7 +90,46 @@ try{
     console.log('PASS costed history and rollback; corrupted costed history blocked at installation');
   }else{
   await run(apply);
-  if(process.argv.includes('--legacy')){
+  if(process.argv.includes('--zero-stock')){
+    const {testZeroStock}=await import('./visit-stock-shortage-test.mjs');
+    await testZeroStock({run,val,read,org,wh,a,b,book,owner});
+  }else if(process.argv.includes('--recover-stock')){
+    const {testRecovery}=await import('./visit-stock-recovery-test.mjs');
+    await testRecovery({run,val,read,org,loc,owner,svc,book});
+  }else if(process.argv.includes('--defer-stock')){
+    await run("alter table booking_outcomes add column completion_source text default 'manual'");
+    const install=read('scripts/visit-stock-defer.sql'),restore=read('scripts/visit-stock-rollback.sql');
+    await run(install);await run(restore);await run(install);
+    const pending=()=>val("booking_policy_snapshot->>'stock_pending' from bookings");
+    const retry=()=>val('retry_visit_stock('+book+')');
+    await receipt(a,8,800);await receipt(b,1,50);
+    await complete();await complete();
+    assert.equal(await pending(),'consume');
+    assert.equal(await val("count(*)::int from booking_outcomes where visit_status='completed'"),1);
+    assert.deepEqual(await balances(),[8,1]);assert.deepEqual(await layers(),[8,1]);
+    assert.equal(await retry(),false);
+    assert.equal(await val("count(*)::int from inventory_audit_log where action='visit_stock_pending'"),1);
+    await assert.rejects(run(restore),/visit_stock_resolve_pending/);
+    await run("update booking_outcomes set completion_source='auto',visit_status='no_show'");
+    assert.equal(await val('visit_status from booking_outcomes'),'completed');
+    await run(`set test.actor=${staff};set role authenticated`);
+    await assert.rejects(retry(),/inventory_management_denied/);
+    await run(`reset role;set test.actor=${owner}`);
+    await run("update inventory_service_usage set quantity=quantity+1");
+    await assert.rejects(retry(),/visit_stock_plan_changed/);
+    await run("update inventory_service_usage set quantity=quantity-1");
+    await run("update bookings set status='cancelled'");
+    assert.equal(await pending(),null);
+    await run("update bookings set status='confirmed'");
+    assert.equal(await pending(),'consume');
+    await receipt(b,4,200);
+    assert.equal(await retry(),true);assert.equal(await retry(),false);
+    await complete();
+    assert.deepEqual(await balances(),[4,3]);assert.equal(await pending(),null);
+    assert.equal(await val("count(*)::int from inventory_movements where movement_type='service_use'"),2);
+    await run(restore);
+    console.log('PASS deferred stock, atomic FIFO, cancellation, no duplicate, role, drift, replay and rollback');
+  }else if(process.argv.includes('--legacy')){
     await run('begin; delete from organization_inventory_transfer_settings');
     await receipt(a,8,800);await receipt(b,5,500);
     await complete();
