@@ -17,7 +17,7 @@ class MockElement {
 
 const ids = [
   'payrollPanel','payrollLoading','payrollUnavailable','payrollUnavailableText','payrollWorkspace',
-  'payrollStartDate','payrollEndDate','payrollEnabled','payrollEnabledField','payrollEnabledHint',
+  'payrollPeriodError','payrollStartDate','payrollEndDate','payrollEnabled','payrollEnabledField','payrollEnabledHint',
   'payrollAccruedTotal','payrollPaidTotal','payrollDebtTotal','payrollAdvanceTotal','payrollLedgerActions',
   'payrollPlansCount','payrollPeriodsCount','payrollPlansList','payrollPeriodsList','payrollItemsList',
   'payrollPlanCreator','payrollPeriodCreator','payrollAdjustmentPanel','payrollPlanPerformer','payrollPeriodLocation',
@@ -252,5 +252,69 @@ assert.match(source, /calculate_minuta_payroll_period/);
 for (const rpc of ['set_minuta_payroll_ledger_enabled_v136','record_minuta_payroll_adjustment_v136','accrue_minuta_payroll_period_v136','pay_minuta_payroll_debt_v136','create_minuta_payroll_advance_v136','offset_minuta_payroll_advance_v136','reverse_minuta_payroll_transaction_v136']) assert.match(source, new RegExp(rpc));
 assert.match(source, /set_minuta_payroll_period_status[\s\S]*p_status:\s*'approved'/);
 assert.doesNotMatch(source, /add_minuta_payroll_adjustment|p_status:\s*'paid'|data-payroll-status|Отметить выплату/);
+
+
+{
+  const dom = makeDom(), fields = dom.elements;
+  fields.payrollStartDate.value = '2026-10-01';
+  fields.payrollEndDate.value = '2026-10-31';
+  const member = { id:'special', display_name:'<Саша>', is_bookable:true };
+  const plan = (effective_from, effective_to) => ({ performer_id:member.id, effective_from, effective_to });
+  const data = workspace('org-test', { members:[member,{id:'office', display_name:'Офис', is_bookable:false}],
+    plans:[plan('2026-10-16',null), plan('2026-09-01','2026-10-15')] });
+  let refusal;
+  const instance = controller(dom, async name => {
+    if (name === 'get_minuta_payroll_ledger_workspace_v136') return { data, error:null };
+    assert.equal(name, 'calculate_minuta_payroll_period');
+    return { data:null, error:{ message:refusal, code:'55000' } };
+  });
+  instance.bind();
+  await instance.setOrganization({id:'org-test'});
+  const list = () => fields.payrollPeriodsList.innerHTML;
+  assert.doesNotMatch(list(), /data-payroll-plan-warning/);
+  data.plans[1].effective_to = '2026-10-14';
+  await instance.load();
+  assert.match(list(), /&lt;Саша&gt; — 15 окт/);
+  assert.doesNotMatch(list(), /Офис|<Саша>/);
+  data.plans.push({...plan('2026-10-15', null),active:false});
+  await instance.load();
+  assert.match(list(), /15 окт/);
+  for (const [code, expected] of [
+    ['payroll_requires_completed_bookings', /Результат и оплата.*синхронизацию/],
+    ['payroll_plan_missing_for_completed_booking', /срок действия/],
+    ['payroll_source_changed_recalculate_required', /черновик заново/],
+    ['payroll_period_immutable', /уже утверждён/]
+  ]) {
+    refusal = code;
+    await documentHandlers.submit({ target:new MockElement('payrollPeriodForm'), submitter:new MockElement(), preventDefault(){} });
+    assert.match(fields.payrollPeriodError.textContent, expected);
+    await documentHandlers.change({target:fields.payrollPeriodLocation});
+    assert.equal(fields.payrollPeriodError.hidden, true);
+  }
+  data.current_role = 'specialist';
+  await instance.load();
+  assert.doesNotMatch(list(), /data-payroll-plan-warning/);
+  data.current_role = 'admin';
+  data.periods = [{ id:'draft', name:'QA', status:'draft', starts_on:'2026-10-01', ends_on:'2026-10-31' }];
+  await instance.load();
+  assert.match(list(), /data-payroll-plan-warning/);
+  assert.match(list(), /утверждает владелец/);
+  assert.doesNotMatch(list(), /data-payroll-approve-accrue/);
+  data.members = Array.from({length:5}, (_, i) => ({id:'staff-' + i,display_name:'<Name' + i + '>'}));
+  await instance.load();
+  assert.match(list(), /Ещё 2/);
+  assert.match(list(), /&lt;Name4&gt;/);
+  data.ledger_enabled = false;
+  await instance.load();
+  assert.doesNotMatch(list(), /data-payroll-plan-warning/);
+}
+
+for (const message of ['financial_manager_role_required', 'payroll_manager_role_required']) {
+  const dom = makeDom();
+  const instance = controller(dom, async () => ({error:{code:'42501',message}}));
+  await instance.setOrganization({id:'org-denied'});
+  assert.equal(dom.elements.payrollWorkspace.hidden, true);
+  assert.match(dom.elements.payrollUnavailableText.textContent, /владельцу и администратору/);
+}
 
 console.log('payroll management controller tests passed');
