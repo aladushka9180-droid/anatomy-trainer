@@ -379,17 +379,54 @@ stage=messages-checkpoint
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-messages-checkpoint.py" "$messages_id" "$RUNNER_TEMP/source-config/series197-settings" "$private/target.json" "$GITHUB_WORKSPACE/.github/scripts/eldion-messages-checkpoint-source.py" "$MESSAGES_CONTAINER_OWNER" "$MESSAGES_CONTAINER_NAME" > "$private/checkpoint.out" 2> "$private/checkpoint.err"
 test ! -s "$private/checkpoint.err"
 test "$(cat "$private/checkpoint.out")" = MESSAGES_SOURCE_CHECKPOINT_OK
-stage=messages-inner
-sql -c "begin read only; select not exists(select from public.message_center_settings_v162 where support_enabled or client_chat_enabled) and not exists(select from public.message_support_agents_v162 where active); rollback;" > "$private/off-flags" 2> "$private/off-flags.err"
-test ! -s "$private/off-flags.err"
-test "$(cat "$private/off-flags")" = t
+stage=messages-flags-query
+sql > "$private/flags-before" 2> "$private/flags-before.err" <<'MESSAGE_FLAGS'
+begin read only;
+set local search_path=pg_catalog;
+set local statement_timeout='10s';
+set local lock_timeout='2s';
+with cfg as (
+  select count(*) filter (where client_chat_enabled)=2 as client_ok,
+         count(*) filter (where support_enabled is not false)=0 as support_ok
+    from public.message_center_settings_v162
+), operators as (
+  select count(*) filter (where active is not false)=0 as operators_ok
+    from public.message_support_agents_v162
+), rows_to_check as (
+  select 's'::text as kind, to_jsonb(s)::text as row_text from public.message_center_settings_v162 s
+  union all
+  select 'a', to_jsonb(a)::text from public.message_support_agents_v162 a
+), fingerprints as (
+  select encode(sha256(convert_to(kind||row_text,'UTF8')),'hex') as d from rows_to_check
+)
+select client_ok,support_ok,operators_ok,
+       (select encode(sha256(convert_to(string_agg(d,'' order by d collate "C"),'UTF8')),'hex') from fingerprints)
+from cfg cross join operators;
+rollback;
+MESSAGE_FLAGS
+stage=messages-flags-stderr
+test ! -s "$private/flags-before.err"
+stage=messages-flags-result
+test "$(wc -c < "$private/flags-before")" = 71
+test "$(wc -l < "$private/flags-before")" = 1
+grep -Exq '[tf]\|[tf]\|[tf]\|[a-f0-9]{64}' "$private/flags-before"
+stage=messages-flags-chat
+test "$(cut -d'|' -f1 "$private/flags-before")" = t
+stage=messages-flags-support
+test "$(cut -d'|' -f2 "$private/flags-before")" = t
+stage=messages-flags-agents
+test "$(cut -d'|' -f3 "$private/flags-before")" = t
+stage=messages-nine-query
 sql > "$private/existing-nine-before.json" 2> "$private/existing-nine-before.err" <<'MESSAGES_EXISTING_NINE'
 begin read only; set local search_path=pg_catalog; select jsonb_agg(to_jsonb(p)-'prosrc' order by p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('get_minuta_client_message_capability_v162','open_minuta_client_conversation_v162','open_minuta_client_support_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162','minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','minuta_message_provider_can_access_v162','set_minuta_support_agent_v162'); rollback;
 MESSAGES_EXISTING_NINE
+stage=messages-nine-stderr
 test ! -s "$private/existing-nine-before.err"
+stage=messages-inner
 inner_rc=0
 env -i PATH="$PATH" HOME="$HOME" bash "$GITHUB_WORKSPACE/.github/scripts/eldion-messages-inner.sh" "$messages_id" "$MESSAGES_ID_LOG" "$MESSAGES_INPUT_DIR" "$private" "$MESSAGES_CONTAINER_OWNER" > "$private/inner.out" 2> "$private/inner.err" || inner_rc=$?
 if test "$inner_rc" != 0; then
+  stage=messages-inner-receipt
   env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-messages-post.py" --failure "$private" "$RUNNER_TEMP/messages-failure.json"
   exit 1
 fi
@@ -397,6 +434,45 @@ stage=messages-inner-protocol
 env -i PATH="$PATH" HOME="$HOME" python3 -I -S -B "$GITHUB_WORKSPACE/.github/scripts/eldion-messages-post.py" --inner "$private/inner.out" "$private/inner.err" > "$private/inner-protocol.out" 2> "$private/inner-protocol.err"
 test ! -s "$private/inner-protocol.err"
 test "$(cat "$private/inner-protocol.out")" = MESSAGES_INNER_PROTOCOL_OK
+stage=messages-flags-query
+sql > "$private/flags-after" 2> "$private/flags-after.err" <<'MESSAGE_FLAGS'
+begin read only;
+set local search_path=pg_catalog;
+set local statement_timeout='10s';
+set local lock_timeout='2s';
+with cfg as (
+  select count(*) filter (where client_chat_enabled)=2 as client_ok,
+         count(*) filter (where support_enabled is not false)=0 as support_ok
+    from public.message_center_settings_v162
+), operators as (
+  select count(*) filter (where active is not false)=0 as operators_ok
+    from public.message_support_agents_v162
+), rows_to_check as (
+  select 's'::text as kind, to_jsonb(s)::text as row_text from public.message_center_settings_v162 s
+  union all
+  select 'a', to_jsonb(a)::text from public.message_support_agents_v162 a
+), fingerprints as (
+  select encode(sha256(convert_to(kind||row_text,'UTF8')),'hex') as d from rows_to_check
+)
+select client_ok,support_ok,operators_ok,
+       (select encode(sha256(convert_to(string_agg(d,'' order by d collate "C"),'UTF8')),'hex') from fingerprints)
+from cfg cross join operators;
+rollback;
+MESSAGE_FLAGS
+stage=messages-flags-stderr
+test ! -s "$private/flags-after.err"
+stage=messages-flags-result
+test "$(wc -c < "$private/flags-after")" = 71
+test "$(wc -l < "$private/flags-after")" = 1
+grep -Exq '[tf]\|[tf]\|[tf]\|[a-f0-9]{64}' "$private/flags-after"
+stage=messages-flags-chat
+test "$(cut -d'|' -f1 "$private/flags-after")" = t
+stage=messages-flags-support
+test "$(cut -d'|' -f2 "$private/flags-after")" = t
+stage=messages-flags-agents
+test "$(cut -d'|' -f3 "$private/flags-after")" = t
+stage=messages-flags-parity
+cmp -s "$private/flags-before" "$private/flags-after"
 stage=messages-post-parity
 sql > "$private/existing-nine-after.json" 2> "$private/existing-nine-after.err" <<'MESSAGES_EXISTING_NINE'
 begin read only; set local search_path=pg_catalog; select jsonb_agg(to_jsonb(p)-'prosrc' order by p.oid) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('get_minuta_client_message_capability_v162','open_minuta_client_conversation_v162','open_minuta_client_support_v162','claim_minuta_support_request_v162','send_minuta_support_message_v162','minuta_message_client_can_access_v162','list_minuta_client_conversations_v162','minuta_message_provider_can_access_v162','set_minuta_support_agent_v162'); rollback;
