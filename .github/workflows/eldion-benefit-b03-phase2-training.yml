@@ -120,10 +120,27 @@ jobs:
                   required='Run the one-pass B03 phase-1 training acceptance and seal the evidence'
                   assert len([s for s in job['steps'] if s['name']==required and s['conclusion']=='success'])==1,'phase1_step'
                   log=api('actions/jobs/'+str(job['id'])+'/logs',raw=True)
-                  receipts=re.findall(r'^\d{4}-[^\n]*?Z B03T_RECEIPT ([0-9a-f]{64})\r?$',log,re.M)
-                  assert receipts==[receipt],'phase1_receipt'
-                  assert len(re.findall(r'^\d{4}-[^\n]*?Z B03T_OK phase=1 stage=done checks=\d+ dispatches=\d+ snapshots=\d+ owner_not_banned=true\r?$',log,re.M))==1,'phase1_marker'
-                  assert not re.search(r'^\d{4}-[^\n]*?Z B03T_FAIL ',log,re.M),'phase1_failure'
+                  # Runner echoes the shell script. Only the payload immediately after the UTC stamp is a record.
+                  records=[]
+                  for line in log.split('\n'):
+                      if 'B03T_' not in line: continue
+                      stamp,_,body=line.removesuffix('\r').partition(' ')
+                      assert not line.lstrip().startswith('B03T_'),'phase1_unframed'
+                      if not body.lstrip().startswith('B03T_'): continue
+                      if body.lstrip().startswith(('B03T_RECOVERY_RUN_ID: ','B03T_COMMIT: ','B03T_TAG: ')): continue
+                      assert re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{1,9}Z',stamp),'phase1_stamp'
+                      datetime.datetime.fromisoformat(stamp[:19])
+                      if body.startswith(('B03T_STAGE ','B03T_SEALED_PART ','B03T_SEALED_TOTAL ')): continue
+                      if re.fullmatch(r'B03T_OWNER_GATES_OK phase=1 run='+first+r' recovery=[1-9][0-9]*',body):
+                          records.append('gate')
+                      elif body=='B03T_RECEIPT '+receipt:
+                          records.append('receipt')
+                      elif body=='B03T_OK phase=1 stage=done checks=93 dispatches=10 snapshots=5 owner_not_banned=true':
+                          records.append('ok')
+                      else:
+                          raise AssertionError('phase1_failure_or_unknown')
+                      assert len(records)<=3,'phase1_duplicate'
+                  assert records==['gate','receipt','ok'],'phase1_order'
               print('B03T_OWNER_GATES_OK phase='+str(PHASE)+' run='+current+' recovery='+recovery)
           try:
               verify()
