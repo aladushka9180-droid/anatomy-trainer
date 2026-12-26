@@ -254,6 +254,44 @@ try {
   assert.equal((await admin.query("select to_regprocedure('public.transfer_minuta_inventory_stock_v130(uuid,uuid,uuid,uuid,numeric,text,uuid)') is not null ok")).rows[0].ok,true);
 
   const a = await connect(), b = await connect(), observer = await connect(); await asActor(a); await asActor(b);
+  // Test the additive fix against v130 before enabling transfers. Restore the
+  // original function so the remaining v130 fingerprint checks stay independent.
+  const precisionFile = '20261014230902_inventory_legacy_quantity_precision.sql';
+  const precisionFix = read('supabase/migrations/' + precisionFile);
+  const undoPrecision = read('supabase/rollbacks/' + precisionFile);
+  await admin.query(precisionFix);
+  try {
+    await admin.query(precisionFix);
+    await a.query('begin');
+    try {
+      const move = async (kind, value, request = randomUUID()) => {
+        const count = kind === 'inventory';
+        return (await a.query('select public.apply_minuta_stock_movement($1,$2,$3,$4,$5,$6,$7,$8) result',
+          [organization,sourceWarehouse,item,kind,count ? null : value,count ? value : null,'Precision check',request])).rows[0].result;
+      };
+      const request = randomUUID();
+      const first = await move('receipt','1.2300',request);
+      assert.equal(first.quantity_after,1.23);
+      assert.deepEqual(await move('receipt','1.23',request),first);
+      for (const kind of ['receipt','write_off','inventory']) {
+        for (const value of ['0.1234','0.0001','1.0000000000000001','NaN','Infinity','100000000000']) {
+          await a.query('savepoint invalid_amount');
+          await assert.rejects(move(kind,value), error => error.code === '22023' &&
+            error.message === (kind === 'inventory' ? 'invalid_inventory_count' : 'invalid_inventory_quantity'));
+          await a.query('rollback to invalid_amount');
+          await a.query('release invalid_amount');
+        }
+      }
+      assert.equal((await move('write_off','0.001')).quantity_after,1.229);
+      assert.equal((await move('inventory','0')).quantity_after,0);
+    } finally {
+      await a.query('rollback');
+    }
+  } finally {
+    await admin.query(undoPrecision);
+  }
+  assert.equal((await admin.query(schemaFingerprint)).rows[0].schema_attestation.schemaFingerprint,canonicalFingerprint);
+
   await a.query('select public.enable_minuta_inventory_transfers_v130($1)',[organization]);
   assert.equal((await admin.query('select enabled from public.organization_inventory_transfer_settings where organization_id=$1',[organization])).rows[0].enabled,true);
 

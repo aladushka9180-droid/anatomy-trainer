@@ -1,6 +1,6 @@
-# PrimeTime integration API
+# Eldion integration API
 
-Provider-neutral, server-to-server calendar API for PrimeTime Pro. It is
+Provider-neutral, server-to-server calendar API for Eldion Pro. It is
 disabled by default and cannot be enabled by a request parameter.
 
 ## Runtime configuration

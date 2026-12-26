@@ -29,7 +29,7 @@ export async function startHeaderFixture(port=0){
       const $=selector=>document.querySelector(selector);const events=[];const recordConnectionEvent=(kind,text)=>events.push(text);const applyWriteAvailability=()=>{};
       // Real setSyncState reads the four queues even when this isolated header
       // fixture has no pending metadata or application bootstrap.
-      const pendingBookingColors=new Set(),pendingBookingNotes=new Set(),pendingClientLabels=new Set(),pendingClientNotes=new Map();
+      const bookingOutcomes = new Map(), pendingBookingColors=new Set(),pendingBookingNotes=new Set(),pendingClientLabels=new Set(),pendingClientNotes=new Map();
       ${functions}
       let lastProviderVerificationAt = new Date('2026-09-05T10:45:00Z').getTime();
       ${verification}

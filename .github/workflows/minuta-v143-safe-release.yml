@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit and phase
         env:
@@ -48,7 +48,7 @@ jobs:
             apply-production-v143) test "$CONFIRMATION" = BACKUP_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: node minuta-online-booking/provider-reschedule-v143-static-test.mjs
       - run: node --test minuta-online-booking/tests/provider-booking-integrity-test.mjs
@@ -65,7 +65,7 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       PGOPTIONS: -c statement_timeout=120000 -c lock_timeout=10000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply twice, authorize, reject abuse, rollback and reapply
@@ -95,7 +95,7 @@ jobs:
             '{status:"success",phase:"test-v143",commitSha:$sha,runId:$run,isolatedDatabase:true,
               cycle:["apply","apply","authorization","stale","overlap","rollback","reapply"],migrationSha256:$migration,
               rollbackSha256:$rollback,productionWritten:false}' > "$RUNNER_TEMP/v143-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v143-test-${{ github.run_id }}", path: "${{ runner.temp }}/v143-test.json", if-no-files-found: error, retention-days: 35 }
 
   validate-production-v143:
@@ -109,9 +109,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate v143 production state read-only
@@ -141,7 +141,7 @@ jobs:
           state="$(grep '^{' <<<"$state"|tail -n 1)"
           jq -e '.prerequisitesReady and (.mode=="ready" or .mode=="full")' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --argjson state "$state" '{status:"success",phase:"validate-production-v143",commitSha:$sha,readOnly:true,productionWritten:false,state:$state}' > "$RUNNER_TEMP/v143-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v143-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v143-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v143:
@@ -155,7 +155,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Verify test, validation, encrypted backup and linked restore
         env:
@@ -187,7 +187,7 @@ jobs:
           gh run download "$RESTORE" -R "$GITHUB_REPOSITORY" -n "minuta-ephemeral-restore-$RESTORE" -D "$RUNNER_TEMP/v143-evidence/restore"
           jq -e --arg backup "$BACKUP" --arg sha "$SHA" '.status=="success" and .networkMode=="none" and .ephemeralContainerDestroyed and (.productionWritten|not) and .sourceBackupRunId==$backup and .sourceBackupSha==$sha' "$RUNNER_TEMP/v143-evidence/restore/minuta-ephemeral-restore.json" >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply v143 and verify protected provider reschedule
@@ -201,7 +201,7 @@ jobs:
           state="$(PGOPTIONS='-c default_transaction_read_only=on' psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('ready',to_regprocedure('public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)') is not null and has_function_privilege('authenticated','public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)','EXECUTE') and not has_function_privilege('anon','public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)','EXECUTE'))")"
           jq -e '.ready' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --argjson state "$state" '{status:"success",phase:"apply-production-v143",commitSha:$sha,state:$state,productionWritten:true,businessRowsChanged:false,secretsExposed:false}' > "$RUNNER_TEMP/v143-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v143-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v143-apply.json", if-no-files-found: error, retention-days: 90 }
 
   observe-production-v143:
@@ -215,9 +215,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Verify apply evidence and observe v143 read-only
@@ -237,5 +237,5 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('ready',to_regprocedure('public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)') is not null and has_function_privilege('authenticated','public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)','EXECUTE') and not has_function_privilege('anon','public.reschedule_minuta_provider_booking_v143(uuid,date,time without time zone,date,time without time zone)','EXECUTE'))")"
           jq -e '.ready' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --arg apply "$APPLY" --argjson state "$state" '{status:"success",phase:"observe-production-v143",commitSha:$sha,applyRunId:$apply,readOnly:true,productionWritten:false,state:$state}' > "$RUNNER_TEMP/v143-observe.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v143-observe-${{ github.run_id }}", path: "${{ runner.temp }}/v143-observe.json", if-no-files-found: error, retention-days: 90 }

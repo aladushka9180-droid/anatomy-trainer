@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact main commit and required files
         env:
@@ -58,7 +58,7 @@ jobs:
             minuta-online-booking/finance-center-ui-static-test.mjs \
             minuta-online-booking/finance-center-provider-static-test.mjs \
             minuta-online-booking/finance-center-v163-integration-static-test.mjs; do test -s "$file"; done
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: |
           node minuta-online-booking/financial-screen-v163-static-test.mjs
@@ -82,9 +82,9 @@ jobs:
       MINUTA_TEST_MIGRATION_CONFIRM: ${{ vars.MINUTA_TEST_MIGRATION_CONFIRM }}
       PGOPTIONS: "-c statement_timeout=120000 -c lock_timeout=10000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Verify the real provider layout at target widths
@@ -157,7 +157,7 @@ jobs:
         env: { SHA: "${{ inputs.commit_sha }}" }
         run: |
           jq -n --arg sha "$SHA" '{status:"success",phase:"test-v163",commitSha:$sha,cycle:["dependency-setup","apply","integration","repeat-refused","rollback","reapply","integration","baseline-restored"],productionWritten:false,businessRowsChanged:false,testBaselineRestored:true}' > "$RUNNER_TEMP/v163-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v163-test-${{ github.run_id }}", path: "${{ runner.temp }}/v163-test.json", if-no-files-found: error, retention-days: 90 }
 
   validate-production-v163:
@@ -171,9 +171,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Read-only production state
@@ -185,7 +185,7 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('categories',to_regclass('public.organization_finance_categories_v163') is not null,'events',to_regclass('public.organization_finance_category_events_v163') is not null,'expenses',to_regclass('public.financial_manual_expenses_v163') is not null,'read_rpc',to_regprocedure('public.get_minuta_finance_screen_v163(uuid,date,date,uuid,integer,timestamp with time zone,text)') is not null,'write_rpc',to_regprocedure('public.record_minuta_manual_expense_v163(uuid,uuid,text,text,bigint,uuid,date,uuid,uuid)') is not null)")"
           jq -e '([.categories,.events,.expenses,.read_rpc,.write_rpc]|all) or ([.categories,.events,.expenses,.read_rpc,.write_rpc]|any|not)' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --argjson state "$state" '{status:"success",phase:"validate-production-v163",commitSha:$sha,state:$state,readOnly:true,productionWritten:false}' > "$RUNNER_TEMP/v163-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v163-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v163-validation.json", if-no-files-found: error, retention-days: 90 }
 
   apply-production-v163:
@@ -200,9 +200,9 @@ jobs:
       PGSSLMODE: require
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Verify linked backup and proof runs
@@ -253,9 +253,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Observe production without writes

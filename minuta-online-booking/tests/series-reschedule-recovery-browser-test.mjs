@@ -56,7 +56,9 @@ const orgHook = source.slice(orgStart,orgEnd).replace('  onActiveOrganizationCha
 const colorOperationRegistry = source.match(/^const bookingColorOperations = .*;$/m)?.[0];
 assert.ok(colorOperationRegistry, 'Actual per-map operation registry declaration');
 const metadataDependencies = source.includes('// Background replay') ? source.slice(source.indexOf('// Background replay'), source.indexOf('// Local completion ownership')) : '';
-const loader = [metadataDependencies,lifecycle, resetHooks, orgHook, colorConstants, colorOperationRegistry, ...names.map(declaration),
+const historyDependencies = source.includes('const openHistoryViews =')
+  ? source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)')) : '';
+const loader = [historyDependencies,metadataDependencies,lifecycle, resetHooks, orgHook, colorConstants, colorOperationRegistry, ...names.map(declaration),
   declaration('saveBookingColor').replace('function saveBookingColor(', 'function actualSaveBookingColor('),
   declaration('saveBookingNote').replace('function saveBookingNote(', 'function actualSaveBookingNote('),
   listener("document.addEventListener('click', async event => {"),
@@ -102,10 +104,11 @@ async function fixture(holdAt = '') {
   await page.addStyleTag({content:'[hidden]{display:none!important}label{display:block;margin:8px}svg{width:18px;height:18px}button,input,select,textarea{font:16px sans-serif}'});
   await page.addScriptTag({content:`
     var ids=${JSON.stringify(ids)}, responseFixture=${JSON.stringify(reply)}, holdAt=${JSON.stringify(holdAt)};
-    var currentUser={id:'same-provider'}, sessionGeneration=7, activeClientOrganizationId='org-A';
+    var currentUser={id:'same-provider'}, sessionGeneration=7, activeClientOrganizationId='org-A',providerFourController=null;
     var bookingEditTime='', bookingEditSlots=[], bookingEditHour='', editingOfflineBookingId='', newBookingHistoricalMode=false;
     var gestureClickSuppressedUntil=0, writesAllowed=true, trapPortfolioActionFocus=()=>false;
     var organizationFlowController=null;
+    var resetClientCertificates=()=>{},certificateController=null;
     var freeSlotsController={invalidateScope(){}}, providerReadFetch={cancelPendingReads(){}};
     var SCHEDULE_BLOCK_PHONE='0000000000', bookingColors=new Map(), bookingNotes=new Map(), bookingOutcomes=new Map();
     var pendingBookingColors=new Set(), pendingBookingNotes=new Set(), pendingClientNotes=new Map();

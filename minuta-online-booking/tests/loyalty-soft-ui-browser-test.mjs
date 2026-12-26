@@ -39,7 +39,7 @@ try {
     const workspace=document.querySelector('#organizationWorkspace'), nav=document.querySelector('#organizationSectionNav');
     workspace.replaceChildren(nav,panel); workspace.hidden=false; document.querySelector('#organizationLoading').hidden=true;
     for (const button of nav.querySelectorAll('button')) {
-      button.hidden=!['Продажи','Абонементы','Лояльность','Возврат клиентов'].includes(button.textContent.trim());
+      button.hidden=!['Продажи','Абонементы','Сертификаты','Лояльность','Возврат клиентов'].includes(button.textContent.trim());
       button.classList.toggle('active',button.textContent.trim()==='Лояльность');
     }
     document.body.replaceChildren(dashboard); document.documentElement.className='top-level provider-ready';
@@ -82,10 +82,16 @@ try {
   await page.locator('#loyaltyProgramForm button[type="submit"]').click();
   await page.locator('#loyaltySavedSummary').waitFor({state:'visible'});
   assert.equal(await page.locator('#loyaltyProgramForm').isVisible(),false,'Confirmed save collapses setup');
-  assert.match(await page.locator('#loyaltySavedTitle').innerText(),/10 визитов.*10%/);
+  assert.equal(await page.locator('#loyaltySavedTitle').innerText(),'10% скидка');
+  assert.equal(await page.locator('#loyaltySavedGoal').innerText(),'За 10 завершённых визитов');
+  assert.equal(await page.locator('#loyaltySavedDetails').innerText(),'90 дней с выдачи');
+  assert.equal(await page.locator('#loyaltyWorkflowStatus').innerText(),'Включена');
+  assert.equal(await page.locator('#loyaltySavedStatus').count(),1,'One authoritative status survives both view modes');
+  assert.equal(await page.locator('#loyaltyCycleNote').isVisible(),false,'Cycle explanation stays with the editor');
   assert.equal(await page.evaluate(() => document.activeElement.id),'editLoyaltyProgram','Keyboard focus remains visible');
   checks.push('failed save preserves draft; confirmed save collapses and restores visible focus');
   await page.locator('#editLoyaltyProgram').press('Enter');
+  assert.match(await page.locator('#loyaltyCycleNote').innerText(),/Текущие циклы сохраняют прежние правила/);
   assert.equal(await page.locator('#loyaltyRewardTitle').inputValue(),'Спасибо за доверие');
   assert.equal(await page.locator('#loyaltyRewardTerms').inputValue(),'Одна услуга');
   await page.locator('#loyaltyRewardValue').fill('15');
@@ -113,6 +119,38 @@ try {
     window.testState.stats={issued:1,redeemed:0};
     return window.testController.load();
   });
+  const row=page.locator('#loyaltyBalancesList .loyalty-client-row').first();
+  assert.equal(await row.locator('.is-earned').count(),6);
+  assert.notEqual(await row.locator('.is-earned path').first().evaluate(node=>getComputedStyle(node).fill),'none');
+  assert.equal(await row.locator('.ls-track svg').count(),10);
+  assert.equal(await row.locator('small').textContent(),'Награда доступна');
+  await page.evaluate(async () => {
+    window.testState.accounts.push({client_account_id:'long',progress:17,goal_visits:20});
+    window.testState.clients.push({id:'long',client_name:'Длинный цикл'});
+    await window.testController.load();
+  });
+  const long=page.locator('#loyaltyBalancesList .loyalty-client-row').last();
+  assert.equal(await long.locator('progress').getAttribute('max'),'20');
+  assert.equal(await long.locator('progress').getAttribute('value'),'17');
+  assert.equal(await long.locator('small').textContent(),'Ещё 3 визита до награды');
+  await page.evaluate(async () => {
+    window.testState.accounts.pop();
+    window.testState.clients.pop();
+    await window.testController.load();
+  });
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:900});
+    await page.waitForFunction(() => {
+      const nav=document.querySelector('#organizationSectionNav');
+      const active=nav.querySelector('button.active').getBoundingClientRect();
+      const bounds=nav.getBoundingClientRect();
+      return active.width>0 && active.left>=bounds.left-1 && active.right<=Math.min(innerWidth,bounds.right)+1;
+    },null,{timeout:3000});
+    const clients=await page.locator('.loyalty-program-clients').boundingBox();
+    const rewards=await page.locator('.loyalty-program-rewards').boundingBox();
+    assert.ok(width===1440 ? clients.x+clients.width<=rewards.x && clients.y===rewards.y : clients.y+clients.height<=rewards.y);
+  }
+  checks.push('current cycle progress, pending reward, long goal, active tab and responsive columns');
   const widths=[390,760,1440];
   for (const theme of [...themes,'pink-porcelain']) for (const width of widths) {
     await page.setViewportSize({width,height:1000});
@@ -156,7 +194,8 @@ try {
   assert.equal(await page.locator('#loyaltySavedStatus').innerText(),'Включена','Unsaved off keeps actual status');
   await page.locator('#loyaltyProgramForm button[type="submit"]').click();
   await page.locator('#loyaltySavedSummary').waitFor({state:'visible'});
-  assert.match(await page.locator('#loyaltySavedDetails').innerText(),/выключена/);
+  assert.equal(await page.locator('#loyaltySavedStatus').innerText(),'Выключена');
+  assert.equal(await page.locator('#loyaltySavedDetails').innerText(),'90 дней с выдачи','Turning off retains saved reward validity');
   assert.equal(await page.locator('[data-redeem-loyalty-reward]').count(),1,'Switching off retains issued rewards');
   checks.push('mobile disclosure validation; safe preview; all reward kinds; off preserves pending rewards');
   if (output) await writeFile(path.join(output,'verification.json'),JSON.stringify({checks,environment:'isolated fake RPC; production markup, controller and styles',widths},null,2));

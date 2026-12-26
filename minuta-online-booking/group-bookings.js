@@ -34,9 +34,9 @@
     return hours ? `${hours} ч${rest ? ` ${rest} мин` : ''}` : `${rest} мин`;
   }
 
-  function eventDateLabel(item) {
+  function eventDateLabel(item, withYear = false) {
     const date = new Date(`${item.event_date}T12:00:00`);
-    return `${date.toLocaleDateString('ru-RU', { day:'numeric', month:'long', weekday:'long' })}, ${String(item.start_time || '').slice(0,5)}`;
+    return `${date.toLocaleDateString('ru-RU', { day:'numeric', month:'long', weekday:'long', year:withYear ? 'numeric' : undefined })}, ${String(item.start_time || '').slice(0,5)}`;
   }
 
   function createProviderController(options) {
@@ -50,13 +50,142 @@
     let formRevision = 0;
     let pendingSave = null;
     const pendingActions = new Set();
+    const tools = window.MinutaGroupManagement?.create({db,escapeHtml,notify,requireWrites,
+      getScope:()=>({organizationId:organization?.id,userId:getCurrentUser()?.id,generation:getSessionGeneration(),role:organization?.current_role}),
+      reload:()=>load()});
+    const DAY_MS = 86400000;
+    const PAGE_DAYS = 731; // v80 permits 730 days between the two inclusive endpoints.
+    const isoDay = ms => new Date(ms).toISOString().split('T')[0];
+    function period(start, end, page = 0) {
+      const first = Date.parse(start), last = Date.parse(end);
+      const count = Math.ceil(((last - first) / DAY_MS + 1) / PAGE_DAYS);
+      if (count === 1) return {start, end};
+      const from = first + page * PAGE_DAYS * DAY_MS;
+      return {start:isoDay(from), end:isoDay(Math.min(last,from + (PAGE_DAYS - 1) * DAY_MS)),
+        range:{start,end,page,count}};
+    }
+    function defaultView() {
+      const start = new Date(), end = new Date();
+      start.setDate(start.getDate() - 30); end.setDate(end.getDate() + 365);
+      return { start:localIso(start), end:localIso(end), status:'', performer:'', location:'', search:'' };
+    }
+    let view = defaultView();
+    function filteredEvents() {
+      const query = view.search.toLocaleLowerCase('ru');
+      return (Array.isArray(payload?.events) ? payload.events : []).filter(item =>
+        (!view.status || item.status === view.status) && (!view.performer || item.performer_id === view.performer)
+        && (!view.location || item.location_id === view.location)
+        && (!query || `${item.title || ''} ${item.description || ''}`.toLocaleLowerCase('ru').includes(query)));
+    }
+    function filtersMarkup() {
+      const bounds = view.range || view;
+      const label = date => date.split('-').reverse().join('.');
+      const dates = view.start === view.end ? label(view.start) : label(view.start) + ' — ' + label(view.end);
+      const choices = (rows, selected) => rows.map(row => `<option value="${escapeHtml(row.id)}"${row.id === selected ? ' selected' : ''}>${escapeHtml(row.name)}</option>`).join('');
+      return `<details class="group-event-filters"><summary>Период и фильтры</summary><form data-group-filters>
+        <label>С даты<input name="start" type="date" required value="${escapeHtml(bounds.start)}"></label>
+        <label>По дату<input name="end" type="date" required value="${escapeHtml(bounds.end)}"></label>
+        <label>Статус<select name="status"><option value="">Все статусы</option>${choices([{id:'draft',name:'Черновик'},{id:'published',name:'Опубликовано'},{id:'closed',name:'Набор закрыт'},{id:'cancelled',name:'Отменено'}],view.status)}</select></label>
+        <label>Специалист<select name="performer"><option value="">Все доступные</option>${choices(payload?.performers || [],view.performer)}</select></label>
+        <label>Филиал<select name="location"><option value="">Все доступные</option>${choices(payload?.locations || [],view.location)}</select></label>
+        <label>Название<input name="search" maxlength="120" value="${escapeHtml(view.search)}"></label>
+        <button type="submit" class="secondary-button">Показать</button><button type="button" class="secondary-button" data-group-filter-reset>Сбросить</button>
+        <p>Длинные периоды открываются частями до двух лет.</p>
+      </form></details>
+      <div class="group-period" role="group" aria-label="Страницы архива">
+        <button type="button" class="secondary-button" data-group-period="-1" aria-label="Предыдущий период"${view.range?.page === 0 ? ' disabled' : ''}>Раньше</button>
+        <span aria-live="polite">${dates}${view.range ? `<br>Часть ${bounds.page + 1} из ${bounds.count}` : ''}</span>
+        <button type="button" class="secondary-button" data-group-period="1" aria-label="Следующий период"${view.range && bounds.page + 1 === bounds.count ? ' disabled' : ''}>Позже</button>
+      </div>`;
+    }
+    async function shiftPeriod(direction) {
+      if (available !== 'ready' || ![-1,1].includes(direction)) return;
+      if (view.range) {
+        const {start,end,page,count} = view.range;
+        if (page + direction < 0 || page + direction >= count) return;
+        view = {...view, ...period(start,end,page + direction)};
+      } else {
+        // Use whole calendar days, even across DST.
+        const start = Date.parse(view.start), end = Date.parse(view.end);
+        const offset = direction * (end - start + DAY_MS);
+        const dates = [start + offset, end + offset].map(isoDay);
+        if (dates.some(date => date.length !== 10 || date.startsWith('0000'))) return;
+        view = { ...view, start:dates[0], end:dates[1] };
+      }
+      const result = await load();
+      if (result.ok) {
+        const list = $('#groupEventsList');
+        const next = list?.querySelector(`[data-group-period="${direction}"]:enabled`) || list?.querySelector('[data-group-period]:enabled');
+        next?.focus({preventScroll:true});
+      }
+    }
+    async function applyFilters(event) {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(event.target));
+      const valid = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && !date.startsWith('0000')
+        && Number.isFinite(Date.parse(date)) && isoDay(Date.parse(date)) === date;
+      if (!valid(values.start) || !valid(values.end) || values.end < values.start) {
+        notify('Проверьте даты начала и окончания периода.'); return;
+      }
+      view = { ...period(values.start,values.end),status:values.status || '',performer:values.performer || '',location:values.location || '',search:String(values.search || '').trim().slice(0,120) };
+      await load();
+    }
+
+    async function loadAudit(details, more = false) {
+      if (!details?.open || !['owner','admin'].includes(organization?.current_role) || available !== 'ready') return;
+      const scope = scopeSnapshot(), eventId = details.dataset.groupAudit;
+      if (!(payload?.events || []).some(item => item.id === eventId)) return;
+      const target = details.querySelector('[data-group-audit-rows]');
+      if (!target || target.dataset.loading || (more ? !target.dataset.before : target.dataset.loaded)) return;
+      const button = target.querySelector?.('[data-group-audit-more]');
+      target.dataset.loading = 'true';
+      if (button) button.disabled = true;
+      else target.textContent = 'Загружаем историю…';
+      try {
+        // Keep bigint ids exact. A newer insertion must not shift an older page.
+        const query = db.from('group_booking_audit_log').select('id::text,action,created_at')
+          .eq('organization_id',scope.organizationId).eq('event_id',eventId).order('id',{ascending:false});
+        if (more) query.lt('id',target.dataset.before);
+        const size = 20;
+        const {data,error} = await query.limit(size + 1);
+        if (!scopeIsCurrent(scope) || !target.isConnected) return;
+        if (error || !Array.isArray(data)) throw error || Error('invalid_audit');
+        let last = target.dataset.before;
+        for (const row of data) {
+          if (!/^\d+$/.test(row.id) || (typeof row.id === 'number' && !Number.isSafeInteger(row.id))
+              || (last && BigInt(row.id) >= BigInt(last))) throw Error('invalid_audit_order');
+          last = row.id;
+        }
+        const labels = {group_event_created:'Событие создано',group_event_updated:'Событие изменено',group_event_status_changed:'Статус события изменён',group_participant_public_booked:'Участник записан',group_participant_status_changed:'Статус участника изменён'};
+        const rows = data.slice(0,size);
+        const markup = rows.map(row => `<li><time>${escapeHtml(new Date(row.created_at).toLocaleString('ru-RU'))}</time> · ${escapeHtml(labels[row.action] || row.action)}</li>`).join('');
+        if (more) target.querySelector('ol').insertAdjacentHTML('beforeend',markup);
+        else target.innerHTML = rows.length ? `<ol>${markup}</ol>` : 'История пока пуста.';
+        if (data.length > size) {
+          target.dataset.before = String(rows.at(-1).id);
+          if (button) button.textContent = 'Показать ещё';
+          else target.insertAdjacentHTML('beforeend','<button type="button" class="secondary-button" data-group-audit-more>Показать ещё</button>');
+        } else {
+          delete target.dataset.before;
+          button?.remove();
+        }
+        target.dataset.loaded = 'true';
+      } catch {
+        if (!scopeIsCurrent(scope) || !target.isConnected) return;
+        if (button) button.textContent = 'Повторить загрузку';
+        else target.textContent = 'История не загрузилась. Закройте и откройте её для повторной попытки.';
+      } finally {
+        delete target.dataset.loading;
+        if (button) button.disabled = false;
+      }
+    }
 
     function scopeSnapshot() {
-      return { organizationId:organization?.id, userId:getCurrentUser()?.id, generation:getSessionGeneration(), revision:scopeRevision };
+      return { organizationId:organization?.id, role:organization?.current_role, userId:getCurrentUser()?.id, generation:getSessionGeneration(), revision:scopeRevision };
     }
 
     function scopeIsCurrent(scope) {
-      return Boolean(scope.organizationId && organization?.id === scope.organizationId && scope.revision === scopeRevision && sessionIsCurrent(scope.userId, scope.generation));
+      return Boolean(scope.organizationId && organization?.id === scope.organizationId && organization?.current_role === scope.role && scope.revision === scopeRevision && sessionIsCurrent(scope.userId, scope.generation));
     }
 
     function invalidateForm() {
@@ -78,6 +207,7 @@
     }
 
     function reset() {
+      tools?.reset();
       revision += 1;
       scopeRevision += 1;
       invalidateForm();
@@ -85,14 +215,17 @@
       organization = null;
       payload = null;
       available = null;
+      view = defaultView();
       render();
     }
 
     function setOrganization(next) {
-      const changed = next?.id !== organization?.id;
+      const changed = next?.id !== organization?.id || next?.current_role !== organization?.current_role;
       organization = next || null;
       if (!organization) return reset();
       if (changed) {
+        tools?.reset();
+        view = defaultView();
         scopeRevision += 1;
         invalidateForm();
         $('#groupEventDialog')?.close();
@@ -109,16 +242,14 @@
       if (!userId || !organization?.id) return { ok:false, optional:true };
       available = 'loading';
       render();
-      const start = new Date();
-      start.setDate(start.getDate() - 30);
-      const end = new Date();
-      end.setDate(end.getDate() + 365);
       const scope = scopeSnapshot();
-      const { data, error } = await callRpc(db, 'get_minuta_group_booking_admin', {
+      const { data, error } = await (tools ? tools.workspace({
+        p_organization:organization.id,p_start:view.start,p_end:view.end
+      }) : callRpc(db, 'get_minuta_group_booking_admin', {
         p_organization:organization.id,
-        p_start:localIso(start),
-        p_end:localIso(end)
-      });
+        p_start:view.start,
+        p_end:view.end
+      }));
       if (!sessionIsCurrent(userId, generation) || !scopeIsCurrent(scope) || currentRevision !== revision) return { ok:false, optional:true, stale:true };
       if (error) {
         available = isMissingRpc(error, 'get_minuta_group_booking_admin') ? 'unsupported' : 'error';
@@ -163,26 +294,31 @@
         list.innerHTML = '<div class="provider-empty"><strong>Групповые события временно недоступны</strong><small>Обычные записи продолжают работать.</small></div>';
         return;
       }
-      const events = Array.isArray(payload?.events) ? payload.events : [];
-      list.innerHTML = events.length ? events.map(eventMarkup).join('') : '<div class="provider-empty"><strong>Групповых событий пока нет</strong><small>Создайте занятие, консультацию или другой сеанс с ограниченным числом мест.</small></div>';
+      const events = filteredEvents();
+      const participants = events.flatMap(item => Array.isArray(item.participants) ? item.participants : []);
+      list.innerHTML = (tools?.header(payload) || '') + filtersMarkup() + `<p role="status">${view.range ? 'В этой части · ' : ''}Событий: ${events.length} · Действующих участников: ${participants.filter(p => p.status !== 'cancelled').length} · Посетили: ${participants.filter(p => p.status === 'attended').length} · Не пришли: ${participants.filter(p => p.status === 'no_show').length}</p>`
+        + (events.length ? events.map(eventMarkup).join('') : '<div class="provider-empty"><strong>В выбранном периоде событий не найдено</strong><small>Измените период или фильтры либо создайте новое событие.</small></div>');
       applyWriteAvailability?.();
+      tools?.bind(panel,payload);
     }
 
     function eventMarkup(item) {
       const participants = Array.isArray(item.participants) ? item.participants : [];
       const active = participants.filter(entry => entry.status !== 'cancelled');
       const statusLabel = ({ draft:'Черновик', published:'Опубликовано', closed:'Набор закрыт', cancelled:'Отменено' })[item.status] || item.status;
-      return `<article class="group-event-card status-${escapeHtml(item.status)}">
-        <div class="group-event-head"><div><small>${escapeHtml(eventDateLabel(item))}</small><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.performer_name)} · ${escapeHtml(item.location_name)} · ${escapeHtml(durationLabel(item.duration_minutes))}</p></div><span>${active.length}/${Number(item.capacity || 0)}</span></div>
+      return `<article class="group-event-card status-${escapeHtml(item.status)}${item.hidden ? ' is-hidden-group-event' : ''}">
+        <div class="group-event-head"><div><small>${escapeHtml(eventDateLabel(item, true))}</small><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.performer_name)} · ${escapeHtml(item.location_name)} · ${escapeHtml(durationLabel(item.duration_minutes))}</p></div><span>${active.length}/${Number(item.capacity || 0)}</span></div>
         ${item.description ? `<p class="group-event-description">${escapeHtml(item.description)}</p>` : ''}
-        <div class="group-event-actions"><span class="booking-status">${escapeHtml(statusLabel)}</span><button class="secondary-button" type="button" data-edit-group-event="${escapeHtml(item.id)}" data-group-booking-write>Изменить</button>${item.status === 'published' ? `<button class="secondary-button" type="button" data-group-event-status="closed" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Закрыть набор</button>` : item.status === 'draft' || item.status === 'closed' ? `<button class="secondary-button" type="button" data-group-event-status="published" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Опубликовать</button>` : ''}${item.status !== 'cancelled' ? `<button class="danger" type="button" data-group-event-status="cancelled" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : ''}</div>
-        <details class="group-participants"><summary><span>Участники</span><strong>${participants.length}</strong></summary><div>${participants.length ? participants.map(participantMarkup).join('') : '<p class="group-participant-empty">Пока никто не записался.</p>'}</div></details>
+        <div class="group-event-actions"><span class="booking-status">${escapeHtml(statusLabel)}${item.hidden ? ' · Скрыто' : ''}</span>${!item.hidden ? `<button class="secondary-button" type="button" data-edit-group-event="${escapeHtml(item.id)}" data-group-booking-write>Изменить</button>${item.status === 'published' ? `<button class="secondary-button" type="button" data-group-event-status="closed" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Закрыть набор</button>` : item.status === 'draft' || item.status === 'closed' ? `<button class="secondary-button" type="button" data-group-event-status="published" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Опубликовать</button>` : ''}${item.status !== 'cancelled' ? `<button class="danger" type="button" data-group-event-status="cancelled" data-event-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : ''}` : ''}</div>
+        ${tools?.event(item,payload) || ''}
+        <details class="group-participants"><summary><span>Участники</span><strong>${participants.length}</strong></summary><div>${participants.length ? participants.map(p=>participantMarkup(p,item)).join('') : '<p class="group-participant-empty">Пока никто не записался.</p>'}</div></details>
+        ${['owner','admin'].includes(organization?.current_role) ? `<details data-group-audit="${escapeHtml(item.id)}"><summary>История изменений</summary><div data-group-audit-rows role="status"></div></details>` : ''}
       </article>`;
     }
 
-    function participantMarkup(item) {
+    function participantMarkup(item, group) {
       const statusLabel = ({ confirmed:'Участвует', cancelled:'Отменён', attended:'Посетил', no_show:'Не пришёл' })[item.status] || item.status;
-      return `<article class="group-participant status-${escapeHtml(item.status)}"><div><strong>${escapeHtml(item.name)}</strong><a href="tel:${escapeHtml(String(item.phone || '').replace(/[^+0-9]/g,''))}">${escapeHtml(item.phone)}</a>${item.comment ? `<p><b>Комментарий:</b> ${escapeHtml(item.comment)}</p>` : ''}<small>${escapeHtml(statusLabel)}</small></div><div>${item.status !== 'cancelled' ? `<button type="button" data-group-participant-status="attended" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Посетил</button><button type="button" data-group-participant-status="no_show" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Не пришёл</button><button type="button" data-group-participant-status="cancelled" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : `<button type="button" data-group-participant-status="confirmed" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Вернуть</button>`}</div></article>`;
+      return `<article class="group-participant status-${escapeHtml(item.status)}"><div><strong>${escapeHtml(item.name)}</strong><a href="tel:${escapeHtml(String(item.phone || '').replace(/[^+0-9]/g,''))}">${escapeHtml(item.phone)}</a>${item.comment ? `<p><b>Комментарий:</b> ${escapeHtml(item.comment)}</p>` : ''}<small>${escapeHtml(statusLabel)}</small>${tools?.participant(item,group,payload)||''}</div><div>${!group?.hidden ? (item.status !== 'cancelled' ? `<button type="button" data-group-participant-status="attended" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Посетил</button><button type="button" data-group-participant-status="no_show" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Не пришёл</button><button type="button" data-group-participant-status="cancelled" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Отменить</button>` : `<button type="button" data-group-participant-status="confirmed" data-participant-id="${escapeHtml(item.id)}" data-group-booking-write>Вернуть</button>`) : ''}</div></article>`;
     }
 
     function populateEventForm(item = null) {
@@ -294,7 +430,14 @@
       $('#groupEventForm')?.addEventListener('submit', saveEvent);
       $('#closeGroupEventDialog')?.addEventListener('click', () => { invalidateForm(); $('#groupEventDialog').close(); });
       $('#groupEventDialog')?.addEventListener('cancel', invalidateForm);
+      $('#groupEventsPanel')?.addEventListener('submit', event => { if (event.target.matches('[data-group-filters]')) void applyFilters(event); });
+      $('#groupEventsPanel')?.addEventListener('toggle', event => { if (event.target.matches('[data-group-audit]')) void loadAudit(event.target); }, true);
       $('#groupEventsPanel')?.addEventListener('click', event => {
+        const period = event.target.closest('[data-group-period]');
+        if (period) { void shiftPeriod(Number(period.dataset.groupPeriod)); return; }
+        const more = event.target.closest('[data-group-audit-more]');
+        if (more) { void loadAudit(more.closest('[data-group-audit]'),true); return; }
+        if (event.target.closest('[data-group-filter-reset]')) { view = defaultView(); void load(); return; }
         const edit = event.target.closest('[data-edit-group-event]');
         const eventStatus = event.target.closest('[data-group-event-status]');
         const participantStatus = event.target.closest('[data-group-participant-status]');

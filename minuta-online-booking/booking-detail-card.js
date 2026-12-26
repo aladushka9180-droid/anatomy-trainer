@@ -41,6 +41,30 @@
     details.classList.add('detail-card-row');
     details.open = false;
   }
+  function renderSync(paymentCopy, outcome) {
+    if (!paymentCopy || !outcome) return;
+    paymentCopy.querySelector('.detail-card-sync, .detail-card-automatic')?.remove();
+    if (outcome._sync_pending) {
+      const sync = textElement('span', 'detail-card-sync', '');
+      const syncCopy = textElement('span', '', 'Сохранено на устройстве');
+      const error = String(outcome._sync_error || '');
+      const reason = /insufficient_inventory_stock/.test(error) ? 'Недостаточно материалов на складе. Проверьте остатки и нормы расхода.'
+        : /manual_outcome_conflict/.test(error) ? 'На сервере другой результат. Проверьте его перед сохранением.'
+        : /actual_duration_required/.test(error) ? 'Укажите фактическую длительность визита.'
+        : /42501|access_denied|permission denied/i.test(error) ? 'Недостаточно прав для сохранения визита.'
+        : /offline|failed to fetch|networkerror|timeout/i.test(error) ? 'Нет связи с сервером.'
+        : error ? 'Сервер не подтвердил сохранение. Проверьте результат визита.' : '';
+      syncCopy.append(textElement('span', '', 'Ожидает синхронизации'));
+      if (reason) syncCopy.append(textElement('span', '', reason));
+      sync.append(icon('cloud'), syncCopy);
+      paymentCopy.append(sync);
+    } else if (outcome.completion_source === 'auto') {
+      paymentCopy.append(textElement('span', 'detail-card-automatic', 'Учтён автоматически'));
+    }
+  }
+  function refreshSync(sheet, outcome) {
+    renderSync(sheet?.querySelector('.booking-outcome-disclosure .detail-card-row-copy'), outcome);
+  }
   function render({ sheet, item, outcome, dateLabel, receivedLabel }) {
     if (!sheet || item?.is_imported_history) return;
     const content = sheet.querySelector('#bookingSheetContent');
@@ -88,6 +112,14 @@
     if (repeat && !find('[data-booking-status="confirmed"]')) {
       repeat.classList.remove('secondary-button');
       repeat.classList.add('primary');
+      if (message && find('[data-commerce-booking-sale]')) {
+        actions.classList.add('detail-card-quick-actions');
+        actions.prepend(repeat);
+        message.setAttribute('aria-label', 'Написать клиенту');
+        for (const node of message.childNodes) {
+          if (node.nodeType === 3 && node.textContent.trim() === 'Написать клиенту') node.textContent = 'Написать';
+        }
+      }
     }
     const secondary = find('.booking-sheet-secondary');
     const services = find('.booking-session-summary');
@@ -110,15 +142,7 @@
       const value = textElement('span', '', state);
       detailRow(payment, 'Результат и оплата', 'card', value);
       const paymentCopy = payment.querySelector('.detail-card-row-copy');
-      if (outcome._sync_pending) {
-        const sync = textElement('span', 'detail-card-sync', '');
-        const syncCopy = textElement('span', '', 'Сохранено на устройстве');
-        syncCopy.append(textElement('span', '', 'Ожидает синхронизации'));
-        sync.append(icon('cloud'), syncCopy);
-        paymentCopy.append(sync);
-      } else if (outcome.completion_source === 'auto') {
-        paymentCopy.append(textElement('span', 'detail-card-automatic', 'Учтён автоматически'));
-      }
+      renderSync(paymentCopy, outcome);
       services ? services.after(payment) : secondary.prepend(payment);
     }
     const labels = find('.booking-labels-disclosure');
@@ -148,5 +172,5 @@
     for (const group of content.querySelectorAll('.booking-message-actions')) if (!group.children.length) group.remove();
     find('.booking-delete-action')?.prepend(icon('trash'));
   }
-  window.PrimeTimeBookingDetailCard = Object.freeze({ render });
+  window.PrimeTimeBookingDetailCard = Object.freeze({ render, refreshSync });
 })();

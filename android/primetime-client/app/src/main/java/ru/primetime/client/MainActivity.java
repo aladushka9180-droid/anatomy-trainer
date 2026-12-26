@@ -1,14 +1,20 @@
 package ru.primetime.client;
 
-import android.app.Activity;
 import android.Manifest;
+import android.annotation.TargetApi;
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -16,10 +22,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final int MICROPHONE_PERMISSION_REQUEST = 4105;
+    private static final int PAGE_BACKGROUND = Color.rgb(255, 249, 250);
 
     private WebView webView;
     private NativeVoiceBridge nativeVoiceBridge;
@@ -30,14 +38,64 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(Color.rgb(26, 73, 89));
         configureWebView();
-        setContentView(webView, new ViewGroup.LayoutParams(
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(PAGE_BACKGROUND);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            applyEdgeToEdgeInsets(root);
+        }
+        root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+        setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        configureSystemBars();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            root.requestApplyInsets();
+        }
         if (savedInstanceState == null) webView.loadUrl(NavigationPolicy.START_URL);
         else webView.restoreState(savedInstanceState);
+    }
+
+    private void configureSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                int appearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(appearance, appearance);
+            }
+            return;
+        }
+        getWindow().setStatusBarColor(PAGE_BACKGROUND);
+        getWindow().setNavigationBarColor(PAGE_BACKGROUND);
+        View decorView = getWindow().getDecorView();
+        decorView.setSystemUiVisibility(
+                decorView.getSystemUiVisibility()
+                        | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        );
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private void applyEdgeToEdgeInsets(FrameLayout root) {
+        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            Insets systemBars = windowInsets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsets.Type.ime());
+            view.setPadding(
+                    systemBars.left,
+                    systemBars.top,
+                    systemBars.right,
+                    Math.max(systemBars.bottom, ime.bottom)
+            );
+            return WindowInsets.CONSUMED;
+        });
     }
 
     private void configureWebView() {

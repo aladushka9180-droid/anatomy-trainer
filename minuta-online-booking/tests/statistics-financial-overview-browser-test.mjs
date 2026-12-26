@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { statisticsAuditViewSource } from './statistics-provider-source.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => readFileSync(resolve(root, name), 'utf8');
@@ -72,7 +73,7 @@ try {
       financeController.setOrganization(reportOrganization());
       document.querySelectorAll('[data-report-view]').forEach(button=>button.addEventListener('click',()=>{document.querySelector('#analyticsView').dataset.reportTab=button.dataset.reportView;document.querySelectorAll('[data-report-view]').forEach(tab=>{tab.classList.toggle('active',tab===button);tab.toggleAttribute('aria-current',tab===button);});}));
     ` });
-    await page.addScriptTag({ content:read('statistics-audit-provider.js') });
+    await page.addScriptTag({ content:statisticsAuditViewSource() });
     const loaded = await Promise.race([
       page.waitForFunction(() => document.querySelector('#reportFinanceOverview [data-finance-received]')?.textContent === '0\u00a0₽').then(() => ({ ready:true })),
       pageError
@@ -88,7 +89,7 @@ try {
       return { overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,
         cardBottom:overview.querySelector('[data-finance-goods]').getBoundingClientRect().bottom,
         commandTop:document.querySelector('#reportVisitOverview').getBoundingClientRect().top,
-        cards:[...overview.querySelectorAll('[data-finance-detail]')].map(node=>node.getBoundingClientRect().height) };
+        cards:[...overview.querySelectorAll('[data-finance-detail]')].filter(node=>node.getClientRects().length).map(node=>node.getBoundingClientRect().height) };
     });
     assert.ok(geometry.overflow <= 1, `${width}: overflow`);
     assert.ok(geometry.cardBottom < geometry.commandTop, 'financial amounts precede visits and goals');
@@ -107,7 +108,7 @@ try {
     assert.equal(await page.locator('#reportFinanceOverview [data-finance-received]').innerText(), '2\u00a0000\u00a0₽');
     assert.equal(await page.locator('#reportFinanceOverview [data-finance-expense]').innerText(), '10\u00a0000\u00a0₽');
     assert.equal(await page.locator('#reportFinanceOverview [data-finance-rent]').innerText(), '10\u00a0000\u00a0₽');
-    assert.equal(await page.locator('#reportFinanceOverview [data-finance-profit]').innerText(), '—', 'profit still requires cost completeness');
+    assert.equal(await page.locator('#reportFinanceOverview [data-finance-profit]').innerText(), '−8\u00a0000\u00a0₽', 'known cash result is shown under its explicit cash-result label');
     await page.locator('#reportFinanceOverview [data-finance-detail="rent"]').click();
     assert.match(await page.locator('[data-finance-detail-body]').innerText(), /уже включена/);
     assert.match(await page.locator('[data-finance-detail-scope]').innerText(), /1 октября 2026.*2 октября 2026/);

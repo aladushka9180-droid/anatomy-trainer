@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit and phase
         env:
@@ -67,7 +67,7 @@ jobs:
             minuta-online-booking/tests/booking-atomic-create-v153-integration.sql; do
             test -s "$file"
           done
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: node minuta-online-booking/tests/booking-atomic-v152-v153-release-static-test.mjs
       - run: node minuta-online-booking/scripts/booking-atomic-v152-v153-contract.mjs >/dev/null
@@ -85,9 +85,9 @@ jobs:
       MINUTA_TEST_MIGRATION_CONFIRM: MIGRATE_ONLY_ISOLATED_TEST_DATABASE
       PGOPTIONS: -c statement_timeout=120000 -c lock_timeout=10000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply twice, integrate, reverse rollback and reapply
@@ -137,7 +137,7 @@ jobs:
               contracts:$contracts,before:$before,after:$after,
               coverage:["apply-twice","v152-integration","v153-integration","reverse-rollback","reapply","acl","business-counts"]}' \
             > "$RUNNER_TEMP/v152-v153-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: "v152-v153-test-${{ github.run_id }}"
           path: "${{ runner.temp }}/v152-v153-test.json"
@@ -156,9 +156,9 @@ jobs:
       PGSSLMODE: require
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate production prerequisites read-only
@@ -182,7 +182,7 @@ jobs:
             '{status:"success",phase:"validate-production-v152-v153",commitSha:$sha,readOnly:true,
               productionWritten:false,contracts:$contracts,state:$state,counts:$counts,v151Exact:true}' \
             > "$RUNNER_TEMP/v152-v153-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: "v152-v153-validation-${{ github.run_id }}"
           path: "${{ runner.temp }}/v152-v153-validation.json"
@@ -200,9 +200,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - name: Verify isolated test, validation, fresh encrypted backup and linked offline restore
         env:
@@ -295,7 +295,7 @@ jobs:
               businessRowsChanged:false,externalMessagesSent:false,paymentsCharged:false,
               contracts:$contracts,before:$before,after:$after,stateBefore:$stateBefore,stateAfter:$stateAfter}' \
             > "$RUNNER_TEMP/v152-v153-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: "v152-v153-apply-${{ github.run_id }}"
           path: "${{ runner.temp }}/v152-v153-apply.json"
@@ -314,9 +314,9 @@ jobs:
       PGSSLMODE: require
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Observe exact production state read-only
@@ -365,7 +365,7 @@ jobs:
               businessRowsChanged:false,externalMessagesSent:false,paymentsCharged:false,
               stateStart:$stateStart,stateEnd:$stateEnd,countsStart:$countsStart,countsEnd:$countsEnd}' \
             > "$RUNNER_TEMP/v152-v153-observation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: "v152-v153-observation-${{ github.run_id }}"
           path: "${{ runner.temp }}/v152-v153-observation.json"

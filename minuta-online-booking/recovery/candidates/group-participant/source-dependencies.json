@@ -1,0 +1,307 @@
+{
+  "sha": "242ffc8d9bf87582a8e3d7bd85de4357a8646695",
+  "proof": "Git source dependency inventory; not installed catalog, SQL qualification or live proof",
+  "dependencies": [
+    {
+      "file": "minuta-online-booking/supabase-migration-v46.sql",
+      "blob": "442cdcd19062e337239a24d508dc844fbd498c72",
+      "sha256": "9723c46b893dd86f5d0e8a128abfe1456983373e23719d5fd17e1a1d4311629c"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v47.sql",
+      "blob": "3eb3de78b9aef58ed45183756b3fbf89d9484245",
+      "sha256": "1a13b5eeb7fafb2aea973368b4fb8f01c918332caf927ccc7a9a9d09fc889692"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v65.sql",
+      "blob": "3109e5689bbc851957818e246b6bd2766ce667fe",
+      "sha256": "05b44914413069dcf8ab9ebfffe7a88254a3af879d71cb2028c61b07d83f16f8"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v71.sql",
+      "blob": "ed071f4d299e9b19c99fb17f522b84bb7fc2c7d3",
+      "sha256": "89d3084a09dca8aa0f20ea6494bd4cdadb1e87baa9fe96c35b5f348b5737415a"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v76.sql",
+      "blob": "18a4eb17476c2c81c04ca44815f1cf4680b70ccc",
+      "sha256": "1e2914debd15dd1d724b96e2f32ca6c6852324f15c2ba3552bbc3053e043676a"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v80.sql",
+      "blob": "44e958511e3058d64137ae5b5ff25df202406f1f",
+      "sha256": "13e03ad4f7541b7bb0ef45d93d35bb433e8cd22404688d102e4654f34d975dc8"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v85.sql",
+      "blob": "e18489bba27dc38af0ee3e52d25b2746af944863",
+      "sha256": "50dc31e5a0aad4f5894b01563852643cf3111c8b68a59b149f33cd2911d86125"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v88.sql",
+      "blob": "b82d443cb6c50a8b0614cf99f787add38da5714c",
+      "sha256": "d937afa8113a4d7d6272bb7e0c26af3ceb0eabcb79c1b2390f6bebb5bf11f9ea"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v89.sql",
+      "blob": "13c9d5d8403b448b22a9eaf238c58a5700f7cdb8",
+      "sha256": "231d3020532045650419315f0c6b9e872b3dce52f3a016f5cbb620caa7683e33"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v98.sql",
+      "blob": "6053c60ed62920c1bd53b46c7bd4af1b114f32c2",
+      "sha256": "8406724de3487cc2954c03deb425aeed4e520e03e350bad8839cb26dd4e6fb7e"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v100.sql",
+      "blob": "eea8e789963caaed060ceb788034a59f5b8c8139",
+      "sha256": "831c4e8bf8e5fe0d5770e986ecac81b76d22904f813b59c9541ac42f90420977"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v102.sql",
+      "blob": "17e3faefb03f37210694d682dd9101d0d212d475",
+      "sha256": "95e4796f8830d747acb1436a220f33890bbce22f563aeeb07bd1c763f1573826"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v114.sql",
+      "blob": "de4eb5b06b5409eae11dfdc5a08db5205b762d9c",
+      "sha256": "bd179a3978ea91b7869f0cadeb82b94b673e2a0935b6414269f7166952513247"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v123.sql",
+      "blob": "30154807b842421f58d46e308a72d0ddc800482f",
+      "sha256": "1355bbe340e228ebdf75b4e7c56de1f611029d4f008e75c75946217ba895a5ff"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v125.sql",
+      "blob": "1004c8bb7f4ed9d661b39bbb446c3c870f84516c",
+      "sha256": "2e262c2b79df9222f563399e80861696fdbc531d1577f81585914e39046447de"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "blob": "58c98968b75fb89fcbc5bf1d9871687eede20f91",
+      "sha256": "c0a56fe2c4583deb7e7a085a525b6b2e084cb9c7bf1beedf3cafe7d4b5519226"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v128.sql",
+      "blob": "acce942770ca6e281037145236b5aa22f4567957",
+      "sha256": "22bfcf4068ee9afc7a03371512e4341523754a1efc21a169b572f372d09b4454"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "blob": "d200c28d3dee6756efe1b883de5696603deb359d",
+      "sha256": "ba9780506f82b7878d59c2776c515ff7961cd7e627fbd8413d54385dcc20e8ae"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v132.sql",
+      "blob": "83b2201edb72675b281ea1aec5c472ebc1cc47d1",
+      "sha256": "7cd28dbf065686ba686a59755ea7731edcbbcb4a45cd47c03af450437ada0b4d"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v133.sql",
+      "blob": "9b6b554880d8e0d5c1b582400f9fe56d487d7bed",
+      "sha256": "cc274101998a99deaa3e638ab8a4392781af617824730d92a586eff30e62d52d"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v136.sql",
+      "blob": "1f8ec8120ad3a0b52809af3d9a8404f844857872",
+      "sha256": "1f1ed4976eb55b6a2034e5bc3c4c9b3f7fe1237f83e20d9e94ed273c02031afb"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v141.sql",
+      "blob": "6c40afd7507f4524c4fb71e7ceb71a0c643fda1e",
+      "sha256": "81b950d6ac4c1a3825a82ced8e308060e7aacb6786f78421382464e71c44765b"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v142.sql",
+      "blob": "6299871fbbf3d99f2097b3fca599b50efbbfa385",
+      "sha256": "8f79da742ef5c1e45ad2e6fc7da495c51e3c5eef361d400ca7925d9aa34af52a"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v147.sql",
+      "blob": "416ff82050a4f8fa15eb5db3c945e6c0eebbaa0f",
+      "sha256": "afdf7772a7a6ec9dd77af8970e32d089a2bf704c3de4653b5b32ec1b1a165581"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v148.sql",
+      "blob": "89c76d51693022e6264c077589e7ed3c983e627d",
+      "sha256": "48b781979f10f4c08325d60554155d598e4b082ce9d5c1e4280b2284608528f2"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v149.sql",
+      "blob": "e048681f5d0a71d1ad6e5a5626101f6135fbfa66",
+      "sha256": "a38d3d03651897dbc21daefcb849837d65e0f6f8d2bbab52feeff8bed683ed37"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v151.sql",
+      "blob": "0ddb64171a2622e5513e3e363b0f2e6db2a952dd",
+      "sha256": "afa39e74b6606b0dd6e7cf9a36f982c240bd40c4d4044cc889358312e9f0cb4b"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v163.sql",
+      "blob": "4136754d46280418207f4091c3a41c04ae908548",
+      "sha256": "978fef74f4931e273072192ca9b4e06a95207f96424df8b9b4ee656b213d2097"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v169.sql",
+      "blob": "0ade71123a54fa52614bb459214449f38912da27",
+      "sha256": "e027b2e1d373ce96cfc5f601a81d62f3f3979c720437e6b4186e05077cf83dd7"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v201-branch-finance.sql",
+      "blob": "a45d1bcba55c37ef683b692cfc1c667d42043ce9",
+      "sha256": "3126caa9ac29e7bfe7a28a4f3350aaf356e12438fb53a18c55d63c32b8e9bbcd"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v202-payroll.sql",
+      "blob": "e77f0163b46f6d7079cdaa83ccc8283274e8fffe",
+      "sha256": "0ba3b1ef6dc679e7d4c3990e09b58a58657dffc43d0ec903d5d37678ddbaf908"
+    },
+    {
+      "file": "minuta-online-booking/supabase-migration-v204-manual-expense-edit.sql",
+      "blob": "294f5ac6fa34abe4edcd3af90fe6be5b8db204cb",
+      "sha256": "43f14a5257189a400b388b61b981079f471e1e0141ad215fa1eaef8da4f4c0d7"
+    },
+    {
+      "file": "supabase/functions/notification-dispatcher/index.ts",
+      "blob": "2e6455ba221390d81174dd6f13cfecf173a70718",
+      "sha256": "16c01507e04bcbee8cde911060583845c8cccd3483993dd5c883f898c8b0e2ec"
+    },
+    {
+      "file": "supabase/functions/notification-dispatcher/adapters.ts",
+      "blob": "0c06fb637f434f6dfb5bed24020ca4c52e229a44",
+      "sha256": "01097b48880170c2815cb648bcb55b289c54f84c7e49335e17202ab1e1f6fc7e"
+    },
+    {
+      "file": "supabase/functions/process-notifications/index.ts",
+      "blob": "fdd8b4608c1e11cbaa875087ffc114e8033302c0",
+      "sha256": "0292a0be506968f5117e8aafed65bf3349bd064117bdf37c4ae7ba10bffc0cc1"
+    },
+    {
+      "file": "minuta-online-booking/finance-center.js",
+      "blob": "0cacc7c244fc4ad8903b11e68c99cb69c9a7b134",
+      "sha256": "0dc59d95ec326dc556ec9c0d93517428dee33497ce0b6e127d8a7a0675dd3e91"
+    },
+    {
+      "file": "minuta-online-booking/finance-center-provider.js",
+      "blob": "41c1f9755dea38c8f9023de35eda30e67ed18300",
+      "sha256": "63f9b4b1fbd699ee5092b9dbd2bdcd844ebb8f28962cd56885da82b06c73aa42"
+    },
+    {
+      "file": "minuta-online-booking/notification-center.js",
+      "blob": "0247a61067f05b005e230f55aeb49598d304d659",
+      "sha256": "101329830386952b70e76cd44bb09218fc024add1ee52b6cc47c08989dc12121"
+    },
+    {
+      "file": "minuta-online-booking/statistics-audit-provider.js",
+      "blob": "2217c9d1404629c39c5a29605d432b668b6ba0e9",
+      "sha256": "4187f6a2823a52837ddfd2bf33a472eb3a2a526668f9f88569f03e76fa89abc2"
+    },
+    {
+      "file": "minuta-online-booking/group-bookings.js",
+      "blob": "b8b9e7b8198b37c8eb4f80197442be77837e448c",
+      "sha256": "a73e23f07e20e006ebcc23fafd206312ed2fa28124b5c87879fc585128986330"
+    }
+  ],
+  "latestNamedDefinitions": {
+    "claim_notification_outbox": {
+      "file": "minuta-online-booking/supabase-migration-v88.sql",
+      "line": 469
+    },
+    "fail_notification_outbox": {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "line": 397
+    },
+    "retry_notification_outbox": {
+      "file": "minuta-online-booking/supabase-migration-v114.sql",
+      "line": 594
+    },
+    "minuta_refresh_booking_payment_status": {
+      "file": "minuta-online-booking/supabase-migration-v47.sql",
+      "line": 101
+    },
+    "register_payment_operation": {
+      "file": "minuta-online-booking/supabase-migration-v47.sql",
+      "line": 151
+    },
+    "process_payment_webhook": {
+      "file": "minuta-online-booking/supabase-migration-v47.sql",
+      "line": 228
+    },
+    "has_organization_role": {
+      "file": "minuta-online-booking/supabase-migration-v65.sql",
+      "line": 167
+    },
+    "get_minuta_group_booking_role": {
+      "file": "minuta-online-booking/supabase-migration-v100.sql",
+      "line": 314
+    },
+    "set_minuta_group_event_status": {
+      "file": "minuta-online-booking/supabase-migration-v80.sql",
+      "line": 291
+    },
+    "set_minuta_group_participant_status": {
+      "file": "minuta-online-booking/supabase-migration-v80.sql",
+      "line": 310
+    },
+    "get_minuta_group_booking_admin": {
+      "file": "minuta-online-booking/supabase-migration-v80.sql",
+      "line": 334
+    },
+    "book_minuta_group_event": {
+      "file": "minuta-online-booking/supabase-migration-v80.sql",
+      "line": 398
+    },
+    "enqueue_minuta_booking_notification": {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "line": 175
+    },
+    "claim_minuta_notification_outbox": {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "line": 297
+    },
+    "get_minuta_notification_workspace": {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "line": 526
+    },
+    "confirm_minuta_notification_delivery_v126": {
+      "file": "minuta-online-booking/supabase-migration-v126.sql",
+      "line": 455
+    },
+    "claim_minuta_notification_test_outbox_v128": {
+      "file": "minuta-online-booking/supabase-migration-v128.sql",
+      "line": 24
+    },
+    "minuta_financial_sha256_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 182
+    },
+    "require_minuta_financial_manager_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 187
+    },
+    "minuta_financial_booking_source_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 219
+    },
+    "post_minuta_visit_finance_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 363
+    },
+    "reverse_minuta_financial_transaction_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 475
+    },
+    "get_minuta_financial_workspace_v129": {
+      "file": "minuta-online-booking/supabase-migration-v129.sql",
+      "line": 545
+    }
+  },
+  "missingNames": [],
+  "catalogGate": [
+    "Final pg_get_functiondef/prosrc, owner, security/search_path, ACL, RLS policies and grants",
+    "All checks/FKs/unique indexes/trigger definitions and enabled states",
+    "Exact old/new worker capability and active cutover lease/readiness state",
+    "No production catalogue queried by this source script"
+  ]
+}

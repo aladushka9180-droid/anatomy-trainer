@@ -2,8 +2,10 @@
 <resources>
     <style name="Theme.PrimeTimeClient" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">@color/primetime_blue</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/eldion_background</item>
+        <item name="android:colorAccent">@color/eldion_pink</item>
+        <item name="android:statusBarColor">@color/eldion_background</item>
+        <item name="android:navigationBarColor">@color/eldion_background</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

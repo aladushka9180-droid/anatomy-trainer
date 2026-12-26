@@ -44,7 +44,7 @@ assert.match(html, /id="todayBookingsCount"[\s\S]*id="tomorrowBookingsCount"[\s\
 assert.match(html, /data-journal-mode="timeline"[^>]*aria-label="Временная лента"[^>]*title="Лента"[^>]*aria-pressed="true"/);
 assert.match(html, /data-journal-mode="list"[^>]*aria-label="Компактный список"[^>]*title="Список"[^>]*aria-pressed="false"/);
 assert.match(html, /schedule-date-picker[\s\S]*ui-icons\.svg#icon-calendar[\s\S]*id="scheduleDatePicker"/);
-assert.match(styles, /\.date-navigation:has\(\[data-calendar-view="day"\]\.active\)>\.date-nav-button,[\s\S]*\.date-navigation:has\(\[data-calendar-view="week"\]\.active\)>\.date-nav-button,[\s\S]*\.date-navigation:has\(\[data-calendar-view="month"\]\.active\)>\.date-nav-button\s*\{[^}]*display:none!important;/s);
+assert.match(styles, /\.date-navigation:has\(\[data-calendar-view="day"\]\.is-calendar-period\)>\.date-nav-button,[\s\S]*\.date-navigation:has\(\[data-calendar-view="week"\]\.is-calendar-period\)>\.date-nav-button,[\s\S]*\.date-navigation:has\(\[data-calendar-view="month"\]\.is-calendar-period\)>\.date-nav-button\s*\{[^}]*display:none!important;/s);
 assert.match(styles, /\.date-strip-shift\[data-date-shift="-1"\]\s*\{[^}]*left:8px;/s);
 assert.match(styles, /\.date-strip-shift\[data-date-shift="1"\]\s*\{[^}]*right:8px;/s);
 assert.match(styles, /\.date-strip-frame>\.date-strip\s*\{[^}]*box-sizing:border-box;/s);

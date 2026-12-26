@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const pages = ['index.html', 'provider.html', 'booking.html', 'my-bookings.html', 'waitlist.html', 'privacy.html'];
@@ -118,13 +119,14 @@ const specialistState = {
 const specialistFunctions = Function('state', `${specialistFunctionsSource}; return { performerOptions, visibleServices };`)(specialistState);
 assert.deepEqual(specialistFunctions.performerOptions().map(item => item.id), ['performer-a', 'performer-b'], 'Один специалист дублируется для каждой своей услуги');
 assert.deepEqual(specialistFunctions.visibleServices().map(item => item.id), ['b1'], 'Фильтр показывает услуги другого специалиста');
-assert.match(indexHtml, /id="clientAccessDownload"[^>]*>Сохранить код в файл</, 'После записи нельзя сохранить личный код в файл');
-assert.match(app, /downloadClientAccessFile\(result\.access_code, phone\)/, 'Личный код не сохраняется автоматически после записи');
+assert.doesNotMatch(indexHtml, /clientAccessDownload|Сохранить код в файл/, 'Личный код больше не предлагается после записи');
+assert.doesNotMatch(app, /downloadClientAccessFile/, 'Клиенту больше не выдаётся файл с личным кодом');
+assert.match(app, /bootstrap_client_access/, 'Сессия «Мои записи» должна открываться по личной ссылке на запись');
 assert.match(provider, /postgres_changes/, 'Кабинет не подписан на изменения записей');
 assert.match(provider, /SERVICE_SYNC_INTERVAL_MS = 300000/, 'Резервная сверка должна дополнять Realtime без полной загрузки архива каждые 30 секунд');
 assert.match(provider, /PROVIDER_CACHE_MAX_AGE = 7 \* 24 \* 60 \* 60 \* 1000/, 'Офлайн-копия записей хранится недостаточно долго');
 assert.doesNotMatch(provider, /removeMatching\?\.\('provider:', ':bookings'\)/, 'Офлайн-копия записей периодически удаляется');
-assert.match(provider, /const cachePromise = readProviderCache\('bookings', userId\)[\s\S]*if \(!navigator\.onLine\)[\s\S]*await showCached\(\)/, 'Записи не показываются из кэша до сетевого запроса');
+assert.match(provider, /async function loadBookings\([^]*?if \(!navigator\.onLine\) \{\s*const cached = await readProviderCache\('bookings', userId\);[^]*?applyCachedBookings\(cached,[^]*?return \{ ok:false, cached:true,[^]*?await queryAllProviderBookings\(/, 'Офлайн-журнал должен показать локальные записи до сетевого запроса');
 assert.match(provider, /bookingReady = primaryResults\.every[\s\S]*setBookingCreationReady\(bookingReady && providerSessionTrust === 'verified'\)[\s\S]*const secondaryResults/, 'Создание записи зависит от необязательных разделов кабинета или неподтверждённой сессии');
 assert.match(provider, /Связь прервалась\. Данные остались в форме/, 'Черновик записи теряется при обрыве связи');
 assert.match(providerHtml, /id="syncState"[\s\S]*id="manualSyncButton"/, 'В кабинете нет понятного ручного обновления');
@@ -334,7 +336,7 @@ assert.match(provider, /const fullBounds = timelineBounds\(items\)/, 'Грани
 assert.doesNotMatch(provider, /timelineFullDay|data-expand-timeline/, 'В ленте вернулся отдельный переключатель пустого хвоста');
 assert.match(provider, /journalMode === 'timeline'/, 'Дублирующие фильтры не скрываются в режиме временной ленты');
 assert.doesNotMatch(providerHtml, /mobile-priority-shortcuts/, 'Быстрые ссылки дублируют нижнюю навигацию');
-assert.match(provider, /height < 54 \? ' compact'/, 'Записи до 45 минут снова получают переполняющийся обычный макет');
+assert.match(provider, /const layoutHeight = mobileTimeline \? duration \/ 60 \* 75 - 4 : height;[\s\S]*?layoutHeight < 54 \? ' compact'/, 'Zoom меняет утверждённую компактную типографику вместо всей сетки');
 assert.match(provider, /requiredResults\.every\(result => result\?\.ok\)/, 'Запись разрешается без полной синхронизации');
 assert.match(provider, /removePrefix\(`provider:\$\{userId\}:`\)/, 'Кэш клиента не очищается при выходе');
 assert.match(provider, /bookings-v3/, 'Полноценный кэш записей не отделён от старой обезличенной версии');
@@ -702,11 +704,28 @@ for (const group of ['Работа', 'Управление', 'Развитие',
 assert.match(providerHtml, /data-calendar-mode="team"[^>]*>Расписание команды</, 'Командный календарь не отличается по названию от управления сотрудниками');
 assert.match(providerHtml, /data-provider-view="organization"[\s\S]*Организация/, 'Широкий раздел управления бизнесом должен называться «Организация»');
 assert.match(providerHtml, /data-filter="day"[^>]*>Выбранный день<[\s\S]*data-filter="all"[^>]*>Все записи</, 'Фильтр записей по-прежнему дублирует название масштаба календаря');
-assert.match(provider, /filters\.hidden = Boolean\(teamCalendarController\?\.isTeamMode\) \|\| calendarView !== 'day'/, 'Фильтр выбранного дня остаётся видимым в недельном или месячном календаре');
+// Check visibility behavior independently of whether DOM writes use a helper.
+const journalButtonsStart = provider.indexOf('function updateJournalModeButtons(');
+const journalButtonsEnd = provider.indexOf('\nfunction syncCompactScheduleOrder(', journalButtonsStart);
+assert.ok(journalButtonsStart >= 0 && journalButtonsEnd > journalButtonsStart);
+for (const team of [false, true]) for (const view of ['day', 'week', 'month'])
+for (const mode of ['list', 'timeline']) for (const filter of ['day', 'all']) {
+  const nodes = { '#scheduleViewLabel':{textContent:''}, '#scheduleMobileSummary':{hidden:false}, '.booking-filters':{hidden:false} };
+  const toggles = [{hidden:false}, {hidden:false}];
+  const buttons = ['list','timeline'].map(value => ({dataset:{journalMode:value},classList:{toggle(){}},setAttribute(){}}));
+  const box = {teamCalendarController:{isTeamMode:team},calendarView:view,journalMode:mode,currentFilter:filter,
+    $:selector=>nodes[selector], $$:selector=>selector==='[data-journal-mode]'?buttons:toggles};
+  vm.runInNewContext(provider.slice(journalButtonsStart,journalButtonsEnd), box);
+  box.updateJournalModeButtons();
+  const hidden = team || view !== 'day';
+  assert.equal(nodes['.booking-filters'].hidden, hidden || mode==='timeline', 'Day filters must match team/calendar/journal mode');
+  assert.equal(nodes['#scheduleMobileSummary'].hidden, hidden || filter!=='day', 'Selected-day summary must match the current view');
+  assert.ok(toggles.every(toggle=>toggle.hidden===hidden), 'Journal mode controls must be hidden outside the individual day');
+}
 assert.match(provider, /function providerViewFromLocation[\s\S]*searchParams\.set\('section', view\)[\s\S]*addEventListener\('popstate'/, 'Открытый раздел не восстанавливается через URL и кнопку «Назад»');
 assert.match(providerHtml, /class="provider-section-nav" aria-label="Разделы организации"/, 'В разделе организации нет внутренней навигации');
 assert.match(providerHtml, /class="provider-section-nav" aria-label="Навигация по настройкам"/, 'В длинном разделе настроек нет внутренней навигации');
-assert.equal((providerHtml.match(/class="[^"]*provider-client-link[^"]*"/g) || []).length, 2, 'Ссылки на страницу клиента не объединены общей логикой');
+assert.equal((providerHtml.match(/class="[^"]*provider-client-link[^"]*"/g) || []).length, 1, 'Старая ссылка не должна возвращаться в боковое меню; оставшийся editor удаляется handoff-модулем');
 assert.match(providerHtml, /provider-client-link[^>]*target="_blank"[^>]*rel="noopener noreferrer"/, 'Страница клиента не открывается безопасно в новой вкладке');
 assert.match(providerHtml, /id="openPrimeTime"[^>]*aria-label="Управлять профилем в Eldion"/, 'В дополнительных инструментах нет управления профилем Eldion');
 assert.match(provider, /function buildProviderClientUrl[\s\S]*public_booking_enabled[\s\S]*searchParams\.set\('org', organization\.public_slug\)/, 'Ссылка на страницу клиента не учитывает выбранную организацию');
@@ -739,8 +758,8 @@ assert.match(styles, /timeline-booking-status\.timeline-booking-status-icon \{ d
 assert.match(styles, /provider-body \.schedule-date-picker input \{ height:25px; margin:0;/, 'Поле календаря не выровнено с подписью и иконкой');
 assert.match(styles, /timeline-booking\.status-needs-result \{ border-color:#c8d8ed; background:#eef4fb;/, 'Записи, ожидающие результата, не выделены цветом');
 assert.match(styles, /provider-body \.timeline-booking-copy strong \{ font-size:14px;/, 'Название записи осталось слишком мелким');
-assert.match(provider, /const mobileTimeline = window\.matchMedia\('\(max-width: 760px\)'\)\.matches;[\s\S]*?hourHeight = mobileTimeline \? 75 : 76/, 'Высота часового интервала не вмещает три строки 40-минутной записи');
-assert.match(provider, /mobileTimeline && duration < 30 \? 24/, 'Короткие записи снова получают высоту, вызывающую наложение текста');
+assert.match(provider, /const mobileTimeline = window\.matchMedia\('\(max-width: 760px\)'\)\.matches;[\s\S]*?hourHeight = window\.PrimeTimeScheduleGrid\?\.height\(items, mobileTimeline\) \|\| \(mobileTimeline \? 75 : 76\)/, 'Масштаб не подключён ко всей временной шкале');
+assert.match(provider, /mobileTimeline && duration < 30 \? Math\.max\(24, naturalHeight - 4\)/, 'Короткие записи не сохраняют реальную высоту выбранного масштаба');
 assert.match(provider, /minuteOnly \? \(mobileTimeline \? 44 : 40\)/, 'Одноминутная запись снова получает слишком низкую карточку');
 assert.match(styles, /timeline-booking-time \{ display:flex; align-self:center; align-items:baseline;/, 'Интервал записи не выровнен по центру карточки');
 assert.match(styles, /timeline-booking-time small \{[^}]*font:inherit; font-weight:950;[^}]*opacity:1;/, 'Время окончания визуально отличается от времени начала');
@@ -903,7 +922,8 @@ assert.doesNotMatch(index, /id="successCode"/, 'Технический номе�
 assert.doesNotMatch(bookingHtml, /id="manageCode"|Номер записи/, 'Технический номер показывается на странице управления записью');
 assert.match(index, /class="booking-footer"[\s\S]*provider\.html/, 'Исполнитель потерял доступ к своему кабинету');
 assert.match(index, /href="my-bookings\.html"[\s\S]*Мои записи/, 'На странице записи нет отдельной кнопки «Мои записи»');
-assert.match(index, /id="clientAccessResult"/, 'После записи не показывается личный код клиента');
+assert.doesNotMatch(index, /id="clientAccessResult"/, 'Личный код больше не показывается после записи');
+assert.match(index, /id="myBookingsSuccess"/, 'После записи должен оставаться переход в «Мои записи»');
 const clientHeader = index.match(/<header class="site-header booking-client-header">[\s\S]*?<\/header>/)?.[0] || '';
 assert.doesNotMatch(clientHeader, /provider-link|provider\.html/, 'Вход исполнителя снова отвлекает клиента в шапке');
 assert.ok(existsSync(join(root, 'ui-icons.svg')), 'Единый набор иконок отсутствует');
@@ -1026,7 +1046,8 @@ assert.match(clientBookingsMigration, /booking\.status::text/, 'Статус з�
 assert.match(clientBookingsMigration, /where booking\.client_account_id = v_account_id/, 'RPC не выбирает записи текущего клиента');
 assert.match(clientBookingsMigration, /coalesce\(booking\.total_price_rub, service\.price_rub\)::integer/, 'RPC не возвращает стоимость после миграции схемы');
 const clientAccount = readFileSync(join(root, 'my-bookings.js'), 'utf8');
-assert.match(clientAccount, /login_client_access/, 'Клиентская зона не выполняет вход по телефону и коду');
+assert.match(clientAccount, /bootstrap_client_identity_session_from_booking/, 'Клиентская зона не привязывает записи по личной ссылке');
+assert.doesNotMatch(clientAccount, /login_client_access\(/, 'Вход по личному коду должен быть убран из клиентской зоны');
 assert.match(clientAccount, /get_client_bookings/, 'Клиентская зона не загружает все записи');
 assert.match(clientAccount, /\['get_client_bookings_v3', 'get_client_bookings_v2', 'get_client_bookings'\][\s\S]*if \(!error\) break/, 'Клиентская зона не восстанавливается при ошибке новой версии списка записей');
 assert.match(clientAccount, /sessionStorage\.setItem\(SESSION_KEY/, 'Сессия клиента не сохраняется до закрытия вкладки');
@@ -1042,6 +1063,19 @@ assert.match(clientAccount, /get_client_bookings_v2/, 'Личный раздел
 assert.match(clientAccount, /submit_booking_review/, 'Клиент не может опубликовать отзыв');
 assert.match(clientAccount, /currentReviewEditing[\s\S]*Сохранить изменения/, 'Редактирование отзыва не получает понятную кнопку сохранения');
 assert.match(clientAccount, /repeatBookingUrl/, 'В личном разделе нет повторной записи');
+const clientSocialAuth = readFileSync(join(root, 'social-auth.js'), 'utf8');
+const clientVkMigration = readFileSync(join(root, 'supabase-migration-v232.sql'), 'utf8');
+const clientVkFunction = readFileSync(join(root, 'supabase/functions/vk-client-session/index.ts'), 'utf8');
+assert.match(clientSocialAuth, /CLIENT_ONLY = Object\.freeze\(\['vk', 'google'\]\)/, 'VK ID и Gmail должны быть доступны только во входе клиента');
+assert.match(clientSocialAuth, /google: Object\.freeze\(\{ id:'google', label:'Gmail' \}\)/, 'Gmail должен использовать OAuth-провайдер Google');
+assert.match(clientSocialAuth, /code_challenge_method:\s*'S256'/, 'Вход через VK ID не использует PKCE');
+assert.match(clientSocialAuth, /id\.vk\.ru\/authorize/, 'Вход через VK ID не ведёт на VK ID');
+assert.match(clientAccount, /vk-client-session/, 'Клиентская зона не обменивает код VK ID на сессию');
+assert.match(clientAccount, /vkCallbackPayload/, 'Клиентская зона не проверяет ответ VK ID');
+assert.match(clientVkMigration, /create or replace function public\.bootstrap_client_vk_session/, 'Нет серверного входа через VK ID');
+assert.match(clientVkMigration, /grant execute on function public\.bootstrap_client_vk_session\(text,uuid,text\) to service_role/, 'Вход через VK ID должен быть доступен только служебной роли');
+assert.match(clientVkFunction, /bootstrap_client_vk_session/, 'Edge-функция VK ID не создаёт клиентскую сессию');
+assert.match(clientVkFunction, /id\.vk\.ru\/oauth2\/auth[\s\S]*id\.vk\.ru\/oauth2\/user_info/, 'Edge-функция VK ID не обменивает код у VK ID');
 assert.match(indexHtml, /id="reviewsSection"/, 'На главной странице нет отзывов');
 assert.match(app, /get_public_booking_reviews/, 'Публичные отзывы не загружаются');
 assert.match(app, /requestedServiceId/, 'Повторная запись не выбирает прежнюю услугу');

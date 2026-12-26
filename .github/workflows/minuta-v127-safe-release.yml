@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit and phase
         env:
@@ -46,7 +46,7 @@ jobs:
             apply-production-v127) test "$CONFIRMATION" = BACKUP_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 22 }
       - run: node minuta-online-booking/primetime-handoff-v127-static-test.mjs
 
@@ -81,7 +81,7 @@ jobs:
           )"
           jq -e '.workspaceFunction and .pgcrypto and (.tableExists|not) and (.createFunction|not) and (.consumeFunction|not)' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --argjson state "$state" '{status:"success",phase:"audit-production-v127",commitSha:$sha,productionWritten:false,state:$state}' > "$RUNNER_TEMP/v127-audit.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v127-audit-${{ github.run_id }}", path: "${{ runner.temp }}/v127-audit.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v127:
@@ -95,7 +95,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Verify same-SHA test, audit, fresh encrypted backup and current main
         env:
@@ -177,5 +177,5 @@ jobs:
           )"
           jq -e '.tableExists and .rls and .createFunction and .consumeFunction and .createGrant and .consumeGrant and .tableHidden' <<<"$after" >/dev/null
           jq -n --arg sha "$SHA" --argjson before "$before" --argjson after "$after" '{status:"success",phase:"apply-production-v127",commitSha:$sha,before:$before,after:$after}' > "$RUNNER_TEMP/v127-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with: { name: "v127-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v127-apply.json", if-no-files-found: error, retention-days: 90 }

@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact main commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRM: "${{ inputs.confirmation }}", GH_TOKEN: "${{ github.token }}" }
@@ -44,7 +44,7 @@ jobs:
             apply-production-v123) test "$CONFIRM" = APPLY_V123_TO_PRODUCTION ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: node --test minuta-online-booking/tests/booking-concurrency-v123-draft-test.mjs
       - name: Prepare exact read-only contracts without materializing webhook secrets
@@ -72,7 +72,7 @@ jobs:
             'webhook',exists(select 1 from pg_trigger where tgrelid='public.bookings'::regclass and tgname='new_booking_telegram' and tgenabled='O' and position(' WHEN ((new.client_phone <> ''0000000000''::text)) EXECUTE FUNCTION ' in pg_get_triggerdef(oid))>0)
           );\n`);
           JS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v123-contract-${{ github.run_id }}", path: "${{ runner.temp }}/v123-contract", if-no-files-found: error, retention-days: 35 }
 
   test-v123:
@@ -89,9 +89,9 @@ jobs:
       MINUTA_TEST_PG_TLS_NO_VERIFY: MIGRATION_TEST_ONLY
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Guard isolated PostgreSQL target
@@ -113,7 +113,7 @@ jobs:
           export MINUTA_TEST_DATABASE_URL="${MINUTA_TEST_DATABASE_URL/:6543/:5432}"
           node minuta-online-booking/tests/booking-concurrency-v123-postgres-test.mjs | tee "$RUNNER_TEMP/v123-test/postgres.log"
           jq -n --arg sha '${{ inputs.commit_sha }}' --arg run "$GITHUB_RUN_ID" '{status:"success",phase:"test-v123",commitSha:$sha,runId:$run,engine:"PostgreSQL",cycle:["apply","integration","rollback","reapply","multi-session-concurrency"],productionWritten:false}' > "$RUNNER_TEMP/v123-test/attestation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with: { name: "v123-test-${{ github.run_id }}", path: "${{ runner.temp }}/v123-test", if-no-files-found: error, retention-days: 35 }
 
@@ -129,7 +129,7 @@ jobs:
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000"
       PGSSLMODE: require
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with: { name: "v123-contract-${{ github.run_id }}", path: "${{ runner.temp }}/v123-contract" }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Read-only production baseline and clean-state validation
@@ -140,7 +140,7 @@ jobs:
           db="${SUPABASE_DB_URL/:6543/:5432}"
           psql "$db" -X -q -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/v123-contract/validate.sql"
           jq -n --arg sha '${{ inputs.commit_sha }}' '{status:"success",phase:"validate-production-v123",commitSha:$sha,readOnly:true,schemaBaseline:true,clean:true}' > "$RUNNER_TEMP/v123-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v123-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v123-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v123:
@@ -154,9 +154,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with: { name: "v123-contract-${{ github.run_id }}", path: "${{ runner.temp }}/v123-contract" }
       - name: Verify pinned test, validation, encrypted backup and current main
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", BACKUP: "${{ inputs.backup_run_id }}", TEST: "${{ inputs.test_run_id }}", VALIDATION: "${{ inputs.validation_run_id }}" }
@@ -204,7 +204,7 @@ jobs:
           psql "$db" -X -q -v ON_ERROR_STOP=1 -f minuta-online-booking/supabase-migration-v123.sql
           PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=60000' psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/v123-contract/observe.sql" > "$RUNNER_TEMP/v123-apply.json"
           jq -e '.rpc and .acl and .wrapper and .webhook' "$RUNNER_TEMP/v123-apply.json" >/dev/null
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with: { name: "v123-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v123-apply.json", if-no-files-found: error, retention-days: 90 }
 
@@ -220,11 +220,11 @@ jobs:
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000"
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with: { name: "v123-contract-${{ github.run_id }}", path: "${{ runner.temp }}/v123-contract" }
       - name: Verify exact successful apply run
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", APPLY: "${{ inputs.apply_run_id }}" }
@@ -246,5 +246,5 @@ jobs:
           psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/v123-contract/observe.sql" > "$RUNNER_TEMP/v123-observation.json"
           jq -e '.rpc and .acl and .wrapper and .webhook' "$RUNNER_TEMP/v123-observation.json" >/dev/null
       - run: node minuta-online-booking/production-health-check.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v123-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v123-observation.json", if-no-files-found: error, retention-days: 90 }

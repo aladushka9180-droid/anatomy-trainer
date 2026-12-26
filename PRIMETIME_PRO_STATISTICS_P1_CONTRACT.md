@@ -1,4 +1,4 @@
-# PrimeTime Pro — передача кандидата «Статистики»
+# Eldion Pro — передача кандидата «Статистики»
 
 Сверено с `origin/main` на 24.09.2026 (UI/PWA v906) и отдельным живым read-only экраном. Новые `minuta-online-booking/statistics-audit-ui.js`, `.css` и browser-тест реализуют проверяемый кандидат; общие `provider.html`, `provider.js`, CSS/PWA и выпуск остаются у координатора. Без точек подключения ниже кандидат не работает на сайте.
 

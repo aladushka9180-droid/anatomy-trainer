@@ -30,7 +30,8 @@ function declaration(name) {
   return providerSource.slice(start, end);
 }
 const construction = between('const paymentController = ', 'paymentController.bind();', true);
-const sessionFunction = between('async function handleSession(session) {', 'async function providerAccessAllowed(');
+const history = providerSource.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+const sessionFunction = history + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
 const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController'].map(name => {
@@ -97,7 +98,7 @@ async function harness({ digestTicks = 0 } = {}) {
   const controllerStub = () => ({ reset() {}, setOrganization() {}, refreshAvailability: async () => {} });
   const ctx = {
     $, $$: () => [], Map, Set, Promise, Date, Intl,
-    currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
+    providerFourController:null,currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
     displayPreferencesSaveRevision: 0, displayPreferencesSaveTimer: null, synchronizationRetryTimer: null,
     notificationTimer: null, bookingsChannel: null, recoveryMode: false, bookingCreationReady: true,
     DEFAULT_DISPLAY_PREFERENCES: {}, DEFAULT_TELEGRAM_CLIENT_SETTINGS: {},
@@ -143,13 +144,13 @@ async function harness({ digestTicks = 0 } = {}) {
       ctx.bookingSessionItems = new Map([['current', { actor: ctx.currentUser.id }]]);
       ctx.writesAllowed = true;
     },
-    organizationFlowController: null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController: null,
     freeSlotsController: { invalidateScope() {} }, REPORT_DEMO_SLUG: 'fixture-demo',
   };
   ctx.localStorage = ctx.window.localStorage;
   for (const name of ['teamCalendarController', 'groupBookingsController', 'integrationController', 'notificationCenterController', 'providerFeedbackController', 'feedbackInboxController',
     'clientFieldsController', 'clientRecordsController', 'clientResultsController', 'clientImportController', 'organizationController', 'resourceController', 'shiftController',
-    'payrollController', 'benefitController', 'loyaltyController', 'inventoryController', 'retentionController',
+    'payrollController', 'benefitController', 'loyaltyController', 'inventoryController', 'retentionController', 'orgPlanLicenseController',
     'batchBookingsController', 'bookingPolicyController', 'dataGovernanceController']) ctx[name] = controllerStub();
   for (const name of ['renderProviderVerification', 'resetReportSessionState', 'stopLiveUpdates', 'restoreTelegramClientSettings',
     'renderTelegramClientSettings', 'renderProviderPhoneState', 'renderProviderSocialState', 'setAuthTabImmediate', 'showFormError',
@@ -164,7 +165,8 @@ async function harness({ digestTicks = 0 } = {}) {
     assert.ok([orgA, orgB].includes(organization));
     return { organization_id: organization, current_role: 'owner', settings: { enabled: true, environment: 'test' },
       recent_attempts: [{ id: organization === orgA ? attemptA : attemptB, status: 'succeeded', amount_minor: 10000,
-        captured_amount_minor: 10000, refunded_amount_minor: 0, created_at: '2026-09-05T00:00:00Z' }] };
+        captured_amount_minor: 10000, refunded_amount_minor: 0, reserved_refund_amount_minor:0,
+        refundable_amount_minor:10000, refund_in_progress:false, created_at: '2026-09-05T00:00:00Z' }] };
   }
   ctx.db = {
     rpc: async (name, params) => {
@@ -193,7 +195,7 @@ async function harness({ digestTicks = 0 } = {}) {
   ctx.window.MinutaPayments.createController = options => {
     optionsKeys = Object.keys(options).sort(); return actualCreate(options);
   };
-  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
+  runInContext(`${lifecycleDeclarations}\n${scheduleNameDeclarations}\n${scheduleNameFunctions}\n${declaration('syncProviderDisplayTimers')}\n${construction}\n${sessionFunction}\nvar onOrgChange = ${orgCallback};`, vm, { filename: 'actual-provider-excerpts.js' });
   const controller = runInContext('paymentController', vm);
   async function switchOrg(organization, role = 'owner') {
     ctx.onOrgChange({ id: organization, current_role: role, public_slug: `fixture-${organization}` });
@@ -391,6 +393,7 @@ test('same-org workspace loads accept only the latest response without invalidat
   const h = await harness(); await h.submit();
   const old = h.deferLoad(), oldLoad = h.load(), latest = h.deferLoad(), latestLoad = h.load();
   const latestPayload = h.payload(orgA); latestPayload.recent_attempts[0].captured_amount_minor = 9000;
+  latestPayload.recent_attempts[0].refundable_amount_minor = 9000;
   latest.resolve({ data: latestPayload, error: null }); await latestLoad;
   const before = h.ui(); old.resolve({ data: h.payload(orgA), error: null }); await oldLoad;
   assert.deepEqual(h.ui(), before); assert.ok(h.ui().controls.every(([, disabled]) => disabled));

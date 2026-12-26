@@ -126,14 +126,34 @@
       focusOption(edge === 'last' ? options.at(-1) : edge === 'first' ? options[0] : selected || options[0]);
     }
 
-    function refresh(state) {
+    function nativeHidden(state) {
+      const {select, trigger} = state;
+      if (select.hidden) return true;
+      // The trigger is a sibling. Both stay invisible until their common panel opens.
+      if (select.parentElement?.closest('[hidden]')) {
+        state.visibilityDeferred = true;
+        return trigger.hidden;
+      }
+      state.visibilityDeferred = false;
+      // Chromium computes deferred styles separately inside each closed disclosure.
+      // The trigger shares that ancestor; refresh its CSS visibility when it opens.
+      for (let details = select.closest('details:not([open])'); details; details = details.parentElement?.closest('details:not([open])')) {
+        const summary = [...details.children].find(node => node.tagName === 'SUMMARY');
+        if (!summary?.contains(select)) return trigger.hidden;
+      }
+      return getComputedStyle(select).display === 'none';
+    }
+
+    function refresh(state, hidden) {
       const {select, trigger, value} = state;
       if (!select.isConnected) return;
+      if (hidden === undefined) hidden = nativeHidden(state);
       const text = select.selectedOptions[0]?.label || 'Выберите вариант';
-      if (value.textContent !== text) value.textContent = text;
+      const display = select.form?.id === 'sessionComposerForm' && select.hasAttribute('data-session-service')
+        ? text.replace(/ · \d+ мин · [^·]*$/, '') : text;
+      if (value.textContent !== display) value.textContent = display;
       const disabled = select.matches(':disabled');
       if (trigger.disabled !== disabled) trigger.disabled = disabled;
-      const hidden = select.hidden || getComputedStyle(select).display === 'none';
       if (trigger.hidden !== hidden) trigger.hidden = hidden;
       attribute(trigger, 'aria-label', `${labelFor(select)}: ${text}${select.required ? '. Обязательное поле' : ''}`);
       if (select.validity.valid) { attribute(trigger, 'aria-invalid', null); if (!state.error.hidden) state.error.hidden = true; }
@@ -143,9 +163,31 @@
       if (active === state) { if (disabled || hidden) close(); else menu(); }
     }
 
+    function refreshAll(changed) {
+      // Read visibility after all native fields are enhanced, before updating triggers.
+      // Alternating a style read with every inserted trigger forces a full style pass per field.
+      const visibility = [...changed].filter(state => state.select.isConnected)
+        .map(state => [state, nativeHidden(state)]);
+      for (const [state, hidden] of visibility) refresh(state, hidden);
+    }
+
+    // Keep the label, disabled state and validation synchronous. Read CSS once
+    // after controllers have finished assigning values to a group of fields.
+    const pendingVisibility = new Set();
+    function valueChanged(state) {
+      if (active === state || state.select.hidden) return refresh(state);
+      refresh(state, state.trigger.hidden);
+      if (pendingVisibility.size === 0) queueMicrotask(() => {
+        const batch = [...pendingVisibility];
+        pendingVisibility.clear();
+        refreshAll(batch.filter(item => states.get(item.select) === item));
+      });
+      pendingVisibility.add(state);
+    }
+
     function enhance(select) {
       if (select.multiple || select.size > 1) return;
-      if (states.has(select)) { refresh(states.get(select)); return; }
+      if (states.has(select)) return states.get(select);
       const trigger = document.createElement('button');
       trigger.type = 'button'; trigger.className = 'pro-select-trigger';
       trigger.id = `proSelectTrigger${++serial}`;
@@ -163,7 +205,7 @@
         if (Object.hasOwn(select, name)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, name);
         if (!descriptor?.set || !descriptor.get) continue;
-        Object.defineProperty(select, name, { configurable:true, get:descriptor.get, set(next) { descriptor.set.call(this, next); refresh(state); } });
+        Object.defineProperty(select, name, { configurable:true, get:descriptor.get, set(next) { descriptor.set.call(this, next); valueChanged(state); } });
         state.descriptors.set(name, descriptor);
       }
       state.changed = () => refresh(state);
@@ -180,13 +222,15 @@
       trigger.addEventListener('keydown', event => {
         if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) { event.preventDefault(); open(state, ['ArrowUp','End'].includes(event.key) ? 'last' : event.key === 'Home' ? 'first' : undefined); }
       });
-      refresh(state);
+      return state;
     }
 
-    function scan(root) {
-      if (root.nodeType !== Node.ELEMENT_NODE) return;
-      if (root.matches('select')) enhance(root);
-      root.querySelectorAll('select').forEach(enhance);
+    function scan(root, changed = new Set()) {
+      if (root.nodeType !== Node.ELEMENT_NODE) return changed;
+      const collect = select => { const state = enhance(select); if (state) changed.add(state); };
+      if (root.matches('select')) collect(root);
+      root.querySelectorAll('select').forEach(collect);
+      return changed;
     }
 
     dialog.querySelector('.pro-select-close').addEventListener('click', close);
@@ -208,21 +252,24 @@
         focusOption(options.find(row => row.textContent.trim().toLocaleLowerCase('ru').startsWith(query)));
       }
     });
-    document.addEventListener('reset', event => queueMicrotask(() => scan(event.target)), true);
+    document.addEventListener('reset', event => queueMicrotask(() => refreshAll(scan(event.target))), true);
     document.addEventListener('close', event => { if (active && event.target !== dialog && event.target.contains(active.select)) close(); }, true);
     window.addEventListener('resize', position);
     document.addEventListener('scroll', position, true);
     new MutationObserver(records => {
       const changed = new Set();
+      let revealed = false;
       for (const record of records) {
-        for (const node of record.addedNodes || []) scan(node);
+        if (record.attributeName === 'hidden' && !record.target.hidden) revealed = true;
+        for (const node of record.addedNodes || []) scan(node, changed);
         const target = record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement;
         const select = target?.closest('select');
         if (select && states.has(select)) changed.add(states.get(select));
-        else if (target?.matches('fieldset')) target.querySelectorAll('select').forEach(node => { if (states.has(node)) changed.add(states.get(node)); });
+        else if (target?.matches('fieldset, details')) target.querySelectorAll('select').forEach(node => { if (states.has(node)) changed.add(states.get(node)); });
         else if (target?.closest('label')) target.closest('label').querySelectorAll('select').forEach(node => { if (states.has(node)) changed.add(states.get(node)); });
       }
       for (const [select, state] of states) {
+        if (revealed && state.visibilityDeferred && !select.parentElement?.closest('[hidden]')) changed.add(state);
         if (select.isConnected) continue;
         if (active === state) close();
         state.trigger.remove(); state.error.remove();
@@ -232,10 +279,10 @@
         select.removeEventListener('change', state.changed); select.removeEventListener('input', state.changed); select.removeEventListener('focus', state.focused); select.removeEventListener('invalid', state.invalid);
         states.delete(select);
       }
-      changed.forEach(refresh);
+      refreshAll(changed);
       if (active && !active.trigger.getClientRects().length) close();
-    }).observe(body, { subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['disabled','hidden','class','style','required','aria-label','aria-labelledby','aria-describedby','selected','label','value'] });
-    scan(body);
+    }).observe(body, { subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['disabled','hidden','open','class','style','required','aria-label','aria-labelledby','aria-describedby','selected','label','value'] });
+    refreshAll(scan(body));
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once:true });
   else start();

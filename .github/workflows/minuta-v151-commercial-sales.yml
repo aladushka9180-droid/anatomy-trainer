@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRMATION: "${{ inputs.confirmation }}", GH_TOKEN: "${{ github.token }}" }
@@ -44,7 +44,7 @@ jobs:
             apply-production-v151) test "$CONFIRMATION" = BACKUP_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: node minuta-online-booking/tests/commercial-sales-v151-db-static-test.mjs
 
@@ -60,7 +60,7 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       PGOPTIONS: -c statement_timeout=120000 -c lock_timeout=10000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Prove sequential v147 through v151 apply on isolated database
@@ -342,7 +342,7 @@ jobs:
             '{status:"success",phase:"test-v151",commitSha:$sha,runId:$run,isolatedDatabase:true,
               coverage:["v147-v151-sequential-apply","critical-schema-fingerprint","runtime-owner-acl-drift","runtime-stale-role-recovery","quantity-boundaries","visit-sale","standalone-sale","seller","inventory-atomicity","sale-idempotency","benefit-v149-application","benefit-v150-freeze-unfreeze","benefit-v148-refund","mixed-version-replay-both-directions","committed-rollback-persistence","two-psql-connections","observed-lock-wait","partial-guard","newer-guard","always-cleanup","reapply"],
               migrationSha256:$migration,rollbackSha256:$rollback,stateSha256:$state,integrationSha256:$integration,setupSha256:$setup,durableSha256:$durable,cleanupSha256:$cleanup,productionWritten:false,businessRowsChanged:false}' > "$RUNNER_TEMP/v151-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v151-test-${{ github.run_id }}", path: "${{ runner.temp }}/v151-test.json", if-no-files-found: error, retention-days: 35 }
 
   validate-production-v151:
@@ -356,9 +356,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate production prerequisites read-only
@@ -388,7 +388,7 @@ jobs:
           jq -e '.missingOpen==0 and .orphanOpen==0 and .duplicateOpen==0' <<<"$invariants" >/dev/null
           jq -n --arg sha "$SHA" --argjson prior "$prior" --argjson state "$state" --argjson invariants "$invariants" \
             '{status:"success",phase:"validate-production-v151",commitSha:$sha,readOnly:true,productionWritten:false,prior:$prior,state:$state,invariants:$invariants}' > "$RUNNER_TEMP/v151-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v151-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v151-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v151:
@@ -402,7 +402,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Verify tests, validation, encrypted backup and linked restore
         env: { SHA: "${{ inputs.commit_sha }}", TEST: "${{ inputs.test_run_id }}", VALIDATION: "${{ inputs.validation_run_id }}", BACKUP: "${{ inputs.backup_run_id }}", RESTORE: "${{ inputs.restore_run_id }}", GH_TOKEN: "${{ github.token }}" }
@@ -449,7 +449,7 @@ jobs:
           gh run download "$RESTORE" -R "$GITHUB_REPOSITORY" -n "minuta-ephemeral-restore-$RESTORE" -D "$RUNNER_TEMP/v151-evidence/restore"
           jq -e --arg backup "$BACKUP" --arg sha "$SHA" '.status=="success" and .networkMode=="none" and .ephemeralContainerDestroyed and (.productionWritten|not) and .sourceBackupRunId==$backup and .sourceBackupSha==$sha' "$RUNNER_TEMP/v151-evidence/restore/minuta-ephemeral-restore.json" >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply v151 without changing business rows
@@ -477,7 +477,7 @@ jobs:
           jq -e '.v148Secure and .classification=="v150-phase1-or-complete-exact" and .v149Exact and .v150Exact and .invalidTimezoneOrganizations==0' <<<"$prior_after" >/dev/null
           jq -n --arg sha "$SHA" --argjson before "$before" --argjson after "$after" --argjson priorBefore "$prior_before" --argjson priorAfter "$prior_after" --argjson stateBefore "$state_before" --argjson stateAfter "$state_after" \
             '{status:"success",phase:"apply-production-v151",commitSha:$sha,before:$before,after:$after,priorBefore:$priorBefore,priorAfter:$priorAfter,stateBefore:$stateBefore,stateAfter:$stateAfter,productionWritten:true,businessRowsChanged:false,secretsExposed:false}' > "$RUNNER_TEMP/v151-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v151-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v151-apply.json", if-no-files-found: error, retention-days: 90 }
 
   observe-production-v151:
@@ -491,9 +491,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Verify apply evidence and observe v151 read-only
@@ -547,5 +547,5 @@ jobs:
           SQL
           jq -n --arg sha "$SHA" --arg apply "$APPLY" --argjson prior "$prior" --argjson state "$state" --argjson invariants "$invariants" \
             '{status:"success",phase:"observe-production-v151",commitSha:$sha,applyRunId:$apply,prior:$prior,state:$state,invariants:$invariants,readOnly:true,productionWritten:false}' > "$RUNNER_TEMP/v151-observation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v151-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v151-observation.json", if-no-files-found: error, retention-days: 90 }

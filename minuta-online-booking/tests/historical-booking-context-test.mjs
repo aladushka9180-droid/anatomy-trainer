@@ -72,7 +72,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   }
   renderFixtureForm('Клиент A', createdDate);
   const state = {
-    currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
+    providerFourController:null,currentUser:{ id:actorA }, sessionGeneration:1, selectedDate:createdDate, writesAllowed:true,pendingClientNotes:new Map(),
     localStorage:{setItem(){},getItem:()=>null},
     clientNotes:new Map([['79990000001', 'Ранее сохранённая заметка']]),
     activeClientOrganizationId:orgId, newBookingRepeatVisit:null,
@@ -85,7 +85,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
     $:selector => nodes.get(selector),
     document:{ body:{ classList } }, requireBookingWrites:() => true,
     window:{ addEventListener:(name, callback) => { if (name === 'minuta:provider-session-reset') resetListeners.push(callback); } },
-    organizationFlowController:null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} }, providerReadFetch:{ cancelPendingReads(){} },
     normalizePhone:phone => String(phone).replace(/\D/g, ''),
     money:value => `${new Intl.NumberFormat('ru-RU').format(Number(value || 0))} ₽`,
@@ -117,7 +117,8 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
   };
   state.refreshNewBookingCard = () => {}; // Presentation is covered by the isolated booking-card browser test.
   const context = vm.createContext(state);
-  vm.runInContext(lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
+  const history = source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
+  vm.runInContext(history + lifecycle + '\n' + resetHooks + '\n' + orgHook + '\n' + actual + '\n' + submitBinding, context);
   const originalForm = nodes.get('#newBookingForm'), button = nodes.get('#newBookingSubmit');
   nodes.get('#bookingSheet').hidden = hidden;
   storage.set(context.bookingDraftKey(actorA), 'original A draft');
@@ -242,6 +243,11 @@ for (const [label, result] of [
   ['partial', { data:{ booking_id:createdId }, error:null }],
   ['transport', { data:null, error:{ code:'08006', message:'slot_unavailable' } }],
   ['no-code refusal text', { data:null, error:{ message:'slot_unavailable' } }],
+  ['inventory transport text', { data:null, error:{ code:'08006', message:'insufficient_inventory_stock_for_completed_visit' } }],
+  ['inventory no-code text', { data:null, error:{ message:'insufficient_inventory_stock_for_completed_visit' } }],
+  ['inventory wrong pair', { data:null, error:{ code:'23P01', message:'insufficient_inventory_stock_for_completed_visit' } }],
+  ['inventory unknown refusal', { data:null, error:{ code:'55000', message:'unknown_inventory_failure' } }],
+  ['legacy inventory refusal', { data:null, error:{ code:'55000', message:'insufficient_inventory_stock_for_completed_visit' } }],
 ]) {
   test(`unknown ${label} cannot be retried through caption/input or direct submit`, async () => {
     const h = harness({ deferRpc:true }); await tick(); h.resolveRpc(result); assert.equal(await h.pending, null);
@@ -267,6 +273,45 @@ test('exact v98 refusal releases the form for correction', async () => {
   h.context.updateNewBookingSubmitCaption(); assert.equal(h.nodes.get('#newBookingSubmit').disabled, false);
   await h.resubmit(); assert.equal(h.calls.length, 2);
 });
+
+test('record detail renders the persisted inventory marker after a fresh JSON read', () => {
+  const actualHint=between('function automaticOutcomeHint(', 'function bookingIsCompleted(');
+  const render=item=>vm.runInNewContext(actualHint+';automaticOutcomeHint(item)',{
+    item:JSON.parse(JSON.stringify(item)),bookingOutcome:()=>({}),bookingWillCompleteAutomatically:()=>false
+  });
+  assert.match(render({booking_policy_snapshot:{stock_skipped:true}}),/Материалы не списаны/);
+  for(const item of [{},{booking_policy_snapshot:{}},{booking_policy_snapshot:{stock_skipped:false}},{booking_policy_snapshot:{stock_skipped:'true'}}])assert.equal(render(item),'');
+  assert.equal(vm.runInNewContext(actualHint+';automaticOutcomeHint(item)',{item:{booking_policy_snapshot:{stock_skipped:true}},bookingOutcome:()=>({_sync_pending:true})}),'Ожидает синхронизации');
+});
+
+test('both organization-aware network reads request the persisted stock snapshot', () => {
+  const loader=between('async function loadBookings(', 'function waitlistPeriodLabel(');
+  const selections=[...loader.matchAll(/queryAllProviderBookings\(userId, '([^']+)'\)/g)].map(match=>match[1]);
+  assert.equal(selections.length,4);
+  for(const selection of selections.slice(0,2))assert.ok(selection.split(',').includes('booking_policy_snapshot'));
+  // Keep the two old organization-less compatibility paths unchanged.
+  for(const selection of selections.slice(2))assert.ok(!selection.split(',').includes('organization_id'));
+});
+
+test('silent refresh detects a change to the stock notice alone', () => {
+  const same=vm.runInNewContext(between('function sameBookingData(', 'async function loadBookings(')+';sameBookingData');
+  const rows=marker=>[{id:createdId,booking_policy_snapshot:marker===undefined?{}:{stock_skipped:marker}}];
+  assert.equal(same(rows(undefined),rows(true)),false);
+  assert.equal(same(rows(true),rows(false)),false);
+  assert.equal(same(rows(true),rows(true)),true);
+  assert.match(between('async function loadBookings(', 'function waitlistPeriodLabel('),/!sameBookingData\(allBookings, data \|\| \[\]\)/);
+});
+
+for (const account of [actorA, actorB]) {
+  test(`late inventory refusal cannot unlock a replacement ${account === actorA ? 'form' : 'account'}`, async () => {
+    const h = harness({ deferRpc:true }); await tick();
+    h.replaceForm(account); const before = h.snapshot();
+    h.resolveRpc({ data:null, error:{ code:'55000', message:'insufficient_inventory_stock_for_completed_visit' } });
+    assert.equal(await h.pending, null);
+    assert.equal(h.snapshot(), before);
+    assert.equal(h.calls.length, 1);
+  });
+}
 
 test('historical submission from a hidden form starts no RPC or UI operation', async () => {
   const h = harness({ hidden:true }); assert.equal(await h.pending, null);

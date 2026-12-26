@@ -1,0 +1,53 @@
+'use strict';
+const {PGlite}=require('@electric-sql/pglite');
+const {randomUUID:uuid}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const setup=require('./visit-links-fixture.cjs');
+async function run(){
+ const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8').replace(/\r\n/g,'\n');
+ const db=new PGlite(),org=uuid(),owner=uuid(),worker=uuid(),a=uuid(),b=uuid();
+ try{
+  const {admin,c,d,f,wrong}=await setup(db,read,org,a,b,owner,worker,'2026-12-16');
+  const up=read('recovery/candidates/visit-tools/links.sql'),down=read('recovery/candidates/visit-tools/links-rollback.sql');
+  const sql=async(q,args=[])=> (await db.query(q,args)).rows[0]?.result;
+  const login=async who=>{await db.exec('reset role;set role authenticated');await sql("select set_config('qa.actor',$1,false)",[who])};
+  const get=id=>sql('select public.get_minuta_visit_links($1,$2) result',[org,id]);
+  const change=(id,members=null,detach=null,req=uuid())=>sql('select public.set_minuta_visit_links($1,$2,$3,$4,$5) result',[org,id,members,detach,req]);
+  const before=async()=>sql("select (select jsonb_agg(b order by id) from bookings b)||(select jsonb_agg(o order by booking_id) from booking_outcomes o) result");
+  const baseline=await before();let errors=0;
+  const denied=async(fn,code='22023')=>{await assert.rejects(fn,e=>e.code===code);errors++;};
+  await db.exec(up);await db.exec(down);await db.exec(up);
+  await login(worker);await denied(()=>get(a),'42501');await denied(()=>change(a,[a,b]),'42501');
+  await login(uuid());await denied(()=>get(a),'42501');
+  await login(owner);await denied(()=>sql('select * from visit_links'),'42501');
+  assert.deepEqual((await get(a)).visits.map(x=>x.id),[a,b]);
+  assert.deepEqual((await get(c)).visits.map(x=>x.id),[c,f]);
+  await denied(()=>change(a,[a,c]));await denied(()=>change(c,[c,d]));
+  await denied(()=>change(a,[a,b,b]));await denied(()=>change(a,[a,wrong]));
+  await denied(()=>change(b,[b,null]));await denied(()=>change(a,[a]));await denied(()=>change(a,[b,c]));
+  const req=uuid(),receipt=await change(a,[a,b],null,req);assert.ok(receipt.linked);
+  assert.deepEqual(await change(a,[b,a],null,req),receipt);
+  await denied(()=>change(a,[a,b]));await denied(()=>change(a,[a,c],null,req),'23505');
+  await login(admin);await denied(()=>change(a,[a,b],null,req),'23505');
+  const linked=await get(b);
+  assert.equal(linked.group_id,receipt.group_id);assert.equal(linked.visits.length,2);
+  assert.deepEqual(linked.visits.map(v=>v.performer_id),[owner,worker]);
+  assert.equal(linked.visits.reduce((n,x)=>n+x.price_rub,0),3700);assert.equal(linked.visits[1].received_rub,900);
+  await denied(()=>change(a,null,uuid()));
+  const r2=uuid(),undo=await change(a,null,linked.group_id,r2);assert.equal(undo.linked,false);
+  assert.deepEqual(await change(a,null,linked.group_id,r2),undo);
+  assert.equal((await get(b)).group_id,null);
+  await db.exec('reset role');assert.deepEqual(await before(),baseline);
+  await login(owner);const pair=await change(c,[c,f]);
+  await db.exec("reset role;update bookings set booking_date=booking_date+1 where id='"+f+"'");
+  await login(owner);assert.ok((await get(c)).stale);assert.deepEqual((await get(c)).visits,[]);
+  await change(c,null,pair.group_id);await denied(()=>change(c,[c,f]));
+  await db.exec("reset role; update bookings set client_account_id=gen_random_uuid() where id='"+b+"'");
+  await login(owner);await denied(()=>change(a,[a,b]));
+  await db.exec("reset role;set role anon");await denied(()=>get(a),'42501');
+  await db.exec("reset role");await denied(()=>db.exec(down),'55000');await db.exec('rollback');
+  assert.equal(await sql('select count(*)::int result from visit_link_requests'),4);
+  console.log('PASS cross-performer join/undo, totals, no booking or outcome changes, contacts, guest isolation, stale visit, CAS, ACL, replay, history. Negative checks',errors);
+ }finally{await db.close()}
+}
+run().catch(e=>{console.error(e.message.slice(0,200),e.code,e.stack?.split('\n').slice(1,4));process.exitCode=1;});

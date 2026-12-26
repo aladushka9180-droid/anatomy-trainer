@@ -13,6 +13,7 @@ begin
     from public.organizations
     where id = v_org
       and (name not in (
+          'Eldion Pro Demo — статистика [demo_statistics]',
           'PrimeTime Pro Demo — статистика [demo_statistics]',
           'Minuta Demo — статистика [demo_statistics]'
         )

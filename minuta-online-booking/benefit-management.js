@@ -13,7 +13,9 @@
     let payload = null;
     let availability = null;
     let revision = 0;
+    let scopeRevision = 0;
     let writing = false;
+    let mutationOwner = null;
     let pendingOrganization;
     let issueIntent = null;
     let issueConfirmed = false;
@@ -21,6 +23,158 @@
     let issueStorageFailed = false;
     let issueStorageScope = '';
     let issueCreatorHome = null;
+    let connectionRows = [];
+    let connectionScope = '';
+    let connectionIntent = null;
+    let connectionStorageFailed = false;
+
+    function connectionKey() { return `minuta_benefit_client_connection_v1:${getCurrentUser()?.id}:${organization?.id}`; }
+    function connectionPhoneValid(value) {
+      let digits=String(value||'').replace(/\D/g,'');
+      if(digits.length===10)digits='7'+digits;
+      else if(digits.length===11&&digits[0]==='8')digits='7'+digits.slice(1);
+      return /^7[0-9]{10}$/.test(digits);
+    }
+    function restoreConnectionIntent() {
+      const key=connectionKey();if(connectionScope===key)return;
+      connectionScope=key;connectionRows=[];connectionIntent=null;connectionStorageFailed=false;
+      try {
+        const raw=window.localStorage.getItem(key);if(!raw)return;
+        const intent=JSON.parse(raw),id=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(intent.actor_id!==getCurrentUser()?.id || intent.organization_id!==organization?.id
+          || !id.test(intent.booking_id||'') || !id.test(intent.request_id||'')
+          || !(intent.may_have_dispatched===undefined || typeof intent.may_have_dispatched==='boolean'))throw Error('invalid_connection_intent');
+        // Old records did not track dispatch. Treat them as unresolved rather
+        // than mistaking a reload for a provably never-sent operation.
+        connectionIntent={...intent,may_have_dispatched:intent.may_have_dispatched!==false};
+      }catch{connectionStorageFailed=true;}
+    }
+    function renderClientConnection() {
+      // Keep this staff-only enrolment next to manual issuance. No claim token is
+      // displayed, stored or consumed: this connects the booking's account only.
+      if(!document.createElement || !$('#benefitIssueCreator')?.before)return;
+      if(!$('#benefitClientConnector')) {
+        const holder=document.createElement('details');holder.id='benefitClientConnector';holder.className='organization-create benefit-client-connector';
+        holder.innerHTML='<summary><span>Подключить клиента</span></summary><form id="benefitClientConnectionForm"><p>Выберите подтверждённую запись клиента. Подключение позволяет выдать ему абонемент или сертификат без продажи.</p><label>Запись клиента<select id="benefitClientConnectionBooking" required data-benefit-write><option value="">Сначала загрузите записи</option></select></label><button type="button" id="benefitClientConnectionRefresh" class="secondary-button" data-benefit-write>Загрузить записи</button><p id="benefitClientConnectionStatus" role="status"></p><p id="benefitClientConnectionError" class="form-error" role="alert" hidden></p><button type="submit" class="primary" data-benefit-write>Подключить клиента</button></form>';
+        $('#benefitIssueCreator').before(holder);
+      }
+      restoreConnectionIntent();
+      $('#benefitClientConnector').hidden=!payload?.enabled;
+      const field=$('#benefitClientConnectionBooking'),status=$('#benefitClientConnectionStatus');
+      const selected=field.value;
+      field.innerHTML='<option value="">Выберите запись</option>'+connectionRows.map(row=>`<option value="${escapeHtml(row.id)}">${escapeHtml([row.client_name,row.client_phone,dateLabel(row.booking_date),row.booking_time?.slice(0,5)].filter(Boolean).join(' · '))}</option>`).join('');
+      field.value=connectionRows.some(row=>row.id===selected)?selected:'';
+      if(connectionIntent){
+        if(!connectionRows.some(row=>row.id===connectionIntent.booking_id))field.innerHTML+=`<option value="${escapeHtml(connectionIntent.booking_id)}">Сохранённая запись</option>`;
+        field.value=connectionIntent.booking_id;field.disabled=true;
+      }else field.disabled=writing;
+      $('#benefitClientConnectionRefresh').disabled=writing||Boolean(connectionIntent)||connectionStorageFailed;
+      const submit=$('#benefitClientConnectionForm').querySelector('button[type="submit"]');
+      submit.disabled=writing||connectionStorageFailed;
+      submit.textContent=connectionIntent?'Проверить подключение':'Подключить клиента';
+      if(connectionStorageFailed)status.textContent='Не удалось прочитать сохранённую операцию. Подключение заблокировано.';
+      else if(connectionIntent)status.textContent='Сначала проверим результат прежнего подключения.';
+    }
+    function connectionIsCurrent(actor,generation,org,current) {
+      return sessionIsCurrent(actor,generation)&&organization?.id===org&&revision===current;
+    }
+    async function connectionBooking(id,org) {
+      const {data,error}=await db.from('bookings').select('id,organization_id,client_account_id,status,payment_status')
+        .eq('organization_id',org).eq('id',id).maybeSingle();
+      if(error || !scopeMatches(data,org) || data.id!==id)throw Error('connection_check_unavailable');
+      return data;
+    }
+    async function refreshConnectionBookings() {
+      if(writing||availability!=='ready'||!scopeMatches(payload,organization?.id)||!payload.enabled||connectionIntent||connectionStorageFailed)return;
+      const actor=getCurrentUser()?.id,generation=getSessionGeneration(),org=organization.id,current=revision;
+      const button=$('#benefitClientConnectionRefresh');button.disabled=true;
+      $('#benefitClientConnectionError').hidden=true;
+      try {
+        const {data,error}=await db.from('bookings').select('id,organization_id,client_name,client_phone,booking_date,booking_time,status,payment_status,client_account_id')
+          .eq('organization_id',org).is('client_account_id',null).neq('status','cancelled')
+          .or('status.eq.confirmed,payment_status.eq.paid').order('booking_date',{ascending:false}).limit(100);
+        if(!connectionIsCurrent(actor,generation,org,current))return;
+        if(error || !Array.isArray(data) || data.some(row=>!scopeMatches(row,org)))throw Error('connection_read_unavailable');
+        connectionRows=data.filter(row=>row.id&&!row.client_account_id&&row.status!=='cancelled'
+          &&(row.status==='confirmed'||row.payment_status==='paid')&&connectionPhoneValid(row.client_phone));
+        renderClientConnection();
+        $('#benefitClientConnectionStatus').textContent=connectionRows.length
+          ? 'Выберите запись и проверьте имя и телефон клиента.'
+          : 'Нет записей для подключения. Сначала создайте и подтвердите запись клиента.';
+      }catch{if(connectionIsCurrent(actor,generation,org,current))showFormError('#benefitClientConnectionError','Не удалось загрузить записи. Подключение не отправлено.');}
+      finally{if(connectionIsCurrent(actor,generation,org,current))button.disabled=false;}
+    }
+    async function connectClient(event) {
+      if(!requireWrites()||writing||availability!=='ready'||!scopeMatches(payload,organization?.id)||!payload.enabled||connectionStorageFailed)return;
+      const actor=getCurrentUser()?.id,generation=getSessionGeneration(),org=organization.id,current=++revision;
+      if(!actor||!['owner','admin'].includes(payload.current_role))return;
+      let intent=connectionIntent;
+      if(!intent){
+        const id=$('#benefitClientConnectionBooking').value;
+        if(!connectionRows.some(row=>row.id===id)){showFormError('#benefitClientConnectionError','Выберите подтверждённую запись клиента.');return;}
+        try{
+          intent={actor_id:actor,organization_id:org,booking_id:id,request_id:uuid(),may_have_dispatched:false};
+          const encoded=JSON.stringify(intent),key=connectionKey();
+          if(window.localStorage.getItem(key))throw Error('another_connection_intent');
+          window.localStorage.setItem(key,encoded);
+          if(window.localStorage.getItem(key)!==encoded)throw Error('connection_intent_not_saved');
+          connectionIntent=intent;
+        }catch{showFormError('#benefitClientConnectionError','Не удалось сохранить защиту от повтора. Подключение не отправлено.');return;}
+      }
+      writing=true;setBusy(true);$('#benefitClientConnectionError').hidden=true;
+      let connected=false,problem='Не удалось подтвердить подключение. Повторите проверку этой же операции.';
+      try {
+        let row=await connectionBooking(intent.booking_id,org);
+        if(!connectionIsCurrent(actor,generation,org,current))return;
+        if(!row.client_account_id){
+          if(row.status==='cancelled'||!(row.status==='confirmed'||row.payment_status==='paid')){
+            problem='Запись уже недоступна для подключения. Результат сохранённой операции пока не подтверждён.';throw Error('client_claim_grant_denied');
+          }
+          // Persist potential dispatch BEFORE crossing the network boundary.
+          // A crash/lost reply, later 42501 or missing RPC must retain this ID:
+          // those checks can fail before the original request's SQL lock.
+          const key=connectionKey(),stored=JSON.parse(window.localStorage.getItem(key)||'null');
+          if(stored?.request_id!==intent.request_id || stored.booking_id!==intent.booking_id
+            || stored.actor_id!==actor || stored.organization_id!==org)throw Error('connection_intent_changed');
+          intent={...intent,may_have_dispatched:true};
+          const encoded=JSON.stringify(intent);window.localStorage.setItem(key,encoded);
+          if(window.localStorage.getItem(key)!==encoded)throw Error('connection_dispatch_not_saved');
+          connectionIntent=intent;
+          const {error}=await db.rpc('issue_client_identity_claim_grant_v155',{
+            p_organization:org,p_booking:intent.booking_id,p_request_id:intent.request_id,p_expires_minutes:10
+          });
+          if(!connectionIsCurrent(actor,generation,org,current))return;
+          if(error){
+            if(/PGRST202|42883/.test(error.code||'')||/function.*does not exist|schema cache/i.test(error.message||''))problem='Сервер пока не поддерживает подключение клиента. Сохранена прежняя операция.';
+            else if(/client_claim_grant_denied|permission|42501/i.test(`${error.code||''} ${error.message||''}`))problem='Нет прав на подключение или запись уже недоступна. Сохранена прежняя операция.';
+          }
+          // A lost response must not produce a new request or expose a secret.
+          row=await connectionBooking(intent.booking_id,org);
+          if(!connectionIsCurrent(actor,generation,org,current))return;
+        }
+        if(!row.client_account_id)throw Error('connection_not_confirmed');
+        const key=connectionKey();
+        if(JSON.parse(window.localStorage.getItem(key)||'null')?.request_id!==intent.request_id)throw Error('connection_intent_changed');
+        window.localStorage.removeItem(key);
+        if(window.localStorage.getItem(key)!==null)throw Error('connection_clear_failed');
+        connectionIntent=null;connectionRows=[];connected=true;
+      }catch{
+        if(connectionIsCurrent(actor,generation,org,current)){
+          // Absence is not terminal proof for an unresolved dispatch. Only the
+          // positive scoped account check above clears the recovery identity.
+          if(connectionIsCurrent(actor,generation,org,current))showFormError('#benefitClientConnectionError',problem);
+        }
+      }
+      finally{
+        writing=false;
+        if(!connectionIsCurrent(actor,generation,org,current)){
+          const next=pendingOrganization;pendingOrganization=undefined;if(next!==undefined)await setOrganization(next);
+        }else{
+          if(connected){await load();if(sessionIsCurrent(actor,generation)&&organization?.id===org){$('#benefitClientConnectionStatus').textContent='Клиент подключён. Теперь выберите его в форме выдачи.';notify('Клиент подключён');}}
+          else{setBusy(false);renderClientConnection();}
+        }
+      }
+    }
 
     function issueKey() { return `minuta_benefit_issue_v1:${getCurrentUser()?.id}:${organization?.id}`; }
     function restoreIssueIntent() {
@@ -118,7 +272,8 @@
     function selectOptions(items,label,emptyLabel) { return items.length ? optionsList(items,label) : `<option value="" selected disabled>${escapeHtml(emptyLabel)}</option>`; }
     function empty(title,text) { return `<div class="provider-empty compact-empty"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(text)}</small></div>`; }
     function todayIso() {
-      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Samara',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+      if(/^\d{4}-\d{2}-\d{2}$/.test(payload.business_date))return payload.business_date;
+      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:payload.timezone||'Europe/Samara',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
       const values=Object.fromEntries(parts.map(part=>[part.type,part.value]));
       return `${values.year}-${values.month}-${values.day}`;
     }
@@ -144,12 +299,16 @@
       });
     }
     function reset() {
-      revision+=1; organization=null; payload=null; availability=null; writing=false; pendingOrganization=undefined;
+      scopeRevision += 1;
+      if(mutationOwner?.button)mutationOwner.button.textContent=mutationOwner.caption;
+      revision+=1; organization=null; payload=null; availability=null; writing=false; mutationOwner=null; pendingOrganization=undefined;
       issueIntent=null;issueConfirmed=false;issueRejected=false;issueStorageFailed=false;issueStorageScope='';
+      connectionRows=[];connectionScope='';connectionIntent=null;connectionStorageFailed=false;
       $('#benefitsPanel').hidden=true; $('#benefitsLoading').hidden=true; $('#benefitsUnavailable').hidden=true; $('#benefitsWorkspace').hidden=true;
     }
     async function setOrganization(next) {
       const normalized=next?.id?{...next}:null;
+      if (normalized?.id !== organization?.id || normalized?.current_role !== organization?.current_role) scopeRevision += 1;
       if(writing){pendingOrganization=normalized;revision+=1;$('#benefitsPanel').hidden=!normalized;$('#benefitsWorkspace').hidden=true;return {ok:false,optional:true,pending:true};}
       if(!normalized){reset();return {ok:false,optional:true};}
       if(!['owner','admin'].includes(normalized.current_role)){reset();return {ok:false,optional:true,forbidden:true};}
@@ -261,25 +420,47 @@
       const workflow=$('#benefitWorkflowStatus');
       if(workflow)workflow.textContent=!payload.enabled?'Абонементы выключены. Включить их может владелец организации.':!payload.products.length?'Абонементы включены. Создайте первый шаблон.':!payload.instruments.length?'Шаблоны готовы. Оформите продажу в разделе «Продажи». Для выдачи без продажи откройте форму ниже.':`Клиентам выдано: ${payload.instruments.length}.`;
       setBusy(false); applyWriteAvailability();renderIssueRecovery();
+      renderClientConnection();
     }
 
     function messageFor(error) {
       const text=`${error?.message||''} ${error?.details||''}`;
+      if(text.includes('certificate_amount_exceeds_booking_price'))return 'Сумма сертификата превышает стоимость записи. Уменьшите сумму или оставьте поле пустым.';
       const rows=[['benefits_disabled','Сначала включите абонементы.'],['release_reserved_benefits_before_freeze','Сначала верните резерв по будущей записи.'],['benefit_expired','Срок продукта уже истёк.'],['benefit_exhausted','Продукт уже полностью использован.'],['invalid_benefit_status_transition','Состояние уже изменилось. Данные обновлены.'],['benefit_lifecycle_request_conflict','Сохранённая операция не совпала с запросом. Обновите раздел.'],['booking_benefit_conflict','Для одной записи можно выбрать только один вариант: абонемент или сертификат, бонусы либо промокод.'],['package_units_mismatch','Для пакета выберите услуги и укажите количество посещений для каждой.'],['invalid_benefit_product_service','Выберите действующие услуги и проверьте количество посещений.'],['invalid_benefit_product','Заполните название, цену, срок и данные выбранного типа продукта.'],['benefit_application_idempotency_conflict','Параметры повторной операции изменились. Обновите раздел и повторите действие.'],['benefit_application_request_id_required','Не удалось защитить применение от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_application','Проверьте запись, продукт и сумму сертификата.'],['benefit_request_conflict','Параметры выдачи изменились. Проверьте форму и повторите.'],['benefit_request_id_required','Не удалось защитить выдачу от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_expiry','Срок действия не может быть в прошлом и не должен превышать 10 лет.'],['benefit_product_not_found','Выбранный продукт недоступен. Обновите раздел.'],['benefit_client_not_in_organization','Клиент должен иметь хотя бы одну запись в этой организации.'],['benefit_client_mismatch','Продукт принадлежит другому клиенту.'],['benefit_not_available','Продукт заморожен, закончился или истёк к дате записи.'],['booking_already_has_benefit','К этой записи уже применён другой продукт.'],['complete_visit_before_redemption','Сначала отметьте визит завершённым.'],['insufficient_certificate_balance','Недостаточно средств на сертификате.'],['package_service_exhausted','Эта услуга в пакете закончилась.'],['visit_pass_not_applicable','Абонемент не действует на эту услугу.'],['benefit_reservation_not_found','Резерв для этой записи не найден.'],['owner_required_to_release_redeemed_benefit','Вернуть уже погашенный продукт может только владелец.']];
       return rows.find(([key])=>text.includes(key))?.[1]||'Изменение не сохранено. Записи и деньги не затронуты.';
     }
     async function mutate(rpc,parameters,button,success,errorHolder) {
       if(!requireWrites()||writing||availability!=='ready'||!scopeMatches(payload,organization?.id))return false;
       const userId=getCurrentUser()?.id,generation=getSessionGeneration(),organizationId=organization.id,current=++revision;
-      writing=true;setBusy(true);if(errorHolder){$(errorHolder).hidden=true;$(errorHolder).textContent='';}const old=button?.textContent;if(button){button.disabled=true;button.textContent='Сохраняем…';}
+      const scope = scopeRevision, role = organization.current_role;
+      const isContextCurrent = () => scope === scopeRevision && sessionIsCurrent(userId,generation) && organization?.id === organizationId && organization?.current_role === role;
+      const owner={button,caption:button?.textContent};mutationOwner=owner;writing=true;setBusy(true);if(errorHolder){$(errorHolder).hidden=true;$(errorHolder).textContent='';}const old=button?.textContent;if(button){button.disabled=true;button.textContent='Сохраняем…';}
       let data=null,error=null;
       try{({data,error}=await db.rpc(rpc,parameters));}
       catch(reason){error=reason instanceof Error?reason:{message:String(reason||'')};}
-      if(button)button.textContent=old;const stale=!sessionIsCurrent(userId,generation)||current!==revision||organization?.id!==organizationId;writing=false;
+      if(mutationOwner!==owner)return false;
+      mutationOwner=null;if(button)button.textContent=old;const stale=!isContextCurrent()||current!==revision;writing=false;
       if(stale){const next=pendingOrganization;pendingOrganization=undefined;if(next!==undefined)await setOrganization(next);return false;}
-      if(error){const message=messageFor(error);if(errorHolder){$(errorHolder).textContent=message;$(errorHolder).hidden=false;}else notify(message);await load();return false;}
+      if(error){const message=messageFor(error);if(!errorHolder)notify(message);await load();if(!isContextCurrent())return false;if(errorHolder){$(errorHolder).textContent=message;$(errorHolder).hidden=false;}return false;}
       if(!scopeMatches(data,organizationId)){notify('Ответ другой организации заблокирован.');await load();return false;}
-      notify(success);await load();return true;
+      notify(success);await load();return isContextCurrent();
+    }
+    async function certificateError(request) {
+      const instrument=payload.instruments.find(item=>item.id===request.p_instrument);
+      const booking=payload.bookings.find(item=>item.id===request.p_booking);
+      if(!booking||!instrument||instrument.product_snapshot?.kind!=='certificate')return 'Выберите сертификат и подходящую запись.';
+      const amount=request.p_amount_rub;
+      if(!Number.isSafeInteger(amount)||amount<1)return 'Введите целую сумму в рублях.';
+      if(amount>instrument.remaining_amount_rub)return 'Сумма превышает остаток сертификата.';
+      let price=booking.total_price_rub;
+      if(price===undefined){
+        const {data,error}=await db.from('bookings').select('total_price_rub')
+          .eq('organization_id',request.p_organization).eq('id',request.p_booking).maybeSingle();
+        if(error||!data)return 'Не удалось проверить стоимость записи. Обновите раздел или оставьте сумму пустой.';
+        price=data.total_price_rub;
+      }
+      if(!Number.isSafeInteger(price)||price<=0)return 'У записи нет положительной стоимости. Проверьте цену записи.';
+      return amount>price?`Стоимость записи — ${rubles(price)}. Укажите сумму не больше этой стоимости или оставьте поле пустым.`:'';
     }
     async function applyBenefit(parameters,button,success,errorHolder) {
       if(!requireWrites()||writing||availability!=='ready'||!scopeMatches(payload,organization?.id))return false;
@@ -287,16 +468,31 @@
       try{requestId=uuid();}catch{const message='Не удалось создать защитный номер операции. Обновите страницу и попробуйте снова.';if(errorHolder)showFormError(errorHolder,message);else notify(message);return false;}
       const guarded={...parameters,p_request_id:requestId};
       const userId=getCurrentUser()?.id,generation=getSessionGeneration(),organizationId=organization.id,current=++revision;
-      writing=true;setBusy(true);if(errorHolder){$(errorHolder).hidden=true;$(errorHolder).textContent='';}const old=button?.textContent;if(button){button.disabled=true;button.textContent='Сохраняем…';}
-      let data=null,error=null;
+      const scope = scopeRevision, role = organization.current_role;
+      const isContextCurrent = () => scope === scopeRevision && sessionIsCurrent(userId,generation) && organization?.id === organizationId && organization?.current_role === role;
+      const owner={button,caption:button?.textContent};mutationOwner=owner;writing=true;setBusy(true);if(errorHolder){$(errorHolder).hidden=true;$(errorHolder).textContent='';}const old=button?.textContent;if(button){button.disabled=true;button.textContent='Сохраняем…';}
+      let data=null,error=null,validation='';
       try {
-        ({data,error}=await db.rpc('apply_minuta_benefit_v149',guarded));
+        if(guarded.p_action==='reserve'&&guarded.p_amount_rub!==null){
+          try{validation=await certificateError(guarded);}
+          catch{validation='Не удалось проверить стоимость записи. Обновите раздел или оставьте сумму пустой.';}
+          if(!validation&&isContextCurrent()&&current===revision){
+            if($('#benefitApplyInstrument').value!==guarded.p_instrument||$('#benefitApplyBooking').value!==guarded.p_booking||
+              Number($('#benefitApplyAmount').value)!==guarded.p_amount_rub)validation='Данные изменились. Проверьте сумму и запись.';
+            else if(!requireWrites())validation='Изменения сейчас недоступны.';
+          }
+        }
+        if(!validation&&mutationOwner===owner&&isContextCurrent()&&current===revision){
+          ({data,error}=await db.rpc('apply_minuta_benefit_v149',guarded));
+        }
       } catch(reason){error=reason instanceof Error?reason:{message:String(reason||'')};}
-      if(button)button.textContent=old;const stale=!sessionIsCurrent(userId,generation)||current!==revision||organization?.id!==organizationId;writing=false;
+      if(mutationOwner!==owner)return false;
+      mutationOwner=null;if(button)button.textContent=old;const stale=!isContextCurrent()||current!==revision;writing=false;
       if(stale){const next=pendingOrganization;pendingOrganization=undefined;if(next!==undefined)await setOrganization(next);return false;}
-      if(error){const message=messageFor(error);if(errorHolder){$(errorHolder).textContent=message;$(errorHolder).hidden=false;}else notify(message);await load();return false;}
+      if(validation){setBusy(false);applyWriteAvailability();showFormError(errorHolder,validation);return false;}
+      if(error){const message=messageFor(error);if(!errorHolder)notify(message);await load();if(!isContextCurrent())return false;if(errorHolder){$(errorHolder).textContent=message;$(errorHolder).hidden=false;}return false;}
       if(!scopeMatches(data,organizationId)){notify('Ответ другой организации заблокирован.');await load();return false;}
-      notify(success);await load();return true;
+      notify(success);await load();return isContextCurrent();
     }
     function selectedServices() {
       return [...$('#benefitProductServices').querySelectorAll('[data-benefit-service]:checked')].map(input=>({service_id:input.dataset.benefitService,units:Number($(`[data-benefit-units="${input.dataset.benefitService}"]`).value)}));
@@ -346,6 +542,7 @@
     }
     async function submit(event) {
       if(!event.target.closest('#benefitsPanel'))return;
+      if(event.target.id==='benefitClientConnectionForm'){event.preventDefault();await connectClient(event);return;}
       if(event.target.id==='benefitProductForm'){
         event.preventDefault();const kind=$('#benefitProductKind').value,services=selectedServices();const visits=kind==='package'?services.reduce((sum,item)=>sum+item.units,0):Number($('#benefitProductVisits').value||0);
         if(kind==='package'&&!services.length){showFormError('#benefitProductError','Для пакета выберите хотя бы одну услугу и укажите количество посещений.');return;}
@@ -353,9 +550,10 @@
         if(ok){event.target.reset();renderProductServices();$('#benefitProductCreator').open=false;}return;
       }
       if(event.target.id==='benefitIssueForm'){event.preventDefault();await issueBenefit(event);return;}
-      if(event.target.id==='benefitApplyForm'){event.preventDefault();const ok=await applyBenefit({p_organization:organization.id,p_instrument:$('#benefitApplyInstrument').value,p_booking:$('#benefitApplyBooking').value,p_action:'reserve',p_amount_rub:$('#benefitApplyAmount').value?Math.round(Number($('#benefitApplyAmount').value)):null},event.submitter,'Баланс зарезервирован для записи. После завершения визита нажмите «Погасить».','#benefitApplyError');if(ok)$('#benefitApplyCreator').open=false;}
+      if(event.target.id==='benefitApplyForm'){event.preventDefault();const ok=await applyBenefit({p_organization:organization.id,p_instrument:$('#benefitApplyInstrument').value,p_booking:$('#benefitApplyBooking').value,p_action:'reserve',p_amount_rub:$('#benefitApplyAmount').value?Number($('#benefitApplyAmount').value):null},event.submitter,'Баланс зарезервирован для записи. После завершения визита нажмите «Погасить».','#benefitApplyError');if(ok)$('#benefitApplyCreator').open=false;}
     }
     async function click(event) {
+      if(event.target.closest('#benefitClientConnectionRefresh')){await refreshConnectionBookings();return;}
       if(event.target.closest('#benefitIssueNew')){newIssue();return;}
       if(event.target.closest('#reloadBenefits')){await load();return;}
       const status=event.target.closest('[data-benefit-status]');if(status){const action=status.dataset.benefitStatus==='frozen'?'freeze':'unfreeze';let intent;try{intent=lifecycleIntent(status.dataset.benefitInstrument,action);}catch{notify('Не удалось сохранить защиту от повтора. Операция не отправлена.');return;}const ok=await mutate('set_minuta_benefit_lifecycle_v150',{p_organization:organization.id,p_instrument:status.dataset.benefitInstrument,p_action:action,p_reason:'',p_request_id:intent.requestId},status,action==='freeze'?'Продукт заморожен. Срок поставлен на паузу.':'Продукт разморожен. Срок продлён на дни заморозки.');if(ok)window.localStorage.removeItem(intent.key);}
@@ -369,10 +567,10 @@
     }
     function invalid(event){
       if(!event.target.closest('#benefitsPanel'))return;
-      const holders={benefitProductForm:'#benefitProductError',benefitIssueForm:'#benefitIssueError',benefitApplyForm:'#benefitApplyError'};
+      const holders={benefitClientConnectionForm:'#benefitClientConnectionError',benefitProductForm:'#benefitProductError',benefitIssueForm:'#benefitIssueError',benefitApplyForm:'#benefitApplyError'};
       const holder=holders[event.target.form?.id];if(!holder)return;
       const messages={benefitProductName:'Введите название шаблона.',benefitProductPrice:'Укажите цену продажи.',benefitProductValidity:'Укажите срок действия от 1 дня.',benefitProductVisits:'Укажите количество посещений.',benefitProductValue:'Укажите номинал сертификата.',benefitIssueProduct:'Сначала создайте шаблон.',benefitIssueClient:'Выберите клиента, у которого уже есть запись.',benefitIssueExpiry:'Выберите будущую дату или оставьте поле пустым.',benefitApplyInstrument:'Сначала выдайте абонемент или сертификат клиенту.',benefitApplyBooking:'Нет подходящих записей: нужна запись этого клиента на подходящую услугу в срок действия абонемента.',benefitApplyAmount:'Укажите положительную сумму сертификата или оставьте поле пустым для автоматического расчёта.'};
-      showFormError(holder,messages[event.target.id]||'Заполните обязательное поле и проверьте введённое значение.');
+      showFormError(holder,event.target.id==='benefitClientConnectionBooking'?'Выберите подтверждённую запись клиента.':messages[event.target.id]||'Заполните обязательное поле и проверьте введённое значение.');
     }
     function input(event){if(event.target.id==='benefitInstrumentSearch')filterInstruments();const holder=event.target.form?.querySelector('.form-error');if(holder&&!holder.hidden){holder.hidden=true;holder.textContent='';}}
     function bind(){document.addEventListener('submit',submit);document.addEventListener('click',click);document.addEventListener('change',change);document.addEventListener('invalid',invalid,true);document.addEventListener('input',input);}

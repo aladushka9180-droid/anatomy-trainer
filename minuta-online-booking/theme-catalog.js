@@ -104,11 +104,12 @@
       : theme(settings.theme_key).palette;
   };
   const personalStorageKey = 'minuta-client-personal-presentation-v1';
+  const personalDefaultTheme = 'pink-porcelain';
   const readPersonalSettings = () => {
     try {
       const saved = JSON.parse(localStorage.getItem(personalStorageKey) || 'null');
-      return normalizeSettings({ theme_key:saved?.theme_key || 'sage', porcelain:saved?.porcelain });
-    } catch { return normalizeSettings({ theme_key:'sage' }); }
+      return normalizeSettings({ theme_key:saved?.theme_key || personalDefaultTheme, porcelain:saved?.porcelain });
+    } catch { return normalizeSettings({ theme_key:personalDefaultTheme }); }
   };
   const writePersonalSettings = value => {
     const settings = normalizeSettings(value);

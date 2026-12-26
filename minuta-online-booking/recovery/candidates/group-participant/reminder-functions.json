@@ -1,0 +1,16 @@
+[
+  "group_event_start_candidate",
+  "group_reminder_current_candidate",
+  "group_reminder_payload_candidate",
+  "protect_group_outbox_candidate",
+  "track_group_reminder_epoch_candidate",
+  "track_group_location_reminders_candidate",
+  "enqueue_group_reminder_candidate",
+  "enqueue_due_group_reminders_candidate",
+  "retry_group_reminder_candidate",
+  "authorize_group_notification_candidate",
+  "ack_group_notification_candidate",
+  "confirm_group_notification_delivery_candidate",
+  "claim_group_notifications_candidate",
+  "fail_group_notification_candidate"
+]

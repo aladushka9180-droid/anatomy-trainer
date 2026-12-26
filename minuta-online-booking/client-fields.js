@@ -96,13 +96,127 @@
       return ['owner', 'admin'].includes(String(workspace?.current_role || organization?.current_role || ''));
     }
 
+    const visitRequests = new WeakMap();
+    let visitEpoch = 0;
+    let visitDefinitions = [];
+    let activeVisit;
+
+    function displayVisitDefinitions() {
+      const holder = $('#visitFieldDefinitions');
+      if (!holder) return;
+      holder.hidden = !visitDefinitions.length || !isManager();
+      holder.innerHTML = holder.hidden ? '' : '<strong>Поля визита</strong>' + visitDefinitions.map(item =>
+        `<article><div><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.field_key)} · ${escapeHtml(item.field_type)}${item.required ? ' · обязательно' : ''}</small></div></article>`
+      ).join('');
+    }
+
+    async function readVisitFields(bookingId, epoch) {
+      const org = organization;
+      if (!org || epoch !== visitEpoch) return null;
+      const {data,error} = await options.db.rpc('get_minuta_visit_fields',{p_organization:org.id,p_booking:bookingId});
+      if (epoch !== visitEpoch || organization !== org) return null;
+      if (error || !data || data.organization_id !== org.id || data.booking_id !== bookingId
+        || data.current_role !== org.current_role || !Array.isArray(data.definitions)
+        || !Number.isInteger(data.revision)) throw Error('visit_fields_unavailable');
+      return data;
+    }
+
+    async function loadVisitDefinitions() {
+      if (!organization || !isManager() || !$('#clientFieldsSettings')?.open) return;
+      try {
+        const data = await readVisitFields(null,visitEpoch);
+        if (!data) return;
+        visitDefinitions = data.definitions;
+        displayVisitDefinitions();
+      } catch {
+        visitDefinitions = [];
+        displayVisitDefinitions();
+      }
+    }
+
+    async function saveVisitFields(form, bookingId, revision, payload, epoch) {
+      if (!organization || epoch !== visitEpoch || !form.isConnected) return null;
+      const params = {p_organization:organization.id,p_booking:bookingId,p_revision:revision,p_data:payload};
+      const fingerprint = JSON.stringify(params);
+      let intent = visitRequests.get(form);
+      if (intent?.pending) return null;
+      if (intent?.fingerprint !== fingerprint) intent = {fingerprint,id:requestId()};
+      intent.pending = true;
+      visitRequests.set(form,intent);
+      try {
+        const {data,error} = await options.db.rpc('save_minuta_visit_fields',{...params,p_request:intent.id});
+        if (epoch !== visitEpoch || !form.isConnected) return null;
+        if (error) throw error;
+        if (data?.request_id !== intent.id || data.organization_id !== params.p_organization
+          || data.booking_id !== bookingId || (bookingId ? data.revision !== revision+1 : !data.definition_id))
+          throw Error('invalid_visit_receipt');
+        visitRequests.delete(form);
+        return data;
+      } finally { intent.pending = false; }
+    }
+
+    function attachVisit(item, sheet) {
+      const org = organization, epoch = visitEpoch;
+      if (!org?.id || org.id !== item.organization_id || !item.id || !sheet
+        || !['owner','admin','specialist'].includes(org.current_role)) return;
+      const panel = document.createElement('details');
+      panel.className = 'client-fields-settings visit-fields-panel';
+      panel.innerHTML = '<summary>Поля визита</summary><div class="client-fields-settings-body"></div>';
+      const content = panel.lastElementChild;
+      sheet.insertBefore(panel,sheet.querySelector(':scope > .booking-delete-zone'));
+      activeVisit = panel;
+      const valid = () => panel.isConnected && activeVisit === panel && epoch === visitEpoch && organization === org
+        && !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === String(item.id);
+      let loading = false;
+      panel.addEventListener('toggle',async () => {
+        if (!panel.open || loading || content.querySelector('form') || !valid()) return;
+        loading = true;
+        content.textContent = 'Загружаем поля…';
+        try {
+          const info = await readVisitFields(item.id,epoch);
+          if (!info || !valid()) return;
+          if (!info.definitions.length) {
+            content.textContent = 'Для записей пока нет дополнительных полей.';
+            return;
+          }
+          content.innerHTML = `<form class="client-field-definition-form">
+            ${info.definitions.map(d => `<label><span>${escapeHtml(d.label)}${d.required ? ' *' : ''}</span>${fieldMarkup(d,info.values?.[d.id],true)}</label>`).join('')}
+            <button type="submit" class="primary">Сохранить поля визита</button><small role="status"></small></form>`;
+          const form = content.querySelector('form'), result = form.querySelector('[role=status]');
+          form.addEventListener('submit',async event => {
+            event.preventDefault();
+            if (!valid() || !requireWrites() || visitRequests.get(form)?.pending) return;
+            const data = {};
+            for (const def of info.definitions) {
+              const input = form.querySelector('[data-visit-field-value="'+CSS.escape(String(def.id))+'"]');
+              const value = readValue(def,input);
+              if (value !== '' && value !== null) data[def.id] = value;
+              else if (def.required) { result.textContent = 'Заполните обязательные поля.'; input.focus(); return; }
+            }
+            const controls = Array.from(form.elements);
+            controls.forEach(node => { node.disabled = true; });
+            result.textContent = 'Сохраняем…';
+            try {
+              const response = await saveVisitFields(form,item.id,info.revision,data,epoch);
+              if (response && valid()) { info.revision = response.revision; result.textContent = 'Поля визита сохранены'; }
+            } catch (error) {
+              if (valid()) result.textContent = error?.code === '40001'
+                ? 'Запись уже изменена. Откройте её заново и проверьте значения.'
+                : 'Сохранение не подтверждено. Проверьте поля и повторите.';
+            } finally { if (valid()) controls.forEach(node => { node.disabled = false; }); }
+          });
+        } catch { if (valid()) content.textContent = 'Поля недоступны. Откройте раздел ещё раз.'; }
+        finally { loading = false; }
+      });
+    }
+
     function valueByDefinition(id) {
       return workspace?.values?.find((item) => String(item.definition_id) === String(id))?.value;
     }
 
-    function fieldMarkup(definition) {
-      const value = valueByDefinition(definition.id);
-      const common = `data-client-field-value="${escapeHtml(definition.id)}"`;
+    function fieldMarkup(definition, visitValue, visit = false) {
+      const value = visit ? visitValue : valueByDefinition(definition.id);
+      const common = `data-${visit ? 'visit' : 'client'}-field-value="${escapeHtml(definition.id)}"`;
       if (definition.field_type === 'textarea') return `<textarea ${common} rows="3" maxlength="2000">${escapeHtml(value ?? '')}</textarea>`;
       if (definition.field_type === 'boolean') return `<input ${common} type="checkbox" ${value === true ? 'checked' : ''}>`;
       if (definition.field_type === 'select') {
@@ -110,7 +224,7 @@
         return `<select ${common}><option value="">Не выбрано</option>${choices.map((item) => `<option value="${escapeHtml(item)}" ${String(value ?? '') === String(item) ? 'selected' : ''}>${escapeHtml(item)}</option>`).join('')}</select>`;
       }
       const type = definition.field_type === 'number' ? 'number' : definition.field_type === 'date' ? 'date' : 'text';
-      const limit = type === 'text' ? ' maxlength="200"' : '';
+      const limit = type === 'text' ? ' maxlength="200"' : type === 'number' ? ' step="any"' : '';
       return `<input ${common} type="${type}"${limit} value="${escapeHtml(value ?? '')}">`;
     }
 
@@ -150,10 +264,15 @@
     }
 
     async function setOrganization(next) {
+      visitEpoch++;
+      activeVisit?.remove();
+      activeVisit = null;
+      visitDefinitions = [];
       organization = next?.id ? next : null;
       api = organization ? createClientFieldsController({ db:options.db, organizationId:organization.id, notify }) : null;
       workspace = null;
       selectedPhone = '';
+      displayVisitDefinitions();
       if (!api) { render(); return; }
       try { await loadConfiguration(); }
       catch { render(); }
@@ -192,6 +311,23 @@
         if (!api || !requireWrites()) return;
         const type = $('#clientFieldType').value;
         const optionsList = type === 'select' ? $('#clientFieldOptions').value.split(',').map((item) => item.trim()).filter(Boolean) : [];
+        if ($('#clientFieldSubject')?.value === 'visit') {
+          if (!isManager()) return;
+          try {
+            const response = await saveVisitFields(event.target,null,0,{
+              field_key:$('#clientFieldKey').value.trim().toLowerCase(),label:$('#clientFieldLabel').value.trim(),
+              field_type:type,options:optionsList,required:$('#clientFieldRequired').checked,
+              sort_order:Number($('#clientFieldSort').value || 0)
+            },visitEpoch);
+            if (!response) return;
+            event.target.reset();
+            definitionEditorOpen = false;
+            render();
+            await loadVisitDefinitions();
+            notify('Поле визита сохранено');
+          } catch { notify('Не удалось сохранить поле визита. Проверьте название, ключ и тип.'); }
+          return;
+        }
         try {
           await api.saveDefinition({
             fieldKey:$('#clientFieldKey').value.trim().toLowerCase(), label:$('#clientFieldLabel').value.trim(),
@@ -232,6 +368,7 @@
     function bind() {
       if (bound) return;
       bound = true;
+      $('#clientFieldsSettings')?.addEventListener?.('toggle',loadVisitDefinitions);
       document.addEventListener('change', handleChange);
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', (event) => {
@@ -250,7 +387,7 @@
       });
     }
 
-    return { bind, setOrganization, setClient, loadConfiguration, render };
+    return { bind, setOrganization, setClient, loadConfiguration, render, attachVisit };
   }
 
   global.createMinutaClientFieldsController = createClientFieldsController;

@@ -111,6 +111,10 @@ async function fixture({ width = 390, theme = 'pink-porcelain', state = 'empty',
     });
     payrollController.bind();
     await payrollController.setOrganization({ id: 'fixture-org' });
+    const status = document.querySelector('#payrollEnabledStatus');
+    if (status && state !== 'unavailable' && status.textContent !== (document.querySelector('#payrollEnabled').checked ? 'Включён' : 'Выключен')) {
+      throw Error('Payroll status stale before next animation frame');
+    }
   }, { state, role });
   if (enhance) await page.waitForFunction(() => document.querySelector('#payrollEnabledStatus').textContent.length > 0);
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));

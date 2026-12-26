@@ -15,7 +15,7 @@ async function scenario(reply, options = {}) {
   let booking = null;
   let finalized = false;
   const context = vm.createContext({
-    offlineBookingQueue:[item],offlineBookingFlushPromise:null,currentUser:{id:'provider'},providerSessionTrust:'verified',
+    offlineBookingQueue:[item],offlineBookingFlushPromise:null,offlineBookingLocalSaves:new WeakMap(),currentUser:{id:'provider'},providerSessionTrust:'verified',
     navigator:{onLine:true},writesAllowed:true,bookingCreationReady:true,sessionGeneration:1,
     sessionIsCurrent:()=>true,businessTodayIso:()=> '2026-09-25',
     queuedBookingMatch:()=>booking,queuedBookingSlotMatch:()=>({id:'occupied-at-ten'}),

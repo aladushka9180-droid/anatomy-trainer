@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false }
       - name: Pin exact main and migration scope
         env:
@@ -82,7 +82,7 @@ jobs:
       PGSSLMODE: require
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate production prerequisites without writes
@@ -98,7 +98,7 @@ jobs:
           jq -n --arg sha "$SHA" --argjson state "$state" \
             '{status:"success",phase:"validate-production",commitSha:$sha,readOnly:true,productionWritten:false,state:$state}' \
             > "$RUNNER_TEMP/v177-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-v177-validation-${{ github.run_id }}
           path: ${{ runner.temp }}/v177-validation.json
@@ -112,7 +112,7 @@ jobs:
     timeout-minutes: 30
     environment: minuta-production
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false }
       - name: Pin fresh successful backup of exact main
         id: source
@@ -139,7 +139,7 @@ jobs:
           name="$(jq -r '.artifacts[] | select(.expired == false and .size_in_bytes > 0) | .name' <<<"$artifacts")"
           [[ "$name" =~ ^minuta-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z$ ]]
           echo "artifact_name=$name" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ steps.source.outputs.artifact_name }}
           path: ${{ runner.temp }}/encrypted-source
@@ -190,7 +190,7 @@ jobs:
             '. + {commitSha:$sha,sourceBackupRunId:$backup,sourceBackupSha:$sha}' \
             "$RUNNER_TEMP/minuta-ephemeral-restore.json" > "$RUNNER_TEMP/v177-proof.json"
           echo 'v177 apply / rollback / reapply on isolated production copy: PASS' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-v177-offline-proof-${{ github.run_id }}
           path: ${{ runner.temp }}/v177-proof.json
@@ -215,7 +215,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: { ref: '${{ inputs.commit_sha }}', persist-credentials: false }
       - name: Verify exact validation, fresh backup and offline rollback proof
         env:
@@ -279,7 +279,7 @@ jobs:
           jq -n --arg sha '${{ inputs.commit_sha }}' --argjson state "$state" --arg count "$after" \
             '{status:"success",phase:"apply-production",commitSha:$sha,state:$state,bookingCount:$count,productionWritten:true,businessRowsChanged:false,automaticRollbackArmed:true}' \
             > "$RUNNER_TEMP/v177-apply.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-v177-apply-${{ github.run_id }}
           path: ${{ runner.temp }}/v177-apply.json

@@ -77,10 +77,10 @@
       }
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('image export failed');
-      files.push(new File([blob], `primetime-price-list-${page + 1}.png`, { type:'image/png' }));
+      files.push(new File([blob], `eldion-pro-price-list-${page + 1}.png`, { type:'image/png' }));
     }
     return files;
   }
 
-  window.PrimeTimePriceList = { eligible, textFor, imageFiles, price, duration };
+  window.PrimeTimePriceList = { eligible, textFor, imageFiles, price, duration, formatPrice };
 })();

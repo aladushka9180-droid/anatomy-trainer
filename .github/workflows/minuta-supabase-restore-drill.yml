@@ -33,6 +33,9 @@ on:
           - v180
           - v181
           - v184
+          - v192
+          - v193
+          - remaining-eight
       candidate_sha:
         description: Exact reviewed commit containing candidate SQL
         required: false
@@ -63,7 +66,7 @@ jobs:
       MINUTA_RESTORE_TEST_PROJECT_REF: ${{ vars.MINUTA_RESTORE_TEST_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -246,7 +249,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Сохранить журнал восстановления в GitHub Actions
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-restore-drill-${{ github.run_id }}
           path: ${{ steps.journal.outputs.path }}
@@ -278,17 +281,17 @@ jobs:
     timeout-minutes: 30
     environment: minuta-production
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.commit_sha || github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
 
       - name: Проверить точный SHA кандидата
-        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184'
+        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184' || inputs.candidate_version == 'v192' || inputs.candidate_version == 'v193' || inputs.candidate_version == 'remaining-eight'
         shell: bash
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
@@ -298,14 +301,18 @@ jobs:
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$MAIN_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193; then
+            test "$CANDIDATE_SHA" = "$MAIN_SHA"
+            test "$GITHUB_SHA" = "$MAIN_SHA"
+          fi
           if test "$CANDIDATE_VERSION" = v184; then
             test "$CANDIDATE_SHA" = "$MAIN_SHA"
             test "$GITHUB_SHA" = "$MAIN_SHA"
             node minuta-online-booking/scripts/booking-delete-v184-release-sql.mjs verify
           fi
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184' || inputs.candidate_version == 'v192' || inputs.candidate_version == 'v193' || inputs.candidate_version == 'remaining-eight'
         with:
           ref: ${{ inputs.candidate_sha }}
           path: candidate-sql
@@ -317,10 +324,20 @@ jobs:
             minuta-online-booking/supabase-migration-v181-rollback.sql
             minuta-online-booking/supabase-migration-v184.sql
             minuta-online-booking/supabase-migration-v184-rollback.sql
+            minuta-online-booking/supabase-migration-v192.sql
+            minuta-online-booking/supabase-migration-v192-rollback.sql
+            minuta-online-booking/supabase-migration-v193.sql
+            minuta-online-booking/supabase-migration-v193-rollback.sql
+            minuta-online-booking/supabase-candidate-loyalty-adjustment-preview.sql
+            minuta-online-booking/supabase-candidate-loyalty-adjustment-preview-rollback.sql
+            minuta-online-booking/statistics-branch-candidate.sql
+            minuta-online-booking/statistics-branch-rollback.sql
+            minuta-online-booking/supabase-candidate-waitlist-offers.sql
+            minuta-online-booking/supabase-candidate-waitlist-offers-rollback.sql
           sparse-checkout-cone-mode: false
 
       - name: Сверить файлы SQL с указанным SHA
-        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184'
+        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184' || inputs.candidate_version == 'v192' || inputs.candidate_version == 'v193' || inputs.candidate_version == 'remaining-eight'
         shell: bash
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
@@ -328,8 +345,17 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C candidate-sql rev-parse HEAD)" = "$CANDIDATE_SHA"
+          if test "$CANDIDATE_VERSION" = remaining-eight; then
+            node minuta-online-booking/scripts/remaining-eight-restore-sql.mjs candidate-sql/minuta-online-booking --verify
+          else
           test -s "candidate-sql/minuta-online-booking/supabase-migration-$CANDIDATE_VERSION.sql"
           test -s "candidate-sql/minuta-online-booking/supabase-migration-$CANDIDATE_VERSION-rollback.sql"
+          fi
+          if test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193; then
+            test "$CANDIDATE_SHA" = "$GITHUB_SHA"
+            cmp "candidate-sql/minuta-online-booking/supabase-migration-$CANDIDATE_VERSION.sql" "minuta-online-booking/supabase-migration-$CANDIDATE_VERSION.sql"
+            cmp "candidate-sql/minuta-online-booking/supabase-migration-$CANDIDATE_VERSION-rollback.sql" "minuta-online-booking/supabase-migration-$CANDIDATE_VERSION-rollback.sql"
+          fi
           if test "$CANDIDATE_VERSION" = v184; then
             cmp candidate-sql/minuta-online-booking/supabase-migration-v184.sql minuta-online-booking/supabase-migration-v184.sql
             cmp candidate-sql/minuta-online-booking/supabase-migration-v184-rollback.sql minuta-online-booking/supabase-migration-v184-rollback.sql
@@ -368,7 +394,7 @@ jobs:
           age="$(( $(date -u +%s) - $(date -u -d "$created_at" +%s) ))"
           test "$age" -ge 0
           test "$age" -le 86400
-          if test "$CANDIDATE_VERSION" = v184; then
+          if test "$CANDIDATE_VERSION" = v184 || test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193 || test "$CANDIDATE_VERSION" = remaining-eight; then
             [[ "$REQUESTED_BACKUP_RUN_ID" =~ ^[0-9]+$ ]]
             [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
             test "$age" -le 7200
@@ -403,7 +429,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Подтвердить основу кандидата SQL
-        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184'
+        if: inputs.candidate_version == 'v180' || inputs.candidate_version == 'v181' || inputs.candidate_version == 'v184' || inputs.candidate_version == 'v192' || inputs.candidate_version == 'v193' || inputs.candidate_version == 'remaining-eight'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -417,7 +443,7 @@ jobs:
             *) echo 'Candidate does not descend from exact backup source SHA' >&2; exit 1;;
           esac
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ steps.source.outputs.artifact_name }}
           path: ${{ runner.temp }}/encrypted-source
@@ -471,8 +497,8 @@ jobs:
         env:
           MINUTA_RESTORE_SOURCE_DUMP: ${{ runner.temp }}/minuta-restore-source.dump
           MINUTA_RESTORE_CANDIDATE_VERSION: ${{ inputs.candidate_version }}
-          MINUTA_RESTORE_MIGRATION_SQL: ${{ inputs.candidate_version == 'v180' && 'candidate-sql/minuta-online-booking/supabase-migration-v180.sql' || inputs.candidate_version == 'v181' && 'candidate-sql/minuta-online-booking/supabase-migration-v181.sql' || inputs.candidate_version == 'v184' && 'candidate-sql/minuta-online-booking/supabase-migration-v184.sql' || '' }}
-          MINUTA_RESTORE_ROLLBACK_SQL: ${{ inputs.candidate_version == 'v180' && 'candidate-sql/minuta-online-booking/supabase-migration-v180-rollback.sql' || inputs.candidate_version == 'v181' && 'candidate-sql/minuta-online-booking/supabase-migration-v181-rollback.sql' || inputs.candidate_version == 'v184' && 'candidate-sql/minuta-online-booking/supabase-migration-v184-rollback.sql' || '' }}
+          MINUTA_RESTORE_MIGRATION_SQL: ${{ inputs.candidate_version == 'remaining-eight' && 'candidate-sql/minuta-online-booking/supabase-candidate-loyalty-adjustment-preview.sql' || inputs.candidate_version == 'v180' && 'candidate-sql/minuta-online-booking/supabase-migration-v180.sql' || inputs.candidate_version == 'v181' && 'candidate-sql/minuta-online-booking/supabase-migration-v181.sql' || inputs.candidate_version == 'v184' && 'candidate-sql/minuta-online-booking/supabase-migration-v184.sql' || inputs.candidate_version == 'v192' && 'candidate-sql/minuta-online-booking/supabase-migration-v192.sql' || inputs.candidate_version == 'v193' && 'candidate-sql/minuta-online-booking/supabase-migration-v193.sql' || '' }}
+          MINUTA_RESTORE_ROLLBACK_SQL: ${{ inputs.candidate_version == 'remaining-eight' && 'candidate-sql/minuta-online-booking/supabase-candidate-loyalty-adjustment-preview-rollback.sql' || inputs.candidate_version == 'v180' && 'candidate-sql/minuta-online-booking/supabase-migration-v180-rollback.sql' || inputs.candidate_version == 'v181' && 'candidate-sql/minuta-online-booking/supabase-migration-v181-rollback.sql' || inputs.candidate_version == 'v184' && 'candidate-sql/minuta-online-booking/supabase-migration-v184-rollback.sql' || inputs.candidate_version == 'v192' && 'candidate-sql/minuta-online-booking/supabase-migration-v192-rollback.sql' || inputs.candidate_version == 'v193' && 'candidate-sql/minuta-online-booking/supabase-migration-v193-rollback.sql' || '' }}
         run: bash minuta-online-booking/scripts/ephemeral-restore-drill.sh
 
       - name: Записать проверяемый результат без персональных данных
@@ -487,8 +513,8 @@ jobs:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: |
           set -euo pipefail
-          if test "$CANDIDATE_VERSION" = v180 || test "$CANDIDATE_VERSION" = v181 || test "$CANDIDATE_VERSION" = v184; then
-            jq -e '.candidateMigrationApplied and .candidateRollbackVerified and .candidateReapplied' \
+          if test "$CANDIDATE_VERSION" = v180 || test "$CANDIDATE_VERSION" = v181 || test "$CANDIDATE_VERSION" = v184 || test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193 || test "$CANDIDATE_VERSION" = remaining-eight; then
+            jq -e '.candidateMigrationApplied and .candidateRollbackVerified and (.candidateReapplied or .candidateFreshApplyVerified)' \
               "$RUNNER_TEMP/minuta-ephemeral-restore.json" >/dev/null
           fi
           jq --arg run "$SOURCE_RUN_ID" --arg sha "$SOURCE_SHA" --arg created "$SOURCE_CREATED_AT" \
@@ -496,7 +522,7 @@ jobs:
             '. + {sourceBackupRunId:$run, sourceBackupSha:$sha, sourceBackupCreatedAt:$created, workflowRunId:env.GITHUB_RUN_ID, candidateVersion:$candidateVersion, candidateSha:$candidateSha}' \
             "$RUNNER_TEMP/minuta-ephemeral-restore.json" > "$RUNNER_TEMP/minuta-ephemeral-restore.final.json"
           mv "$RUNNER_TEMP/minuta-ephemeral-restore.final.json" "$RUNNER_TEMP/minuta-ephemeral-restore.json"
-          if test "$CANDIDATE_VERSION" = v184; then
+          if test "$CANDIDATE_VERSION" = v184 || test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193 || test "$CANDIDATE_VERSION" = remaining-eight; then
             [[ "$ENCRYPTED_SHA256" =~ ^[a-f0-9]{64}$ ]]
             jq --arg digest "$ENCRYPTED_SHA256" '. + {sourceEncryptedArchiveVerified:true,sourceEncryptedSha256:$digest}' \
               "$RUNNER_TEMP/minuta-ephemeral-restore.json" > "$RUNNER_TEMP/minuta-ephemeral-restore.final.json"
@@ -510,13 +536,13 @@ jobs:
             echo '- Контейнер: PostgreSQL 17, сеть отключена, после проверки удалён'
             echo '- Восстановлены только public schema/data; Auth и Storage не восстанавливались'
             echo '- Production и testDB: без записи'
-            if test "$CANDIDATE_VERSION" = v180 || test "$CANDIDATE_VERSION" = v181 || test "$CANDIDATE_VERSION" = v184; then
-              echo "- $CANDIDATE_VERSION apply/rollback/reapply: PASS, SHA \`$CANDIDATE_SHA\`"
+            if test "$CANDIDATE_VERSION" = v180 || test "$CANDIDATE_VERSION" = v181 || test "$CANDIDATE_VERSION" = v184 || test "$CANDIDATE_VERSION" = v192 || test "$CANDIDATE_VERSION" = v193 || test "$CANDIDATE_VERSION" = remaining-eight; then
+              echo "- $CANDIDATE_VERSION apply/rollback/final apply: PASS, SHA \`$CANDIDATE_SHA\`"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Сохранить только обезличенный журнал проверки
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: minuta-ephemeral-restore-${{ github.run_id }}
           path: ${{ runner.temp }}/minuta-ephemeral-restore.json

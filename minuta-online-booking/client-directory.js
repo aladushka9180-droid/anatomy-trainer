@@ -5,7 +5,17 @@
   const labels = { favorite:'Любимый', vip:'VIP', attention:'Внимание' };
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const stamp = booking => `${booking.booking_date || ''}T${String(booking.booking_time || '00:00').slice(0,8)}`;
-  function facts(client, outcome, services, nameKey, now) {
+  // Build once per refresh. Names that match several services remain ambiguous.
+  function serviceIndex(services, nameKey) {
+    const ids = new Map(), names = new Map();
+    for (const service of services) {
+      const id = String(service.id), name = nameKey(service.name);
+      if (!ids.has(id)) ids.set(id, service);
+      names.set(name, names.has(name) ? null : service);
+    }
+    return { ids, names };
+  }
+  function facts(client, outcome, services, nameKey, now, index = serviceIndex(services, nameKey)) {
     const completed = client.bookings.filter(b => b.status !== 'cancelled' && outcome(b).visit_status === 'completed');
     const imported = completed.filter(b => b.is_imported_history).length;
     const count = completed.length - imported + Math.max(imported, Number(client.imported?.visit_count) || 0);
@@ -16,11 +26,11 @@
     const visited = new Map();
     for (const b of completed) {
       const raw = b.services?.name || '';
-      const matched = services.find(s => String(s.id) === String(b.service_id));
-      const sameNames = services.filter(s => nameKey(s.name) === nameKey(raw));
-      const service = matched || (sameNames.length === 1 ? sameNames[0] : null);
-      const key = service ? `id:${service.id}` : `name:${nameKey(raw)}`;
-      if (service || nameKey(raw)) visited.set(key, service?.name || raw);
+      const matched = index.ids.get(String(b.service_id));
+      const name = matched ? '' : nameKey(raw);
+      const service = matched || index.names.get(name);
+      const key = service ? `id:${service.id}` : `name:${name}`;
+      if (service || name) visited.set(key, service?.name || raw);
     }
     return { client, count, dates, last, next:future ? stamp(future) : '', visited };
   }
@@ -43,7 +53,10 @@
       root.innerHTML = `<div class="client-directory-toolbar"><button type="button" class="secondary-button" data-client-filters>Фильтры</button><span data-client-found role="status" aria-live="polite" hidden></span></div><div class="client-directory-chips"></div><dialog class="client-directory-dialog"><form><header><h3>Фильтры клиентов</h3><button type="button" class="secondary-button" data-client-close aria-label="Закрыть фильтры">×</button></header><label class="client-directory-sort">Сортировка<select data-client-sort>${Object.entries(sorts).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label><div class="client-directory-fields"></div><footer><button type="button" class="secondary-button" data-client-reset>Сбросить</button><button type="submit" class="primary" data-client-apply>Показать клиентов</button></footer></form></dialog>`;
       const dialog = root.querySelector('dialog');
       const form = root.querySelector('form');
-      const filtered = draft => rows.filter(row => `${row.client.name} ${row.client.displayPhone} ${row.client.phone}`.toLowerCase().includes(query) && matches(row,draft,getLabels,today()));
+      const filtered = draft => {
+        const date = draft.absent === '' ? null : today();
+        return rows.filter(row => `${row.client.name} ${row.client.displayPhone} ${row.client.phone}`.toLowerCase().includes(query) && matches(row,draft,getLabels,date));
+      };
       function draft() {
         const result = { ...state, services:[], labels:[] };
         new FormData(form).forEach((value,key) => { if (key === 'services' || key === 'labels') result[key].push(value); else result[key] = value; });
@@ -97,7 +110,8 @@
         apply(clients, search, context) {
           if(scope!==context){scope=context;state=defaults();dialog.close();root.querySelector('[data-client-sort]').value=state.sort;}
           query=search; const now=new Date(); const catalog=services();
-          rows=clients.map(client=>facts(client,outcome,catalog,nameKey,now));
+          const index = serviceIndex(catalog, nameKey);
+          rows=clients.map(client=>facts(client,outcome,catalog,nameKey,now,index));
           const result=filtered(state);
           result.sort((a,b)=>{
             let order=0;

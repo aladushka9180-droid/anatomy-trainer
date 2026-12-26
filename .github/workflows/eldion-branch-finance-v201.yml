@@ -1,0 +1,115 @@
+name: Eldion Pro branch finance v201
+run-name: v201 ${{ inputs.phase }} ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        options: [check, apply, observe]
+        default: check
+        required: true
+      commit:
+        type: string
+        description: Exact reviewed main SHA
+        required: true
+      backup:
+        type: string
+        description: Encrypted database backup run
+        required: true
+      restore:
+        type: string
+        description: Successful ephemeral restore of that backup
+        required: true
+permissions: { contents: read, actions: read }
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && inputs.commit == github.sha
+    runs-on: ubuntu-latest
+    environment: minuta-production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - name: Require pinned migration and rollback, current main and fresh verified backup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP: ${{ inputs.backup }}
+          RESTORE: ${{ inputs.restore }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKUP" =~ ^[0-9]+$ && "$RESTORE" =~ ^[0-9]+$ ]]
+          test "$(git rev-parse HEAD:minuta-online-booking/supabase-migration-v201-branch-finance.sql)" = a45d1bcba55c37ef683b692cfc1c667d42043ce9
+          test "$(git rev-parse HEAD:minuta-online-booking/recovery/rollback-branch-finance-v201.sql)" = 4e6eb0503d2e264b2fdbbbea84cd7de2432ed916
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          for id in "$BACKUP" "$RESTORE"; do
+            file=minuta-supabase-backup.yml
+            if [[ "$id" == "$RESTORE" ]]; then file=minuta-supabase-restore-drill.yml; fi
+            gh api "$repo/actions/runs/$id" | jq -e --arg file ".github/workflows/$file" --arg parent "$(git rev-parse HEAD^)" '
+              .path==$file and .head_branch=="main" and .head_repository.full_name==env.GITHUB_REPOSITORY and
+              (.head_sha==env.GITHUB_SHA or .head_sha==$parent) and .conclusion=="success" and
+              (now-(.created_at|fromdateiso8601) | .>=0 and .<7200)' >/dev/null
+          done
+          gh api "$repo/actions/runs/$BACKUP/artifacts" | jq -e 'any(.artifacts[]; .expired==false and .size_in_bytes>0)' >/dev/null
+          gh run download "$RESTORE" -n "minuta-ephemeral-restore-$RESTORE" -D "$RUNNER_TEMP/proof"
+          jq -e '.sourceBackupRunId==env.BACKUP and .workflowRunId==env.RESTORE and
+            .status=="success" and .productionWritten==false and .networkMode=="none" and .ephemeralContainerDestroyed==true' "$RUNNER_TEMP/proof/minuta-ephemeral-restore.json" >/dev/null
+          command -v psql
+      - name: Verify only function definitions, branch column and grants, apply atomically on explicit dispatch
+        env:
+          PHASE: ${{ inputs.phase }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          log="$RUNNER_TEMP/v201.log"
+          trap 'rm -f -- "$log"' EXIT
+          trap 'echo "v201 stopped. Database details withheld. Inspect state before retry." >&2' ERR
+          read_meta() {
+            PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=3000 -c statement_timeout=15000' psql "$db" -XAtq -v ON_ERROR_STOP=1 "$@" 2>"$log"
+          }
+          check() {
+            local expected actual failed=0
+            while read -r routine before after; do
+              expected="$before"
+              if test "$1" = after; then expected="$after"; fi
+              actual="$(read_meta -c "select coalesce(string_agg(md5(replace(p.prosrc,E'\\r','')),','),'-') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname='$routine'")"
+              if test "$expected" != "$actual"; then echo "Mismatch $routine"; failed=1; fi
+            done <<'FUNCTIONS'
+          move_minuta_team_booking_v104 fd44e05282b0ea64361f7e7b6c65c64b 2754a46fbfa0266fea99c66c699e175f
+          minuta_finance_event_rows_v163 f3a1722dab47096327201a2d25986beb eb94d6b0217f318dd6afdd00e1c6417f
+          get_minuta_statistics_branch_candidate 3018850654cfed684dc1f904246de77b bbc69b605eecc2efa0d92ba5a0481f87
+          record_minuta_manual_expense_v163 3f56c2d8a2bd509d98639c09a0bdaaf1 3f56c2d8a2bd509d98639c09a0bdaaf1
+          get_minuta_finance_screen_v163 146577093482ccc1d4af443b2dd17313 146577093482ccc1d4af443b2dd17313
+          record_minuta_branch_expense_v201 - b9ee59949b203c09c3c74f31c6a1d5dc
+          minuta_branch_finance_v201 - a585bac5de5d1aa837b5cce774ab1834
+          FUNCTIONS
+            test "$failed" = 0
+            if test "$1" = before; then
+              test "$(read_meta -c "select count(*) from pg_attribute where attrelid='public.financial_manual_expenses_v163'::regclass and attname='location_id' and not attisdropped")" = 0
+            else
+              test "$(read_meta -c "select count(*) from pg_attribute a join pg_constraint c on c.conrelid=a.attrelid and c.conkey=array[a.attnum] where a.attrelid='public.financial_manual_expenses_v163'::regclass and a.attname='location_id' and a.atttypid='uuid'::regtype and not a.attnotnull and c.confrelid='public.locations'::regclass and c.convalidated")" = 1
+              test "$(read_meta -c "select bool_and(not has_function_privilege('anon',oid,'execute') and has_function_privilege('authenticated',oid,'execute')=(proname='record_minuta_branch_expense_v201')) from pg_proc where pronamespace='public'::regnamespace and proname in ('record_minuta_branch_expense_v201','minuta_branch_finance_v201')")" = t
+            fi
+            echo "PASS $1 v201 schema"
+          }
+          case "$PHASE" in
+            check) check before ;;
+            apply)
+              check before
+              psql "$db" -Xq -v ON_ERROR_STOP=1 -f supabase-migration-v201-branch-finance.sql >"$log" 2>&1
+              echo "Committed v201"
+              check after ;;
+            observe) check after ;;
+            *) exit 1 ;;
+          esac

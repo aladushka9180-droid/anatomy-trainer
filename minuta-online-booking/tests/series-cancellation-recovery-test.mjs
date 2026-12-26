@@ -13,7 +13,8 @@ const between = (start, end) => {
   return source.slice(from, to);
 };
 const controller = between('function openBookingSeriesCancellation(', 'async function saveBookingBlockNote(')
-  + between('function closeBookingSheet()', 'function calendarRangeTitle(')
+  + (source.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '')
+    + between('function closeBookingSheet()', 'function calendarRangeTitle(')
   + between('function seriesRpcErrorMessage(', 'function stackMinuteTimelineItems(')
   + source.match(/^function sessionIsCurrent[^\n]+/m)[0];
 const resetHook = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]
@@ -55,14 +56,14 @@ function harness() {
     }
   };
   const context = vm.createContext({
-    $:selector => nodes[selector], currentUser:{ id:'user-A' }, sessionGeneration:1,
+    $:selector => nodes[selector], providerFourController:null,currentUser:{ id:'user-A' }, sessionGeneration:1,
     activeClientOrganizationId:'org-A', editingOfflineBookingId:'', newBookingHistoricalMode:false,
     allBookings:['A', 'B'].map(label => ({ id:ids[label], series_id:seriesIds[label], status:'confirmed' })),
     bookingOutcome:() => ({ visit_status:'scheduled' }), uiIcon:() => '', bookingSeriesScopeMarkup:() => '',
     window:{ addEventListener:(name, callback) => hooks.set(name, [...(hooks.get(name) || []), callback]) },
     document:{ body:{ classList:{ add(){}, remove(){} } } },
     providerReadFetch:{ cancelPendingReads:() => effects.push(['cancelReads']) },
-    organizationFlowController:null,
+    resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} },
     applyWriteAvailability(){}, applyClientHighlightClasses(){}, requireWrites:() => true,
     db:{ rpc:(name, params) => {

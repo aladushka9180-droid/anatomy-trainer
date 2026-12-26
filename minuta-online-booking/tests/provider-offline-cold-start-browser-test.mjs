@@ -43,6 +43,7 @@ const helperSource = `
   let offlineBookingInputsReady = true;
   let offlineBookingAccessReady = false;
   let bookingsSnapshotSavedAt = '';
+  const bookingOutcomes = new Map();
   const pendingBookingColors = new Set(), pendingBookingNotes = new Set(), pendingClientLabels = new Set(), pendingClientNotes = new Map();
   function cachePayload(_name, value) { return value; }
   function sessionIsCurrent(userId, generation) { return currentUser?.id === userId && sessionGeneration === generation; }

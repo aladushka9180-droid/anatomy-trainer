@@ -66,7 +66,9 @@ const orgStart = source.indexOf('onActiveOrganizationChange: organization => {')
 const orgEnd = source.indexOf('\n  }\n});', orgStart);
 assert.ok(orgStart >= 0 && orgEnd > orgStart, 'Production organization callback boundary must be present');
 const orgBody = source.slice(source.indexOf('{', orgStart) + 1, orgEnd);
-const loader = `${bookingFormLauncherSelector}\n${writeSelectors}\n${functions.map(declaration).join('\n')}\n${click}\n${escape}\n${reset}`;
+const historyDependencies = source.includes('const openHistoryViews =')
+  ? source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)')) : '';
+const loader = `${historyDependencies}\n${bookingFormLauncherSelector}\n${writeSelectors}\n${functions.map(declaration).join('\n')}\n${click}\n${escape}\n${reset}`;
 const { chromium } = await import(process.env.MINUTA_PLAYWRIGHT_MODULE
   ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href : 'playwright');
 let browser;
@@ -105,7 +107,7 @@ async function fixture() {
   }, {html,ids});
   await page.addStyleTag({ content:'[hidden]{display:none!important}label{display:block;margin:8px}svg{width:18px;height:18px}button,input{font:16px sans-serif}.booking-sheet-backdrop{width:20px;height:20px}' });
   await page.addScriptTag({ content:`
-    var currentUser={id:'same-provider'}, sessionGeneration=7, activeClientOrganizationId='org-A';
+    var currentUser={id:'same-provider'}, sessionGeneration=7, activeClientOrganizationId='org-A',providerFourController=null;
     ${revisionDeclaration}
     var gestureClickSuppressedUntil=0, writesAllowed=true, trapPortfolioActionFocus=()=>false;
     var bookingCreationReady=false, editingOfflineBookingId='', newBookingHistoricalMode=false;

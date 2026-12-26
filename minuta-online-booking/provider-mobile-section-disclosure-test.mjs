@@ -45,7 +45,7 @@ for (const target of [
 assert.match(source, /PROVIDER_SECTION_STORAGE_PREFIX = 'minuta-provider-subsection-v1'/, 'выбор подраздела должен сохраняться локально');
 assert.match(source, /rememberProviderSection[\s\S]*localStorage\.setItem\(providerSectionStorageKey\(nav\), target\)/, 'нажатие на подраздел должно запоминаться');
 assert.match(source, /function refreshProviderSectionDisclosure\(nav\)[\s\S]*const selected = preferredProviderSectionTarget/, 'подраздел должен выбираться на любой ширине экрана');
-assert.match(source, /organizationPeopleSection:\['invitationsPanel', 'organizationAuditPanel'\]/, 'приглашения и журнал должны оставаться в подразделе команды');
+assert.match(source, /organizationPeopleSection:\['invitationsPanel', 'organizationAuditPanel', 'organizationNamedRoles'\]/, 'приглашения, журнал и роли должны оставаться в подразделе команды');
 assert.doesNotMatch(source, /benefitsPanel:\['loyaltyPanel', 'retentionPanel'\]/, 'абонементы, бонусы и возврат клиентов должны открываться как отдельные подразделы');
 assert.match(source, /telegramClientSettingsCard:\['visitorAlertSettingsCard'\]/, 'Telegram и системные уведомления должны оставаться в одном подразделе');
 assert.match(source, /bookingRulesCard:\['batchBookingSettingsCard', 'teamCalendarSettingsCard', 'groupBookingSettingsCard'\]/, 'режимы записи и календарь команды должны оставаться рядом с правилами записи');

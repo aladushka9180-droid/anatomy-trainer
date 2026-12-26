@@ -1,4 +1,4 @@
-# PrimeTime webhook dispatcher
+# Eldion webhook dispatcher
 
 Private Edge worker for v142 webhook outbox delivery. It is disabled by default and does no network I/O until `PRIMETIME_WEBHOOK_DISPATCH_ENABLED=true` and every required secret is configured.
 

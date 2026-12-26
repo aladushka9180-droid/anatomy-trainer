@@ -191,7 +191,7 @@ try {
         };
       });
       for (const key of ['label','legend','detail']) assert.ok(finance[key] >= secondary, `${width}/${textScale} finance ${key} ${finance[key]}px`);
-      assert.match(finance.expenseLegend, /^− Расходы/);
+      assert.equal(finance.expenseLegend, 'Расходы');
       assert.equal(finance.expensePattern, 'none');
       assert.notEqual(finance.expenseColor, 'rgba(0, 0, 0, 0)');
       assert.notEqual(finance.gridLines, 'none', 'functional finance chart grid remains');

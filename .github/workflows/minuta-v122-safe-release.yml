@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRM: "${{ inputs.confirmation }}" }
@@ -43,7 +43,7 @@ jobs:
             apply-production-v122) test "$GITHUB_REF" = refs/heads/main; test "$CONFIRM" = APPLY_V122_TO_PRODUCTION ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: node minuta-online-booking/scripts/v122-release-static-check.mjs
       - run: node --test minuta-online-booking/tests/public-booking-recovery-test.mjs minuta-online-booking/booking-policies-v76-static-test.mjs minuta-online-booking/booking-buffer-v101-static-test.mjs
@@ -60,9 +60,9 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       MINUTA_TEST_MIGRATION_CONFIRM: ${{ vars.MINUTA_TEST_MIGRATION_CONFIRM }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Guard isolated test database
@@ -92,7 +92,7 @@ jobs:
       - name: Attest test cycle
         env: { SHA: "${{ inputs.commit_sha }}" }
         run: jq -n --arg sha "$SHA" --arg run "$GITHUB_RUN_ID" '{status:"success",phase:"test-v122",commitSha:$sha,runId:$run,cycle:["apply","integration","rollback","reapply"],productionWritten:false}' > "$RUNNER_TEMP/v122-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v122-test-${{ github.run_id }}", path: "${{ runner.temp }}/v122-test.json", if-no-files-found: error, retention-days: 35 }
 
   validate-production-v122:
@@ -106,7 +106,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - run: sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Read-only preapply validation
@@ -117,7 +117,7 @@ jobs:
           state="$(psql "$db" -X -qAt -v ON_ERROR_STOP=1 -c "select json_build_object('base',to_regprocedure('public.reschedule_booking_v2(uuid,date,time without time zone)') is not null and to_regclass('public.portfolio_items') is not null and to_regclass('public.portfolio_photos') is not null,'clean',to_regprocedure('public.reschedule_booking_v2(uuid,date,time without time zone,uuid)') is null and to_regprocedure('public.save_provider_portfolio_item(uuid,timestamp with time zone,jsonb,jsonb)') is null and to_regclass('public.client_reschedule_requests') is null)")"
           jq -e '.base and .clean' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v122-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v122-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v122-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v122:
@@ -128,7 +128,7 @@ jobs:
     environment: minuta-production
     env: { SUPABASE_DB_URL: "${{ secrets.SUPABASE_DB_URL }}", MINUTA_PRODUCTION_PROJECT_REF: "${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}" }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify exact test, validation and fresh backup runs
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", BACKUP: "${{ inputs.backup_run_id }}", TEST: "${{ inputs.test_run_id }}", VALIDATION: "${{ inputs.validation_run_id }}" }
@@ -164,7 +164,7 @@ jobs:
     environment: minuta-production
     env: { SUPABASE_DB_URL: "${{ secrets.SUPABASE_DB_URL }}", MINUTA_PRODUCTION_PROJECT_REF: "${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}", PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000" }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
       - name: Verify exact apply run
         env: { GH_TOKEN: "${{ github.token }}", SHA: "${{ inputs.commit_sha }}", APPLY: "${{ inputs.apply_run_id }}" }
@@ -186,5 +186,5 @@ jobs:
           jq -e '.rpc and .portfolio_rpc and .column and .index and .rls and .acl' <<<"$state" >/dev/null
           printf '%s\n' "$state" > "$RUNNER_TEMP/v122-observation.json"
       - run: node minuta-online-booking/production-health-check.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v122-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v122-observation.json", if-no-files-found: error, retention-days: 90 }

@@ -16,6 +16,41 @@ assert.equal(api.formatRubles(-1275), '−12,75\u00a0₽');
 assert.equal(api.parseRubles('12 845,70'), 1284570);
 assert.equal(api.parseRubles('12.345'), 0);
 
+// The report can refresh while an expense dialog is still open.
+{
+  const select = () => ({
+    options:[], value:'',
+    replaceChildren() { this.options = []; this.value = ''; },
+    append(item) { this.options.push(item); }
+  });
+  const elements = { category:select(), account:select(), submit:{}, dialog:{open:false},
+    form:{dataset:{locationId:'a',expenseOrganizationId:'org'}} };
+  const state = { data:{locationId:'a', organizationId:'org'} };
+  const start = source.indexOf('function fillExpenseChoices(');
+  const end = source.indexOf('function normalizeRead(', start);
+  assert.ok(start > 0 && end > start);
+  const refresh = vm.runInNewContext('(' + source.slice(start,end).trim() + ')',
+    { elements, state, document:{createElement:()=>({})} });
+  const categories = [{id:'rent',name:'Аренда'}];
+  const accounts = [{id:'cash',name:'Касса'},{id:'bank',name:'Банк'}];
+  refresh(categories, accounts);
+  elements.dialog.open = true;
+  elements.category.value = 'rent';
+  elements.account.value = 'bank';
+  elements.submit.disabled = true;
+  refresh(categories, accounts);
+  assert.equal(elements.category.value, 'rent');
+  assert.equal(elements.account.value, 'bank');
+  assert.equal(elements.submit.disabled, true);
+  refresh([...categories,{id:'other',name:'Прочее'}], accounts);
+  assert.equal(elements.category.value, 'rent');
+  assert.equal(elements.account.value, 'bank');
+  refresh([], [accounts[0]]);
+  assert.equal(elements.category.value, '');
+  assert.equal(elements.account.value, '');
+  assert.equal(elements.submit.disabled, true);
+}
+
 const normalized = api.normalizeDashboard({
   available:true, financeEnabled:true, resultReliable:true,
   summary:{ receivedMinor:150000, expenseMinor:23000, serviceMinor:200000, debtMinor:50000, totalVisits:43, paymentKnownVisits:11, netMinor:999999 },

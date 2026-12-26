@@ -16,6 +16,8 @@ const mime={'.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.p
 
 async function fixture(width,code=source,{withoutKindHelp=false}={}){
   const page=await browser.newPage({bypassCSP:true,serviceWorkers:'block',viewport:{width,height:960}});
+  // Keep the synthetic bookings and instruments in the same date window on every CI run.
+  await page.clock.setFixedTime(new Date('2026-09-18T12:00:00Z'));
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>{
     const request=new URL(route.request().url());
@@ -47,7 +49,7 @@ async function fixture(width,code=source,{withoutKindHelp=false}={}){
       products:[],audit:[],redemptions:[],
       bookings:[
         {id:'booking-a',client_account_id:'client-a',client_name:'Тестовый клиент',service_id:'service-a',service_name:'Массаж спины',booking_date:'2026-09-20',status:'confirmed'},
-        {id:'booking-b',client_account_id:'client-a',client_name:'Тестовый клиент',service_id:'service-b',service_name:'Массаж лица',booking_date:'2026-09-21',status:'confirmed'}
+        {id:'booking-b',total_price_rub:1000,client_account_id:'client-a',client_name:'Тестовый клиент',service_id:'service-b',service_name:'Массаж лица',booking_date:'2026-09-21',status:'confirmed'}
       ],
       instruments:[
         {id:'pass-a',product_id:'product-pass',client_account_id:'client-a',public_code:'MIN-PASS',status:'active',expires_on:'2026-12-01',remaining_visits:3,remaining_amount_rub:0,product_snapshot:{name:'Абонемент',kind:'visit_pass',services:[{service_id:'service-a'}]},service_balances:[]},

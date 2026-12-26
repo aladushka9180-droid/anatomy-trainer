@@ -12,6 +12,10 @@ import { webcrypto } from 'node:crypto';
 const functionsRoot=path.resolve(fileURLToPath(new URL('../../supabase/functions/',import.meta.url)));
 export const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 export const reply=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+// postcard.ts imports the pinned resvg-wasm package and loads its binary from a CDN;
+// Node tests never draw PNG, so that one package is replaced by a fail-loud stub.
+const renderUnavailable=()=>{throw new Error('postcard_render_unavailable_in_node_fixture');};
+const stubModules=new Map([['npm:@resvg/resvg-wasm@2.6.2',{initWasm:async()=>{renderUnavailable();},Resvg:class{constructor(){renderUnavailable();}}}]]);
 export function edgeFixture(entry,{env={},fetch:transport}={}){
   let handler;
   const requests=[];
@@ -25,9 +29,10 @@ export function edgeFixture(entry,{env={},fetch:transport}={}){
     assert.ok(filename.startsWith(functionsRoot+path.sep),'Only repository Edge modules');
     let code=stripTypeScriptTypes(readFileSync(filename,'utf8'),{mode:'strip'});
     const dependencies=[];
-    code=code.replace(/import\s+\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?/g,(_all,names,relative)=>{
-      assert.ok(relative.startsWith('.'),'No external dependency imports');
-      const index=dependencies.push(load(path.resolve(path.dirname(filename),relative)))-1;
+    code=code.replace(/import\s+\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?/g,(_all,names,source)=>{
+      const dependency=source.startsWith('.')?load(path.resolve(path.dirname(filename),source)):stubModules.get(source);
+      assert.ok(dependency,'No external dependency imports: '+source);
+      const index=dependencies.push(dependency)-1;
       return `const {${names.replace(/\bas\b/g,':')}}=__dependencies[${index}];`;
     }).replace(/import\s+["']jsr:@supabase\/functions-js\/edge-runtime\.d\.ts["'];?/g,'');
     const exports=[...code.matchAll(/export\s+(?:async\s+)?(?:function|class|const|let)\s+(\w+)/g)].map(match=>match[1]);

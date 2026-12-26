@@ -82,7 +82,7 @@
     const setupTile = element('div', 'payroll-soft-tile');
     setupTile.append(icon('percent'));
     const setupCopy = element('div', 'payroll-soft-setup-copy');
-    setupCopy.append(element('strong', '', 'Начните с правила начисления'));
+    setupCopy.append(element('strong', '', 'Настройте учёт зарплаты'));
     const setupNote = element('p', '');
     setupCopy.append(setupNote);
     const addRule = element('button', 'primary-button payroll-soft-add-rule', 'Добавить правило');
@@ -162,7 +162,7 @@
       setHidden(periodsSection, firstSetup);
       setText(setupNote, enabled.checked
         ? 'Укажите процент для сотрудника. Затем подготовьте расчёт.'
-        : 'Укажите процент для сотрудника. Затем включите учёт и подготовьте расчёт.');
+        : 'Сначала включите учёт зарплаты. Затем добавьте правило начисления и подготовьте расчёт.');
       setHidden(prepare, periodCreator.hidden);
       prepare.setAttribute('aria-expanded', String(periodCreator.open));
       setHidden(recordPayment, ledger.hidden || payment.hidden);
@@ -188,6 +188,9 @@
       }
       scheduleSync();
     }, true);
+    // A programmatic checked change emits no DOM change event. Apply the
+    // controller snapshot immediately, even in a background tab without frames.
+    window.MinutaPayrollPresentation.refresh = sync;
     enabled.addEventListener('change', scheduleSync);
     sync();
   }

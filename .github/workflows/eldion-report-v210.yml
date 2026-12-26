@@ -1,0 +1,508 @@
+name: Eldion Pro visit report journal v210
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-report-v210.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  schema:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == 'e51b0c67bc242804668eb48a19713dce43f16573' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact CI, source, encrypted backup, restore and rollback evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e51b0c67bc242804668eb48a19713dce43f16573
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-report-v210.yml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA e51b0c67bc242804668eb48a19713dce43f16573"
+          test "$(git hash-object --no-filters .github/workflows/eldion-full-recovery-check.yml)" = 3846791552e0f73431ab27e040f7f4b95fb8cea6
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          umask 077
+          cat > "$RUNNER_TEMP/release-evidence.py" <<'EVIDENCE'
+          from base64 import b64decode
+          from datetime import datetime
+          from hashlib import sha256
+          import json, os, subprocess, sys, time
+          from pathlib import Path
+
+          X = {
+            "sha": "d3f9b0aa90c92cdf8a886d4be87ef8588d3bc79f",
+            "source": "e10a35919c542e32eea657cf88624343547f4be61c5e2687c697e14c3f4ef3e2",
+            "tested": "636165700599eb6c2c7db4a1c2277a432b48fe4b28959269bbf9b4190fabae26",
+            "rollback": "488268159d6f526cd5a6a5d62e6119436d4377cf2fa0049b137c0b2c196f008f",
+            "bodies": [
+              "27a53f59aed017e5da0ddd9657fe9fcac3a8f01cb4d31603e1edcb37bb624e49",
+              "e41bba87c4a02b938aaa769d5622929db2290c2be53eb55327617e4338b252b0"
+            ],
+            "staged": {
+              "before.sql": "25ddfa14e2110d6e83c71783ac2e659add6ba65ceb626e544aa5a31ec0856a53",
+              "apply.sql": "1d97e7b3c002790d06cc1dda656ab5eaa12c6b1775394eed856ffac17548cef3",
+              "after.sql": "18aef10afb431a855eeba706cd0940daa6c5102983fe76649a9ccc910a15931a"
+            },
+            "before": "e51b0c67bc242804668eb48a19713dce43f16573",
+            "branch": "codex/pro-report-journal-release-1216",
+            "tree": "84371e0f76932382cc13895fab19d77d5eaf0c1c",
+            "ci": [
+              [
+                49845441756,
+                "pull_request",
+                ".github/workflows/minuta-theme-cards.yml",
+                1,
+                [
+                  "card-regressions",
+                  "card-states",
+                  "header-states (appearance)",
+                  "header-states (geometry)",
+                  "header-states (tools)",
+                  "layout-regressions"
+                ]
+              ],
+              [
+                49845442038,
+                "pull_request",
+                ".github/workflows/minuta-session-editor-ui.yml",
+                1,
+                [
+                  "session-editor-ui"
+                ]
+              ],
+              [
+                49845441656,
+                "pull_request",
+                ".github/workflows/minuta-resource-reliability.yml",
+                1,
+                [
+                  "regression"
+                ]
+              ],
+              [
+                49845441712,
+                "pull_request",
+                ".github/workflows/minuta-acquisition-integration.yml",
+                1,
+                [
+                  "acquisition_integration",
+                  "browser"
+                ]
+              ],
+              [
+                49845441773,
+                "pull_request",
+                ".github/workflows/minuta-booking-recovery.yml",
+                1,
+                [
+                  "browser",
+                  "recovery"
+                ]
+              ],
+              [
+                49845441716,
+                "pull_request",
+                ".github/workflows/minuta-certificate-designer.yml",
+                1,
+                [
+                  "browser",
+                  "native-postgres"
+                ]
+              ],
+              [
+                49845441717,
+                "pull_request",
+                ".github/workflows/minuta-online-booking-smoke.yml",
+                1,
+                [
+                  "smoke"
+                ]
+              ],
+              [
+                49845441789,
+                "pull_request",
+                ".github/workflows/minuta-retention-recovery.yml",
+                1,
+                [
+                  "retention"
+                ]
+              ],
+              [
+                49845441710,
+                "pull_request",
+                ".github/workflows/minuta-loyalty-soft-ui.yml",
+                1,
+                [
+                  "loyalty-soft-ui"
+                ]
+              ],
+              [
+                49845441720,
+                "pull_request",
+                ".github/workflows/minuta-widget-browser.yml",
+                1,
+                [
+                  "widget_browser"
+                ]
+              ],
+              [
+                49845441821,
+                "pull_request",
+                ".github/workflows/minuta-organization-people.yml",
+                1,
+                [
+                  "people"
+                ]
+              ],
+              [
+                49845441871,
+                "pull_request",
+                ".github/workflows/minuta-recovery-and-refund.yml",
+                1,
+                [
+                  "controllers",
+                  "native"
+                ]
+              ],
+              [
+                49845394860,
+                "push",
+                ".github/workflows/minuta-loyalty-soft-ui.yml",
+                1,
+                [
+                  "loyalty-soft-ui"
+                ]
+              ],
+              [
+                49845394573,
+                "push",
+                ".github/workflows/minuta-recovery-and-refund.yml",
+                1,
+                [
+                  "controllers",
+                  "native"
+                ]
+              ],
+              [
+                49845394631,
+                "push",
+                ".github/workflows/minuta-online-booking-smoke.yml",
+                1,
+                [
+                  "smoke"
+                ]
+              ],
+              [
+                49845394404,
+                "push",
+                ".github/workflows/minuta-retention-recovery.yml",
+                1,
+                [
+                  "retention"
+                ]
+              ],
+              [
+                49845394370,
+                "push",
+                ".github/workflows/minuta-booking-recovery.yml",
+                1,
+                [
+                  "browser",
+                  "recovery"
+                ]
+              ],
+              [
+                49845394617,
+                "push",
+                ".github/workflows/minuta-widget-browser.yml",
+                1,
+                [
+                  "widget_browser"
+                ]
+              ],
+              [
+                49845394538,
+                "push",
+                ".github/workflows/minuta-acquisition-integration.yml",
+                1,
+                [
+                  "acquisition_integration",
+                  "browser"
+                ]
+              ]
+            ],
+            "recovery": ".github/workflows/eldion-full-recovery-check.yml",
+            "recovery_hash": "f79956081b9f548703886ee350e82b1e618bab8d732d0df8a1254da425f391dd",
+            "run": 49842972918,
+            "artifact": 17020932091,
+            "archive": "eldion-full-49842972918-1",
+            "digest": "sha256:e1e1b070a444abc14715022f2ed3d948d31b7f2f9efaae78d91353edaf972ca9",
+            "steps": [
+              "Read and encrypt source database, settings, grants and six files",
+              "Restore isolated database, Auth, REST and Storage from encrypted files",
+              "Store only encrypted recovery files and checksums",
+              "Test report receipts on the same fresh isolated ACL clone"
+            ]
+          }
+          folder = Path(os.environ["RUNNER_TEMP"]) / "report-release"
+          repo = "aladushka9180-droid/anatomy-trainer"
+          def require(ok, label):
+              if not ok:
+                  raise SystemExit("Stopped at " + label)
+
+          def api(route):
+              return json.loads(subprocess.check_output(["gh", "api", "repos/" + repo + "/" + route], stderr=subprocess.DEVNULL))
+
+          def digest(data):
+              return sha256(data).hexdigest()
+
+          def timestamp(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+          def refs():
+              pr = api("pulls/175")
+              head = pr["head"]
+              require(pr["state"] == "open" and not pr["merged"] and pr["base"]["ref"] == "main" and
+                      pr["base"]["repo"]["full_name"] == head["repo"]["full_name"] == repo and
+                      head["ref"] == X["branch"] and head["sha"] == X["sha"], "PR 175")
+              require(api("git/ref/heads/" + X["branch"])["object"]["sha"] == X["sha"] and
+                      api("git/ref/heads/main")["object"]["sha"] == os.environ["GITHUB_SHA"], "refs")
+
+          def run_ok(run_id, sha, event, path, attempt):
+              route = "actions/runs/" + str(run_id)
+              info = api(route)
+              require(info["id"] == run_id and info["head_sha"] == sha and info["event"] == event and
+                      info["path"] == path and info["run_attempt"] == attempt and info["status"] == "completed" and
+                      info["conclusion"] == "success", "workflow " + str(run_id))
+              data = api(route + "/jobs?per_page=100")
+              jobs = data["jobs"]
+              require(data["total_count"] == len(jobs) > 0 and
+                      all(j["run_id"] == run_id and j["head_sha"] == sha and j["status"] == "completed" and
+                          j["conclusion"] == "success" for j in jobs), "jobs " + str(run_id))
+              return info, jobs
+
+          def sealed_backup():
+              info, jobs = run_ok(X["run"], X["before"], "push", X["recovery"], 1)
+              require(info["head_branch"] == "main" and len(jobs) == 1, "recovery source")
+              for step in X["steps"]:
+                  require([s["conclusion"] for s in jobs[0]["steps"] if s["name"] == step] == ["success"], "rehearsal steps")
+              listing = api("actions/runs/" + str(X["run"]) + "/artifacts?per_page=100")
+              found = [a for a in listing["artifacts"] if a["id"] == X["artifact"]]
+              require(len(found) == 1, "encrypted snapshot")
+              a = found[0]
+              now = time.time()
+              require(a["digest"] == X["digest"] and a["name"] == X["archive"] and a["size_in_bytes"] > 0
+                      and not a["expired"] and timestamp(a["expires_at"]) > now
+                      and 0 <= now - timestamp(a["created_at"]) <= now - timestamp(info["created_at"]) < 7200, "backup identity or age")
+              return timestamp(info["created_at"])
+
+          def content(name):
+              result = api("contents/minuta-online-booking/" + name + "?ref=" + X["sha"])
+              require(result["type"] == "file" and result["encoding"] == "base64", "SQL path")
+              return b64decode(result["content"])
+
+          def stage():
+              require(api("git/commits/" + X["sha"])["tree"]["sha"] == X["tree"], "PR tree")
+              for run_id, event, path, attempt, expected in X["ci"]:
+                  _, jobs = run_ok(run_id, X["sha"], event, path, attempt)
+                  require(sorted(j["name"] for j in jobs) == expected, "missing CI job " + str(run_id))
+              print("PASS required PR runs and jobs")
+              recovery = Path(X["recovery"]).read_bytes()
+              require(digest(recovery) == X["recovery_hash"], "recovery source")
+              def rehearsed(name):
+                  marker = ("cat > " + name + " <<'REPORT_SQL'\n").encode()
+                  require(recovery.count(marker) == 1, "rehearsal pin")
+                  block = recovery.split(marker, 1)[1].split(b"          REPORT_SQL\n", 1)[0]
+                  return b"".join(line.removeprefix(b"          ") for line in block.splitlines(keepends=True))
+              tested = rehearsed("apply.sql")
+              rollback = rehearsed("rollback.sql")
+              sql = content("supabase-migration-v210-report-access.sql")
+              require(digest(tested) == X["tested"] and digest(sql) == X["source"] and
+                      sql.split(b"\n", 1)[1] == tested.split(b"\n", 1)[1], "rehearsed SQL")
+              require(digest(rollback) == X["rollback"] and
+                      content("recovery/rollback-report-access-v210.sql") == rollback, "rollback pin")
+              require(sql.count(b"\nbegin;\n") == sql.count(b"\ncommit;\n") == 1 and sql.endswith(b"\ncommit;\n"), "SQL boundaries")
+              body = sql.split(b"\nbegin;\n")[1].removesuffix(b"commit;\n")
+              folder.mkdir(mode=0o700)
+              pre = r"""do $pre210$
+          declare
+            f regprocedure := 'public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+            sig text;
+          begin
+            if current_database()<>'postgres' or current_user<>'postgres' or pg_is_in_recovery()
+              or not has_schema_privilege('postgres','public','CREATE')
+              or not has_schema_privilege('postgres','public','USAGE')
+              or not has_schema_privilege('postgres','auth','USAGE')
+              or not has_schema_privilege('authenticated','public','USAGE')
+              or not has_schema_privilege('authenticated','auth','USAGE')
+              or not has_function_privilege('authenticated','auth.uid()','EXECUTE')
+              then raise exception 'unexpected_database_or_privileges'; end if;
+            if to_regclass('public.minuta_report_file_request_key') is not null
+              or exists(select from pg_proc where pronamespace='public'::regnamespace and proname in ('record_minuta_report_file','list_minuta_report_files'))
+              or not exists(select from pg_class where oid='public.minuta_personal_data_access_log'::regclass and relrowsecurity and relkind='r')
+              then raise exception 'catalog_changed'; end if;
+            if not exists(select from pg_proc where oid=f and prosecdef
+               and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='0f88d6ca3c2249c3fc6036775be0e70bace8ccca0d8d24e88fad26a6eefb7182')
+              or not has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute')
+              then raise exception 'v110_changed'; end if;
+            foreach sig in array array['public.get_minuta_report_export_bookings(uuid,date,date,uuid,uuid,text,integer,integer)',
+              'public.get_minuta_report_export_imported_history(uuid,date,date,uuid,uuid,text,integer,integer)'] loop
+              if to_regprocedure(sig) is null or not has_function_privilege('authenticated',sig,'EXECUTE') then
+                raise exception 'reader_changed';
+              end if;
+            end loop;
+            perform set_config('release210.legacy', (select md5(row(proowner,proacl,prosecdef,proconfig)::text) from pg_proc where oid=f),true);
+          end
+          $pre210$;"""
+              post = r"""do $post210$
+          declare
+            f regprocedure := 'public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+            audit_table regclass := 'public.minuta_personal_data_access_log'::regclass;
+            proc_id oid;
+            entry record;
+          begin
+            if current_user<>'postgres' or current_database()<>'postgres' or pg_is_in_recovery() then raise exception 'unexpected_target'; end if;
+            if not exists(select from pg_proc where oid=f and prosecdef
+                 and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='c2732674ac8ad61829613567b2dc271c1173b9397bb45064daa7a30bd696f447')
+              or not has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute')
+              then raise exception 'v110_postcheck_failed'; end if;
+            if not exists(select from pg_class where oid=audit_table and relrowsecurity)
+              or has_table_privilege('authenticated',audit_table,'SELECT,INSERT,UPDATE,DELETE')
+              or has_table_privilege('anon',audit_table,'SELECT,INSERT,UPDATE,DELETE')
+              or not exists(select from pg_index where indexrelid='public.minuta_report_file_request_key'::regclass
+                  and indrelid=audit_table and indisunique and indisready and indisvalid and indpred is not null)
+              then raise exception 'log_postcheck_failed'; end if;
+            if (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in ('record_minuta_report_file','list_minuta_report_files'))<>2
+              then raise exception 'unexpected_overload'; end if;
+            for entry in select * from (values
+              ('public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid)','27a53f59aed017e5da0ddd9657fe9fcac3a8f01cb4d31603e1edcb37bb624e49'),
+              ('public.list_minuta_report_files(uuid,bigint)','e41bba87c4a02b938aaa769d5622929db2290c2be53eb55327617e4338b252b0')
+            ) checked(signature,expected) loop
+              proc_id:=to_regprocedure(entry.signature);
+              if not exists (select from pg_proc where oid=proc_id and prosecdef and proowner='postgres'::regrole
+                 and prorettype='jsonb'::regtype and proconfig @> array['search_path=""']
+                 and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')=entry.expected)
+                 or not has_function_privilege('authenticated',proc_id,'execute')
+                 or has_function_privilege('anon',proc_id,'execute')
+                 or has_function_privilege('service_role',proc_id,'execute')
+                 or exists(select from pg_proc p cross join lateral aclexplode(p.proacl) a
+                          where p.oid=proc_id and (a.grantee not in (p.proowner,'authenticated'::regrole)
+                            or (a.grantee='authenticated'::regrole and a.is_grantable)))
+                then raise exception 'new_function_postcheck_failed'; end if;
+            end loop;
+          end
+          $post210$;"""
+              atomic = r"""do $post210$
+          declare
+            f regprocedure := 'public.get_minuta_data_governance_workspace_v110(uuid)'::regprocedure;
+            audit_table regclass := 'public.minuta_personal_data_access_log'::regclass;
+            proc_id oid;
+            entry record;
+          begin
+            if current_user<>'postgres' or current_database()<>'postgres' or pg_is_in_recovery() then raise exception 'unexpected_target'; end if;
+            if not exists(select from pg_proc where oid=f and prosecdef
+                 and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')='c2732674ac8ad61829613567b2dc271c1173b9397bb45064daa7a30bd696f447')
+              or not has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute')
+              then raise exception 'v110_postcheck_failed'; end if;
+            if not exists(select from pg_class where oid=audit_table and relrowsecurity)
+              or has_table_privilege('authenticated',audit_table,'SELECT,INSERT,UPDATE,DELETE')
+              or has_table_privilege('anon',audit_table,'SELECT,INSERT,UPDATE,DELETE')
+              or not exists(select from pg_index where indexrelid='public.minuta_report_file_request_key'::regclass
+                  and indrelid=audit_table and indisunique and indisready and indisvalid and indpred is not null)
+              then raise exception 'log_postcheck_failed'; end if;
+            if (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in ('record_minuta_report_file','list_minuta_report_files'))<>2
+              then raise exception 'unexpected_overload'; end if;
+            for entry in select * from (values
+              ('public.record_minuta_report_file(uuid,uuid,date,date,uuid,uuid,text,text,text,text,uuid)','27a53f59aed017e5da0ddd9657fe9fcac3a8f01cb4d31603e1edcb37bb624e49'),
+              ('public.list_minuta_report_files(uuid,bigint)','e41bba87c4a02b938aaa769d5622929db2290c2be53eb55327617e4338b252b0')
+            ) checked(signature,expected) loop
+              proc_id:=to_regprocedure(entry.signature);
+              if not exists (select from pg_proc where oid=proc_id and prosecdef and proowner='postgres'::regrole
+                 and prorettype='jsonb'::regtype and proconfig @> array['search_path=""']
+                 and encode(sha256(convert_to(replace(prosrc,chr(13)||chr(10),chr(10)),'UTF8')),'hex')=entry.expected)
+                 or not has_function_privilege('authenticated',proc_id,'execute')
+                 or has_function_privilege('anon',proc_id,'execute')
+                 or has_function_privilege('service_role',proc_id,'execute')
+                 or exists(select from pg_proc p cross join lateral aclexplode(p.proacl) a
+                          where p.oid=proc_id and (a.grantee not in (p.proowner,'authenticated'::regrole)
+                            or (a.grantee='authenticated'::regrole and a.is_grantable)))
+                then raise exception 'new_function_postcheck_failed'; end if;
+            end loop;
+            if current_setting('release210.legacy',true) is distinct from
+                  (select md5(row(proowner,proacl,prosecdef,proconfig)::text) from pg_proc where oid=f)
+                or exists(select 1 from public.minuta_personal_data_access_log where subject_type='booking_report_file')
+              then raise exception 'unexpected_change_before_commit'; end if;
+          end
+          $post210$;"""
+              def readonly(check):
+                  return ("begin read only;\n" + check + "\nrollback;\n").encode()
+              (folder / "before.sql").write_bytes(readonly(pre))
+              (folder / "apply.sql").write_bytes(b"begin;\n" + pre.encode() + b"\n" + body + atomic.encode() + b"\ncommit;\n")
+              (folder / "after.sql").write_bytes(readonly(post))
+              print("PASS rehearsal source, apply and rollback pins")
+
+          def files():
+              for name, expected in X["staged"].items():
+                  require(digest((folder / name).read_bytes()) == expected, "staged SQL " + name)
+
+          if __name__ == "__main__":
+              require(os.environ["GITHUB_REPOSITORY"] == repo and os.environ["GITHUB_REF"] == "refs/heads/main", "target")
+              if len(sys.argv) == 1:
+                  refs()
+                  stage()
+              else:
+                  require(sys.argv[1:] == ["refs"], "phase")
+              stamp = sealed_backup()
+              refs()
+              files()
+              require(0 <= time.time() - stamp < 7200, "freshness")
+              print("PASS main, PR, encrypted backup, isolated rehearsal and staged SQL")
+          EVIDENCE
+          python3 "$RUNNER_TEMP/release-evidence.py"
+      - name: Install reviewed v210 schema atomically and recheck without client writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 "$RUNNER_TEMP/release-evidence.py" refs
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          unset SUPABASE_DB_URL
+          log="$RUNNER_TEMP/report-release/result"
+          trap 'rm -f -- "$log"' EXIT
+          for phase in before apply after; do
+           access=on
+           if [[ "$phase" == apply ]]; then
+            python3 "$RUNNER_TEMP/release-evidence.py" refs
+            unset GH_TOKEN
+            access=off
+           fi
+           if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=2000 -c statement_timeout=30000" psql "$db" -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$RUNNER_TEMP/report-release/$phase.sql" >"$log" 2>&1; then
+            case "$phase" in
+             before) echo "Stopped before DDL. Prerequisites not confirmed." ;;
+             apply) echo "Apply result not confirmed. Inspect database read-only. Never replay automatically." ;;
+             after) echo "COMMIT succeeded. Read-only postcheck failed. Do not replay or roll back automatically." ;;
+            esac
+            grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+            exit 1
+           fi
+           echo "PASS schema v210 $phase"
+          done

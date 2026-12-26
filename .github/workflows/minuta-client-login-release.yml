@@ -1,0 +1,120 @@
+name: Minuta client login v231 release
+run-name: Client login v231 ${{ inputs.stage }} - ${{ inputs.commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Exact 40-character current main commit SHA
+        required: true
+        type: string
+      stage:
+        description: Release stage to run
+        required: true
+        type: choice
+        options:
+          - migrate
+      confirmation:
+        description: Enter RELEASE_CLIENT_LOGIN_V231
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  migrate:
+    if: inputs.stage == 'migrate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: minuta-production
+    concurrency:
+      group: minuta-production-database
+      cancel-in-progress: false
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+      SHA: ${{ inputs.commit_sha }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with: { node-version: 24 }
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install --yes postgresql-client
+      - name: Pin exact current main and authorized project
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          test "$CONFIRMATION" = RELEASE_CLIENT_LOGIN_V231
+          test "${PROJECT_REF:-}" = cawexmmrqjvothcbgjxr
+          test -n "${SUPABASE_DB_URL:-}"
+          node minuta-online-booking/scripts/production-db-target-guard.mjs
+      - name: Verify client login static contracts without side effects
+        run: |
+          set -euo pipefail
+          node minuta-online-booking/social-auth-v91-static-test.mjs
+          node minuta-online-booking/phone-auth-v90-static-test.mjs
+      - name: Apply v231 client identity booking migration
+        run: |
+          set -euo pipefail
+          umask 077
+          db="$(node minuta-online-booking/scripts/production-db-target-guard.mjs --session-url)"
+          test -n "$db"
+          work="$RUNNER_TEMP/client-login-migrate"
+          mkdir -m 700 "$work"
+          trap 'echo "Client login v231 migration stopped; verify remote state before any retry." >&2' ERR
+
+          cat > "$work/precheck.sql" <<'SQL'
+          select concat_ws('|',
+            'pre',
+            (to_regprocedure('public.bootstrap_client_identity_session(text,text,text)') is not null)::text,
+            (to_regclass('public.client_accounts') is not null)::text,
+            (to_regclass('public.client_device_sessions') is not null)::text,
+            (to_regprocedure('public.bootstrap_client_identity_session_from_booking(uuid,text)') is not null)::text,
+            (to_regprocedure('public.bootstrap_client_vk_session(text,uuid,text)') is not null)::text,
+            (select count(*) from information_schema.columns where table_schema='public' and table_name='client_accounts' and column_name='vk_user_id')::text
+          );
+          SQL
+          PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$work/precheck.sql" > "$work/pre.out"
+          cat "$work/pre.out"
+          test "$(grep -c '^pre|' "$work/pre.out")" = 1
+          test "$(cut -d'|' -f1-7 "$work/pre.out")" = 'pre|true|true|true|false|false|0'
+
+          PGOPTIONS='-c lock_timeout=10000 -c statement_timeout=120000' \
+            psql "$db" -X -q -v ON_ERROR_STOP=1 -f minuta-online-booking/supabase-migration-v231.sql
+
+          cat > "$work/postcheck.sql" <<'SQL'
+          select concat_ws('|',
+            'post',
+            (to_regprocedure('public.bootstrap_client_identity_session_from_booking(uuid,text)') is not null)::text,
+            has_function_privilege('anon','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            has_function_privilege('authenticated','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            has_function_privilege('service_role','public.bootstrap_client_identity_session_from_booking(uuid,text)','execute')::text,
+            (select (p.proacl is not null and not exists (select 1 from aclexplode(p.proacl) a where a.grantee=0))::text from pg_proc p where p.oid='public.bootstrap_client_identity_session_from_booking(uuid,text)'::regprocedure),
+            (select (p.prosecdef and coalesce(array_to_string(p.proconfig,','),'') like 'search_path=%')::text from pg_proc p where p.oid='public.bootstrap_client_identity_session_from_booking(uuid,text)'::regprocedure),
+            (to_regprocedure('public.bootstrap_client_vk_session(text,uuid,text)') is not null)::text,
+            (select count(*) from information_schema.columns where table_schema='public' and table_name='client_accounts' and column_name='vk_user_id')::text
+          );
+          SQL
+          PGOPTIONS='-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+            psql "$db" -X -qAt -v ON_ERROR_STOP=1 -f "$work/postcheck.sql" > "$work/post.out"
+          cat "$work/post.out"
+          test "$(grep -c '^post|' "$work/post.out")" = 1
+          test "$(cut -d'|' -f1-9 "$work/post.out")" = 'post|true|false|true|false|true|true|false|0'
+          echo 'PASS v231 applied; booking-link bootstrap is authenticated only and VK v232 stays unapplied'

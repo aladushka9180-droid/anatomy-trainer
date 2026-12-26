@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Pin exact current main commit and phase
         env: { SHA: "${{ inputs.commit_sha }}", PHASE: "${{ inputs.phase }}", CONFIRMATION: "${{ inputs.confirmation }}", GH_TOKEN: "${{ github.token }}" }
@@ -44,7 +44,7 @@ jobs:
             apply-production-v149-v150) test "$CONFIRMATION" = BACKUP_VERIFIED ;;
             *) exit 1 ;;
           esac
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: node minuta-online-booking/tests/benefit-application-v149-static-test.mjs
       - run: node minuta-online-booking/tests/benefit-lifecycle-v150-static-test.mjs
@@ -64,9 +64,9 @@ jobs:
       MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
       PGOPTIONS: -c statement_timeout=120000 -c lock_timeout=10000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.5.8
@@ -145,7 +145,7 @@ jobs:
                 browser:["responsive-390-760-1440","idempotent-retry"]},
               hashes:{v149:$v149,v149Rollback:$v149rollback,v150:$v150,v150Rollback:$v150rollback,
                 v149Integration:$v149integration,v150Integration:$v150integration,rollbackOrder:$rollbackorder,stateScript:$statescript},productionWritten:false}' > "$RUNNER_TEMP/v149-v150-test.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v149-v150-test-${{ github.run_id }}", path: "${{ runner.temp }}/v149-v150-test.json", if-no-files-found: error, retention-days: 35 }
 
   validate-production-v149-v150:
@@ -159,9 +159,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Validate production prerequisites read-only
@@ -178,7 +178,7 @@ jobs:
             and (.classification=="v150-phase1-or-complete-exact"
               or ((.classification=="absent" or .classification=="v149-exact") and .baselineStatusExact and .baselineLedgerConstraintExact))' <<<"$state" >/dev/null
           jq -n --arg sha "$SHA" --arg run "$GITHUB_RUN_ID" --argjson state "$state" '{status:"success",phase:"validate-production-v149-v150",commitSha:$sha,runId:$run,readOnly:true,productionWritten:false,canApply:true,state:$state}' > "$RUNNER_TEMP/v149-v150-validation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v149-v150-validation-${{ github.run_id }}", path: "${{ runner.temp }}/v149-v150-validation.json", if-no-files-found: error, retention-days: 35 }
 
   apply-production-v149-v150:
@@ -192,7 +192,7 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGSSLMODE: require
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", fetch-depth: 0, persist-credentials: false }
       - name: Verify tests, validation, encrypted backup and linked restore
         env: { SHA: "${{ inputs.commit_sha }}", TEST: "${{ inputs.test_run_id }}", VALIDATION: "${{ inputs.validation_run_id }}", BACKUP: "${{ inputs.backup_run_id }}", RESTORE: "${{ inputs.restore_run_id }}", GH_TOKEN: "${{ github.token }}" }
@@ -241,7 +241,7 @@ jobs:
             and (.productionWritten|not) and .sourceBackupRunId==$backup and .sourceBackupSha==$sha and .workflowRunId==$restore' "$RUNNER_TEMP/v149-v150-evidence/restore/minuta-ephemeral-restore.json" >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$SHA"
           cp "$RUNNER_TEMP/v149-v150-evidence/validation/v149-v150-validation.json" "$RUNNER_TEMP/validation.json"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Apply v149-v150 and verify business state
@@ -345,10 +345,10 @@ jobs:
             jq -n --arg sha "$SHA" --arg outcome "$APPLY_OUTCOME" --argjson guardCode "$guard_code" --argjson stateCode "$state_code" \
               '{status:"state-read-failed",phase:"apply-production-v149-v150-state",commitSha:$sha,applyOutcome:$outcome,stateReadSucceeded:false,guardExitCode:$guardCode,stateExitCode:$stateCode,readOnly:true,secretsIncluded:false}' > "$RUNNER_TEMP/v149-v150-state.json"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with: { name: "v149-v150-state-${{ github.run_id }}", path: "${{ runner.temp }}/v149-v150-state.json", if-no-files-found: error, retention-days: 90 }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v149-v150-apply-${{ github.run_id }}", path: "${{ runner.temp }}/v149-v150-apply.json", if-no-files-found: error, retention-days: 90 }
 
   observe-production-v149-v150:
@@ -362,9 +362,9 @@ jobs:
       MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
       PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=60000 -c lock_timeout=5000
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: { ref: "${{ inputs.commit_sha }}", persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with: { node-version: 22 }
       - run: sudo rm -f /etc/apt/sources.list.d/google-chrome*.list /etc/apt/sources.list.d/google-chrome*.sources && sudo apt-get update && sudo apt-get install --yes postgresql-client
       - name: Verify apply evidence and observe read-only
@@ -402,5 +402,5 @@ jobs:
           jq -e '.missingOpen==0 and .orphanOpen==0 and .duplicateOpen==0 and .v149Secure and .v150Secure' <<<"$invariants" >/dev/null
           jq -n --arg sha "$SHA" --arg run "$APPLY" --argjson state "$object_state" --argjson invariants "$invariants" \
             '{status:"success",phase:"observe-production-v149-v150",commitSha:$sha,applyRunId:$run,state:$state,invariants:$invariants,readOnly:true,productionWritten:false}' > "$RUNNER_TEMP/v149-v150-observation.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with: { name: "v149-v150-observation-${{ github.run_id }}", path: "${{ runner.temp }}/v149-v150-observation.json", if-no-files-found: error, retention-days: 90 }

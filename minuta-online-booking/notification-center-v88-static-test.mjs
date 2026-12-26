@@ -57,9 +57,9 @@ assert.match(center, /requestRevision === revision && organization\?\.id === org
 assert.match(center, /if \(!current\(requestRevision, organizationId\)\) return/);
 assert.match(center, /if \(!current\(operationRevision, organizationId\)\) return/g);
 assert.match(center, /min-height:44px/);
-assert.match(center, /deliveryUnknown = item\.status === 'failed' && item\.last_error_code === 'telegram_delivery_unknown'/);
+assert.ok(center.includes("deliveryUnknown = item.status === 'failed' && String(item.last_error_code || '').includes('delivery_unknown')"));
 assert.match(center, /нужна проверка/);
-assert.match(center, /Telegram мог принять сообщение; автоматический повтор отключён/);
+assert.match(center, /Канал мог принять сообщение; автоматический повтор отключён/);
 assert.match(center, /item\.status === 'failed' && !state\.deliveryUnknown/);
 assert.match(center, /try \{[\s\S]*db\.rpc\('get_minuta_notification_workspace'[\s\S]*\} catch \(error\) \{/);
 assert.match(center, /async function save\(\)[\s\S]*try \{[\s\S]*set_minuta_notification_channel[\s\S]*set_minuta_notification_master[\s\S]*catch \{/,

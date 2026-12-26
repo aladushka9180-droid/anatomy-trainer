@@ -67,8 +67,8 @@ try {
       window.adapter = {
         readDashboard:async query => {
           reads.push({ period:query.period, masterId:query.masterId });
-          if (mode === 'empty') return { available:true, financeEnabled:true, resultReliable:true, summary:{}, movement:[], operations:[], expenseCategories:[], expenseDirectory:fullFixture.expenseDirectory, paymentAccounts:fullFixture.paymentAccounts, permissions:{ canAddExpense:true }, filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
-          if (mode === 'unprepared') return { available:true, financeEnabled:true, resultReliable:true, summary:{}, movement:[], operations:[], expenseCategories:[], expenseDirectory:prepared ? fullFixture.expenseDirectory : [], paymentAccounts:prepared ? fullFixture.paymentAccounts : [], permissions:{ canAddExpense:true }, filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
+          if (mode === 'empty') return { available:true, financeEnabled:true, resultReliable:true, summary:{receivedMinor:0,expenseMinor:0,serviceMinor:0,debtMinor:0}, movement:[], operations:[], expenseCategories:[], expenseDirectory:fullFixture.expenseDirectory, paymentAccounts:fullFixture.paymentAccounts, permissions:{ canAddExpense:true }, filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
+          if (mode === 'unprepared') return { available:true, financeEnabled:true, resultReliable:true, summary:{receivedMinor:0,expenseMinor:0,serviceMinor:0,debtMinor:0}, movement:[], operations:[], expenseCategories:[], expenseDirectory:prepared ? fullFixture.expenseDirectory : [], paymentAccounts:prepared ? fullFixture.paymentAccounts : [], permissions:{ canAddExpense:true }, filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
           if (mode === 'extreme') return { ...structuredClone(fullFixture), summary:{ receivedMinor:0, expenseMinor:999999999999, serviceMinor:1, debtMinor:0, totalVisits:1, paymentKnownVisits:1 }, movement:[{ key:'15', label:'15 сен', fullLabel:'15 сентября', receivedMinor:0, expenseMinor:999999999999 }], expenseCategories:[{ id:'large', name:'Большой подтверждённый расход', amountMinor:999999999999 }], operations:[], nextCursor:'', filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
           if (mode === 'dense') return { ...structuredClone(fullFixture), movement:Array.from({ length:30 }, (_, index) => ({ key:String(index + 1), label:`${index + 1} сен`, fullLabel:`${index + 1} сентября`, receivedMinor:1000000 + index * 1000, expenseMinor:0 })) };
           if (mode === 'disabled') return { available:true, financeEnabled:false, resultReliable:false, periodLabel:'1–15 сентября 2026', summary:{ receivedMinor:3660000, serviceMinor:9300000, debtMinor:1200000, totalVisits:43, paymentKnownVisits:11 }, movement:[{ key:'15', label:'15 сен', fullLabel:'15 сентября', receivedMinor:3660000, expenseMinor:0 }], operations:[], expenseCategories:[], expenseDirectory:[], permissions:{ canAddExpense:true }, filters:{ periods, masters, selectedPeriod:query.period, selectedMaster:query.masterId } };
@@ -87,12 +87,17 @@ try {
     assert.equal(await page.locator('[data-finance-net]').innerText(), '1\u00a0248\u00a0145\u00a0₽');
     assert.equal(await page.locator('[data-finance-received]').innerText(), '1\u00a0284\u00a0567\u00a0₽');
     assert.equal(await page.locator('[data-finance-expense]').innerText(), '36\u00a0422\u00a0₽');
-    assert.equal(await page.locator('[data-finance-profit]').innerText(), '—', 'cash result cannot masquerade as net profit');
+    assert.equal(await page.locator('[data-finance-profit]').innerText(), '1\u00a0248\u00a0145\u00a0₽', 'cash result is calculated and labelled without a net-profit claim');
     await page.locator('[data-finance-detail="completeness"]').click();
     assert.match(await page.locator('[data-finance-detail-body]').innerText(), /Оплата не указана у 32 из 43 визитов/);
     await page.locator('[data-finance-detail-close]').click();
     assert.equal(await page.locator('[data-finance-chart] button').count(), 7);
-    assert.equal(await page.locator('[data-finance-ring] [role="img"]').count(), 1);
+    const costs=page.locator('[data-finance-ring] .finance-center__cost');
+    assert.equal(await costs.count(),fullFixture.expenseCategories.length);
+    assert.equal(await costs.first().locator('.finance-center__cost-track i').evaluate(node=>node.style.width),'100%');
+    await costs.first().click();
+    assert.ok(await page.locator('[data-finance-detail-dialog]').isVisible());
+    await page.locator('[data-finance-detail-close]').click();
     assert.ok((await page.locator('[data-finance-chart]').evaluate(node => node.compareDocumentPosition(document.querySelector('[data-finance-ring]')) & Node.DOCUMENT_POSITION_FOLLOWING)) > 0);
     await page.locator('[data-finance-chart] button').first().focus();
     await page.keyboard.press('ArrowRight');
@@ -102,7 +107,7 @@ try {
     assert.match(await page.locator('.finance-center__operation').last().innerText(), /−12,50\u00a0₽/);
 
     const financeVisuals = await page.evaluate(() => ({
-      sourceSizes:[...document.querySelectorAll('.finance-center__net small,.finance-center__main-metrics small,.finance-center__trust-metrics small,.finance-center__legend span,.finance-center__ring span,.finance-center__operation small')]
+      sourceSizes:[...document.querySelectorAll('.finance-center__metric small,.finance-center__compact-metrics small,.finance-center__trust-metrics small,.finance-center__legend span,.finance-center__cost>span:first-child,.finance-center__operation small')]
         .map(item => parseFloat(getComputedStyle(item).fontSize)),
       expenseBackground:getComputedStyle(document.querySelector('.finance-center__bar.is-expense')).backgroundColor,
       muted:getComputedStyle(document.querySelector('.finance-center__legend .is-expense')).color,
@@ -114,7 +119,7 @@ try {
     assert.equal(financeVisuals.expensePattern, 'none', 'expense bars have a solid fill');
     assert.equal(financeVisuals.incomePattern, 'none', 'income bars retain their solid fill');
     assert.equal(financeVisuals.expenseBackground, financeVisuals.muted, 'expense bars use the muted solid color');
-    assert.match(financeVisuals.expenseLegend, /^− Расходы$/);
+    assert.match(financeVisuals.expenseLegend, /^Расходы$/);
 
     const originalSection = await page.locator('.finance-center').evaluate(node => { node.dataset.identity = 'stable'; return node.dataset.identity; });
     await page.locator('[data-finance-master]').selectOption('master-a');
@@ -135,7 +140,7 @@ try {
     assert.ok(geometry.touch.every(height => height >= 44), `${scenario.width}: touch target below 44px`);
     assert.ok(geometry.pageBottom - geometry.operationsBottom >= 92, `${scenario.width}: bottom-nav clearance missing`);
     if (scenario.width <= 760) {
-      const financeLabels = await page.evaluate(() => ['.finance-center__metric small','.finance-center__compact-metrics small','.finance-center__trust-metrics small','.finance-center__section-head p','.finance-center__legend span','.finance-center__ring span','.finance-center__operation small']
+      const financeLabels = await page.evaluate(() => ['.finance-center__metric small','.finance-center__compact-metrics small','.finance-center__trust-metrics small','.finance-center__section-head p','.finance-center__legend span','.finance-center__cost>span:first-child','.finance-center__operation small']
         .map(selector => ({ selector, font:parseFloat(getComputedStyle(document.querySelector(selector)).fontSize) })));
       assert.ok(financeLabels.every(label => label.font >= 12), `${scenario.width}: finance explanations ${JSON.stringify(financeLabels)}`);
     }
@@ -165,7 +170,7 @@ try {
         const grid = document.querySelector('.finance-center__chart-grid');
         const labels = [...grid.querySelectorAll('.finance-center__chart-label')];
         return { minFont:Math.min(...labels.map(label => parseFloat(getComputedStyle(label).fontSize))),
-          minSourceFont:Math.min(...[...document.querySelectorAll('.finance-center__net small,.finance-center__main-metrics small,.finance-center__trust-metrics small,.finance-center__legend span,.finance-center__ring span,.finance-center__operation small')].map(item => parseFloat(getComputedStyle(item).fontSize))),
+          minSourceFont:Math.min(...[...document.querySelectorAll('.finance-center__metric small,.finance-center__compact-metrics small,.finance-center__trust-metrics small,.finance-center__legend span,.finance-center__cost>span:first-child,.finance-center__operation small')].map(item => parseFloat(getComputedStyle(item).fontSize))),
           clipped:labels.filter(label => label.scrollWidth > label.clientWidth + 1).length,
           pageWidth:document.documentElement.scrollWidth,
           filters:[...document.querySelectorAll('.finance-center__filters select')].map(select => { const style=getComputedStyle(select); const canvas=document.createElement('canvas'); const context=canvas.getContext('2d'); context.font=style.font; return { label:select.selectedOptions[0]?.textContent, width:select.clientWidth, textWidth:context.measureText(select.selectedOptions[0]?.textContent || '').width, padding:style.padding }; }) };
@@ -208,7 +213,7 @@ try {
       await page.evaluate(async () => { mode = 'extreme'; await controller.reload(); });
       assert.equal(await page.locator('[data-finance-received]').innerText(), '0\u00a0₽');
       assert.match(await page.locator('[data-finance-net]').innerText(), /^−9\u00a0999\u00a0999\u00a0999,99\u00a0₽$/);
-      const amountOverflow = await page.evaluate(() => [...document.querySelectorAll('.finance-center__net strong,.finance-center__main-metrics dd,.finance-center__trust-metrics dd')].some(item => item.getBoundingClientRect().right > item.parentElement.getBoundingClientRect().right + 1));
+      const amountOverflow = await page.evaluate(() => [...document.querySelectorAll('.finance-center__metric strong,.finance-center__compact-metrics strong,.finance-center__trust-metrics dd')].some(item => item.getBoundingClientRect().right > item.parentElement.getBoundingClientRect().right + 1));
       assert.equal(amountOverflow, false, 'large and negative values must fit their cards');
 
       await page.evaluate(async () => { mode = 'disabled'; await controller.reload(); });

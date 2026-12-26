@@ -1,0 +1,184 @@
+name: Eldion Pro four additions v207-v209
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/eldion-four-v207-v209.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: minuta-production-database
+  cancel-in-progress: false
+jobs:
+  schema:
+    if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main' && github.event.before == '816e842a8080a109efabcdb13725200c6ff5685f' && github.run_attempt == 1
+    environment: minuta-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact CI, source, encrypted backup, restore and rollback evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 816e842a8080a109efabcdb13725200c6ff5685f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/eldion-four-v207-v209.yml
+          test "$(git hash-object --no-filters .github/workflows/eldion-full-recovery-check.yml)" = c152101b8992fc2c8c109d29764ad967593944b8
+          test "$(git hash-object --no-filters minuta-online-booking/scripts/production-db-target-guard.mjs)" = 61d2a6122447fb40c61301a92554d376a16a3d00
+          cat > "$RUNNER_TEMP/release-evidence.py" <<'EVIDENCE'
+          import base64, hashlib, json, os, re, subprocess, sys, textwrap, time
+          EXPECTED = {'before': '816e842a8080a109efabcdb13725200c6ff5685f', 'source_sha': 'ae5dbe69a5a1ed0735b8190bed44b57957acd302', 'guard_blob': '61d2a6122447fb40c61301a92554d376a16a3d00', 'recovery_workflow_blob': 'c152101b8992fc2c8c109d29764ad967593944b8', 'candidate': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'archive_run': 49723806525, 'archive_source': '0fdf4c0aef90b196f62a15f635bd310024746366', 'archive_id': 16965552434, 'archive_name': 'eldion-full-49723806525-1', 'archive_digest': '562457e4de3f13515f6630f284a52b328f783cca94eb52b18bc6ee075a37b77f', 'rehearsal_run': 49732016726, 'rehearsal_sha': '816e842a8080a109efabcdb13725200c6ff5685f', 'required_runs': [{'id': 49728897662, 'path': '.github/workflows/minuta-resource-reliability.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['regression']}, {'id': 49728897654, 'path': '.github/workflows/minuta-theme-cards.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['card-regressions', 'card-states', 'header-states (appearance)', 'header-states (geometry)', 'header-states (tools)', 'layout-regressions']}, {'id': 49728897626, 'path': '.github/workflows/service-delete-history.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['focused']}, {'id': 49728897738, 'path': '.github/workflows/minuta-widget-browser.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['widget_browser']}, {'id': 49728897729, 'path': '.github/workflows/minuta-online-booking-smoke.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['smoke']}, {'id': 49728898009, 'path': '.github/workflows/minuta-retention-recovery.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['retention']}, {'id': 49728897652, 'path': '.github/workflows/minuta-session-editor-ui.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['session-editor-ui']}, {'id': 49728897642, 'path': '.github/workflows/minuta-loyalty-soft-ui.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['loyalty-soft-ui']}, {'id': 49728897657, 'path': '.github/workflows/minuta-acquisition-integration.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['acquisition_integration', 'browser']}, {'id': 49728897645, 'path': '.github/workflows/minuta-organization-people.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['people']}, {'id': 49728897646, 'path': '.github/workflows/minuta-booking-recovery.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['browser', 'recovery']}, {'id': 49728897713, 'path': '.github/workflows/minuta-certificate-designer.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['browser', 'native-postgres']}, {'id': 49728897680, 'path': '.github/workflows/minuta-recovery-and-refund.yml', 'event': 'pull_request', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['controllers', 'native']}, {'id': 49728894730, 'path': '.github/workflows/yclients-four-isolated.yml', 'event': 'push', 'sha': '5da910a60fb75dceddfef28f1eddf0313d8f6f6e', 'jobs': ['four-ui', 'node-and-postgres']}], 'migration_files': [{'path': 'minuta-online-booking/supabase-migration-v207-client-guests.sql', 'sha256': '58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba', 'bytes': 13437}, {'path': 'minuta-online-booking/supabase-migration-v208-referrals.sql', 'sha256': 'd7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748', 'bytes': 47773}, {'path': 'minuta-online-booking/supabase-migration-v209-journal-apps.sql', 'sha256': 'bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f', 'bytes': 5134}, {'path': 'minuta-online-booking/recovery/rollback-client-guests-v207.sql', 'sha256': '0c7ce9f9a2ead79786d3d1f5237bd582eb0e2bc145935b2feb5cec8a97b40a22', 'bytes': 891}, {'path': 'minuta-online-booking/recovery/rollback-referrals-v208.sql', 'sha256': 'e4b85a8b2d57c83f5f0a09cc70d1e2d067fdc2710eedab80653f495b93a1f507', 'bytes': 2268}, {'path': 'minuta-online-booking/recovery/rollback-journal-apps-v209.sql', 'sha256': '2a08c99c0d59a251f452e5300cf0020571b70421aff79a7c665eb60f4ff8354b', 'bytes': 405}], 'migration_hashes': ['58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba', 'd7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748', 'bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f', '0c7ce9f9a2ead79786d3d1f5237bd582eb0e2bc145935b2feb5cec8a97b40a22', 'e4b85a8b2d57c83f5f0a09cc70d1e2d067fdc2710eedab80653f495b93a1f507', '2a08c99c0d59a251f452e5300cf0020571b70421aff79a7c665eb60f4ff8354b'], 'production_atomic_sha256': '03fecf709d55f8e7ee26649eb499a28fbd686809d68952b974323469993e3ac2', 'rehearsed_atomic_sha256': '5e35056676af22b9ebd912d0f875443b25d59d1cdccacedefdb2e11e595285ac'}
+          REPO = 'aladushka9180-droid/anatomy-trainer'
+          def require(ok, label):
+           if not ok: raise RuntimeError(label)
+          def api(path):
+           return json.loads(subprocess.check_output(['gh','api','repos/'+REPO+'/'+path],stderr=subprocess.DEVNULL))
+          def refs():
+           require(os.environ.get('GITHUB_REPOSITORY')==REPO,'repository_changed')
+           require(api('git/ref/heads/main')['object']['sha']==os.environ['GITHUB_SHA'],'main_changed')
+           pr=api('pulls/166')
+           require(pr['state']=='open' and not pr.get('merged') and pr['head']['sha']==EXPECTED['candidate'] and
+            pr['head']['repo']['full_name']==REPO and pr['base']['ref']=='main','candidate_changed')
+          def recent(run):
+           from datetime import datetime
+           age=time.time()-datetime.fromisoformat(run['created_at'].replace('Z','+00:00')).timestamp()
+           return 0<=age<7200
+          def steps(run_id, names):
+           jobs=api('actions/runs/'+str(run_id)+'/jobs?per_page=100&filter=latest')
+           require(jobs['total_count']==len(jobs['jobs']),'job_page_incomplete')
+           actual=[s for j in jobs['jobs'] for s in j['steps']]
+           for name in names:
+            selected=[s for s in actual if s['name']==name]
+            require(len(selected)==1 and selected[0]['conclusion']=='success','required_step_failed')
+          def main():
+           refs()
+           if len(sys.argv)>1 and sys.argv[1]=='refs':
+            from pathlib import Path
+            require(recent(api('actions/runs/'+str(EXPECTED['archive_run']))),'archive_expired_before_apply')
+            atomic=Path(os.environ['RUNNER_TEMP'])/'four-release'/'apply.sql'
+            require(hashlib.sha256(atomic.read_bytes()).hexdigest()==EXPECTED['production_atomic_sha256'],'staged_atomic_differs')
+            print('PASS current main, candidate, fresh archive and exact staged SQL before database apply')
+            return
+           require(os.environ.get('GITHUB_REF')=='refs/heads/main' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1','release_scope')
+           for entry in EXPECTED['required_runs']:
+            run=api('actions/runs/'+str(entry['id']))
+            require(run['head_sha']==EXPECTED['candidate'] and run['head_branch']=='codex/pro-165-combined' and
+             run['event']==entry['event'] and run['path']==entry['path'] and run['conclusion']=='success' and
+             run['status']=='completed' and run['run_attempt']==1,'required_ci_identity_or_result')
+            jobs=api('actions/runs/'+str(entry['id'])+'/jobs?per_page=100&filter=latest')
+            require(jobs['total_count']==len(jobs['jobs'])==len(entry['jobs']) and
+             sorted(j['name'] for j in jobs['jobs'])==entry['jobs'] and
+             all(j['status']=='completed' and j['conclusion']=='success' for j in jobs['jobs']),'required_ci_jobs')
+           for entry in EXPECTED['migration_files']:
+            f=api('contents/'+entry['path']+'?ref='+EXPECTED['candidate'])
+            data=base64.b64decode(f['content'])
+            require(len(data)==entry['bytes'] and hashlib.sha256(data).hexdigest()==entry['sha256'],'candidate_migration_differs')
+           archive=api('actions/runs/'+str(EXPECTED['archive_run']))
+           require(archive['head_sha']==EXPECTED['archive_source'] and archive['head_branch']=='main' and
+            archive['event']=='push' and archive['run_attempt']==1 and recent(archive) and
+            archive['path']=='.github/workflows/eldion-full-recovery-check.yml','archive_identity_or_age')
+           steps(EXPECTED['archive_run'],['Read and encrypt source database, settings, grants and six files',
+            'Restore isolated database, Auth, REST and Storage from encrypted files','Store only encrypted recovery files and checksums'])
+           artifacts=api('actions/runs/'+str(EXPECTED['archive_run'])+'/artifacts?per_page=100')
+           a=[a for a in artifacts['artifacts'] if a['id']==EXPECTED['archive_id']]
+           require(len(a)==1 and not a[0]['expired'] and a[0]['name']==EXPECTED['archive_name'] and
+            a[0]['digest']=='sha256:'+EXPECTED['archive_digest'],'archive_artifact_changed')
+           rehearsal=api('actions/runs/'+str(EXPECTED['rehearsal_run']))
+           require(rehearsal['head_sha']==EXPECTED['rehearsal_sha'] and rehearsal['head_branch']=='main' and
+            rehearsal['event']=='push' and rehearsal['run_attempt']==1 and rehearsal['conclusion']=='success' and recent(rehearsal) and
+            rehearsal['path']=='.github/workflows/eldion-full-recovery-check.yml','rehearsal_identity_or_result')
+           steps(EXPECTED['rehearsal_run'],['Reuse the exact verified encrypted snapshot for synthetic diagnostics',
+            'Verify the exact offline SQL bundle for PR 165','Rehearse pinned v207 to v209 on the isolated ACL clone'])
+           f=api('contents/.github/workflows/eldion-full-recovery-check.yml?ref='+EXPECTED['rehearsal_sha'])
+           raw=base64.b64decode(f['content']); body=raw.decode('utf-8')
+           require(f['sha']==EXPECTED['recovery_workflow_blob'] and
+            hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()==EXPECTED['recovery_workflow_blob'],'rehearsal_blob_changed')
+           require("base='https://raw.githubusercontent.com/"+REPO+'/'+EXPECTED['source_sha']+"'" in body and
+            'actions/runs/'+str(EXPECTED['archive_run']) in body and
+            'actions/artifacts/'+str(EXPECTED['archive_id'])+'/zip' in body and
+            EXPECTED['archive_digest'] in body,'rehearsal_source_or_archive_binding')
+           for h in EXPECTED['migration_hashes']:
+            require(h in body,'rehearsal_sql_binding')
+           match=re.search(r"cat >atomic.sql <<'END165'\n(.*?)\n          END165",body,re.S)
+           require(match is not None,'rehearsed_atomic_missing')
+           atomic=textwrap.dedent(match.group(1))+'\n'
+           require(hashlib.sha256(atomic.encode()).hexdigest()==EXPECTED['rehearsed_atomic_sha256'],'rehearsed_atomic_changed')
+           production=atomic.replace("current_database()<>'eldion_rehearsal'","current_database()<>'postgres'")
+           require(atomic.count("current_database()<>'eldion_rehearsal'")==1 and
+            hashlib.sha256(production.encode()).hexdigest()==EXPECTED['production_atomic_sha256'],'production_atomic_differs')
+           print('PASS all required CI jobs, exact candidate, encrypted archive and bound isolated rehearsal')
+          try:
+           main()
+          except Exception as error:
+           label=str(error) if isinstance(error,RuntimeError) else type(error).__name__
+           print('RELEASE_GATE_STOP '+label,file=sys.stderr)
+           sys.exit(1)
+          EVIDENCE
+          python3 "$RUNNER_TEMP/release-evidence.py"
+          command -v psql
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,hashlib,urllib.request
+          root=Path(__import__('os').environ['RUNNER_TEMP'])/'four-release'
+          root.mkdir(mode=0o700,exist_ok=True)
+          files=[{'path': 'minuta-online-booking/supabase-migration-v207-client-guests.sql', 'sha256': '58503b52bf35ee3765f08cb2cf6e596c85a752edf6d893e7a18350c2d64c9fba', 'bytes': 13437, 'name': 'up207.sql'}, {'path': 'minuta-online-booking/supabase-migration-v208-referrals.sql', 'sha256': 'd7c6b6b74d31479af31d93e675f129e021b34c6ca0fd202177270a1e52d4a748', 'bytes': 47773, 'name': 'up208.sql'}, {'path': 'minuta-online-booking/supabase-migration-v209-journal-apps.sql', 'sha256': 'bf27883ee89339809080a4a0332e5140c5aa78bacf48b6a3f520a654e80e0f3f', 'bytes': 5134, 'name': 'up209.sql'}, {'path': 'minuta-online-booking/recovery/rollback-client-guests-v207.sql', 'sha256': '0c7ce9f9a2ead79786d3d1f5237bd582eb0e2bc145935b2feb5cec8a97b40a22', 'bytes': 891, 'name': 'down207.sql'}, {'path': 'minuta-online-booking/recovery/rollback-referrals-v208.sql', 'sha256': 'e4b85a8b2d57c83f5f0a09cc70d1e2d067fdc2710eedab80653f495b93a1f507', 'bytes': 2268, 'name': 'down208.sql'}, {'path': 'minuta-online-booking/recovery/rollback-journal-apps-v209.sql', 'sha256': '2a08c99c0d59a251f452e5300cf0020571b70421aff79a7c665eb60f4ff8354b', 'bytes': 405, 'name': 'down209.sql'}]
+          for f in files:
+           data=urllib.request.urlopen('https://raw.githubusercontent.com/aladushka9180-droid/anatomy-trainer/ae5dbe69a5a1ed0735b8190bed44b57957acd302/'+f['path'],timeout=60).read()
+           if len(data)!=f['bytes'] or hashlib.sha256(data).hexdigest()!=f['sha256']: raise RuntimeError('pinned_file_mismatch')
+           (root/f['name']).write_bytes(data)
+          before="do $pre$\ndeclare signature text;\nbegin\n if current_user<>'postgres' or current_database()<>'postgres' then raise exception 'unexpected_database';end if;\n if not has_schema_privilege('postgres','public','CREATE')\n or not has_schema_privilege('postgres','auth','USAGE')\n or not has_column_privilege('postgres','auth.users','id','REFERENCES')\n or not has_schema_privilege('authenticated','public','USAGE')\n or not has_function_privilege('authenticated','auth.uid()','EXECUTE')\n or exists(select from pg_class where relnamespace='public'::regnamespace and relname~'_v20[789]$')\n or exists(select from pg_proc where pronamespace='public'::regnamespace and proname~'_v20[789]$')\n then raise exception 'unexpected_prerequisite_or_existing_schema';end if;\n foreach signature in array array['public.provider_book_appointment(uuid,uuid,date,time without time zone,text,text)','public.provider_repeat_appointment_v164(uuid,uuid,text,date,time without time zone,text,text,integer,text)','public.create_provider_visit_v198(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.book_minuta_provider_day_v192(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.book_minuta_day_exception_v192(uuid,uuid,uuid,uuid,date,time without time zone,text,text,integer,integer)','public.require_minuta_client_field_access(uuid,text,boolean)','public.require_minuta_integration_owner_v142(uuid)','public.provider_delete_booking(uuid)','public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)','public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)','public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)','public.reconcile_minuta_loyalty_booking_v166(uuid)','public.edit_minuta_manual_expense_v1(uuid,uuid,uuid,uuid,bigint,date,text,uuid)','public.save_minuta_client_identity_v134(uuid,text,text,text)','public.normalize_client_phone(text)','public.get_minuta_loyalty_program_role_v166(uuid)'] loop\n  if to_regprocedure(signature) is null then raise exception 'missing_prerequisite: %',signature;end if;\n end loop;\nend $pre$;\n"
+          post='do $post$\nbegin\n if (select count(*) from pg_class where relnamespace=\'public\'::regnamespace and relkind=\'r\' and relname~\'_v20[789]$\')<>11\n or (select count(*) from pg_proc where pronamespace=\'public\'::regnamespace and proname~\'_v20[789]$\')<>14\n or (select count(*) from pg_trigger t join (values\n (\'public.bookings\',\'a_referral_scope_v208\',\'public.lock_minuta_referral_scope_v208()\',19),\n (\'public.bookings\',\'referral_sync_v208\',\'public.sync_minuta_referral_v208()\',17),\n (\'public.booking_outcomes\',\'a_referral_scope_v208\',\'public.lock_minuta_referral_scope_v208()\',31),\n (\'public.booking_outcomes\',\'referral_sync_v208\',\'public.sync_minuta_referral_v208()\',29)\n ) e(rel,name,fun,kind) on t.tgrelid=e.rel::regclass and t.tgname=e.name and t.tgfoid=e.fun::regprocedure\n where not t.tgisinternal and t.tgenabled=\'O\' and t.tgtype=e.kind)<>4\n or (select count(*) from public.referral_source_v208)<>1\n or (select count(*) from public.guest_crm_source_v207)<>1\n or exists(select from pg_class where relnamespace=\'public\'::regnamespace and relkind=\'r\' and relname~\'_v20[789]$\'\n  and (relowner<>\'postgres\'::regrole or (relname<>\'referral_compat_source_v208\' and not relrowsecurity)))\n or (select count(*) from pg_proc p join (values (\'book_minuta_guest_v207\',\'044db4eaa4e11062c36df6a1e07e1bed\'),(\'get_minuta_client_guests_v207\',\'2ee02558daa50a7e1675bacd0efbfd36\'),(\'get_minuta_booking_guest_v207\',\'0acecdf4ffb1aaa730be07be05905806\'),(\'apply_minuta_loyalty_progress_v208\',\'bfe69a1e107902bd7bc3e0101e82f8bc\'),(\'reverse_minuta_loyalty_unit_v208\',\'63730dcd6cbdf7dd4a230737d4c7851e\'),(\'reconcile_minuta_referral_v208\',\'40b7f31dade4d352b415d15cdc8af949\'),(\'lock_minuta_referral_scope_v208\',\'7d75074612f2be85e844804bc7098ab7\'),(\'sync_minuta_referral_v208\',\'66c7ae2f545cfa17fdcdad52c1abcb4a\'),(\'set_minuta_referrals_v208\',\'9d9e612f0a30b2b9380e5ae3876b7dbc\'),(\'get_minuta_referral_code_v208\',\'31a60a6c6573fcde9fb56736f65679fb\'),(\'bind_minuta_referral_v208\',\'7b555c97743facf9064cd6608653c483\'),(\'get_minuta_referrals_v208\',\'811a3207e66d3781fbfc9cc0b0b3c0de\'),(\'save_minuta_journal_app_v209\',\'30e542f6d85fe22cce27e80718f37df5\'),(\'get_minuta_journal_apps_v209\',\'953b138c13ee475a828a85d86527a9c4\')) e(name,hash) on p.proname=e.name\n   where p.pronamespace=\'public\'::regnamespace and p.prokind=\'f\' and p.proowner=\'postgres\'::regrole\n   and p.prosecdef and md5(replace(p.prosrc,chr(13),\'\'))=e.hash and \'search_path=""\'=any(p.proconfig))<>14\n then raise exception \'deployed_contract_mismatch\';end if;\nend $post$;\ndo $$\ndeclare p record; a boolean;\nbegin\n if (select count(*) from public.referral_compat_source_v208)<>3 then raise exception \'compat_missing\';end if;\n if exists(select from public.journal_apps_v209) or exists(select from public.referral_settings_v208)\n    or exists(select from public.client_guests_v207) or exists(select from public.guest_bookings_v207)\n    or exists(select from public.guest_booking_requests_v207) or exists(select from public.referrals_v208)\n    or exists(select from public.referral_credits_v208) or exists(select from public.referral_codes_v208)\n then raise exception \'unexpected_seed\';end if;\n for p in select * from pg_proc where pronamespace=\'public\'::regnamespace and proname~\'_v20[789]$\' loop\n  a:=p.proname in (\'book_minuta_guest_v207\',\'get_minuta_client_guests_v207\',\'get_minuta_booking_guest_v207\',\n  \'set_minuta_referrals_v208\',\'get_minuta_referral_code_v208\',\'bind_minuta_referral_v208\',\'get_minuta_referrals_v208\',\n  \'save_minuta_journal_app_v209\',\'get_minuta_journal_apps_v209\');\n  if has_function_privilege(\'authenticated\',p.oid,\'EXECUTE\') is distinct from a\n     or has_function_privilege(\'anon\',p.oid,\'EXECUTE\') or has_function_privilege(\'service_role\',p.oid,\'EXECUTE\')\n    then raise exception \'unexpected_routine_access\';end if;\n end loop;\n if exists(select from pg_class c cross join (values(\'anon\'),(\'authenticated\'),(\'service_role\')) as r(who)\n   where c.relnamespace=\'public\'::regnamespace and c.relkind=\'r\' and c.relname~\'_v20[789]$\'\n   and has_table_privilege(r.who::name,c.oid,\'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER\'))\n then raise exception \'unexpected_table_access\';end if;\nend $$;\ndo $legacy_post$\nbegin\n if (select count(*) from (values\n (\'public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)\',\'18027323160b626540fc5c1bd182cac229dfca9647a214bca3e576ad716704f5\'),\n (\'public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)\',\'ca60db24f2d01ca9a458f946530dd39c13d3fb03c2ca1e26c94d5b7417327cd0\'),\n (\'public.save_minuta_client_identity_v134(uuid,text,text,text)\',\'17db7429a25b10e2c4308543a7ab2d2d4365becab565ee0b6355fc042a839931\'),\n (\'public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)\',\'899838a7b875147319c1edd9d6b2473047ccea58b714a054c55354e93cdcc3d7\'),\n (\'public.reconcile_minuta_loyalty_booking_v166(uuid)\',\'0de7457f1e247a7bc0717446979b34653560974451bcf5326a00c3dfd5f3a201\')\n ) e(signature,hash) join pg_proc p on p.oid=e.signature::regprocedure\n where p.proowner=\'postgres\'::regrole and p.prosecdef\n and encode(sha256(convert_to(replace(p.prosrc,chr(13),\'\'),\'UTF8\')),\'hex\')=e.hash)<>5\n then raise exception \'legacy_contract_mismatch\';end if;\nend $legacy_post$;\n'
+          after='do $post$\nbegin\n if (select count(*) from pg_class where relnamespace=\'public\'::regnamespace and relkind=\'r\' and relname~\'_v20[789]$\')<>11\n or (select count(*) from pg_proc where pronamespace=\'public\'::regnamespace and proname~\'_v20[789]$\')<>14\n or (select count(*) from pg_trigger t join (values\n (\'public.bookings\',\'a_referral_scope_v208\',\'public.lock_minuta_referral_scope_v208()\',19),\n (\'public.bookings\',\'referral_sync_v208\',\'public.sync_minuta_referral_v208()\',17),\n (\'public.booking_outcomes\',\'a_referral_scope_v208\',\'public.lock_minuta_referral_scope_v208()\',31),\n (\'public.booking_outcomes\',\'referral_sync_v208\',\'public.sync_minuta_referral_v208()\',29)\n ) e(rel,name,fun,kind) on t.tgrelid=e.rel::regclass and t.tgname=e.name and t.tgfoid=e.fun::regprocedure\n where not t.tgisinternal and t.tgenabled=\'O\' and t.tgtype=e.kind)<>4\n or (select count(*) from public.referral_source_v208)<>1\n or (select count(*) from public.guest_crm_source_v207)<>1\n or exists(select from pg_class where relnamespace=\'public\'::regnamespace and relkind=\'r\' and relname~\'_v20[789]$\'\n  and (relowner<>\'postgres\'::regrole or (relname<>\'referral_compat_source_v208\' and not relrowsecurity)))\n or (select count(*) from pg_proc p join (values (\'book_minuta_guest_v207\',\'044db4eaa4e11062c36df6a1e07e1bed\'),(\'get_minuta_client_guests_v207\',\'2ee02558daa50a7e1675bacd0efbfd36\'),(\'get_minuta_booking_guest_v207\',\'0acecdf4ffb1aaa730be07be05905806\'),(\'apply_minuta_loyalty_progress_v208\',\'bfe69a1e107902bd7bc3e0101e82f8bc\'),(\'reverse_minuta_loyalty_unit_v208\',\'63730dcd6cbdf7dd4a230737d4c7851e\'),(\'reconcile_minuta_referral_v208\',\'40b7f31dade4d352b415d15cdc8af949\'),(\'lock_minuta_referral_scope_v208\',\'7d75074612f2be85e844804bc7098ab7\'),(\'sync_minuta_referral_v208\',\'66c7ae2f545cfa17fdcdad52c1abcb4a\'),(\'set_minuta_referrals_v208\',\'9d9e612f0a30b2b9380e5ae3876b7dbc\'),(\'get_minuta_referral_code_v208\',\'31a60a6c6573fcde9fb56736f65679fb\'),(\'bind_minuta_referral_v208\',\'7b555c97743facf9064cd6608653c483\'),(\'get_minuta_referrals_v208\',\'811a3207e66d3781fbfc9cc0b0b3c0de\'),(\'save_minuta_journal_app_v209\',\'30e542f6d85fe22cce27e80718f37df5\'),(\'get_minuta_journal_apps_v209\',\'953b138c13ee475a828a85d86527a9c4\')) e(name,hash) on p.proname=e.name\n   where p.pronamespace=\'public\'::regnamespace and p.prokind=\'f\' and p.proowner=\'postgres\'::regrole\n   and p.prosecdef and md5(replace(p.prosrc,chr(13),\'\'))=e.hash and \'search_path=""\'=any(p.proconfig))<>14\n then raise exception \'deployed_contract_mismatch\';end if;\nend $post$;\ndo $$\ndeclare p record; a boolean;\nbegin\n if (select count(*) from public.referral_compat_source_v208)<>3 then raise exception \'compat_missing\';end if;\n for p in select * from pg_proc where pronamespace=\'public\'::regnamespace and proname~\'_v20[789]$\' loop\n  a:=p.proname in (\'book_minuta_guest_v207\',\'get_minuta_client_guests_v207\',\'get_minuta_booking_guest_v207\',\n  \'set_minuta_referrals_v208\',\'get_minuta_referral_code_v208\',\'bind_minuta_referral_v208\',\'get_minuta_referrals_v208\',\n  \'save_minuta_journal_app_v209\',\'get_minuta_journal_apps_v209\');\n  if has_function_privilege(\'authenticated\',p.oid,\'EXECUTE\') is distinct from a\n     or has_function_privilege(\'anon\',p.oid,\'EXECUTE\') or has_function_privilege(\'service_role\',p.oid,\'EXECUTE\')\n    then raise exception \'unexpected_routine_access\';end if;\n end loop;\n if exists(select from pg_class c cross join (values(\'anon\'),(\'authenticated\'),(\'service_role\')) as r(who)\n   where c.relnamespace=\'public\'::regnamespace and c.relkind=\'r\' and c.relname~\'_v20[789]$\'\n   and has_table_privilege(r.who::name,c.oid,\'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER\'))\n then raise exception \'unexpected_table_access\';end if;\nend $$;\ndo $legacy_post$\nbegin\n if (select count(*) from (values\n (\'public.adjust_minuta_loyalty_progress_v166(uuid,uuid,integer,text,uuid)\',\'18027323160b626540fc5c1bd182cac229dfca9647a214bca3e576ad716704f5\'),\n (\'public.confirm_minuta_loyalty_adjustment_v166(uuid,uuid,integer,text,uuid,integer,integer,uuid)\',\'ca60db24f2d01ca9a458f946530dd39c13d3fb03c2ca1e26c94d5b7417327cd0\'),\n (\'public.save_minuta_client_identity_v134(uuid,text,text,text)\',\'17db7429a25b10e2c4308543a7ab2d2d4365becab565ee0b6355fc042a839931\'),\n (\'public.preview_minuta_loyalty_adjustment_v166(uuid,uuid,integer)\',\'899838a7b875147319c1edd9d6b2473047ccea58b714a054c55354e93cdcc3d7\'),\n (\'public.reconcile_minuta_loyalty_booking_v166(uuid)\',\'0de7457f1e247a7bc0717446979b34653560974451bcf5326a00c3dfd5f3a201\')\n ) e(signature,hash) join pg_proc p on p.oid=e.signature::regprocedure\n where p.proowner=\'postgres\'::regrole and p.prosecdef\n and encode(sha256(convert_to(replace(p.prosrc,chr(13),\'\'),\'UTF8\')),\'hex\')=e.hash)<>5\n then raise exception \'legacy_contract_mismatch\';end if;\nend $legacy_post$;\n'
+          parts=[]
+          for n in (207,208,209):
+           src=(root/f'up{n}.sql').read_text(encoding='utf-8')
+           if len(re.findall(r'^begin;$',src,re.M))!=1 or len(re.findall(r'^commit;$',src,re.M))!=1: raise RuntimeError('transaction_boundary_mismatch')
+           src=re.sub(r'^begin;\n','',src,count=1,flags=re.M)
+           src=re.sub(r'^commit;\n?$','',src,count=1,flags=re.M)
+           parts.append(src)
+          (root/'before.sql').write_text('begin read only;\n'+before+'rollback;\n',encoding='utf-8',newline='\n')
+          (root/'apply.sql').write_text("begin;\nset local lock_timeout='3s';\nset local statement_timeout='45s';\n"+before+'\n'.join(parts)+post+'commit;\n',encoding='utf-8',newline='\n')
+          (root/'after.sql').write_text('begin read only;\n'+after+'rollback;\n',encoding='utf-8',newline='\n')
+          print('PASS exact six migration and rollback files; atomic release SQL prepared')
+
+          if hashlib.sha256((root/'apply.sql').read_bytes()).hexdigest()!='03fecf709d55f8e7ee26649eb499a28fbd686809d68952b974323469993e3ac2': raise RuntimeError('atomic_sql_mismatch')
+          PY
+      - name: Apply exact additive schema atomically and recheck without client writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: require
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 "$RUNNER_TEMP/release-evidence.py" refs
+          cd minuta-online-booking
+          node scripts/production-db-target-guard.mjs
+          db="$(node scripts/production-db-target-guard.mjs --session-url)"
+          unset SUPABASE_DB_URL
+          log="$RUNNER_TEMP/four-release/result"
+          trap 'rm -f -- "$log"' EXIT
+          for phase in before apply after; do
+           access=on
+           if [[ "$phase" == apply ]]; then
+            python3 "$RUNNER_TEMP/release-evidence.py" refs
+            access=off
+           fi
+           if ! PGOPTIONS="-c default_transaction_read_only=$access -c lock_timeout=5000 -c statement_timeout=45000" psql "$db" -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -f "$RUNNER_TEMP/four-release/$phase.sql" >"$log" 2>&1; then
+            case "$phase" in
+             before) echo "Stopped before DDL; prerequisites not confirmed." ;;
+             apply) echo "Apply result not confirmed; inspect database read-only. Never replay automatically." ;;
+             after) echo "COMMIT succeeded; read-only postcheck failed. Do not replay or roll back automatically." ;;
+            esac
+            grep -Eo 'ERROR:  [A-Z0-9]{5}' "$log" | head -1 || true
+            exit 1
+           fi
+           echo "PASS schema v207 v208 v209 $phase"
+          done

@@ -14,7 +14,12 @@ const wakeSource = readFileSync(join(root, 'voice-wake.js'), 'utf8');
 assert.match(provider, /loadProviderFeatureScript\('voice-wake\.js'\)/);
 assert.match(html, /id="voiceWakeToggle"/);
 assert.match(html, /Привет, Альбина/);
-assert.match(worker, /voice-wake\.js\?v=811/);
+const providerVersion = html.match(/src="provider\.js\?v=(\d+)"/)?.[1];
+assert.ok(providerVersion);
+const optionalAssets = worker.match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
+assert.ok(optionalAssets?.includes("'./voice-wake.js?v=" + providerVersion + "'"),
+  'Warm the exact lazy URL requested by the current provider script');
+assert.doesNotMatch(worker.split('const OPTIONAL_ASSETS')[0], /voice-wake\.js/);
 assert.match(assistant, /__minutaAssistantWakeRequest/);
 assert.doesNotMatch(wakeSource, /\b(fetch|XMLHttpRequest|WebSocket)\b/, 'wake-слой не должен подключать API или внешнюю модель');
 assert.equal(wake.normalizeWakePhrase('  Привет, Ёлка!  '), 'привет елка');
