@@ -74,7 +74,10 @@ jobs:
             ||E'\nenabled='||trigger.tgenabled::text
             ||E'\ntiming='||(case when trigger.tgtype & 2=2 then 'BEFORE' when trigger.tgtype & 64=64 then 'INSTEAD OF' else 'AFTER' end)
             ||E'\nevents='||concat_ws(',',case when trigger.tgtype & 4=4 then 'INSERT' end,case when trigger.tgtype & 8=8 then 'DELETE' end,case when trigger.tgtype & 16=16 then 'UPDATE' end,case when trigger.tgtype & 32=32 then 'TRUNCATE' end)
-            ||E'\nwhen='||coalesce(pg_get_expr(trigger.tgqual,trigger.tgrelid),'')
+            -- OLD and NEW need the trigger deparser. Stop before the function and its private arguments.
+            ||E'\nwhen='||case when trigger.tgqual is null then '' else coalesce(
+              substring(pg_get_triggerdef(trigger.oid) from ' WHEN \((.*?)\) EXECUTE FUNCTION '),
+              '[condition unavailable]') end
           from pg_trigger trigger
           join pg_class class on class.oid=trigger.tgrelid
           join pg_namespace namespace on namespace.oid=class.relnamespace
