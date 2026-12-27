@@ -6,9 +6,9 @@ import vm from 'node:vm';
 
 const XLSX = createRequire(import.meta.url)('../vendor/xlsx-0.20.3.full.min.js');
 const source = readFileSync(new URL('../client-import.js', import.meta.url), 'utf8');
-function api(contacts) {
+function api(contacts, clock = Date) {
   const window = { crypto:globalThis.crypto, XLSX, confirm:() => true };
-  vm.runInNewContext(source, { window, navigator:{ onLine:true, contacts }, TextDecoder });
+  vm.runInNewContext(source, { window, navigator:{ onLine:true, contacts }, TextDecoder, Date:clock });
   return window.MinutaClientImport;
 }
 function deferred() {
@@ -159,6 +159,34 @@ test('Excel dates use workbook epoch and preserve e-mail, phone and literal date
         assert.equal(row.last_visit_on, '2026-03-12');
       }
     }
+  }
+});
+
+test('journal cutoff uses the schedule clock even when the device is on another day', () => {
+  const book = XLSX.utils.book_new();
+  const add = (date, hours) => XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ['Время','Мастер'], ...hours.map(time => ['',time + '\nТест\n70000000001\nУслуга'])
+  ]), date);
+  add('01.03.2026', ['22:00–23:00']);
+  add('02.03.2026', ['00:00–00:30','00:00–00:31','02:00–03:00']);
+  // 00:30 in Samara. Device clocks show either the previous day or later visits.
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : ['2026-03-01T20:30:00Z'])); }
+  }
+  const original = process.env.TZ;
+  try {
+    for (const zone of ['UTC','Europe/Samara','Asia/Tokyo']) {
+      process.env.TZ = zone;
+      const parse = api(undefined, FixedDate).parseBookingJournalWorkbook;
+      const result = parse(book);
+      assert.equal(result.futureCount, 2, zone);
+      assert.deepEqual(Array.from(result.rows, r => [r.booking_date, r.duration_minutes]),
+        [['2026-03-01',60],['2026-03-02',30]], zone);
+      assert.equal(parse(book, { today:'2026-03-02',nowMinutes:31 }).futureCount, 1);
+    }
+  } finally {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
   }
 });
 

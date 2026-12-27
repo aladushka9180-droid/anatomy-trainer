@@ -352,8 +352,14 @@
   }
 
   function parseBookingJournalWorkbook(workbook, options = {}) {
-    const today = String(options.today || new Date().toLocaleDateString('en-CA'));
-    const nowMinutes = Number.isInteger(options.nowMinutes) ? options.nowMinutes : new Date().getHours() * 60 + new Date().getMinutes();
+    // Journal sheets use the same wall clock as the schedule, including at midnight.
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone:'Europe/Samara', year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    }).formatToParts(new Date());
+    const clock = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const today = String(options.today || `${clock.year}-${clock.month}-${clock.day}`);
+    const nowMinutes = Number.isInteger(options.nowMinutes) ? options.nowMinutes : Number(clock.hour) * 60 + Number(clock.minute);
     const records = new Map();
     let candidateCount = 0;
     let futureCount = 0;
