@@ -70,6 +70,102 @@
   const periodInfo=create('span','bpp-period-info');
   one('.schedule-toolbar>div',card).append(periodInfo);
   const compact = matchMedia('(min-width:1160px)');
+  // Match the native Organization → Sales → Certificates entry and its permissions.
+  const certificatePanel=one('#certificateDesignerPanel');
+  const certificateNav=one('[data-section-target="certificateDesignerPanel"]');
+  function canOpenCertificate(){
+    return certificateNav && !certificateNav.disabled && !certificateNav.hidden &&
+      certificateNav.getAttribute('aria-disabled')!=='true' &&
+      organizationController?.getActiveOrganization()?.id && currentUser?.id;
+  }
+  const certificate=button('Оформить сертификат','',async()=>{
+    if(!personalContext() || !canOpenCertificate() || certificate.disabled)return;
+    const generation=sessionGeneration, user=currentUser.id, org=organizationController.getActiveOrganization().id;
+    const current=()=>sessionIsCurrent(user,generation) && dashboard.dataset.activeView==='organization' &&
+      organizationController?.getActiveOrganization()?.id===org && canOpenCertificate();
+    certificate.disabled=true;
+    try {
+      await setProviderView('organization')?.updateCallbackDone;
+      if(!current())return;
+      scrollToProviderSection(certificateNav);
+      await activateOrganizationSectionFeature(certificatePanel,{retry:true});
+      if(!current() || certificatePanel.closest('[inert]') || certificatePanel.hidden)return;
+      one('[data-tab="create"][aria-selected="false"]',certificatePanel)?.click();
+      // Only a previously issued record needs the native "New" action. Keep editable drafts.
+      const fresh=one('[data-new]',certificatePanel);
+      if(fresh && !fresh.hidden && !fresh.disabled)fresh.click();
+    } catch {
+      if(current())notify('Не удалось открыть сертификаты. Попробуйте ещё раз.');
+    } finally { certificate.disabled=false; }
+  });
+  certificate.id='bppCertificate';
+  certificate.hidden=true;
+  certificate.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7M12 8v13M12 8C11 1 4 2 6 6c1 2 4 2 6 2Zm0 0c1-7 8-6 6-2-1 2-4 2-6 2Z"/></svg>');
+  const arrow=create('span','','›');
+  arrow.setAttribute('aria-hidden','true');
+  certificate.append(arrow);
+  side.append(certificate);
+  function syncCertificate(){
+    certificate.hidden=side.hidden || !compact.matches || calendarView!=='day' || !canOpenCertificate();
+  }
+  if(certificateNav)new MutationObserver(syncCertificate).observe(certificateNav,{attributes:true,attributeFilter:['hidden','disabled','aria-disabled']});
+
+  // Scale at the renderer's source so hit testing, drag, keyboard and current time
+  // all continue using the same minute-to-pixel conversion.
+  const scaleKey='eldion-pro:fit-day:v1';
+  let fit=true, fitFrame=0;
+  try { fit=localStorage.getItem(scaleKey)!=='off'; } catch {}
+  const fitDay=button('Весь день','',()=>{
+    fit=!fit;
+    try { localStorage.setItem(scaleKey,fit?'on':'off'); } catch {}
+    sizeDay();
+  });
+  fitDay.id='bppFitDay';
+  fitDay.hidden=true;
+  fitDay.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16M4 21h16M8 9l4-4 4 4M8 15l4 4 4-4M12 5v14"/></svg>');
+  one('.journal-mode-toggle',card).before(fitDay);
+  // Minimum separation for the existing 36 px cards and their gutters.
+  let hour=76, minimum=48;
+  if(window.PrimeTimeScheduleGrid)window.PrimeTimeScheduleGrid.desktopHeight=items=>{
+    if(!fit || !personalContext() || mobile.matches || calendarView!=='day')return 76;
+    const {end}=timelineBounds(items);
+    const starts=items.map(row=>minutesFromTime(row.booking_time)).sort((a,b)=>a-b);
+    minimum=48;
+    for(let i=0;i<starts.length;i++){
+      const gap=(starts[i+1]??end)-starts[i];
+      if(gap>0)minimum=Math.max(minimum,Math.ceil(40*60/gap));
+    }
+    return Math.min(76,Math.max(minimum,hour));
+  };
+  function sizeDay(){
+    const stage=one('.timeline-stage',board);
+    const active=window.PrimeTimeScheduleGrid?.desktopHeight && !mobile.matches && personalContext() &&
+      calendarView==='day' && journalMode==='timeline' && stage;
+    fitDay.hidden=!active;
+    fitDay.setAttribute('aria-pressed',String(fit));
+    fitDay.title=fit?'Вернуть обычную высоту часов':'Уместить рабочий день на экране';
+    if(!stage || mobile.matches || dashboard.hidden || dashboard.dataset.activeView!=='bookings' || teamCalendarController?.isTeamMode)return;
+    const hours=(Number(stage.dataset.timelineEnd)-Number(stage.dataset.timelineStart))/60;
+    if(!(hours>0))return;
+    hour=76;
+    if(active && fit){
+      const top=stage.getBoundingClientRect().top + window.scrollY;
+      const available=document.documentElement.clientHeight-top-32;
+      hour=Math.min(76,Math.max(minimum,Math.floor(available/hours)));
+      if(hour*hours>available+1)fitDay.title='Для читаемости записей нужна прокрутка. Нажмите для обычного масштаба.';
+    }
+    if(Math.abs(Number(stage.dataset.timelineNaturalHeight)-hour*hours)<0.1)return;
+    if(timelineBookingDrag || timelineMovePending || timelineMoveConfirmationPending || scheduleDaySwipe?.active)return;
+    renderBookings();
+  }
+  function queueSize(){
+    if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;sizeDay();});
+  }
+  window.addEventListener('resize',queueSize);
+  if(window.ResizeObserver){
+    const resize=new ResizeObserver(queueSize);
+    for(const node of dashboard.querySelectorAll('.provider-topbar,.schedule-view-title,.schedule-context,#teamCalendarToolbar'))resize.observe(node);
+  }
   let three=false, cursor='', lastDate='', pending=0, revision=0, cacheKey='', timer;
   const threeGrid=create('div','provider-bookings calendar-overview calendar-overview-week');
   threeGrid.id='bppThreeGrid';
@@ -236,6 +332,8 @@
   function refresh() {
     const personal=personalContext();
     side.hidden=!personal;
+    syncCertificate();
+    queueSize();
     card.classList.toggle('bpp-personal',personal);
     card.dataset.bppPeriod=calendarView;
     if(!personal)lastDate='';

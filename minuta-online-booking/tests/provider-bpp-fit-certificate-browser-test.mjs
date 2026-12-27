@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
+import {launch} from './commerce-recovery-fixture.mjs';
+process.env.NATIVE_CAPTURE_TEAM_ENABLED='0';
+const {serveNativeCaptureFixture,date}=await import('../help/tools/native-capture-fixture.mjs');
+const output=process.env.BPP_SCREENSHOTS;
+if(output)mkdirSync(output,{recursive:true});
+const fixture=await serveNativeCaptureFixture();
+const browser=await launch();
+const errors=[];
+try {
+ for(const [width,height] of [[1700,880],[1440,900],[1024,900],[760,900],[390,844]]){
+  const page=await browser.newPage({viewport:{width,height},locale:'ru-RU',timezoneId:'Europe/Samara',serviceWorkers:'block',reducedMotion:'reduce'});
+  page.setDefaultTimeout(10000);
+  const snap=async label=>{
+   await page.waitForTimeout(330);
+   if(output)await page.screenshot({path:output+'/'+label+'-'+width+'.png'});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label+' overflow at '+width);
+  };
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.routeWebSocket('**/*',ws=>ws.close());
+  await page.route('**/*',async route=>{
+   const request=route.request(),url=new URL(request.url());
+   if(url.origin!==fixture.origin)return route.abort();
+   const rpc=url.pathname.split('/').pop();
+   if(rpc==='provider_schedule' && request.method()==='GET'){
+    const response=await route.fetch();
+    const rows=await response.json();
+    return route.fulfill({response,json:rows.map(row=>({...row,start_time:'10:00',end_time:'20:00'}))});
+   }
+   if(rpc==='get_minuta_certificate_design_workspace')return route.fulfill({json:{
+    organization_id:request.postDataJSON().p_organization,current_role:'owner',today:date,next_number:'267',
+    templates:[],services:[{id:'sample',name:'Массаж спины',duration_minutes:60}]
+   }});
+   if(['get_minuta_certificate_issue_history','get_minuta_certificate_drafts'].includes(rpc))return route.fulfill({json:{
+    organization_id:request.postDataJSON().p_organization,today:date,records:[],drafts:[],expiring_count:0,next_cursor:null
+   }});
+   if(rpc.includes('certificate')&&request.method()==='POST'){errors.push(rpc);return route.abort();}
+   return route.continue();
+  });
+  const show=async()=>{
+   await page.waitForFunction(()=>typeof allBookings!=='undefined'&&allBookings.length&&scheduleRows.length&&synchronizationPromise===null);
+   await page.evaluate(x=>{
+    displayPreferences=normalizeDisplayPreferences({...displayPreferences,theme:'sage',color_mode:'light'});
+    applyDisplayPreferences();
+    selectScheduleDate(x);setCalendarView('day');renderBookings();window.scrollTo(0,0);
+   },date);
+   await page.waitForSelector('.timeline-booking');
+   if(width>=1160)await page.waitForSelector('#bppFree .bpp-windows button');
+  };
+  const measure=()=>page.evaluate(()=>{
+   const stage=document.querySelector('.timeline-stage');
+   const end=document.querySelector('.timeline-hours .timeline-hour:last-child');
+   return [stage.dataset.timelineNaturalHeight,Math.round(stage.getBoundingClientRect().top),end.textContent,Math.round(end.getBoundingClientRect().bottom)];
+  });
+  try {
+   await page.goto(fixture.origin+'/minuta-online-booking/provider.html?section=bookings');
+   await page.fill('#loginEmail',fixture.credentials.email);
+   await page.fill('#loginPassword',fixture.credentials.password);
+   await page.click('#loginForm button[type=submit]');
+   await show();
+   if(output&&width>=1160)await page.locator('#toast').waitFor({state:'hidden',timeout:14000});
+   await snap('day');
+   console.log(width,await measure());
+   const fit=page.locator('#bppFitDay');
+   const shortcut=page.locator('#bppCertificate');
+   if(width<=760){
+    assert.ok(!await fit.isVisible()&&!await shortcut.isVisible());
+    continue;
+   }
+   assert.equal(await fit.getAttribute('aria-pressed'),'true');
+   const [scaled,,last,bottom]=await measure();
+   assert.equal(last,'20:00');
+   assert.ok(bottom<height && +scaled<760,'working day should fit '+bottom);
+   const state=()=>page.evaluate(()=>JSON.stringify([selectedDate,allBookings]));
+   const initial=await state();
+   await fit.click();
+   await snap('standard');
+   assert.equal((await measure())[0],'760');
+   assert.equal(await state(),initial);
+   if(width===1440){
+    await page.reload();
+    await show();
+    assert.equal(await fit.getAttribute('aria-pressed'),'false');
+    assert.equal((await measure())[0],'760');
+   }
+   await fit.click();
+   await page.waitForFunction(()=>Number(document.querySelector('.timeline-stage')?.dataset.timelineNaturalHeight)<760);
+   const stage=page.locator('.timeline-stage');
+   const natural=+(await measure())[0];
+   await stage.click({position:{x:50,y:natural*0.61}});
+   await page.waitForSelector('#newBookingForm');
+   assert.ok(await page.evaluate(()=>[newBookingTime,newBookingPreferredTime].includes('16:00')),'time selection after scale change');
+   await page.click('#bookingSheet .booking-sheet-close');
+   await page.locator('.timeline-booking[data-open-booking]').first().click();
+   await page.waitForSelector('#bookingSheet:not([hidden])');
+   await page.click('#bookingSheet .booking-sheet-close');
+   await page.click('#scheduleLookButton');
+   await page.click('#scheduleLookChoices [data-booking-look="classic"]');
+   await page.waitForFunction(()=>document.querySelector('.timeline-stage')?.dataset.timelineNaturalHeight==='760');
+   assert.ok(!await fit.isVisible()&&!await shortcut.isVisible());
+   await page.click('#scheduleLookButton');
+   await page.click('#scheduleLookChoices [data-booking-look="soft"]');
+   await page.waitForFunction(()=>Number(document.querySelector('.timeline-stage')?.dataset.timelineNaturalHeight)<760);
+   if(width===1440){
+    await page.setViewportSize({width,height:795});
+    await page.waitForTimeout(360);
+    assert.ok((await measure())[3]<795);
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>{
+     const rows=allBookings.filter(r=>r.booking_date===selectedDate);
+     rows[0].duration_minutes=30;rows[1].booking_time='13:30';renderBookings();
+    });
+    await snap('dense');
+    const cards=await page.locator('.timeline-booking').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect()));
+    assert.ok(cards[0].bottom<=cards[1].top,'short back-to-back bookings cannot overlap');
+   }
+   if(width<1160){assert.ok(!await shortcut.isVisible());continue;}
+   const prior=await state();
+   await shortcut.click();
+   const form=page.locator('#certificateDesignerPanel [data-form]');
+   await form.waitFor();
+   await page.locator('#certificateDesignerPanel [data-service] option[value=sample]').waitFor({state:'attached'});
+   await snap('certificate');
+   assert.ok(!await page.locator('#certificateDesignerPanel [data-error]').isVisible());
+   assert.equal(await page.locator('#dashboard').getAttribute('data-active-view'),'organization');
+   assert.equal(await state(),prior);
+   assert.ok(await page.locator('#certificateDesignerPanel [data-issue]').isVisible());
+   if(width===1440){
+    await page.click('#certificateDesignerPanel [data-tab="history"]');
+    await page.click('.provider-nav [data-provider-view="bookings"]');
+    await shortcut.click();
+    await form.waitFor();
+    assert.equal(await page.locator('#certificateDesignerPanel [data-tab="create"]').getAttribute('aria-selected'),'true');
+   }
+   console.log('PASS day fit and certificate',width);
+  }catch(error){
+   if(output)await page.screenshot({path:output+'/error-'+width+'.png'});
+   errors.push(width+' '+error.message.slice(0,250)+' '+error.stack.split('\n').find(s=>s.includes('browser-test.mjs:')));
+  }finally{await page.close();}
+ }
+ assert.deepEqual(errors,[]);
+}finally{await browser.close();fixture.server.close();}

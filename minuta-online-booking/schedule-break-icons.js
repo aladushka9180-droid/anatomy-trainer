@@ -118,7 +118,7 @@
     return textStep;
   }
   function height(items, isMobile) {
-    if (!isMobile) return 76;
+    if (!isMobile) return window.PrimeTimeScheduleGrid?.desktopHeight?.(items) || 76;
     const durations = items.filter(item => !item.automatic_break && !isScheduleBlock(item))
       .map(item => Number(item.duration_minutes || item.services?.duration_minutes || 60))
       .filter(duration => duration > 1 && duration <= 30);
