@@ -12,8 +12,9 @@ try {
   await page.goto('https://example.test/waitlist.html?scope=organization#token=12345678-1234-1234-1234-123456789012');
   await page.addScriptTag({content:`window.calls=[];window.MINUTA_CONFIG={};window.supabase={createClient:()=>({rpc:async(name,args)=>{
     calls.push(name);if(window.fail)throw Error('offline');
+    if(name.startsWith('cancel') && window.race){window.booked=true;return {data:'booked'};}
     if(name.startsWith('cancel')){window.cancelled=true;return {data:'cancelled'};}
-    return {data:[{request_code:'WAIT-TEST',service_name:'Test',performer_name:'Staff',location_name:'Branch',organization_slug:'org-a',location_id:'loc-a',service_id:'svc-a',desired_date:'2026-09-06',time_period:'morning',status:window.cancelled?'cancelled':'waiting'}]};
+    return {data:[{request_code:'WAIT-TEST',service_name:'Test',performer_name:'Staff',location_name:'Branch',organization_slug:'org-a',location_id:'loc-a',service_id:'svc-a',desired_date:'2026-09-06',time_period:'morning',status:window.booked?'booked':window.cancelled?'cancelled':'waiting'}]};
   }})};`});
   await page.addScriptTag({content:source});
   await page.locator('#waitlistManageContent').waitFor({state:'visible'});
@@ -27,6 +28,12 @@ try {
   await page.locator('#cancelWaitlist').click();
   await page.locator('#cancelWaitlist').waitFor({state:'hidden'});
   assert.equal(await page.locator('#waitlistManageStatus').textContent(),'Отменена');
+  await page.evaluate(()=>{window.cancelled=false;window.race=true;return loadRequest();});
+  await page.locator('#cancelWaitlist').click();
+  await page.locator('#cancelWaitlist').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#waitlistManageStatus').textContent(),'Заявка закрыта');
+  assert.match(await page.locator('.manage-policy').textContent(),/не подтверждает визит/);
+  assert.doesNotMatch(await page.locator('#toast').textContent(),/Заявка отменена/);
   await page.evaluate(()=>{window.fail=true;return loadRequest();});
   await page.locator('#waitlistManageError').waitFor({state:'visible'});
   assert.equal(await page.locator('#waitlistManageError h1').textContent(),'Не удалось загрузить заявку');

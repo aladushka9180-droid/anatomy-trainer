@@ -7,10 +7,12 @@
   const error=text=>{ $('employeeError').textContent=text; $('employeeError').hidden=!text; };
   const controls=()=>{ $('employeeCreateOffer').disabled=loading||creating||!loaded; $('employeeReload').disabled=loading||creating; $('employeeSlot').disabled=loading||creating; $('employeeDeadline').disabled=loading||creating; };
   function renderOffer(offer,token) {
+    $('employeeCopyResult').textContent='';
+    $('employeeOfferLink').value='';
     $('employeeLastOffer').hidden=!offer;
     if(!offer) return;
     $('employeeOfferState').textContent=api.labels[offer.state]||'Не удалось проверить предложение';
-    $('employeeOfferDetails').textContent=`${offer.bookingDate} · ${offer.bookingTime.slice(0,5)} · ${offer.priceRub} ₽ · ${offer.durationMinutes} мин. Принять до ${api.dateText(offer.expiresAt)}.`;
+    $('employeeOfferDetails').textContent=`${offer.bookingDate} · ${offer.bookingTime.slice(0,5)} · ${offer.priceRub} ₽ · ${offer.durationMinutes} мин. ${offer.state === 'accepted' ? '' : 'Срок ответа до ' + api.dateText(offer.expiresAt) + ' (Самара).'}`;
     $('employeeOfferReason').textContent=api.reasons[offer.reason]||'';
     $('employeeOfferLink').value=api.offerLink(location.href,offer.offerId,token);
   }
@@ -23,7 +25,13 @@
       controller ||= api.employee({db,request,newUUID:()=>crypto.randomUUID()});
       const value=await controller.read();
       if(value.requestId!==request || !Array.isArray(value.slots)) throw new Error('response_invalid');
-      loaded=value; $('employeeContext').textContent=[value.clientName,value.serviceName,value.locationName,value.performerName].filter(Boolean).join(' · ');
+      loaded=value;
+      const period = {any:'Любое время',morning:'Утро 10:00–12:00',day:'День 12:00–17:00',evening:'Вечер 17:00–20:00'}[value.timePeriod];
+      const day = value.desiredDate && new Date(value.desiredDate+'T12:00:00').toLocaleDateString('ru-RU');
+      const closed = !['waiting','contacted'].includes(value.requestStatus);
+      const hint = closed ? 'Заявка закрыта.' : !value.slots.length && value.offer?.state !== 'offered'
+        ? 'Сейчас нет подходящего времени для предложения. Обновите заявку позже.' : '';
+      $('employeeContext').textContent=[value.clientName,value.serviceName,value.locationName,value.performerName,day,period,hint].filter(Boolean).join(' · ');
       $('employeeContent').hidden=false;
       renderOffer(value.offer,value.clientToken);
       const allowed=['waiting','contacted'].includes(value.requestStatus)&&value.offer?.state!=='offered'&&value.slots.length;
@@ -31,7 +39,12 @@
       $('employeeSlot').replaceChildren(...value.slots.map(slot=>{const option=document.createElement('option');option.value=JSON.stringify(slot);option.textContent=`${slot.date} · ${slot.time.slice(0,5)}`;return option;}));
       $('employeeDeadline').min=api.samaraInput(value.serverNow);
       updateMax();
-    } catch { $('employeeContent').hidden=true; error('Не удалось открыть заявку. Проверьте вход в кабинет и доступ к этой организации, затем обновите.'); }
+    } catch (reason) {
+      loaded=null;
+      $('employeeContext').textContent='';
+      $('employeeContent').hidden=true;
+      error(['PGRST202','42883'].includes(reason?.code) ? 'Предложения времени сейчас недоступны. Вернитесь в кабинет и согласуйте время с клиентом вручную.' : 'Не удалось открыть заявку. Проверьте вход в кабинет и доступ к этой организации, затем обновите.');
+    }
     finally {loading=false;controls();}
   }
   function updateMax(){ const raw=$('employeeSlot').value;if(!raw)return;const slot=JSON.parse(raw);$('employeeDeadline').max=api.samaraInput(`${slot.date}T${slot.time}+04:00`); }
