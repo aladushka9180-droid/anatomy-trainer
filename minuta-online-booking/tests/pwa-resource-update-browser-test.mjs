@@ -167,9 +167,9 @@ function providerStatusThemeRequests(release) {
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1112",
-      "bytes": 10565,
-      "sha256": "ebba18ecdcb96ac31588971a2df117b9567e896d94fb5ded4448b96b8d2f1cb9"
+      "request": "client-profile-card.js?v=1162",
+      "bytes": 11947,
+      "sha256": "be4f2b98d85feba6ebf09b82c5bf3634d5c3c04b2ee2c51482572b58a001802a"
     },
     {
       "file": "provider-status-theme.css",
@@ -178,8 +178,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1161' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1161' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1162' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1162' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
