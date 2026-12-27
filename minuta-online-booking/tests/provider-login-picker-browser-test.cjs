@@ -59,8 +59,21 @@ const mime={'.html':'text/html','.css':'text/css','.js':'application/javascript'
    await p.locator('#cabinetSectionsSearchInput').waitFor();
    assert.equal(await p.locator('#mobileAccount').textContent(),'ma•••@example.test');
  }else{
-   const brand=await p.locator('.provider-product-signature').boundingBox();
-   assert.ok(brand.x+brand.width<=box.x+1,'brand overlap');
+   assert.equal(await p.locator('.provider-brand #logoutButton').count(),0);
+   assert.equal(await p.locator('.provider-sidebar .provider-user + #logoutButton').count(),1);
+   for(const height of [820,480]){
+     await p.setViewportSize({width,height});
+     const menu=p.locator('.sidebar-scroll');
+     const button=await exit.boundingBox(),card=await p.locator('.provider-user').boundingBox();
+     assert.ok(button.height>=44 && button.y+button.height<=height && button.y+button.height>=height-45);
+     assert.ok(card.y>=0 && card.y+card.height<=button.y && button.y-card.y-card.height<=12);
+     assert.ok(await menu.evaluate(el=>el.scrollHeight>el.clientHeight));
+     await menu.evaluate(el=>{el.scrollTop=el.scrollHeight});
+     assert.ok(await menu.evaluate(el=>el.scrollTop>0));
+     assert.deepEqual(await exit.boundingBox(),button);
+     assert.deepEqual(await p.locator('.provider-user').boundingBox(),card);
+   }
+   await p.setViewportSize({width,height:820});
  }
  await p.evaluate(()=>{offlineBookingQueue=[{id:'offline'}]});
  let warned=false;
