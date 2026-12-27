@@ -164,6 +164,67 @@ try {
       layouts.push({theme,width,overflow,...(contrast ? {contrast} : {})});
     }
   }
+  await open();
+  await page.evaluate(async () => {
+    state.services.push({ ...state.services[0], id:'svc-2', name:'Вторая услуга' });
+    await controller.load();
+  });
+  const disclosure = page.locator('#resourceRequirementsDisclosure > summary');
+  const picker = page.locator('#resourceRequirementService');
+  const rooms = page.locator('[data-requirement-group="grp-room"]');
+  const submit = page.locator('#resourceRequirementSubmit');
+  await disclosure.click();
+  await rooms.fill('5');
+  await picker.selectOption('svc-2');
+  await rooms.fill('4');
+  await picker.selectOption('svc-1');
+  check('First service keeps its own quantity', await rooms.inputValue() === '5');
+  await picker.selectOption('svc-2');
+  check('Second service keeps its own quantity', await rooms.inputValue() === '4');
+  await rooms.press('Escape');
+  await disclosure.click();
+  check('Escape discards only current changes and retains the service', await picker.inputValue() === 'svc-2' && await rooms.inputValue() === '0');
+  const callsBefore = await page.evaluate(() => fixtureCalls.length);
+  for (const value of ['', '-1', '0.5', '21']) {
+    await rooms.fill(value);
+    await submit.click();
+    check('Invalid quantity does not overwrite requirements: ' + JSON.stringify(value), await page.evaluate(() => fixtureCalls.length) === callsBefore);
+  }
+  await rooms.fill('3');
+  await submit.click();
+  const sent = await page.evaluate(() => fixtureCalls.at(-1).args);
+  check('Write after Escape targets the visible service', sent.p_service === 'svc-2' && sent.p_requirements[0].quantity === 3);
+  await picker.selectOption('svc-1');
+  check('Other draft survives save', await rooms.inputValue() === '5');
+  await rooms.fill('0');
+  await submit.click();
+  check('An explicit zero removes the requirement', await page.evaluate(() => fixtureCalls.at(-1).args.p_requirements.length === 0));
+  check('Clearing A leaves B intact', await page.evaluate(() =>
+    state.requirements.some(row => row.service_id === 'svc-2' && row.group_id === 'grp-room' && row.quantity === 3)));
+  const equipment = page.locator('[data-requirement-group="grp-equipment"]');
+  await equipment.fill('3');
+  await picker.selectOption('svc-2');
+  await page.evaluate(async () => {
+    state.requirements.push({service_id:'svc-1',group_id:'grp-room',quantity:1,active:true});
+    await controller.load();
+  });
+  await picker.selectOption('svc-1');
+  check('Fresh room and local equipment merge', await rooms.inputValue() === '1' && await equipment.inputValue() === '3');
+  await page.evaluate(async () => {
+    state.requirements.push({service_id:'svc-1',group_id:'grp-equipment',quantity:2,active:true});
+    await controller.load();
+  });
+  const beforeConflict = await page.evaluate(() => fixtureCalls.length);
+  await submit.click();
+  check('Same-group conflict blocks write', await page.evaluate(() => fixtureCalls.length) === beforeConflict);
+  await page.locator('[data-requirement-resolve]').click();
+  check('Resolution accepts the server quantity', await equipment.inputValue() === '2');
+  await submit.click();
+  check('Resolved request preserves the room and equipment', await page.evaluate(() => {
+    const args = fixtureCalls.at(-1).args;
+    return args.p_service === 'svc-1' && args.p_requirements.some(r => r.group_id === 'grp-room' && r.quantity === 1)
+      && args.p_requirements.some(r => r.group_id === 'grp-equipment' && r.quantity === 2);
+  }));
   check('No browser script errors',errors.length===0);
   writeFileSync(resolve(folder,'browser-results.json'),JSON.stringify({passed:checks.length,checks,layouts,errors},null,2));
   console.log('PASS '+checks.length+' resource UI checks; '+layouts.length+' responsive/theme cases; network isolated.');

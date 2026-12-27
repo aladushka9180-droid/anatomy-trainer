@@ -89,7 +89,7 @@ try {
       assert.equal(state.visible, !!sample.section, `${width}px ${sample.name}: guide`);
       assert.equal(state.overflow, false, `${width}px ${sample.name}: overflow`);
       if (sample.section) {
-        assert.equal(state.steps, 4);
+        assert.equal(state.steps, 2);
         assert.equal(state.section, sample.section);
         assert.equal(state.actionVisible, sample.actionVisible !== false);
         assert.equal(state.targetExists, true);

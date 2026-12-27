@@ -54,10 +54,15 @@
     return { start:isoDate(addDays(start, -days)), end:isoDate(addDays(start, -1)) };
   }
 
+  let businessCalendar;
   function businessDate(value, timezone) {
     const date = new Date(value);
     if (!Number.isFinite(date.getTime())) return '';
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(date);
+    if (!businessCalendar || businessCalendar.timezone !== timezone) {
+      const formatter = new Intl.DateTimeFormat('en-CA', { timeZone:timezone, year:'numeric', month:'2-digit', day:'2-digit' });
+      businessCalendar = { timezone, formatter };
+    }
+    const parts = businessCalendar.formatter.formatToParts(date);
     const fields = Object.fromEntries(parts.map(part => [part.type, part.value]));
     return `${fields.year}-${fields.month}-${fields.day}`;
   }

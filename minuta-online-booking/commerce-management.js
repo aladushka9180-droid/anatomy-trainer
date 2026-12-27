@@ -647,13 +647,32 @@ $('#commerceSalesCount').textContent = String(sales.length);
 $('#commerceGross').textContent = rubles(gross);
 $('#commerceRefunded').textContent = rubles(refunded);
 $('#commerceNet').textContent = rubles(gross - refunded);
-$('#commerceSalesList').innerHTML = sales.length ? sales.map(sale => {
+const list = $('#commerceSalesList');
+const pageSize = 1000;
+function pageMarkup(offset) {
+return sales.slice(offset,offset + pageSize).map(sale => {
 const remainingAmount = Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0);
 const remainingQuantity = number(sale.line?.quantity) - number(sale.line?.refunded_quantity);
 const status = sale.status === 'refunded' ? 'Возвращено' : sale.status === 'partially_refunded' ? 'Частичный возврат' : 'Оплачено';
 const itemIcon = window.MinutaCommerceSoftUI?.iconMarkup({name:sale.line?.item_name}) || '';
 return `<article class="commerce-sale-row" style="content-visibility:auto;contain-intrinsic-size:auto 104px">${itemIcon}<div><small>${escapeHtml(dateText(sale.occurred_at))} · ${escapeHtml(status)}</small><strong>${escapeHtml(sale.line?.item_name || 'Продажа')}</strong><span>${sale.client_name ? `${escapeHtml(sale.client_name)} · ` : ''}${escapeHtml(String(sale.line?.quantity || 1))} × ${escapeHtml(rubles(sale.line?.unit_price_minor))}${sale.booking_id ? ' · внутри визита' : ' · отдельно'}</span><span>Продавец: ${escapeHtml(sale.seller_name || 'Сотрудник')}</span></div><div><strong>${escapeHtml(rubles(Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0)))}</strong>${remainingAmount > 0 && remainingQuantity > 0 ? `<button class="secondary-button compact-button" type="button" data-commerce-refund="${escapeHtml(sale.id)}">Возврат</button>` : ''}</div></article>`;
-}).join('') : '<p class="report-empty-inline">Продаж пока нет.</p>';
+}).join('');
+}
+list.innerHTML = sales.length ? pageMarkup(0) : '<p class="report-empty-inline">Продаж пока нет.</p>';
+if (sales.length > pageSize) {
+  let offset = pageSize;
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'secondary-button compact-button';
+  more.textContent = 'Показать ещё продажи';
+  more.addEventListener('click', () => {
+    if (list !== more.parentNode || sales !== state?.sales) return;
+    more.insertAdjacentHTML('beforebegin', pageMarkup(offset));
+    offset += pageSize;
+    if (offset >= sales.length) more.remove();
+  });
+  list.append(more);
+}
 }
 
 function renderAudit() {

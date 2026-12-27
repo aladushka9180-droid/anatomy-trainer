@@ -69,7 +69,7 @@
   #organizationOverviewSection[data-org-flow] .of-feedback.is-error { color:var(--pt-error); }
   #organizationOverviewSection[data-org-flow] .of-notice { color:var(--pt-green); font-size:13px; margin-top:12px; }
   #organizationOverviewSection[data-org-flow] .of-notice:empty { display:none; }
-  #organizationOverviewSection[data-org-flow] .of-footer { display:grid; grid-template-columns:1fr auto; gap:8px 24px; align-items:start; border-top:1px solid var(--pt-line); margin-top:23px; padding:12px 0; }
+  #organizationOverviewSection[data-org-flow] .of-footer { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 24px; align-items:start; border-top:1px solid var(--pt-line); margin-top:23px; padding:12px 0; }
   #organizationOverviewSection[data-org-flow] details { margin:0; padding:0; font-size:13px; }
   #organizationOverviewSection[data-org-flow] summary { display:flex; align-items:center; gap:8px; min-height:42px; color:var(--pt-muted); list-style:none; }
   #organizationOverviewSection[data-org-flow] summary::-webkit-details-marker { display:none; }
@@ -99,7 +99,7 @@
     #organizationOverviewSection[data-org-flow] .of-ready-actions { width:100%; flex-direction:column; }
     #organizationOverviewSection[data-org-flow] .of-ready-actions .of-primary,#organizationOverviewSection[data-org-flow] .of-ready-actions .of-secondary { width:100%; }
     #organizationOverviewSection[data-org-flow] .of-ready-actions .of-link { align-self:center; }
-    #organizationOverviewSection[data-org-flow] .of-footer { grid-template-columns:1fr; gap:0; margin-top:19px; }
+    #organizationOverviewSection[data-org-flow] .of-footer { grid-template-columns:minmax(0,1fr); gap:0; margin-top:19px; }
     #organizationOverviewSection[data-org-flow] .of-help { max-width:none; }
     #organizationOverviewSection[data-org-flow] summary,#organizationOverviewSection[data-org-flow] button { min-height:44px; }
     #organizationOverviewSection[data-org-flow] input,#organizationOverviewSection[data-org-flow] select { font-size:16px; }
@@ -144,7 +144,7 @@
 #organizationOverviewSection[data-org-flow] .of-booking-note { font-size: 13px; color: var(--pt-muted); line-height: 1.6; margin-top: 18px; max-width: 720px; }
 #organizationOverviewSection[data-org-flow] .of-steps button { cursor: pointer; }
 #organizationOverviewSection[data-org-flow] .of-help-slot .contextual-help { margin: 0; }
-#organizationOverviewSection[data-org-flow] .of-support #organizationSlug { display: block; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace; color: var(--pt-muted); }
+#organizationOverviewSection[data-org-flow] .of-support #organizationSlug { display: block; min-width:0; white-space:normal; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace; color: var(--pt-muted); }
 #organizationOverviewSection[data-org-flow] :is(button,input,summary):focus-visible { outline: 2px solid var(--pt-pink); outline-offset: 3px; }
 @media (max-width: 700px) {
   .provider-body #organizationOverviewSection[data-org-flow] { padding: 22px 21px 0; }

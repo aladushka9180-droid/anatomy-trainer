@@ -3817,6 +3817,22 @@ function importedHistoryForBookingView() {
 }
 
 function bookingSourceItems() {
+  const scope = bookingAnalyticsScope;
+  const context = scope?.reportContext;
+  if (context) {
+    const branch = window.MinutaStatisticsBranchRuntime;
+    const snapshot = context.branchScope;
+    // A stale report must never fall back to the unfiltered journal or its imports.
+    if (Boolean(branch?.enabled) !== Boolean(snapshot) || (snapshot && !branch.current(snapshot))) return [];
+    if (scope.organization !== reportOrganizationId() || scope.source !== reportDataSource
+        || scope.performer !== (reportCanViewTeam ? reportPerformerFilter : '')
+        || context.scoped !== reportUsesScopedBookings()
+        || context.session !== reportSessionKey(scope.organization, scope.source, reportCanViewTeam, scope.performer)) return [];
+    if (context.scoped && (context.readyKey === null || reportScopedBookingsState.status !== 'ready'
+        || reportScopedBookingsState.key !== context.readyKey)) return [];
+    const rows = reportBookings(scope);
+    return snapshot?.locationId ? rows.filter(item => item.location_id === snapshot.locationId) : rows;
+  }
   if (bookingUsesDemoData()) return reportScopedBookingsState.status === 'ready' ? reportScopedBookingsState.rows : [];
   const liveRows = bookingAnalyticsScope && reportCanViewTeam && reportScopedBookingsState.status === 'ready'
     ? reportScopedBookingsState.rows
@@ -4158,6 +4174,21 @@ function setReportComparison(selector, current, previous, formatDelta = value =>
   element.textContent = `${valueSign}${formatDelta(Math.abs(difference))} · ${percentSign}${Math.abs(percent)}%`;
 }
 
+// Clip overlapping breaks and closures to the same window and count their union once.
+function reportOpenMinutes(start, end, blocked) {
+  if (end <= start) return 0;
+  let cursor = start;
+  let open = 0;
+  for (const [from, to] of blocked.filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])) {
+    if (from >= end) break;
+    if (to <= cursor) continue;
+    open += Math.max(0, from - cursor);
+    cursor = Math.max(cursor, to);
+    if (cursor >= end) break;
+  }
+  return open + Math.max(0, end - cursor);
+}
+
 function reportAvailableScheduleMinutes(range) {
   if (reportCanViewTeam) {
     const organizationId = reportOrganizationId();
@@ -4181,27 +4212,27 @@ function reportAvailableScheduleMinutes(range) {
     const dayStart = minutesFromTime(row.start_time);
     const dayEnd = minutesFromTime(row.end_time);
     if (!/^\d{2}:\d{2}/.test(String(row.start_time || '')) || !/^\d{2}:\d{2}/.test(String(row.end_time || '')) || dayEnd <= dayStart) return null;
-    let dayMinutes = dayEnd - dayStart;
+    const blocked = [];
     if (row.break_enabled) {
       const breakStartValue = row.break_start_time || row.break_start;
       const breakEndValue = row.break_end_time || row.break_end;
       const breakStart = minutesFromTime(breakStartValue);
       const breakEnd = minutesFromTime(breakEndValue);
       if (!/^\d{2}:\d{2}/.test(String(breakStartValue || '')) || !/^\d{2}:\d{2}/.test(String(breakEndValue || '')) || breakEnd <= breakStart) return null;
-      dayMinutes -= Math.max(0, Math.min(dayEnd, breakEnd) - Math.max(dayStart, breakStart));
+      blocked.push([breakStart, breakEnd]);
     }
     const exceptions = daysOff.filter(item => String(item.date || item.day_off_date || '') === dateIso);
     for (const exception of exceptions) {
       if (exception.all_day === true || exception.is_all_day === true) {
-        dayMinutes = 0;
+        blocked.push([dayStart, dayEnd]);
         break;
       }
       const exceptionStartValue = exception.start_time;
       const exceptionEndValue = exception.end_time;
       if (!/^\d{2}:\d{2}/.test(String(exceptionStartValue || '')) || !/^\d{2}:\d{2}/.test(String(exceptionEndValue || ''))) return null;
-      dayMinutes -= Math.max(0, Math.min(dayEnd, minutesFromTime(exceptionEndValue)) - Math.max(dayStart, minutesFromTime(exceptionStartValue)));
+      blocked.push([minutesFromTime(exceptionStartValue), minutesFromTime(exceptionEndValue)]);
     }
-    available += Math.max(0, dayMinutes);
+    available += reportOpenMinutes(dayStart, dayEnd, blocked);
   }
   return available;
 }
@@ -4722,12 +4753,14 @@ function reportTrendMarkup(completed, range) {
   const bucketCount = Math.ceil(totalDays / bucketDays);
   setReportText('#reportTrendTitle', `Фактически получено ${bucketDays === 1 ? 'по дням' : bucketDays === 7 ? 'по неделям' : bucketDays === 30 ? 'по месяцам' : 'по годам'}`);
   const buckets = Array.from({ length:bucketCount }, (_, index) => {
-    const from = new Date(start.getTime() + index * bucketDays * 86400000);
-    const to = new Date(Math.min(end.getTime(), from.getTime() + (bucketDays - 1) * 86400000));
+    const from = new Date(start);
+    from.setDate(start.getDate() + index * bucketDays);
+    const to = new Date(start);
+    to.setDate(start.getDate() + Math.min(totalDays, (index + 1) * bucketDays) - 1);
     return { from, to, value:0, visits:0, known:0, unknown:0 };
   }).filter(bucket => bucket.from <= end);
   completed.forEach(item => {
-    const offset = Math.max(0, Math.floor((parseLocalIsoDate(item.booking_date) - start) / 86400000));
+    const offset = Math.max(0, Math.round((parseLocalIsoDate(item.booking_date) - start) / 86400000));
     const bucket = buckets[Math.min(buckets.length - 1, Math.floor(offset / bucketDays))];
     if (!bucket) return;
     bucket.visits += 1;
@@ -4804,7 +4837,19 @@ function openReportBookings({ service = '', source = 'all', status = 'all', filt
   bookingSourceFilter = source;
   bookingStatusFilter = status;
   bookingAnalyticsFilter = analytics;
-  bookingAnalyticsScope = scope;
+  if (scope?.serviceKey || scope?.reportOutcome || scope?.reportBookingSource) {
+    const branch = window.MinutaStatisticsBranchRuntime;
+    const scoped = reportUsesScopedBookings();
+    const branchScope = branch?.enabled ? Object.freeze(branch.snapshot({
+      start:scope.start, end:scope.end, performerId:scope.performer === 'all' ? null : scope.performer || null
+    })) : null;
+    const reportContext = Object.freeze({
+      branchScope, scoped,
+      session:reportSessionKey(scope.organization, scope.source, reportCanViewTeam, scope.performer),
+      readyKey:scoped && reportScopedBookingsState.status === 'ready' ? reportScopedBookingsState.key : null
+    });
+    bookingAnalyticsScope = Object.freeze({ ...scope, reportContext });
+  } else bookingAnalyticsScope = scope;
   bookingRenderLimit = BOOKING_RENDER_PAGE_SIZE;
   const search = $('#bookingSearch');
   const statusControl = $('#bookingStatusFilter');
@@ -5035,13 +5080,11 @@ function reportHeatmapAvailability(range, bands) {
     if (dayEnd <= dayStart) continue;
     const exceptions = daysOff.filter(item => String(item.date || item.day_off_date || '') === dateIso);
     if (exceptions.some(item => item.all_day === true || item.is_all_day === true)) continue;
+    const blocked = exceptions.filter(item => item.start_time && item.end_time)
+      .map(item => [minutesFromTime(item.start_time), minutesFromTime(item.end_time)]);
+    if (row.break_enabled) blocked.push([minutesFromTime(row.break_start_time || row.break_start), minutesFromTime(row.break_end_time || row.break_end)]);
     bands.forEach((band, bandIndex) => {
-      let minutes = Math.max(0, Math.min(dayEnd, band.to) - Math.max(dayStart, band.from));
-      if (row.break_enabled) minutes -= Math.max(0, Math.min(band.to, minutesFromTime(row.break_end_time || row.break_end), dayEnd) - Math.max(band.from, minutesFromTime(row.break_start_time || row.break_start), dayStart));
-      exceptions.filter(item => item.start_time && item.end_time).forEach(item => {
-        minutes -= Math.max(0, Math.min(band.to, minutesFromTime(item.end_time), dayEnd) - Math.max(band.from, minutesFromTime(item.start_time), dayStart));
-      });
-      result[bandIndex][weekday] += Math.max(0, minutes);
+      result[bandIndex][weekday] += reportOpenMinutes(Math.max(dayStart, band.from), Math.min(dayEnd, band.to), blocked);
     });
   }
   return { minutes:result };
@@ -5065,6 +5108,18 @@ function bookingMatchesAnalyticsScope(item, scope = bookingAnalyticsScope) {
   if (scope.start && item.booking_date < scope.start) return false;
   if (scope.end && item.booking_date > scope.end) return false;
   if (scope.performer && scope.performer !== 'all' && reportEffectivePerformerId(item) !== String(scope.performer)) return false;
+  if (scope.serviceKey || scope.reportOutcome || scope.reportBookingSource) {
+    if (scope.source && scope.source !== reportDataSource || scope.organization && item.organization_id && String(item.organization_id) !== String(scope.organization)) return false;
+    if (isScheduleBlock(item)) return false;
+  }
+  if (scope.reportOutcome === 'upcoming') {
+    return item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'scheduled' && !bookingIsCompleted(item);
+  }
+  if (scope.serviceKey) {
+    if (item.status === 'cancelled' || bookingOutcome(item).visit_status !== 'completed') return false;
+    return bookingSession(item).some(entry => entry.title && (entry.service_id
+      ? `service:${entry.service_id}` : `title:${serviceName(entry.title).toLowerCase()}`) === scope.serviceKey);
+  }
   if (scope.analytics !== 'heatmap') return true;
   if (scope.source && scope.source !== reportDataSource || scope.organization && item.organization_id && String(item.organization_id) !== String(scope.organization)) return false;
   if (item.status === 'cancelled' || isScheduleBlock(item)) return false;
@@ -5089,9 +5144,11 @@ function renderReportHeatmap(items, range) {
   const configuredEnds = scheduleRows.filter(row => row.enabled !== false).map(row => minutesFromTime(row.end_time)).filter(Number.isFinite);
   const bookingStarts = items.map(item => minutesFromTime(item.booking_time)).filter(Number.isFinite);
   const earliest = Math.max(0, Math.floor(Math.min(...configuredStarts, ...bookingStarts, 9 * 60) / 120) * 120);
-  const latest = Math.min(1440, Math.ceil(Math.max(...configuredEnds, ...bookingStarts.map(value => value + 120), 21 * 60) / 120) * 120);
+  const bookingEnds = items.map(item => minutesFromTime(item.booking_time)
+    + Math.max(120, Number(item.duration_minutes || item.services?.duration_minutes || 60))).filter(Number.isFinite);
+  const latest = Math.min(1440, Math.ceil(Math.max(...configuredEnds, ...bookingEnds, 21 * 60) / 120) * 120);
   const bands = [];
-  for (let from = earliest; from < latest && bands.length < 8; from += 120) bands.push({ label:`${timeFromMinutes(from)}–${timeFromMinutes(Math.min(1439, from + 120))}`, from, to:Math.min(1440, from + 120) });
+  for (let from = earliest; from < latest; from += 120) bands.push({ label:`${timeFromMinutes(from)}–${timeFromMinutes(Math.min(1439, from + 120))}`, from, to:Math.min(1440, from + 120) });
   const bookedMinutes = Array.from({ length:bands.length }, () => Array(7).fill(0));
   const counts = Array.from({ length:bands.length }, () => Array(7).fill(0));
   const popularStarts = Array.from({ length:bands.length }, () => Array.from({ length:7 }, () => new Map()));
@@ -5188,7 +5245,7 @@ function renderReportCommandCenter({ range, items, completed, revenue, completed
   const repeatRate = clients.uniqueClients ? Math.round(clients.returningClients / clients.uniqueClients * 100) : 0;
   const knownPaymentCount = Math.max(0, completed.length - unknownPaymentCount);
   const paymentCoverage = completed.length ? Math.round(knownPaymentCount / completed.length * 100) : null;
-  const paymentCoverageSufficient = paymentCoverage === null || paymentCoverage >= 80;
+  const paymentCoverageSufficient = !completed.length || knownPaymentCount * 5 >= completed.length * 4;
   const knownValue = completedValue - importedValue;
   const paymentRate = knownValue > 0 ? Math.min(100, Math.round(revenue / knownValue * 100)) : null;
   const goals = reportGoals();
@@ -5230,7 +5287,7 @@ function renderReportCommandCenter({ range, items, completed, revenue, completed
   setReportText('#reportHeroUtilizationNote', utilizationPercent === null ? 'Нужен полный график' : `Цель ${goals.utilization_percent}%`);
   setReportText('#reportVisitConversion', conversion === null ? '—' : `${conversion}%`);
   setReportText('#reportVisitConversionNote', concluded ? `${completed.length} из ${concluded}; цель ${visitTarget}%` : 'Нет известных исходов');
-  setReportText('#reportPaymentRate', paymentCoverage === null ? '—' : `${paymentCoverage}% данных`);
+  setReportText('#reportPaymentRate', paymentCoverage === null ? '—' : `${!paymentCoverageSufficient && paymentCoverage === 80 ? '<80' : paymentCoverage}% данных`);
   setReportText('#reportPaymentRateNote', paymentCoverage === null ? 'Нет состоявшихся визитов' : `Визиты: ${knownPaymentCount} из ${completed.length}; финансовая оценка доступна от 80%`);
   setReportText('#reportRepeatRate', `${repeatRate}%`);
   setReportText('#reportRepeatRateNote', clients.uniqueClients ? `${clients.returningClients} из ${clients.uniqueClients}; цель ${goals.repeat_percent}%` : 'Появится после визитов');
@@ -5318,7 +5375,7 @@ function renderAnalytics() {
   const unpaid = completed.filter(item => reportDebtAmount(item) > 0);
   const adjustment = revenue - (completedValue - importedValue);
   const knownPaymentCount = completed.length - unknownPaymentCount;
-  const paymentCoverageSufficient = !completed.length || Math.round(knownPaymentCount / completed.length * 100) >= 80;
+  const paymentCoverageSufficient = !completed.length || knownPaymentCount * 5 >= completed.length * 4;
   const average = knownPaymentCount ? revenue / knownPaymentCount : 0;
   const workedMinutes = completed.reduce((sum, item) => sum + reportExportDuration(item), 0);
   const clients = reportClientMetrics(completed, range);
@@ -5371,11 +5428,20 @@ function renderAnalytics() {
   setReportText('#reportComparisonCaption', previousRange
     ? `${reportDateText(previousRange.start, { day:'numeric', month:'short' })} — ${reportDateText(previousRange.end, { day:'numeric', month:'short' })}`
     : 'Для всего периода сравнение недоступно');
-  setReportTrend('#reportRevenueTrend', revenue, previousRevenue, hasPreviousData);
+  if (paymentCoverageSufficient) {
+    setReportTrend('#reportRevenueTrend', revenue, previousRevenue, hasPreviousData);
+    if (hasPreviousData) setReportComparison('#reportComparisonRevenue', revenue, previousRevenue, value => money(value));
+  } else {
+    for (const selector of ['#reportRevenueTrend', '#reportComparisonRevenue']) {
+      const metric = $(selector);
+      if (!metric) continue;
+      metric.className = '';
+      metric.textContent = 'Сравнение недоступно';
+    }
+  }
   const comparison = $('#reportComparison');
   if (comparison) comparison.hidden = !hasPreviousData;
   if (hasPreviousData) {
-    setReportComparison('#reportComparisonRevenue', revenue, previousRevenue, value => money(value));
     setReportComparison('#reportComparisonVisits', completed.length, previousCompleted.length);
     setReportComparison('#reportComparisonClients', clients.uniqueClients, previousClients.uniqueClients);
     setReportComparison('#reportComparisonOnline', sources.online, previousSources.online);
@@ -5466,7 +5532,7 @@ function renderAnalytics() {
     entries.forEach(entry => {
       const name = serviceName(entry.title || 'Услуга');
       const key = entry.service_id ? `service:${entry.service_id}` : `title:${name.toLowerCase()}`;
-      const row = grouped.get(key) || { name, visits:0, paymentKnownVisits:0, revenue:0 };
+      const row = grouped.get(key) || { key, name, visits:0, paymentKnownVisits:0, revenue:0 };
       row.visits += 1;
       if (paymentKnown) row.paymentKnownVisits += 1;
       row.revenue += received * (weightTotal > 0 ? Math.max(0, Number(entry.price_rub || 0)) / weightTotal : 1 / entries.length);
@@ -5489,7 +5555,7 @@ function renderAnalytics() {
     const paymentKnown = row.paymentKnownVisits > 0;
     const paymentNote = !paymentKnown ? 'Оплата не указана' : row.paymentKnownVisits < row.visits ? `Оплата указана для ${row.paymentKnownVisits} из ${row.visits}` : `${revenueShare}% полученного`;
     const primaryValue = reportServiceMetric === 'visits' ? `${row.visits} ${reportVisitWord(row.visits)}` : paymentKnown ? money(Math.round(row.revenue)) : 'Нет данных';
-    return `<button class="report-service-row" type="button" data-report-service="${escapeHtml(row.name)}"><div><strong>${escapeHtml(row.name)}</strong><small>${row.visits} ${reportVisitWord(row.visits)} · ${paymentNote}</small><span><i style="width:${Math.max(2, Math.round(row[reportServiceMetric] / maximumServiceValue * 100))}%"></i></span></div><b>${primaryValue}</b></button>`;
+    return `<button class="report-service-row" type="button" data-report-service="${escapeHtml(row.name)}" data-report-service-key="${escapeHtml(row.key)}"><div><strong>${escapeHtml(row.name)}</strong><small>${row.visits} ${reportVisitWord(row.visits)} · ${paymentNote}</small><span><i style="width:${Math.max(2, Math.round(row[reportServiceMetric] / maximumServiceValue * 100))}%"></i></span></div><b>${primaryValue}</b></button>`;
   }).join('') : '<div class="provider-empty compact-empty"><strong>Пока нет отмеченных визитов</strong><small>После приёма откройте запись и укажите результат и оплату.</small></div>';
   const servicesExpand = $('#reportServicesExpand');
   if (servicesExpand) {
@@ -5732,7 +5798,12 @@ function reportWorkbook(rows) {
 }
 
 function reportExportCell(value, style = 5) { return { value, style }; }
-function reportExportDate(value) { return value ? new Intl.DateTimeFormat('ru-RU', { day:'2-digit', month:'2-digit', year:'numeric' }).format(parseLocalIsoDate(value)) : ''; }
+function reportExportDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return '';
+  return value.slice(8) + '.' + value.slice(5, 7) + '.' + value.slice(0, 4);
+}
 function reportExportPhone(value, privacy) {
   if (privacy === 'none') return '';
   if (privacy !== 'full' && /^\+7 \*\*\* \*\*\*-\d{2}-\d{2}$/.test(String(value || ''))) return String(value);
@@ -8162,7 +8233,7 @@ function applyBookingQuery(items) {
     if (bookingAnalyticsFilter === 'debt' && !(reportDebtAmount(item) > 0)) return false;
     if (bookingAnalyticsFilter === 'lost' && !(item.status === 'cancelled' || bookingOutcome(item).visit_status === 'no_show')) return false;
     if (bookingAnalyticsFilter === 'payment-unknown' && !globalThis.MinutaReportReconciliation.paymentUnknown(item, bookingOutcome(item))) return false;
-    if (!query) return true;
+    if (!query || bookingAnalyticsScope?.serviceKey) return true;
     const text = [item.client_name, item.client_phone, serviceName(item.services?.name || ''), ...bookingSession(item).map(entry => entry.title), bookingDisplayNote(item)]
       .filter(Boolean)
       .join(' ')
@@ -17839,9 +17910,18 @@ document.addEventListener('click', async event => {
     reportServicesExpanded = !reportServicesExpanded;
     renderAnalytics();
   }
-  if (reportServiceRow) openReportBookings({ service:reportServiceRow.dataset.reportService || '', filter:'all' });
-  if (reportBookingSourceButton) openReportBookings({ source:reportBookingSourceButton.dataset.reportBookingSource || 'all', filter:'all' });
-  if (reportOutcomeButton) openReportBookings({ status:reportOutcomeButton.dataset.reportStatus || 'all', filter:reportOutcomeButton.dataset.reportFilter || 'all' });
+  if (reportServiceRow) openReportBookings({
+    service:reportServiceRow.dataset.reportService || '', filter:'all',
+    scope:{ ...reportDrilldownScope(), serviceKey:reportServiceRow.dataset.reportServiceKey || '' }
+  });
+  if (reportBookingSourceButton) openReportBookings({
+    source:reportBookingSourceButton.dataset.reportBookingSource || 'all', filter:'all',
+    scope:{ ...reportDrilldownScope(), reportBookingSource:true }
+  });
+  if (reportOutcomeButton) openReportBookings({
+    status:reportOutcomeButton.dataset.reportStatus || 'all', filter:reportOutcomeButton.dataset.reportFilter || 'all',
+    scope:{ ...reportDrilldownScope(), reportOutcome:reportOutcomeButton.dataset.reportOutcome || '' }
+  });
   if (reportViewButton) setReportSubview(reportViewButton.dataset.reportView);
   if (reportActionButton) handleReportAction(reportActionButton.dataset.reportAction || '');
   if (reportActionsToggle) {

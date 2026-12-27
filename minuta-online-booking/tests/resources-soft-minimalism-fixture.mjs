@@ -49,7 +49,10 @@ export function buildResourceFixture(outputDir = resolve(root, '../outputs/resou
     }else if(name==='update_minuta_resource'){
       const group=state.groups.find(item=>item.id===args.p_group),location=state.locations.find(item=>item.id===args.p_location);
       Object.assign(state.resources.find(item=>item.id===args.p_resource),{name:args.p_name,location_id:location.id,location_name:location.name,group_id:group.id,group_name:group.name,kind:group.kind,active:args.p_active});
-    }else if(name==='replace_minuta_service_resource_requirements')state.requirements=args.p_requirements.map(item=>({...item,service_id:args.p_service,active:true}));
+    }else if(name==='replace_minuta_service_resource_requirements'){
+      state.requirements=state.requirements.filter(item=>item.service_id!==args.p_service)
+        .concat(args.p_requirements.map(item=>({...item,service_id:args.p_service,active:true})));
+    }
     else return {data:null,error:{message:'Unexpected fixture RPC'}};
     return {data:clone(),error:null};
   }};

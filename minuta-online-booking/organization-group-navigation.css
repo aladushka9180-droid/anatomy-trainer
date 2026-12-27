@@ -168,3 +168,11 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
     white-space:nowrap;
   }
 }
+
+/* Match the existing two-column fallback when zoom narrows the actual navigation. */
+.organization-group-navigation { container: organization-bar / inline-size; }
+@container organization-bar (max-width: 330px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace .organization-section-groups {
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  }
+}

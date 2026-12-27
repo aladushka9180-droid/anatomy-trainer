@@ -54,7 +54,15 @@ async function fixture(width = 390, role = 'owner', visible = true) {
     const sessionIsCurrent=(id,generation)=>currentUser?.id===id&&sessionGeneration===generation;
     const db={rpc:async(name,params)=>{
       calls.push({name,params});
-      if(name==='get_minuta_workspace')return{data:{organizations:[structuredClone(orgData)],pending_invitations:[]}};
+      if(name==='get_minuta_workspace'){
+        if(window.workspaceMode==='retry')return{error:{code:'NETWORK_ERROR'}};
+        const current=structuredClone(orgData);
+        if(window.workspaceMode==='refused'){
+          current.name='Запоздалый ответ';
+          await new Promise(resolve=>window.releaseWorkspace=resolve);
+        }
+        return{data:{organizations:[current],pending_invitations:[]}};
+      }
       if(name==='get_minuta_shift_workspace'){
         const data=structuredClone(shiftData);
         if(shiftPending)await new Promise(resolve=>window.releaseShift=resolve);
@@ -78,7 +86,7 @@ async function fixture(width = 390, role = 'owner', visible = true) {
     ${navigation}
     ${source.slice(source.indexOf('const openHistoryViews ='),source.indexOf('function openBookingSheet(id)'))}
     ${features}
-    window.flow=MinutaOrganizationFlow.createController({db,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,now:()=>new Date('2026-10-01T20:30:00Z')});flow.bind();
+    window.flow=MinutaOrganizationFlow.createController({db,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,now:()=>new Date(window.testNow || '2026-10-01T20:30:00Z')});flow.bind();
     const organizationController=MinutaOrganization.createController({db,$,$$,escapeHtml,notify,requireWrites,getCurrentUser:()=>currentUser,getSessionGeneration:()=>sessionGeneration,sessionIsCurrent,applyWriteAvailability,onActiveOrganizationChange:organization=>{
       flow.setOrganization(organization);prepareOrganizationFeatures(organization);shiftController?.setOrganization(organization);refreshSectionNavigation();
     }});window.orgController=organizationController;organizationController.bind();
@@ -201,6 +209,122 @@ try {
     assert.equal(await page.locator('#organizationName').inputValue(),'Следующая сессия');assert.equal(await page.locator('#organizationForm').isVisible(),false);checks+=2;
     await f.check();console.log('PASS rename refused/pending/changed draft; actual organization reset/logout');
   }finally{await page.close();}
+  // Exercise both overlapping transitions against the actual overview controllers.
+  const regression = [];
+  for (const scenario of ['retry', 'refused']) {
+    const f = await fixture(390);
+    const p = f.page;
+    try {
+      await p.locator('[data-org-action="rename"]').click();
+      await p.locator('#organizationName').fill('Локальный черновик');
+      await p.evaluate(() => chooseSection('organizationPeopleSection'));
+      await p.locator('#organizationOverviewSection').waitFor({ state: 'hidden' });
+      await p.evaluate(mode => {
+        window.workspaceMode = mode;
+        enterOverview();
+      }, scenario);
+      if (scenario === 'retry') {
+        await p.locator('#organizationUnavailable').waitFor({ state: 'visible' });
+        await p.evaluate(() => { window.workspaceMode = ''; });
+        await p.locator('#reloadOrganization').click();
+        await p.waitForFunction(() => document.querySelector('.of-count').textContent === '4 из 4');
+      } else {
+        await p.waitForFunction(() => Boolean(window.releaseWorkspace));
+        await p.evaluate(() => { renameFailure = true; });
+        await p.locator('#organizationForm button[type="submit"]').click();
+        await p.locator('#organizationError').waitFor({ state: 'visible' });
+        await p.evaluate(() => { window.workspaceMode = ''; releaseWorkspace(); });
+        await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      const state = await p.evaluate(() => ({
+        shown: !document.querySelector('#organizationForm').hidden,
+        text: document.querySelector('#organizationName').value,
+        loading: !document.querySelector('#organizationLoading').hidden,
+        busy: document.querySelector('#organizationLoading').hasAttribute('aria-busy'),
+        checking: !document.querySelector('.of-read-state').hidden,
+        count: document.querySelector('.of-count').textContent,
+        error: !document.querySelector('#organizationError').hidden,
+        writes: calls.filter(call => call.name === 'update_minuta_organization').length,
+        shifts: calls.filter(call => call.name === 'get_minuta_shift_workspace').length,
+        title: document.querySelector('#organizationTitle').textContent
+      }));
+      console.log(scenario, JSON.stringify(state));
+      regression.push(state);
+      await f.check();
+    } finally { await p.close(); }
+  }
+  const restored = {
+    shown: true, text: 'Локальный черновик', loading: false, busy: false,
+    checking: false, count: '4 из 4', error: false, writes: 0, shifts: 2, title: 'Синтетическая организация'
+  };
+  assert.deepEqual(regression[0], restored);
+  assert.deepEqual(regression[1], { ...restored, error: true, writes: 1 });
+  checks += 2;
+
+  const refresh = await fixture(390);
+  try {
+    const p = refresh.page;
+    const count = () => p.locator('.of-count').innerText();
+    await p.evaluate(async () => {
+      shiftData.current_role = 'specialist';
+      shiftData.can_manage_team = false;
+      await flow.load();
+    });
+    assert.equal(await count(), '2 из 4 · проверка неполная');
+    await p.evaluate(async () => {
+      shiftData.current_role = 'owner';
+      shiftData.can_manage_team = true;
+      shiftData.absences = [null];
+      await flow.load();
+    });
+    assert.equal(await p.locator('[data-org-action="retry"]').isVisible(), true);
+    await p.evaluate(() => {
+      shiftData.absences = [];
+      window.testNow = '2026-10-02T20:00:01Z';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForFunction(() => document.querySelector('.of-count').textContent === '3 из 4');
+    assert.equal(await p.evaluate(() => calls.at(-1).params.p_start), '2026-10-03');
+    await p.locator('[data-org-action="rename"]').click();
+    await p.locator('#organizationName').fill('Сохранить черновик');
+    await p.evaluate(async () => {
+      window.first = structuredClone(orgData);
+      orgData.id = shiftData.organization_id = 'org-b';
+      orgData.name = '🌿 Вторая';
+      await orgController.load();
+    });
+    assert.equal(await p.locator('#organizationAvatar').textContent(), '🌿');
+    assert.equal(await p.locator('#organizationForm').isVisible(), false);
+    await p.evaluate(async () => {
+      orgData = window.first;
+      shiftData.organization_id = orgData.id;
+      await orgController.load();
+    });
+    assert.equal(await p.locator('#organizationName').inputValue(), 'Сохранить черновик');
+    await p.evaluate(() => chooseSection('organizationPeopleSection'));
+    await p.locator('#organizationOverviewSection').waitFor({state:'hidden'});
+    await p.evaluate(() => {
+      orgData.locations[0].address = '';
+      orgData.public_slug = 'x'.repeat(63);
+      enterOverview();
+    });
+    await p.waitForFunction(() => document.querySelector('.of-count').textContent === '2 из 4');
+    await p.locator('.of-support summary').click();
+    assert.equal(await p.evaluate(() => {
+      const footer = document.querySelector('.of-footer');
+      return footer.scrollWidth <= footer.clientWidth + 1;
+    }), true);
+    await p.evaluate(async () => {
+      orgData.can_manage = false;
+      orgData.current_role = 'specialist';
+      await orgController.load();
+    });
+    assert.equal(await p.locator('#organizationForm').isVisible(), false);
+    checks += 8;
+    await refresh.check();
+    console.log('PASS refreshed role, date, draft scope, invalid rows, address and support width');
+  } finally { await refresh.page.close(); }
+
   const hidden=await fixture(390,'owner',false);
   try{assert.equal(await hidden.page.evaluate(()=>calls.filter(call=>call.name==='get_minuta_shift_workspace').length),0);checks++;await hidden.page.evaluate(()=>enterOverview());await hidden.page.waitForFunction(()=>document.querySelector('.of-count').textContent==='4 из 4');checks++;await hidden.check();console.log('PASS hidden overview defers reading until entry');}finally{await hidden.page.close();}
   const specialist=await fixture(390,'specialist',false);

@@ -78,7 +78,7 @@ visits[0].client_had_previous = true;
 clients = makeClientMetrics({ allBookings:visits })(visits, { start:'2026-09-01', end:'2026-09-30' });
 assert.equal(clients.returningClients, 1, 'Реальный повторный клиент не распознаётся');
 
-assert.match(provider, /const paymentCoverageSufficient = paymentCoverage === null \|\| paymentCoverage >= 80/, 'Оценка бизнеса не защищена порогом полноты оплат');
+assert.equal(provider.match(/const paymentCoverageSufficient = !completed\.length \|\| knownPaymentCount \* 5 >= completed\.length \* 4;/g)?.length, 2, 'Оценка бизнеса не защищена порогом полноты оплат');
 assert.match(provider, /hasHealthData = [^\n]*paymentCoverageSufficient/, 'Неполные оплаты всё ещё могут дать ложную общую оценку');
 assert.match(provider, /booking_date >= todayIso[\s\S]*visit_status === 'scheduled'[\s\S]*!bookingIsCompleted/, 'Прогноз не учитывает оставшиеся записи текущего дня');
 assert.match(provider, /function reportDrilldownScope[\s\S]*performer:[\s\S]*organization:[\s\S]*source:/, 'Переход из статистики теряет область отчёта');
