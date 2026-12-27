@@ -32,11 +32,13 @@ try {
    const view=()=>dash.getAttribute('data-schedule-look');
    const snapshot=()=>page.evaluate(()=>JSON.stringify([selectedDate,calendarView,journalMode,allBookings.map(i=>[i.id,i.status,i.booking_date,i.booking_time]),scheduleRows]));
    const switchTo=async look=>{
+    if(width<=760 && await view()==='soft' && !await page.locator('#scheduleLookButton').isVisible())await page.click('.md-title');
     await page.click('#scheduleLookButton');
     if(output&&look==='classic')await page.screenshot({path:output+'/chooser-'+width+'.png'});
     await page.click('#scheduleLookChoices [data-booking-look="'+look+'"]');
     assert.equal(await view(),look);
    };
+   if(width<=760){await page.waitForSelector('.md-title');assert.equal(await page.locator('#bppSummary').isVisible(),false);await page.click('.md-title')}
    await page.locator('#bppSummary').waitFor();
    if(width===1900)await page.evaluate(()=>{
     displayPreferences=normalizeDisplayPreferences({...displayPreferences,theme:'sage',color_mode:'light'});
@@ -75,7 +77,8 @@ try {
    }
    await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
    await snap('scroll');
-   assert.ok(await page.locator('#bppSummary').evaluate(el=>el.getBoundingClientRect().top>=-1),'day summary left viewport at '+width);
+   if(width>760)assert.ok(await page.locator('#bppSummary').evaluate(el=>el.getBoundingClientRect().top>=-1),'day summary left viewport at '+width);
+   else assert.equal(await page.locator('.md-title').getAttribute('aria-expanded'),'true');
    await page.evaluate(()=>window.scrollTo(0,0));
    const state=await snapshot();
    assert.equal(await view(),'soft');
