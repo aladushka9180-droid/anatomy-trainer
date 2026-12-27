@@ -1,0 +1,53 @@
+name: Isolated Linux cleanup qualification a81
+on:
+  push:
+    branches: ['codex/full-proof-a81-*']
+    paths: ['.github/workflows/eldion-full-proof-qual.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-full-proof-a81-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/full-proof-a81-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Pin isolated three-file closure and run empty synthetic checks
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_REF == "refs/heads/codex/full-proof-a81-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push ]]
+          [[ -z "${DOCKER_CONTEXT:-}${DOCKER_HOST:-}" ]]
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" /bin/bash --noprofile --norc -euo pipefail <<'QUAL'
+          umask 077
+          [[ "$(git rev-list --parents -1 HEAD)" == "$GITHUB_SHA a81f92875351db62c68be3b660a69774f6a0a2a4" ]]
+          a=.github/scripts/eldion-full-proof-qual.py
+          b=.github/scripts/eldion-full-proof.py
+          c=.github/workflows/eldion-full-proof-qual.yml
+          [[ "$(git diff-tree -r --no-commit-id --name-status --no-renames HEAD)" == "$(printf 'A\t%s\n' "$a" "$b" "$c")" ]]
+          git diff --quiet HEAD --
+          for p in "$a" "$b" "$c";do
+            [[ -f "$p" && ! -L "$p" && "$(git ls-files -s -- "$p"|cut -d' ' -f1)" == 100644 ]]
+            [[ "$(git rev-parse "HEAD:$p")" == "$(git hash-object --no-filters "$p")" ]]
+          done
+          echo "3fbbd686fa238efbcf70f860f774aabf779a29077d3b1e18aee47607317fb7db  $a"|sha256sum -c --status
+          echo "1497463a0a4a3893c5d45f637e8962ae6cd7ddbd92a301bcc6502cee42e1510e  $b"|sha256sum -c --status
+          exec env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_RUN_ID="$GITHUB_RUN_ID" /usr/bin/python3 -I -S -B "$a"
+          QUAL
