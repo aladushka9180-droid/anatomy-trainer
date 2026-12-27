@@ -19,7 +19,7 @@ const root = new URL('../',import.meta.url);
 const migration = await readFile(new URL('../supabase/migrations/20261007095040_service_booking_offers.sql',root),'utf8');
 const lifecycle = await readFile(new URL('../supabase/migrations/20261007104000_service_offer_resource_lifecycle.sql',root),'utf8');
 const minutePricing = await readFile(new URL('../supabase/migrations/20261007170217_service_offer_minute_pricing.sql',root),'utf8');
-const applyBundle=async()=>{await db.exec(migration);await db.exec(lifecycle);await db.exec(minutePricing);};
+const applyBundle=async()=>{await db.exec(migration.replaceAll('\r',''));await db.exec(lifecycle);await db.exec(minutePricing);};
 const fixture = await readFile(new URL('addon-offers-sql-fixture.sql',import.meta.url),'utf8');
 const owner='10000000-0000-0000-0000-000000000001',other='10000000-0000-0000-0000-000000000002',loc='30000000-0000-0000-0000-000000000001';
 const primary='40000000-0000-0000-0000-000000000001',addon='40000000-0000-0000-0000-000000000002',minute='40000000-0000-0000-0000-000000000003',foreign='40000000-0000-0000-0000-000000000004';
@@ -56,6 +56,62 @@ try {
  await check('wrapper preserves canonical public function OID',async()=>assert.equal(await scalar("select 'public.allocate_minuta_booking_resources(uuid)'::regprocedure::oid::text"),allocatorOid));
  await db.exec(`select set_config('request.jwt.claim.sub','${owner}',false);set role authenticated;`);
  await check('owner save uses whole rubles percent',async()=>{saved=(await save(offer)).offer;assert.equal(saved.revision,1); const pub=await scalar('select public.get_public_minuta_service_offers($1,$2,$3)',['synthetic-offers',loc,primary]);assert.equal(pub.offers[0].price_rub,438);});
+  await db.exec('reset role;');
+  await check('offer slots: eight days, full duration, unchanged results and rollback', async () => {
+    const run = async name => db.exec((await readFile(new URL('../addon-slot-fix/'+name+'.sql',import.meta.url),'utf8')).replaceAll('\r',''));
+    const selection = JSON.stringify([{id:saved.id,revision:saved.revision}]);
+    await db.exec(`
+      update public.services set duration_minutes=40,price_rub=2500 where id='${primary}';
+      update public.services set price_rub=3000 where id='${addon}';
+      update public.service_booking_offers set additional_minutes=60,discount_kind='none',discount_value=0;
+      update public.provider_schedule set break_start='13:00',break_end='14:00';
+      alter function public.get_public_minuta_catalog_v5(text) rename to fixture_catalog;
+      create sequence public.catalog_calls;
+      create function public.get_public_minuta_catalog_v5(p_slug text) returns jsonb
+      language plpgsql stable security definer as $$
+      begin
+        perform nextval('public.catalog_calls');
+        return public.fixture_catalog(p_slug);
+      end $$;`);
+    const measure = async () => {
+      await db.exec('alter sequence public.catalog_calls restart; set role anon;');
+      const start=performance.now();
+      const rows=(await db.query("select booking_date::text d,booking_time::text t from public.get_public_minuta_offer_slots('synthetic-offers',$1,$2,current_date+1,current_date+8,$3::jsonb)",[loc,primary,selection])).rows;
+      const elapsed=Math.round(performance.now()-start);
+      await db.exec('reset role;');
+      const calls=Number(await scalar('select last_value from public.catalog_calls'));
+      const terms=await scalar("select minuta_offer_private.terms('synthetic-offers',$1,$2,$3::jsonb)",[loc,primary,selection]);
+      assert.equal(terms.price_rub,5500);
+      assert.equal(terms.duration_minutes,100);
+      assert.equal(new Set(rows.map(r=>r.d)).size,8);
+      for(const time of ['08:00:00','11:00:00','14:00:00','18:00:00']) assert.ok(rows.some(r=>r.t===time),time);
+      for(const time of ['11:30:00','13:00:00','18:30:00']) assert.ok(!rows.some(r=>r.t===time),time);
+      return {rows,calls,elapsed};
+    };
+    await run('preflight');
+    const before=await measure();
+    await run('apply');await run('apply');await run('readback');
+    const after=await measure();
+    assert.deepEqual(after.rows,before.rows);
+    assert.equal(before.calls-after.calls,184);
+    assert.equal(after.calls,3);
+    await reject("select * from public.get_public_minuta_offer_slots('synthetic-offers',$1,$2,current_date,current_date,$3::jsonb)",[other,primary,selection],/service_unavailable/);
+    await run('undo');await run('undo');await run('preflight');
+    const undo=await measure();
+    assert.deepEqual(undo.rows,before.rows);assert.equal(undo.calls,before.calls);
+    await run('apply');await run('readback');
+    console.error('catalog calls and elapsed ms', [before,after,undo].map(x=>[x.calls,x.elapsed]));
+    await db.exec(`
+      drop function public.get_public_minuta_catalog_v5(text);
+      alter function public.fixture_catalog(text) rename to get_public_minuta_catalog_v5;
+      drop sequence public.catalog_calls;
+      update public.services set duration_minutes=60,price_rub=2000 where id='${primary}';
+      update public.services set price_rub=501 where id='${addon}';
+      update public.service_booking_offers set additional_minutes=15,discount_kind='percent',discount_value=12.5;
+      update public.provider_schedule set break_start=null,break_end=null;`);
+  });
+  assert.equal(tests.at(-1).status,'PASS',tests.at(-1).error);
+  await db.exec('set role authenticated;');
  await check('foreign addon rejected',()=>reject('select public.save_minuta_service_offer($1,$2::jsonb)',[owner,JSON.stringify({...offer,addon_service_id:foreign})],/unavailable/));
  await check('duplicate enabled addon rejected',()=>reject('select public.save_minuta_service_offer($1,$2::jsonb)',[owner,JSON.stringify(offer)],/limit/));
  await check('fractional rubles rejected',()=>reject('select public.save_minuta_service_offer($1,$2::jsonb)',[owner,JSON.stringify({...offer,discount_kind:'rubles',discount_value:1.5})],/invalid/));
