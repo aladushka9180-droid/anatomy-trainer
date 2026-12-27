@@ -5,11 +5,14 @@
   const MAX_BYTES = 10 * 1024 * 1024;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const visitDate = new Intl.DateTimeFormat('ru-RU', {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
-  const date = value => {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? '' : visitDate.format(d);
-  };
+  // Reuse one formatter per render so a device time zone change takes effect on refresh.
+  function createDateFormatter() {
+    const formatter = new Intl.DateTimeFormat('ru-RU', {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+    return value => {
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? '' : formatter.format(d);
+    };
+  }
   const money = value => new Intl.NumberFormat('ru-RU', {style:'currency',currency:'RUB',maximumFractionDigits:0}).format(value);
   const size = value => value < 1024 * 1024 ? `${Math.ceil(value / 1024)} КБ` : `${(value / 1024 / 1024).toFixed(1)} МБ`;
 
@@ -81,7 +84,7 @@
       if (result.error) throw result.error;
       return result.data;
     }
-    function visitOptions() {
+    function visitOptions(date) {
       return '<option value="">Без привязки к визиту</option>' + (client?.bookings || []).filter(b=>UUID.test(b.id)).map(b=>
         `<option value="${escape(b.id)}">${escape(date(b.at))} · ${escape(b.title)}</option>`).join('');
     }
@@ -91,7 +94,7 @@
         : rows.filter(e=>e.kind==='note').map(e=>({ ...e,at:e.created_at,title:'Заметка',subtitle:e.visit_label,body:e.body}));
       return entries.sort((a,b)=>String(b.at).localeCompare(String(a.at)) || String(b.id).localeCompare(String(a.id)));
     }
-    function entryMarkup(e) {
+    function entryMarkup(e, date) {
       return `<article class="cr-event"><span class="cr-event-dot" aria-hidden="true"></span><div class="cr-event-content"><time>${escape(date(e.at))}</time><strong>${escape(e.title)}</strong>${e.subtitle?`<span class="cr-meta">${escape(e.subtitle)}</span>`:''}${e.body?`<p>${escape(e.body)}</p>`:''}${e.kind==='file'?`<button type="button" class="cr-link" data-cr-download="${escape(e.id)}">Скачать · ${escape(size(e.byte_size))}</button>`:''}${e.kind==='note' && e.can_delete?`<button type="button" class="cr-link" data-cr-archive="${escape(e.id)}">Убрать заметку</button>`:''}</div></article>`;
     }
     function restoreComposer(selector, form) {
@@ -118,15 +121,16 @@
       const history = timeline('history');
       const notes = timeline('notes');
       const enabled = remote?.enabled===true;
-      const options = enabled ? visitOptions() : '';
+      const date = createDateFormatter();
+      const options = enabled ? visitOptions(date) : '';
       const gate = !remote ? '' : enabled ? '' : `<div class="cr-gate"><p>Файлы и заметки к визитам хранятся в закрытом разделе организации.</p>${remote.can_enable?'<button type="button" class="cr-button" data-cr-enable>Включить файлы и заметки</button>':'<span class="cr-meta">Включить этот раздел может владелец или администратор.</span>'}</div>`;
       const status = `<div class="cr-status" role="status" aria-live="polite">${escape(errorText || (loading?'Загружаем материалы…':interrupted?'Права изменились. Перед повтором проверьте, сохранились ли материалы.':''))}${errorText?'<button type="button" class="cr-link" data-cr-reload>Повторить загрузку</button>':''}</div>`;
       host.innerHTML = `<section class="cr-view" data-cr-view="history">
-        <div class="cr-timeline">${history.slice(0,historyLimit).map(entryMarkup).join('') || '<p class="cr-empty">История появится после первой записи.</p>'}</div>
+        <div class="cr-timeline">${history.slice(0,historyLimit).map(entry => entryMarkup(entry, date)).join('') || '<p class="cr-empty">История появится после первой записи.</p>'}</div>
         ${history.length>historyLimit?'<button type="button" class="cr-link" data-cr-history-more>Показать ещё</button>':''}<p class="cr-meta cr-history-note">Оплаты показаны по текущему итогу каждого визита.</p></section>
         <section class="cr-view" data-cr-view="notes" hidden>${status}${gate}
         ${enabled?`<details class="cr-composer" data-cr-panel="note"><summary><span>Добавить заметку</span><small>При необходимости привяжите её к визиту</small></summary><form data-cr-note><label>К какому визиту<select name="note_booking">${options}</select></label><label>Заметка<textarea name="note" rows="3" maxlength="2000" placeholder="Что важно помнить к следующему посещению" required></textarea></label><button class="cr-button" type="submit">Сохранить</button></form></details>`:''}
-        <div class="cr-timeline cr-notes-timeline">${notes.map(entryMarkup).join('') || '<p class="cr-empty">Заметок по визитам пока нет.</p>'}</div>
+        <div class="cr-timeline cr-notes-timeline">${notes.map(entry => entryMarkup(entry, date)).join('') || '<p class="cr-empty">Заметок по визитам пока нет.</p>'}</div>
         ${more?'<button type="button" class="cr-link" data-cr-more>Загрузить более ранние заметки</button>':''}</section>
         <section class="cr-view" data-cr-view="files" hidden>${status}${gate}
         ${enabled?`<details class="cr-composer" data-cr-panel="upload"><summary><span>Добавить файл</span><small>PDF или фото до 10 МБ</small></summary><form data-cr-upload><label class="cr-file-picker">Выбрать файл<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required></label><span class="cr-meta">Фотографии сохраняются без EXIF.</span><label>К какому визиту<select name="file_booking">${options}</select></label><button class="cr-button" type="submit">Загрузить</button></form></details>`:''}
@@ -236,8 +240,9 @@
         if(button.hasAttribute('data-cr-history-more')){
           // Appending visits must not rebuild the two composers and their visit selectors.
           const history=timeline('history');
+          const date=createDateFormatter();
           const page=history.slice(historyLimit,historyLimit+12);
-          $('.cr-view[data-cr-view="history"] .cr-timeline').insertAdjacentHTML('beforeend',page.map(entryMarkup).join(''));
+          $('.cr-view[data-cr-view="history"] .cr-timeline').insertAdjacentHTML('beforeend',page.map(entry => entryMarkup(entry, date)).join(''));
           historyLimit+=12;
           if(history.length<=historyLimit)button.remove();
         }

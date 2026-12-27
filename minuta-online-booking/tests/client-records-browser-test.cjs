@@ -84,6 +84,20 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{document.body.dataset.providerTheme='sage';});
     const preview=path.join(os.tmpdir(),'minuta-client-records-preview.png');
     await page.screenshot({path:preview,fullPage:true});
+    const cdp=await page.context().newCDPSession(page);
+    const localDates=[];
+    for(const timezoneId of ['UTC','Asia/Yekaterinburg','UTC']){
+      await cdp.send('Emulation.setTimezoneOverride',{timezoneId});
+      localDates.push(await page.evaluate(()=>{
+        controller.setClient({...client,bookings:[{...client.bookings[0],at:'2026-01-02T23:05:00Z'}]});
+        return ['note_booking','file_booking'].map(name=>document.querySelector('[name="'+name+'"]').options[1].text);
+      }));
+    }
+    await cdp.send('Emulation.setTimezoneOverride',{timezoneId:''});
+    await cdp.detach();
+    for(const [index,labels] of localDates.entries()){
+      for(const label of labels)assert.match(label,index===1?/3 янв.*04:05/:/2 янв.*23:05/);
+    }
     const timeline=await page.evaluate(()=>{
       const bookings=Array.from({length:21},(_,i)=>({...client.bookings[0],
         id:'aaaaaaaa-aaaa-4aaa-8aaa-'+String(i).padStart(12,'0'),
