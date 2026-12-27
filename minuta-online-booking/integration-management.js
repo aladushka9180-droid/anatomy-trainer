@@ -89,6 +89,13 @@
     let revision = 0;
     let contextRevision = 0;
     let bound = false;
+    let pendingRetry = null;
+    function releaseRetry() {
+      if (!pendingRetry) return;
+      pendingRetry.button.disabled = false;
+      pendingRetry.button.textContent = 'Повторить';
+      pendingRetry = null;
+    }
     const pendingSaves = new Map();
     const saving = new Map();
     let verification = Promise.resolve();
@@ -505,6 +512,7 @@
       if (!organizationChanged && saving.size) return;
       revision += 1;
       contextRevision += 1;
+      releaseRetry();
       organization = nextOrganization;
       payload = null;
       available = organization ? null : false;
@@ -528,6 +536,7 @@
     function reset() {
       revision += 1;
       contextRevision += 1;
+      releaseRetry();
       organization = null;
       payload = null;
       available = false;
@@ -805,12 +814,13 @@
       });
       const retry = $('#reloadProviderIntegrations');
       retry?.addEventListener('click', async () => {
-        if (retry.disabled || !organization) return;
+        if (pendingRetry || retry.disabled || !organization || !manager()) return;
+        const attempt = { button:retry, context:contextRevision };
+        pendingRetry = attempt;
         retry.disabled = true;
         retry.textContent = 'Загружаем…';
         try { await load(); } finally {
-          retry.disabled = false;
-          retry.textContent = 'Повторить';
+          if (pendingRetry === attempt && attempt.context === contextRevision) releaseRetry();
         }
       });
     }
