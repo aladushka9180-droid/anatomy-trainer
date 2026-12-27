@@ -55,6 +55,30 @@
 #dashboard #bppFree .bpp-link {width:100%;margin-top:12px;justify-content:space-between;min-height:44px;font-weight:600;text-align:left;}
 #dashboard #bppFree .bpp-link span {border-radius:20px;background:var(--theme-surface-alt);padding:3px 8px;}
 
+#dashboard #bppCertificate[hidden],#dashboard #bppFitDay[hidden] {display:none!important;}
+#dashboard #bppSide #bppCertificate {
+  width:100%;min-height:44px;justify-content:flex-start;gap:8px;
+  padding:6px 9px;font-size:14px;font-weight:550;line-height:1.3;text-align:left;
+}
+#dashboard #bppCertificate svg,#dashboard #bppFitDay svg {
+  width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.65;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+#dashboard #bppCertificate span {
+  display:grid;place-items:center;margin-left:auto;border-radius:50%;width:24px;
+  height:24px;background:var(--bpp-tint);font-size:18px;line-height:1;flex:none;
+}
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-schedule-look="soft"] .schedule-card.bpp-personal:has(#dateStrip) {
+  & #bppFitDay:not([hidden]) {
+    display:inline-flex!important;align-items:center;justify-content:center;gap:6px;flex:none;
+    padding:5px 10px!important;min-height:34px!important;min-width:0!important;width:auto!important;
+    color:var(--theme-muted)!important;background:none!important;border:0!important;
+    font:inherit;font-weight:550!important;font-size:13px!important;white-space:nowrap;box-shadow:none!important;border-radius:18px!important;
+  }
+  & #bppFitDay[aria-pressed=true]:not([hidden]), & #bppFitDay:not([hidden]):hover {color:var(--theme-ink)!important;background:var(--bpp-tint)!important;}
+  & .schedule-controls:has(#bppFitDay:not([hidden])) {display:flex!important;align-items:center;gap:8px!important;}
+}
+
 /* Use the original timeline, including its hit targets and minute-based geometry. */
 html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:not([hidden]) {
   --bpp-line:color-mix(in srgb,var(--theme-ink) 10%,var(--theme-surface));
