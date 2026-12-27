@@ -3843,7 +3843,7 @@ function bookingSourceItems() {
     // A stale report must never fall back to the unfiltered journal or its imports.
     if (Boolean(branch?.enabled) !== Boolean(snapshot) || (snapshot && !branch.current(snapshot))) return [];
     if (scope.organization !== reportOrganizationId() || scope.source !== reportDataSource
-        || scope.performer !== (reportCanViewTeam ? reportPerformerFilter : '')
+        || (reportCanViewTeam && (scope.performer || 'all') !== (reportPerformerFilter || 'all'))
         || context.scoped !== reportUsesScopedBookings()
         || context.session !== reportSessionKey(scope.organization, scope.source, reportCanViewTeam, scope.performer)) return [];
     if (context.scoped && (context.readyKey === null || reportScopedBookingsState.status !== 'ready'
@@ -4411,9 +4411,12 @@ function reportQueryWindows(range, maximumSpanDays = 3600) {
   if (!start || !end || end < start) return [];
   const windows = [];
   for (let cursor = new Date(start); cursor <= end;) {
-    const windowEnd = new Date(Math.min(end.getTime(), cursor.getTime() + maximumSpanDays * 86400000));
+    const limit = new Date(cursor);
+    limit.setDate(limit.getDate() + maximumSpanDays);
+    const windowEnd = limit < end ? limit : end;
     windows.push({ start:localIsoDate(cursor), end:localIsoDate(windowEnd) });
-    cursor = new Date(windowEnd.getTime() + 86400000);
+    cursor = new Date(windowEnd);
+    cursor.setDate(cursor.getDate() + 1);
   }
   return windows;
 }
@@ -4547,7 +4550,7 @@ function renderReportTeamRows(rows) {
   });
   const metricNotes = {
     revenue:'Фактически полученная оплата за состоявшиеся визиты.',
-    payroll:'Сумма к выплате по настроенной схеме начисления.',
+    payroll:'Начислено за период с учётом премий и удержаний. Выплаты не вычитаются.',
     visits:'Количество состоявшихся визитов.',
     hours:'Фактическое время состоявшихся визитов.',
     efficiency:'Полученная оплата за один фактически отработанный час.'
@@ -4581,7 +4584,7 @@ function renderReportTeamRows(rows) {
     const revenue = Math.max(0, Number(row.revenue_rub) || 0);
     const average = row.payment_known_visits ? revenue / row.payment_known_visits : null;
     const width = item.value === null ? 0 : Math.max(item.value > 0 ? 3 : 0, Math.round((item.value || 0) / maximum * 100));
-    return `<button class="report-performer-row${showLeader && index === 0 && item.value !== null ? ' is-leader' : ''}" type="button" data-report-performer="${escapeHtml(String(row.performer_id || ''))}" aria-label="Открыть статистику сотрудника ${escapeHtml(row.performer_name || 'Мастер')}"><span class="report-team-rank">${index + 1}</span><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Мастер')}${showLeader && index === 0 && item.value !== null ? '<em>Лидер</em>' : ''}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-team-bar" aria-hidden="true"><i style="width:${width}%"></i></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Схема начисления не задана</small>' : ''}</span><span class="report-team-arrow" aria-hidden="true">→</span></button>`;
+    return `<button class="report-performer-row${showLeader && index === 0 && item.value !== null ? ' is-leader' : ''}" type="button" data-report-performer="${escapeHtml(String(row.performer_id || ''))}" aria-label="Открыть статистику сотрудника ${escapeHtml(row.performer_name || 'Мастер')}"><span class="report-team-rank">${index + 1}</span><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Мастер')}${showLeader && index === 0 && item.value !== null ? '<em>Лидер</em>' : ''}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-team-bar" aria-hidden="true"><i style="width:${width}%"></i></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Нет данных за период</small>' : ''}</span><span class="report-team-arrow" aria-hidden="true">→</span></button>`;
   }).join('');
   holder.querySelectorAll('[data-report-performer]').forEach(row => {
     const select = () => { const control = $('#reportPerformerFilter'); if (!control) return; control.value = row.dataset.reportPerformer; control.dispatchEvent(new Event('change', { bubbles:true })); window.scrollTo({ top:$('#analyticsView')?.offsetTop || 0, behavior:'smooth' }); };
@@ -4855,7 +4858,7 @@ function openReportBookings({ service = '', source = 'all', status = 'all', filt
   bookingSourceFilter = source;
   bookingStatusFilter = status;
   bookingAnalyticsFilter = analytics;
-  if (scope?.serviceKey || scope?.reportOutcome || scope?.reportBookingSource) {
+  if (scope && (!bookingUsesDemoData() || scope.serviceKey || scope.reportOutcome || scope.reportBookingSource)) {
     const branch = window.MinutaStatisticsBranchRuntime;
     const scoped = reportUsesScopedBookings();
     const branchScope = branch?.enabled ? Object.freeze(branch.snapshot({
@@ -4931,6 +4934,42 @@ function reportGoalsScopeKey() {
   const organizationId = reportOrganizationId();
   return organizationId ? `organization:${organizationId}` : `user:${currentUser?.id || 'default'}`;
 }
+
+async function refreshReportGoalsFromAccount() {
+  const userId = currentUser?.id;
+  const generation = sessionGeneration;
+  const revision = displayPreferencesSaveRevision;
+  const scope = reportGoalsScopeKey();
+  const dialog = $('#reportGoalsDialog');
+  const canRead = () => userId && sessionIsCurrent(userId, generation)
+    && providerSessionTrust === 'verified' && navigator.onLine
+    && reportDataSource === 'own' && reportGoalsScopeKey() === scope
+    && $('#dashboard')?.dataset.activeView === 'analytics'
+    && !displayPreferencesPending && displayPreferencesSaveRevision === revision
+    && !(dialog?.open && reportGoalsDirty());
+  if (!canRead()) return;
+  let result;
+  try { result = await db.auth.getUser(); } catch { return; }
+  const user = result?.data?.user;
+  if (result?.error || user?.id !== userId || !canRead()) return;
+  const snapshot = user.user_metadata?.provider_display_preferences;
+  if (!snapshot) return;
+  const remote = normalizeDisplayPreferencesRecord(snapshot, true);
+  if (remote.updatedAt <= displayPreferencesUpdatedAt || !remote.preferences.analytics_goals_by_scope?.[scope]) return;
+  // Only accept a newer goals-only change. Other settings use the shared preference resolver.
+  const next = { ...displayPreferences, analytics_goals_by_scope:{ ...displayPreferences.analytics_goals_by_scope, [scope]:remote.preferences.analytics_goals_by_scope[scope] } };
+  if (!displayPreferencesEqual(next, remote.preferences)) return;
+  displayPreferences = next;
+  displayPreferencesUpdatedAt = remote.updatedAt;
+  persistLocalDisplayPreferences(userId);
+  if (dialog?.open) {
+    renderReportGoalsForm();
+    reportGoalsOriginalValues = reportGoalsFormValues();
+  }
+  renderAnalytics();
+}
+
+
 
 function reportGoals() {
   const scoped = displayPreferences.analytics_goals_by_scope?.[reportGoalsScopeKey()];
@@ -5256,7 +5295,7 @@ function reportDataQualityMetrics({ items, completed, utilizationPercent, unknow
   return { score, warnings, outcomeCoverage, identityCoverage, sourceCoverage, durationCoverage, scheduleCoverage, paymentCoverage };
 }
 
-function renderReportCommandCenter({ range, items, completed, revenue, completedValue, importedValue = 0, unknownPaymentCount = 0, debt, pending, clients, sources, utilizationPercent, rows, cancelled, noShows, average }) {
+function renderReportCommandCenter({ range, items, completed, revenue, previousRevenue = 0, previousPaymentCoverageSufficient = true, completedValue, importedValue = 0, unknownPaymentCount = 0, debt, pending, clients, sources, utilizationPercent, rows, cancelled, noShows, average }) {
   const forecast = reportForecastMetrics(range, revenue, completed, items);
   const concluded = completed.length + cancelled.length + noShows.length;
   const conversion = concluded ? Math.round(completed.length / concluded * 100) : null;
@@ -5287,10 +5326,9 @@ function renderReportCommandCenter({ range, items, completed, revenue, completed
   setReportText('#reportForecastTrend', forecast.note);
   setReportText('#reportForecastMethod', forecast.method);
   setReportText('#reportHeroRevenue', money(revenue));
-  const previousRange = previousReportRange(range);
-  const previousRevenue = previousRange ? reportRevenue(reportBookings(previousRange)) : 0;
   setReportText('#reportHeroRevenueTrend', completed.length && !paymentCoverageSufficient
     ? `Оплата указана: ${knownPaymentCount} из ${completed.length}`
+    : !previousPaymentCoverageSufficient ? 'Мало данных об оплате за прошлый период'
     : previousRevenue ? `${revenue >= previousRevenue ? '+' : '−'}${Math.abs(Math.round((revenue - previousRevenue) / previousRevenue * 100))}% к прошлому периоду` : 'По сохранённым отметкам оплаты');
   const periodGoal = reportGoalForRange(range, goals.revenue_rub);
   const planPercent = periodGoal ? Math.round(revenue / periodGoal * 100) : 0;
@@ -5446,7 +5484,10 @@ function renderAnalytics() {
   setReportText('#reportComparisonCaption', previousRange
     ? `${reportDateText(previousRange.start, { day:'numeric', month:'short' })} — ${reportDateText(previousRange.end, { day:'numeric', month:'short' })}`
     : 'Для всего периода сравнение недоступно');
-  if (paymentCoverageSufficient) {
+  const previousUnknownPayments = previousCompleted.filter(item =>
+    globalThis.MinutaReportReconciliation.paymentUnknown(item, bookingOutcome(item))).length;
+  const previousPaymentCoverageSufficient = previousUnknownPayments * 5 <= previousCompleted.length;
+  if (paymentCoverageSufficient && previousPaymentCoverageSufficient) {
     setReportTrend('#reportRevenueTrend', revenue, previousRevenue, hasPreviousData);
     if (hasPreviousData) setReportComparison('#reportComparisonRevenue', revenue, previousRevenue, value => money(value));
   } else {
@@ -5560,7 +5601,7 @@ function renderAnalytics() {
   const rows = [...grouped.values()].sort((a, b) => b[reportServiceMetric] - a[reportServiceMetric] || b.revenue - a.revenue || b.visits - a.visits);
   renderReportFunnel(items, completed);
   renderReportHeatmap(items, range);
-  renderReportCommandCenter({ range, items, completed, revenue, completedValue, importedValue, unknownPaymentCount, debt, pending, clients, sources, utilizationPercent, rows, cancelled, noShows, average });
+  renderReportCommandCenter({ range, items, completed, revenue, previousRevenue, previousPaymentCoverageSufficient, completedValue, importedValue, unknownPaymentCount, debt, pending, clients, sources, utilizationPercent, rows, cancelled, noShows, average });
   const maximumServiceValue = Math.max(...rows.map(row => row[reportServiceMetric]), 1);
   const visibleServiceRows = reportServicesExpanded ? rows : rows.slice(0, 5);
   $$('[data-report-service-metric]').forEach(button => {
@@ -5604,6 +5645,7 @@ function renderAnalytics() {
     if (!completed.length && !pending.length) messages.push('За выбранный период нет состоявшихся визитов.');
     if (completed.length) {
       if (!paymentCoverageSufficient) messages.push('Сравнение полученного пока недоступно: не все оплаты указаны.');
+      else if (!previousPaymentCoverageSufficient) messages.push('Сравнение недоступно из-за неполных данных об оплате за прошлый период.');
       else if (hasPreviousData && previousRevenue > 0) {
         const revenueDifference = Math.round((revenue - previousRevenue) / previousRevenue * 100);
         messages.push(revenueDifference === 0 ? 'Получено столько же, сколько в прошлом периоде.' : `Получено на ${Math.abs(revenueDifference)}% ${revenueDifference > 0 ? 'больше' : 'меньше'}, чем в прошлом периоде.`);
@@ -7394,6 +7436,7 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   }
   if (view === 'notifications') renderNotificationTemplates();
   if (view === 'analytics' || view === 'notifications') renderProviderBookingView(view, true);
+  if (view === 'analytics') void refreshReportGoalsFromAccount();
   if (view === 'notifications') void loadImportantNotificationEvents();
   if (view === 'messages') void loadProviderMessagesCenter();
   if (view === 'clients' && currentUser && navigator.onLine && !clientAvatarsLoaded) void loadClientAvatars();
@@ -15070,19 +15113,32 @@ async function loadBookingOutcomes({ deferSync = false } = {}) {
   return { ok: !error, optional: true, outcomesLoaded:!error };
 }
 
-async function persistBookingOutcome(record,options={}){record._finance||=window.MinutaVisitPaymentRetries?.get(currentUser?.id+record.booking_id)||bookingOutcomes.get(record.booking_id)?._finance;if(!navigator.onLine)return{ok:false,error:{message:'offline'}};const finance=await(window.MinutaFinanceProvider?.persistVisitPayment?.({db,record,...options,
-getOrganization:()=>organizationController?.getActiveOrganization?.(),isCurrent:captureBookingMetadataContext()}));if(finance)return finance;if(record._finance)return{ok:false,cancelled:true}
+function captureLoyaltyVisitChange() {
+  if (loyaltyController) return loyaltyController.captureVisitChange?.();
+  // The first card can finish its initial read while this write is in flight.
+  const current = captureBookingMetadataContext();
+  const context = organizationFeatureContextRevision;
+  return () => {
+    if (!current() || context !== organizationFeatureContextRevision) return;
+    const changed = loyaltyController?.captureVisitChange?.();
+    changed?.();
+  };
+}
+async function persistBookingOutcome(record,options={}){
+const visitChanged = typeof captureLoyaltyVisitChange === 'function' && captureLoyaltyVisitChange();
+record._finance||=window.MinutaVisitPaymentRetries?.get(currentUser?.id+record.booking_id)||bookingOutcomes.get(record.booking_id)?._finance;if(!navigator.onLine)return{ok:false,error:{message:'offline'}};const finance=await(window.MinutaFinanceProvider?.persistVisitPayment?.({db,record,...options,
+getOrganization:()=>organizationController?.getActiveOrganization?.(),isCurrent:captureBookingMetadataContext()}));if(finance){if(finance.ok && visitChanged)visitChanged();return finance}if(record._finance)return{ok:false,cancelled:true}
 ;const clean=cleanOutcomeRecord(record);delete clean._finance;let{data,error}=await db.rpc('save_minuta_booking_outcome_v106',{p_booking:clean.booking_id,
 p_visit_status:clean.visit_status,p_payment_method:clean.payment_method,p_amount_rub:clean.amount_rub,
 p_actual_duration_minutes:clean.actual_duration_minutes??null,p_completion_source:clean.completion_source||'manual'});if(!error){outcomesRemoteAvailable=true
-;return{ok:true,outcome:data&&typeof data==='object'?data:clean}}if(!outcomeRpcMissing(error)){outcomesRemoteAvailable=false;return{ok:false,error}}
+;if(visitChanged)visitChanged();return{ok:true,outcome:data&&typeof data==='object'?data:clean}}if(!outcomeRpcMissing(error)){outcomesRemoteAvailable=false;return{ok:false,error}}
 ({error}=await db.from('booking_outcomes').upsert(clean,{onConflict:'booking_id'}))
 ;if(error&&(Object.hasOwn(record,'actual_duration_minutes')||Object.hasOwn(record,'calculated_amount_rub'))){const compatibleRecord={...clean}
 ;delete compatibleRecord.actual_duration_minutes;delete compatibleRecord.calculated_amount_rub
 ;({error}=await db.from('booking_outcomes').upsert(compatibleRecord,{onConflict:'booking_id'}))}if(error&&Object.hasOwn(record,'completion_source')){
 const compatibleRecord={...clean};delete compatibleRecord.actual_duration_minutes;delete compatibleRecord.calculated_amount_rub
 ;delete compatibleRecord.completion_source;({error}=await db.from('booking_outcomes').upsert(compatibleRecord,{onConflict:'booking_id'}))}
-outcomesRemoteAvailable=!error;return error?{ok:false,error}:{ok:true,outcome:clean}}
+outcomesRemoteAvailable=!error;if(!error && visitChanged)visitChanged();return error?{ok:false,error}:{ok:true,outcome:clean}}
 
 async function syncPendingBookingOutcomes(userId = currentUser?.id, generation = sessionGeneration) {
   if (!userId || !writesAllowed) return 0;
@@ -17723,8 +17779,10 @@ function renderOwnServices() {
     const meta = Number(item.duration_minutes) === 1 ? `Поминутно · ${money(item.price_rub)}/мин · обычно ${serviceDefaultDuration(item.id)} мин` : `${item.duration_minutes} мин · ${money(item.price_rub)}`;
     return `<article class="managed-service ${item.active ? '' : 'inactive'}"><button class="service-info service-edit-target" type="button" data-edit-service="${item.id}" aria-label="Изменить услугу ${escapeHtml(serviceName(item.name))}"><div><strong>${escapeHtml(serviceName(item.name))}</strong><small>${meta}${cardReady ? ' · Карточка заполнена' : ''}</small></div></button><div class="manage-actions"><button class="service-visibility-toggle" type="button" data-toggle-service="${item.id}" data-active="${item.active}" aria-label="${item.active ? 'Скрыть услугу от клиентов' : 'Показать услугу клиентам'}"><i aria-hidden="true"></i><span>${item.active ? 'Доступна' : 'Скрыта'}</span></button><details class="service-more"><summary aria-label="Другие действия">${uiIcon('more')}</summary><div><button class="danger" type="button" data-delete-service="${item.id}">${uiIcon('trash')}<span>Удалить</span></button></div></details></div></article>`;
   }).join('');
+  window.MinutaServiceActions?.renderCards?.(list, currentUser?.id, ownServices, money, serviceDefaultDuration, writesAllowed);
 }
 
+let servicePublication = 0;
 function updateServiceCatalogState() {
   const panel = $('[data-provider-panel="services"]');
   const start = panel?.querySelector('.catalog-start');
@@ -17856,38 +17914,31 @@ async function sharePriceListImage() {
 async function toggleServiceVisibility(button) {
   const id = button?.dataset.toggleService;
   const userId = currentUser?.id;
-  if (!id || !userId) return false;
-  const nextActive = button.dataset.active !== 'true';
-  const label = button.querySelector('span');
-  const previousLabel = label?.textContent || '';
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  if (label) label.textContent = 'Сохраняем…';
+  const generation = sessionGeneration;
+  if (!id || !userId || !requireWrites()) return false;
+  const settle = window.MinutaServiceActions?.beginVisibility?.(button,userId);
+  if (!settle) return false;
+  let confirmed = false;
   try {
-    let result;
-    try {
-      result = await db.from('services').update({ active:nextActive })
-        .eq('id', id).eq('performer_id', userId).select('id,active').maybeSingle();
-    } catch {
-      if (currentUser?.id === userId) notify('Не удалось изменить видимость услуги');
-      return false;
-    }
-    if (currentUser?.id !== userId) return false;
-    const { data, error } = result || {};
-    if (error || !data) {
-      notify('Не удалось изменить видимость услуги');
-      return false;
-    }
-    notify(nextActive ? 'Услуга доступна клиентам' : 'Услуга скрыта от клиентов');
-    await refreshAfterWrite();
-    return true;
+    const active = button.dataset.active !== 'true';
+    const { data, error } = await db.from('services').update({ active })
+      .eq('id', id).eq('performer_id', userId).select('id,active').maybeSingle();
+    confirmed = !error && String(data?.id) === id && data.active === active;
+  } catch {
+    // The server may have committed the change. Never repeat the update.
   } finally {
-    if (button.isConnected) {
-      button.disabled = false;
-      button.removeAttribute('aria-busy');
-      if (label) label.textContent = previousLabel;
-    }
+    settle();
   }
+  if (!sessionIsCurrent(userId,generation)) return false;
+  notify(confirmed ? (button.dataset.active === 'true' ? 'Услуга скрыта от клиентов' : 'Услуга доступна клиентам')
+    : 'Ответ не получен. Проверяем видимость услуги.');
+  try {
+    if (confirmed) await refreshAfterWrite();
+    else await loadOwnServices({ silent:true });
+  } catch {
+    if (sessionIsCurrent(userId,generation)) notify('Не удалось проверить видимость. Обновите каталог.');
+  }
+  return confirmed && sessionIsCurrent(userId,generation);
 }
 
 function refreshSettingsQuickStart() {
@@ -17901,12 +17952,15 @@ async function loadOwnServices(options = {}) {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok: false };
+  const check = window.MinutaServiceActions?.visibilityRead?.(userId);
+  const publication = servicePublication;
+  const currentRead = () => sessionIsCurrent(userId, generation) && (!check || check.valid());
   if (!options.silent) list.innerHTML = '<div class="loading-state"><i></i><span>Загружаем…</span></div>';
   const { data, error } = await db.from('services').select('*').eq('performer_id', userId).order('created_at', { ascending: false });
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
+  if (!currentRead()) return { ok: false, stale: true };
   if (error) {
     const cached = await readProviderCache('services', userId);
-    if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
+    if (!currentRead() || publication !== servicePublication) return { ok: false, stale: true };
     if (cached?.data) {
       ownServices = cached.data.filter(item => item?.name !== SCHEDULE_BLOCK_SERVICE_NAME);
       servicePublicDetailsReady = false;
@@ -17916,13 +17970,17 @@ async function loadOwnServices(options = {}) {
     list.innerHTML = '<div class="provider-empty">Не удалось загрузить услуги.</div>';
     return { ok: false, failure:providerCoreReadFailure(error) };
   }
-  ownServices = (data || []).filter(item => item?.name !== SCHEDULE_BLOCK_SERVICE_NAME);
+  const received = (data || []).filter(item => item?.name !== SCHEDULE_BLOCK_SERVICE_NAME);
   const detailsResult = await db.rpc('get_minuta_service_public_details_v159', { p_service:null });
-  if (!sessionIsCurrent(userId, generation)) return { ok:false,stale:true };
+  if (!currentRead()) return { ok:false,stale:true };
+  await saveProviderCache('services', received, userId);
+  if (!currentRead()) return { ok: false, stale: true };
+  // Publish the same snapshot we saved. An overlapping fallback cannot replace it.
+  servicePublication++;
+  ownServices = received;
   servicePublicDetailsReady = !detailsResult.error;
   if (servicePublicDetailsReady) servicePublicDetails = new Map((detailsResult.data || []).map(item => [item.service_id,item]));
-  await saveProviderCache('services', ownServices, userId);
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
+  check?.confirm();
   renderOwnServices();
   return { ok: true };
 }
@@ -18560,12 +18618,7 @@ document.addEventListener('click', async event => {
   if (openReportGoalsButton) openReportGoals();
   if (closeReportGoalsButton) requestCloseReportGoals();
   if (openPendingBookings) {
-    bookingStatusFilter = 'needs-result';
-    const statusFilter = $('#bookingStatusFilter');
-    if (statusFilter) statusFilter.value = bookingStatusFilter;
-    setJournalMode('list');
-    setFilter('all');
-    setProviderView('bookings');
+    openReportBookings({ status:'needs-result' });
   }
   if (reportPeriodButton) {
     reportPeriod = reportPeriodButton.dataset.reportPeriod;
@@ -18886,11 +18939,13 @@ document.addEventListener('click', async event => {
   }
   if (booking) {
     const bookingItem = allBookings.find(item => item.id === booking.dataset.bookingId);
+    const visitChanged = captureLoyaltyVisitChange();
     let { error } = await db.rpc('provider_set_booking_status_v2', { p_booking:booking.dataset.bookingId, p_status:booking.dataset.bookingStatus });
     if (error && isMissingRpc(error, 'provider_set_booking_status_v2')) {
       ({ error } = await db.from('bookings').update({ status: booking.dataset.bookingStatus }).eq('id', booking.dataset.bookingId).eq('performer_id', currentUser.id));
     }
     if (error) { notify('Не удалось обновить запись'); return; }
+    if (!isScheduleBlock(bookingItem)) visitChanged?.();
     if (!isScheduleBlock(bookingItem) && booking.dataset.bookingStatus === 'cancelled') notifyTelegramClient(booking.dataset.bookingId, 'cancelled');
     if (!isScheduleBlock(bookingItem) && booking.dataset.bookingStatus === 'confirmed') notifyTelegramClient(booking.dataset.bookingId, 'confirmation');
     closeBookingSheet();
@@ -20549,6 +20604,9 @@ $('#retryPasswordRecovery').addEventListener('click', showRecoveryRequest);
 $$('[data-back-to-login]').forEach(button => button.addEventListener('click', () => setAuthTab('login')));
 $('#logoutButton').addEventListener('click', logout);
 $('#manualSyncButton').addEventListener('click', manualSynchronizeProvider);
+$('#manualSyncButton').addEventListener('click', () => {
+  if ($('#dashboard')?.dataset.activeView === 'analytics') void refreshReportGoalsFromAccount();
+});
 $('#providerConnectionGuidanceCheck')?.addEventListener('click', async event => {
   const button = event.currentTarget;
   if (button.disabled) return;

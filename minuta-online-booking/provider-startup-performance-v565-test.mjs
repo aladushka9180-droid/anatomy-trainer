@@ -122,8 +122,8 @@ const precacheBytes = assets.reduce((total, asset) => {
 // v1162 clients and bookings add 44,465 measured LF bytes (3,916,903 -> 3,961,368), same 62 core assets.
 // v1163 Clients and Messages: 19,933 measured LF bytes, 3,961,368 -> 3,981,301; same 62 core assets.
 // v1164 T06/C58/C59: 3,981,301 -> 3,981,735 measured LF bytes; same 62 core assets.
-// Payment conflict and refresh guards add 2,305 measured LF bytes. Same 62 core files.
-assert.ok(precacheBytes <= 3_984_040, `Core precache is too large: ${precacheBytes} bytes`);
+// v1165 payment, service cards, rewards and statistics: 3,981,735 -> 4,001,011 measured LF bytes; same 62 core assets.
+assert.ok(precacheBytes <= 4_001_011, `Core precache is too large: ${precacheBytes} bytes`);
 assert.match(worker, /event\.waitUntil\(update\.catch\(\(\) => \{\}\)\);\s*return cached;/,
   'Cached navigation must render while the network refresh continues in the background');
 assert.match(worker, /try \{ await caches\.delete\(CACHE\); \} catch \{\}/,

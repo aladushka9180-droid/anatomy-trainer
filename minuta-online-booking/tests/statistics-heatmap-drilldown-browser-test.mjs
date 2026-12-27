@@ -84,6 +84,7 @@ function harness(input) {
     function setClientProfileDetailMode(){}
     function navigationForRole(){return ['analytics','bookings'];}
     function renderBookingDataSourceNotice(){}
+    function refreshReportGoalsFromAccount(){}
     function renderAnalytics(){}
     function refreshSectionNavigation(){}
     function focusProviderViewHeading(){}

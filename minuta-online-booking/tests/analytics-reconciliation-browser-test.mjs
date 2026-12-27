@@ -48,7 +48,7 @@ finishOldRequest({data:{bookings:[],has_more:false},error:null});
 await oldRequest;
 assert.equal(receiptScope.reportScopedBookingsState.key,'new-scope');
 assert.equal(receiptScope.reportScopedBookingsState.receivedAt,undefined);
-const names=['reportBookings','reportCompletedItems','reportRevenue','reportClientIdentity','reportClientMetrics','reportExportData','reportExportVisit','reportSessionKey','reportDataQueryRange',
+const names=['reportDrilldownScope','openReportBookings','reportBookings','reportCompletedItems','reportRevenue','reportClientIdentity','reportClientMetrics','reportExportData','reportExportVisit','reportSessionKey','reportDataQueryRange',
   'setReportFiltersExpanded','reportHours','reportVisitWord','reportClientWord','renderReportTeamRows','reportFreshnessLabel','renderReportRetention','renderReportUtilization',
   'reportServiceValue','reportReceivedAmount','reportImportedValue','reportDebtAmount','reportEffectivePerformerId','reportReconciledTeamRows','reportExportValue','reportExportDuration',
   'reportExportSheets','reportExportCell','reportExportPhone','reportExportMaster','reportExportPerformers','reportExportCreator','reportCurrentTeamRows','reportCurrentEventRows','renderAnalytics',
@@ -96,6 +96,7 @@ const script=`
   var retentionController={availability:'ready',payload:{organization_id:'org-A',inactivity_days:45,cooldown_days:90,clients:[],deliveries:[]},
     readOnlySnapshot(){return this.availability==='ready'?{scope:{organization:this.payload.organization_id,role:'owner',userId:currentUser.id,session:sessionGeneration,revision:1},clients:this.payload.clients}:null;}};
   var renderReportFunnel=()=>{},renderReportHeatmap=()=>{},renderReportCommandCenter=()=>{},providerPerformance={measure:()=>1,record(){}};
+  var BOOKING_RENDER_PAGE_SIZE=100, bookingAnalyticsScope=null, bookingSearchQuery='', bookingAnalyticsFilter='', bookingSourceFilter='all', bookingRenderLimit=0, updateBookingQueryTools=()=>{};
   var pendingNavigation=[],bookingStatusFilter='all',setJournalMode=v=>pendingNavigation.push(['mode',v]),setFilter=v=>pendingNavigation.push(['filter',v]),setProviderView=v=>pendingNavigation.push(['view',v]);
   document.addEventListener('click',event=>{const openPendingBookings=event.target.closest('[data-open-pending-bookings]');
     ${source.slice(source.indexOf('  if (openPendingBookings) {'),source.indexOf('  if (reportPeriodButton) {',source.indexOf('  if (openPendingBookings) {')))}
@@ -224,6 +225,13 @@ try{
     assert.match(await page.locator('#reportRetentionConditions').innerText(),/последнего завершённого визита.*предыдущего обращения.*согласие.*отсутствие предстоящей записи/);
     assert.doesNotMatch(await page.locator('#reportRetentionConditions').innerText(),/45 дн|90 дн/,'Normalized fallback values must not be presented as confirmed server thresholds');
     await capture('retention','.report-retention');
+    assert.match(await page.locator('#reportRetentionConditions').innerText(), /вручную.*не подтверждают доставку/);
+    await page.evaluate(()=>{retentionController.payload.deliveries=Array.from({length:100},(_,i)=>({status:i===0?'sent':i===1?'prepared':'cancelled'}));renderReportRetention();});
+    assert.match(await page.locator('.report-retention .report-scope-note').innerText(),/последние 100 по дате подготовки/);
+    assert.match(await page.locator('.report-retention-list article').last().innerText(),/Отметки об отправке\s*1/);
+    assert.equal(await page.locator('#reportRetentionPrepared').innerText(),'1');
+    await page.evaluate(()=>{retentionController.payload.deliveries=[];renderReportRetention();});
+    assert.doesNotMatch(await page.locator('.report-retention .report-scope-note').innerText(),/последние 100/);
     await page.evaluate(()=>{retentionController.payload.organization_id='other-org';renderReportRetention();});
     assert.doesNotMatch(await page.locator('#reportRetentionConditions').textContent(),/45 дн|90 дн/);
     assert.equal(await page.locator('#reportRetentionEligible').textContent(),'—');
@@ -285,7 +293,9 @@ try{
     await page.locator('[data-report-team-metric="payroll"]').click();
     assert.match(await page.locator('#reportPerformersList').innerText(),/-321 ₽/);
     await page.evaluate(()=>{reportTeamAnalyticsState.rows[0].payroll_rub=null;renderReportTeamRows([]);});
-    assert.match(await page.locator('#reportPerformersList').innerText(),/Схема начисления не задана/);
+    assert.match(await page.locator('#reportPerformersList').innerText(),/Нет данных за период/);
+    assert.match(await page.locator('#reportTeamMetricNote').innerText(), /Начислено за период.*Выплаты не вычитаются/);
+    assert.doesNotMatch(await page.locator('#reportPerformersList').innerText(), /Схема начисления не задана/);
     await page.evaluate(async()=>{window.savedTeamState=reportTeamAnalyticsState;window.savedRpc=db.rpc;db.rpc=async()=>({data:null,error:{code:'network_error'}});await actualLoadReportTeamAnalytics({start:'2026-08-01',end:'2026-08-31'});});
     assert.match(await page.locator('#reportPerformersList').innerText(),/Не удалось загрузить показатели/);
     assert.doesNotMatch(await page.locator('#reportPerformersList').innerText(),/2,5 ч|-321|99999/,'Failed period change must clear prior personal metrics');

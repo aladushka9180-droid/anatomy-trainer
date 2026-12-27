@@ -70,7 +70,7 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1164';
+    const url = file + '?v=1165';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
@@ -189,7 +189,7 @@ function providerStatusThemeRequests(release) {
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1164",
+      "request": "client-profile-card.js?v=1165",
       "bytes": 12236,
       "sha256": "54549e625a1ecd879be331d61049b951842a9d3a8f450f2175253be74f0dbadc"
     },
@@ -200,8 +200,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1164' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1164' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1165' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1165' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
