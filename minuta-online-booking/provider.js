@@ -13952,6 +13952,11 @@ if (existingMove) {
   showFormError('#clientIdentityError', existingMove.message);
   return;
   }
+if (newPhone !== oldPhone && typeof batchBookingsController !== 'undefined'
+    && [oldPhone, newPhone].some(phone => batchBookingsController?.hasPendingForPhone?.(phone, userId, generation))) {
+  showFormError('#clientIdentityError', 'Смена номера приостановлена. Проверьте результат пакетной записи для этих номеров.');
+  return;
+}
 if (newPhone !== oldPhone && [oldPhone, newPhone].some(phone => clientIdentityMetadataBusy(phone, userId, generation))) {
   showFormError('#clientIdentityError', 'Дождитесь сохранения заметок и меток и повторите смену номера.');
   return;
@@ -18921,6 +18926,7 @@ async function ensureOrganizationFeature(sectionId) {
 }
 
 batchBookingsController = window.MinutaBatchBookings?.createController ? window.MinutaBatchBookings.createController({
+  normalizePhone, phoneMoveLocked:phone => Boolean(clientIdentityLock(phone)),
   db, $, escapeHtml, notify, requireWrites,
   getCurrentUser: () => currentUser,
   getSessionGeneration: () => sessionGeneration,

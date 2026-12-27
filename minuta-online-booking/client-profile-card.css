@@ -72,6 +72,7 @@
 .profile-card-visit p {margin:8px 0 2px;font-size:15px;line-height:1.5;color:var(--theme-ink);}
 .profile-card-history-more {width:100%;min-height:44px;margin:12px 0;}
 .profile-card-empty {color:var(--theme-muted);font-size:14px;padding:20px 0;}
+.provider-body[data-provider-theme][data-provider-layout] #batchBookingError.form-error {color:#a13835!important;font-size:12px!important;line-height:1.5;}
 @media(max-width:760px) {
  .provider-body[data-provider-theme][data-provider-layout] .client-profile.client-profile-card {padding:16px;}
  .provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-head {grid-template-columns:142px minmax(0,1fr);gap:10px;}
