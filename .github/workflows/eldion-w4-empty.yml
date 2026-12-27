@@ -1,0 +1,56 @@
+name: W4 synthetic service isolation
+on:
+  push:
+    branches: ['codex/w4-services-fe6279-*']
+    paths: ['.github/workflows/eldion-w4-empty.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-w4-services-fe6279-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/w4-services-fe6279-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Check only the isolated public fixtures
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_REF == "refs/heads/codex/w4-services-fe6279-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push && $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_SHA="$GITHUB_SHA" /bin/bash --noprofile --norc -euo pipefail <<'QUAL'
+          umask 077
+          [[ "$(git rev-list --parents -1 HEAD)" == "$GITHUB_SHA fe627986cf49871345d0a4833e157e49100f8644" ]]
+          d=.github/scripts/w4-empty
+          w=.github/workflows/eldion-w4-empty.yml
+          files=("$d/health.py" "$d/isolate.py" "$d/loopback.py" "$d/probe.py" "$d/probes.json" "$d/supervise.py" "$w")
+          [[ "$(git diff-tree -r --no-commit-id --name-status --no-renames HEAD)" == "$(printf 'A\t%s\n' "${files[@]}")" ]]
+          git diff --quiet HEAD --
+          for p in "${files[@]}";do
+            [[ -f "$p" && ! -L "$p" && "$(git ls-files -s -- "$p"|cut -d' ' -f1)" == 100644 ]]
+            [[ "$(git rev-parse "HEAD:$p")" == "$(git hash-object --no-filters "$p")" ]]
+          done
+          echo "c6c338f67bbf3b0ef22cdf346a51ac3f45f0b68d565023a23c416913bf2b7856  .github/scripts/w4-empty/probe.py" | sha256sum --status -c
+          echo "754ef45637dd9511cecc31ea1b93ae3066d815e1ee3d4bc02b462945203244fc  .github/scripts/w4-empty/health.py" | sha256sum --status -c
+          echo "320a20f720ab544dc6cda33697412c3d1fb18dfaf1bf23d118548b9096046dc5  .github/scripts/w4-empty/loopback.py" | sha256sum --status -c
+          echo "3e9a4031689d380c27aa643f1f08731ff7c5fc3ec41dac486c9630542786f3c8  .github/scripts/w4-empty/probes.json" | sha256sum --status -c
+          echo "e5d29b22c615016d3fe423f22662a873582ec7dcd171a8174b8b7d59f493b96b  .github/scripts/w4-empty/isolate.py" | sha256sum --status -c
+          echo "eb13fc72f821aa9bf187ce8aee91961162e2cd74cbccb303c80c37ed1d0e41fd  .github/scripts/w4-empty/supervise.py" | sha256sum --status -c
+          exec env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -S -B "$PWD/$d/supervise.py" --empty-only
+          QUAL
