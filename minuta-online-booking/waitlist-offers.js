@@ -1,6 +1,6 @@
 (function (global) {
   'use strict';
-  const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value || '');
+  const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
   const labels = { offered:'Предложено', accepted:'Принято', expired:'Истекло', busy:'Уже занято' };
   const reasons = { deadline:'Срок предложения истёк.', request_closed:'Заявка закрыта или отменена.', service_terms_changed:'Условия услуги изменились. Попросите новое предложение.', slot_busy:'Это время уже занято. Попросите другое предложение.' };
   function samaraInputToISO(value) {
@@ -22,24 +22,34 @@
       || !/^\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value.bookingTime || '') || !Number.isFinite(Date.parse(value.expiresAt))
       || !Number.isInteger(value.priceRub) || value.priceRub<0 || !Number.isInteger(value.durationMinutes) || value.durationMinutes<=0)
       throw new Error('offer_response_invalid');
-    if (value.state==='accepted' && (!uuid(value.booking?.manageToken) || !uuid(value.booking?.requestId) || !value.booking?.bookingCode))
+    if (value.state==='accepted' && (!uuid(value.booking?.manageToken) || !uuid(value.booking?.requestId) ||
+        typeof value.booking?.bookingCode !== 'string' || !value.booking.bookingCode.trim() ||
+        !['new','confirmed','cancelled'].includes(value.booking.status)))
       throw new Error('offer_response_invalid');
     return value;
   }
   async function rpc(db,name,args) { const {data,error}=await db.rpc(name,args); if(error) throw error; return data; }
   function client({db,offer,token,render}) {
-    let running=false,latest=null;
+    let running=false,latest=null,revision=0;
     if(!uuid(offer) || !uuid(token)) throw new Error('invalid_offer_link');
     async function invoke(accept) {
       if(running || (accept && latest?.state!=='offered')) return;
-      running=true; render({loading:true,offer:latest});
+      const current = ++revision;
+      // Only a completed read may reconcile the offer with the current request.
+      running=true; render({loading:true});
       try {
         const value=validOffer(await rpc(db,accept?'accept_minuta_waitlist_offer_v196':'get_minuta_waitlist_offer_v196',{p_offer:offer,p_token:token}),offer);
+        if (current !== revision) return;
         latest=value; render({offer:value}); return value;
-      } catch { latest=null; render({error:accept?'Результат принятия не подтверждён. Обновите предложение перед повтором.':'Не удалось проверить предложение. Повторите загрузку.'}); }
-      finally { running=false; }
+      } catch {
+        if (current !== revision) return;
+        latest=null; render({error:accept?'Результат принятия не подтверждён. Обновите предложение перед повтором.':'Не удалось проверить предложение. Повторите загрузку.'}); }
+      finally { if (current === revision) running=false; }
     }
-    return {load:()=>invoke(false),accept:()=>invoke(true)};
+    return {
+      load:()=>invoke(false), accept:()=>invoke(true),
+      invalidate() { revision++; running=false; latest=null; }
+    };
   }
   function employee({db,request,newUUID}) {
     let pending=null,running=false;
