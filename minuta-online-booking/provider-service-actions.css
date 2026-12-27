@@ -315,12 +315,12 @@ body.provider-body #bookingSheet:not([hidden]):has(#serviceEditForm) {
 /* Eldion Signature. The empty and synchronizing catalog keeps its existing onboarding. */
 .sig-lotus,.sig-tools,.sig-head,.sig-none { display:none; }
 body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provider-view.sig-catalog[data-provider-panel=services]:has(.service-card) {
-  --sig-ink:#14392f; --sig-muted:#53685e; --sig-line:#e8ece6;
+  --sig-ink:#14392f; --sig-muted:#445f54; --sig-line:#e8ece6;
   --sig-price:clamp(110px,10vw,155px);
   --sig-time:clamp(115px,12vw,175px);
   --sig-actions:245px;
   --sig-green:#124837;
-  color:var(--sig-ink); background:#f8f7f1!important; padding:0 clamp(12px,1.6vw,28px) 25px;
+  color:var(--sig-ink); background:#f5f8f6!important; padding:0 clamp(12px,1.6vw,28px) 25px;
   border-radius:23px; container-type:inline-size;
   & > .view-title {
     display:flex!important; flex-wrap:wrap; gap:12px!important;
@@ -328,36 +328,41 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
     margin:0!important; padding:18px 0 0!important;
     background:transparent!important; border:0!important; box-shadow:none!important;
   }
-  & .view-title :is(.sig-lotus,.sig-brand) { display:none!important; }
-  & .view-title h2 { font:400 40px/1.2 "Palatino Linotype",Georgia,serif!important; color:var(--sig-ink)!important; letter-spacing:-1.6px; margin:0; }
+  & .view-title :is(.sig-more,.sig-brand) { display:none!important; }
+  & .view-title h2 .sig-lotus { display:inline-block; width:.85em; height:.85em; vertical-align:-.08em; color:#a77933; margin-right:.25em; }
+  & .view-title h2 { font:400 37px/1.2 "Palatino Linotype",Georgia,serif!important; color:var(--sig-ink)!important; letter-spacing:-1.6px; margin:0; }
   & #servicesCount, & .view-title button::after, & .view-title button::before { display:none!important; }
   & .view-title-actions { display:flex!important; align-items:center!important; flex-wrap:wrap; gap:9px!important; width:auto!important; max-width:100%; min-width:0; }
   & .view-title-actions :is(.catalog-start,.catalog-price) { display:contents!important; }
   & .view-title-actions :is(#openPriceList,#openServiceOffers,button.primary[data-open-service-creator]) {
     display:inline-flex!important; align-items:center!important; justify-content:center!important; flex:0 1 auto;
     font:600 13px/1.3 "Segoe UI",sans-serif!important; width:auto!important; min-width:0!important;
-    padding:9px 14px!important; min-height:42px!important; height:auto!important; max-width:100%!important;
-    margin:0!important; gap:7px!important; color:#fffdf4!important; background:#174438!important;
-    border:1px solid #ffffff42!important; border-radius:24px!important; box-shadow:none!important;
-    &:hover { filter:brightness(1.13); }
+    padding:9px 10px!important; min-height:42px!important; height:auto!important; max-width:100%!important;
+    margin:0!important; gap:7px!important; color:var(--sig-muted)!important; background:transparent!important;
+    border:1px solid transparent!important; border-radius:24px!important; box-shadow:none!important;
+    &:hover { background:white!important; border-color:#dce7df!important; }
     & span { color:inherit!important; display:inline!important; }
   }
-  & .view-title-actions .catalog-start :is(#openPriceList,button.primary[data-open-service-creator]) { background:linear-gradient(115deg,#f6e6c2,#e6cb90)!important; color:#14392f!important; font-weight:700!important; }
+  & .view-title-actions .catalog-start :is(#openPriceList,button.primary[data-open-service-creator]) { background:linear-gradient(115deg,#f6e6c2,#e6cb90)!important; color:#14392f!important; font-weight:700!important; padding-inline:16px!important; border-color:#ddbb78!important; }
   & .view-title-actions .catalog-start button.primary :is(span,svg) { color:#14392f!important; }
   & .view-title-actions :is(#openPriceList,#openServiceOffers) .sig-ico { width:17px; height:17px; flex:none; color:inherit; }
   & .view-title-actions .catalog-start:disabled button { opacity:.65!important; }
-  & .service-sort { color:var(--sig-green)!important; min-height:40px; font-size:12px; background:transparent!important; }
+  & .service-sort { color:var(--sig-green)!important; min-height:44px; font-size:13px; background:white!important; border:1px solid #dfe8df; border-radius:24px; padding:0 12px; }
+  & .service-sort[aria-pressed=true] { background:#e1efe7!important; }
   & .sig-tools,& .sig-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
-  & .sig-tools { margin:18px 0; justify-content:space-between; gap:9px; }
-  & .sig-tools input { width:min(100%,245px)!important; height:40px!important; min-height:40px!important; padding:0 16px!important; color:#14392f!important; background:white!important; border:1px solid #dfe8df!important; border-radius:25px!important; font-size:14px; }
+  & .sig-tools { margin:18px 0; gap:9px; }
+  & .sig-search { display:flex; align-items:center; margin:0 0 0 auto; position:relative; width:min(100%,235px); min-width:0; }
+  & .sig-search svg { position:absolute; left:14px; width:17px; height:17px; pointer-events:none; color:var(--sig-muted); }
+  & .sig-tools input { width:100%!important; height:44px!important; min-height:44px!important; margin:0!important; padding:0 12px 0 39px!important; color:#14392f!important; background:#fcfdfc!important; border:1px solid #dfe8df!important; border-radius:25px!important; font-size:14px; }
+  & .sig-tools input:focus { background:white!important; border-color:var(--sig-green)!important; box-shadow:0 0 0 3px #145c4320!important; }
   & .sig-tools input::placeholder { color:#52695f!important; opacity:1; }
   & .sig-tabs button,& .sig-head button,& .sig-pencil {
     display:inline-flex; align-items:center; justify-content:center; width:auto; min-width:0; min-height:38px; height:auto;
     padding:0 12px; border:0!important; border-radius:22px; background:transparent!important; box-shadow:none!important; color:var(--sig-muted)!important; font-size:13px; font-weight:600; white-space:pre;
   }
   & .sig-tabs button[aria-pressed=true] { color:white!important; background:#113e33!important; }
-  & .service-catalog:has(.service-card) { background:white!important; border:1px solid #ebe9df!important; border-radius:20px!important; box-shadow:0 2px 4px #2d493905,0 8px 16px #1d342907,0 20px 36px -14px #1e362616!important; display:block; }
-  & .sig-head { display:grid; grid-template-columns:1fr var(--sig-time) var(--sig-price) var(--sig-actions); align-items:center; min-height:48px; padding:0 12px 0 56px; background:#fcfcf8; border-radius:20px 20px 0 0; }
+  & .service-catalog:has(.service-card) { background:white!important; border:1px solid #dce7df!important; border-radius:20px!important; box-shadow:0 6px 20px #12392706!important; display:block; }
+  & .sig-head { display:grid; grid-template-columns:1fr var(--sig-time) var(--sig-price) var(--sig-actions); align-items:center; min-height:48px; padding:0 12px 0 56px; background:#faf7ef; border-radius:20px 20px 0 0; }
   & .sig-head button,& .sig-head span { font-size:12px; font-weight:600; color:var(--sig-muted); padding:0; justify-content:flex-start; }
   & .sig-head button::after { content:attr(data-dir); margin-left:7px; opacity:.7; }
   & .sig-head button:last-of-type { justify-content:flex-end; }
@@ -366,7 +371,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
   & #serviceManageList { gap:0!important; padding:0!important; }
   & #serviceManageList .service-card {
     display:grid!important; align-items:center; grid-template-columns:44px minmax(0,1fr) var(--sig-actions);
-    padding:0 12px; min-height:64px; border:0!important; border-top:1px solid var(--sig-line)!important; border-radius:0!important; background:transparent!important;
+    padding:0 12px; min-height:79px; border:0!important; border-top:1px solid var(--sig-line)!important; border-radius:0!important; background:transparent!important;
     transition:background .18s; content-visibility:visible;
     &:last-child { border-radius:0 0 20px 20px!important; }
     &:hover,&:focus-within,&.sig-selected,&.service-drag { background:#eff6f0!important; }
@@ -378,18 +383,25 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
     & .service-info>div { display:grid; grid-template-columns:minmax(0,1fr) calc(var(--sig-time) + var(--sig-price)); align-items:center; width:100%; gap:0; }
     & .service-info strong { color:var(--sig-ink)!important; font-size:calc(15.5px + var(--provider-text-step,0px)); font-weight:600; line-height:1.35; padding-right:8px; overflow-wrap:anywhere; }
     & .service-info small { display:grid; grid-template-columns:var(--sig-time) var(--sig-price); align-items:center; gap:0; margin:0; font-size:11px; color:var(--sig-muted)!important; }
-    & .service-info small b { grid-column:2; grid-row:1; text-align:right; color:var(--sig-ink)!important; font-weight:700; font-size:calc(17px + var(--provider-text-step,0px)); font-variant-numeric:tabular-nums; white-space:normal; }
+    & .service-info small b { grid-column:2; grid-row:1; text-align:right; color:var(--sig-ink)!important; font-weight:700; font-size:calc(18px + var(--provider-text-step,0px)); font-variant-numeric:tabular-nums; white-space:normal; }
+    & .service-info small b em { font:450 .88em "Segoe UI",sans-serif; }
     & .service-info small span { grid-column:1; grid-row:1; background:transparent; color:var(--sig-muted)!important; padding:0; font-size:13px; }
     &.inactive .service-info :is(strong,b) { color:var(--sig-muted)!important; }
     & .manage-actions { grid-column:3; grid-row:1; display:flex; align-items:center; flex-direction:row; width:100%; justify-content:flex-end; }
     & .service-visibility-toggle { flex-direction:row; flex:1; gap:7px; }
     & .service-visibility-toggle span { display:inline; font-size:12px; color:var(--sig-green)!important; font-weight:500; }
-    & .service-visibility-toggle i { background:#196349!important; flex:none; box-shadow:inset 0 1px 3px #072a2045; }
-    & .service-visibility-toggle i::before { transition:transform .24s; }
+    & .service-visibility-toggle i { width:32px; height:18px; padding:2px; background:#196349!important; flex:none; box-shadow:inset 0 1px 3px #072a2045; }
+    & .service-visibility-toggle i::before { width:14px; height:14px; box-shadow:0 1px 3px #06251955; }
+    &:not(.inactive) .service-visibility-toggle i::before { transform:translateX(14px); }
+    @media(prefers-reduced-motion:no-preference) {
+      & .service-visibility-toggle i { transition:background .19s; }
+      & .service-visibility-toggle i::before { transition:transform .19s cubic-bezier(.25,.8,.2,1); }
+      & :is(.sig-pencil,summary,.service-grip) { transition:opacity .18s; }
+    }
     &.inactive .service-visibility-toggle i { background:#81968b!important; }
     & .sig-pencil,& .service-more summary { width:44px; height:44px; padding:0; opacity:.73; color:var(--sig-muted)!important; }
     & .service-more summary .ui-icon { background:none!important; width:26px; height:26px; }
-    &:hover :is(.sig-pencil,summary,.service-grip) { opacity:1; }
+    &:is(:hover,:focus-within) :is(.sig-pencil,summary,.service-grip) { opacity:1; }
     &.sig-archived :is(.sig-pencil,.service-visibility-toggle) { display:none!important; }
   }
   & #serviceManageList.is-sorting .manage-actions { visibility:hidden; }
@@ -399,31 +411,56 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
     & .service-catalog { --sig-actions:205px; --sig-price:100px; --sig-time:105px; }
     & #serviceManageList .service-card .service-info strong { font-size:14px; }
   }
-  @container(max-width:675px) {
+  @container(max-width:710px) {
+    & .view-title { display:grid!important; grid-template-columns:minmax(0,1fr) auto auto!important; gap:7px!important; }
+    & .view-title h2 { font-size:clamp(21px,7.6cqi,29px)!important; letter-spacing:-.9px; white-space:nowrap; }
+    & .view-title-actions { display:contents!important; }
+    & .view-title-actions .sig-more { display:block!important; grid-area:1/3; width:44px!important; min-width:0!important; min-height:44px; padding:0; color:var(--sig-green); background:white; border:1px solid #dce7df; border-radius:14px; }
+    & .view-title-actions .catalog-start button.primary[data-open-service-creator] { grid-area:1/2; min-height:44px!important; border-radius:14px!important; padding:8px 10px!important; }
+    & .view-title-actions .catalog-start button.primary span { font-size:0!important; }
+    & .view-title-actions .catalog-start button.primary span::before { content:"Добавить"; font:650 13px "Segoe UI",sans-serif; }
+    & .view-title-actions :is(#openPriceList,#openServiceOffers) { grid-area:auto / 1 / auto / -1; justify-self:start; }
+    & .view-title-actions:has(.sig-more[aria-expanded=false]) :is(#openPriceList,#openServiceOffers) { display:none!important; }
     & .sig-head { display:none; }
-    & .view-title-actions { justify-content:flex-start!important; }
-    & #serviceManageList .service-card:first-child { border-top:0!important; border-radius:20px 20px 0 0!important; }
-    & .sig-tools input { width:100%!important; font-size:16px; }
-    & .sig-tabs button { font-size:12px; padding:0 7px; }
-    & .view-title h2 { font-size:33px!important; }
-    & .view-title-actions :is(#openPriceList,#openServiceOffers,button.primary[data-open-service-creator]) { font-size:12px!important; padding:8px 11px!important; }
+    &:has(.sig-more[aria-expanded=true]) .sig-head { display:flex; justify-content:space-around; padding:0; border-radius:14px; margin-bottom:8px; }
+    & .sig-head span { display:none; }
+    & .sig-tools { gap:8px; margin:14px 0 10px; }
+    & .sig-search { flex:1; order:-2; }
+    & .service-sort { order:-1; padding:0 9px; }
+    & .sig-tools input { font-size:16px; border-radius:14px!important; }
+    & .sig-tabs { width:100%; justify-content:space-between; }
+    & .sig-tabs button { font-size:13px; padding:0 6px; min-height:44px; }
+    & .sig-tabs button[aria-pressed=true] { background:transparent!important; color:var(--sig-green)!important; box-shadow:inset 0 -3px var(--sig-green)!important; border-radius:0; }
+    & .service-catalog:has(.service-card) { border:0!important; background:transparent!important; box-shadow:none!important; }
+    & #serviceManageList { gap:8px!important; }
     & #serviceManageList .service-card {
-      grid-template-columns:26px minmax(0,1fr) 102px; padding:5px 7px;
-      & .service-grip { width:26px; }
-      & .service-info>div { display:block; }
-      & .service-info small { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:5px; }
-      & .service-info small b { font-size:15px; }
-      & .service-info small span { font-size:12px; }
-      & .manage-actions { display:grid; grid-template-columns:50px 50px; }
-      & .service-visibility-toggle { grid-area:2/1/3/3; gap:4px; }
-      & .service-visibility-toggle span { font-size:11px; }
+      grid-template-columns:minmax(0,1fr); padding:11px 5px 2px 15px; min-height:80px;
+      border:1px solid #dce7df!important; border-radius:18px!important; background:white!important; box-shadow:0 3px 9px #0e372909;
+      & .service-grip,& .sig-pencil { display:none; }
+      & .service-info { grid-column:1; padding:0; }
+      & .service-info>div { grid-template-columns:minmax(0,1fr) fit-content(45%); align-items:start; }
+      & .service-info strong { font-size:calc(15px + var(--provider-text-step,0px)); text-wrap:pretty; }
+      & .service-info small { display:contents; }
+      & .service-info small b { font-size:calc(18px + var(--provider-text-step,0px)); line-height:1.28; padding-right:10px; overflow-wrap:anywhere; }
+      & .service-info small span,& .service-info small div { grid-column:1/-1; grid-row:auto; margin-right:149px; min-height:44px; overflow-wrap:anywhere; white-space:normal; }
+      & .service-info small div { min-height:0; grid-row:2; margin-right:0; }
+      & .manage-actions { position:absolute; bottom:2px; right:5px; width:144px; }
+      & .service-visibility-toggle { gap:5px; }
+      & .service-visibility-toggle span { font-size:12px; }
       & .service-visibility-toggle[aria-busy=true] i { display:none; }
-      & .service-visibility-toggle i { width:32px; height:18px; padding:2px; }
-      & .service-visibility-toggle i::before { width:14px; height:14px; }
-      &:not(.inactive) .service-visibility-toggle i::before { transform:translateX(14px); }
-      & :is(.sig-pencil,.service-more) { justify-self:center; }
-      & .service-more { grid-column:2; }
     }
+    & #serviceManageList.is-sorting .service-card {
+      grid-template-columns:44px minmax(0,1fr); padding-left:0;
+      & .service-grip { display:grid; }
+      & .service-info { grid-column:2; }
+      & .service-info small span { margin-right:0; }
+    }
+  }
+  @container(max-width:305px) {
+    & .view-title-actions .catalog-start button.primary[data-open-service-creator] { width:44px!important; }
+    & .view-title-actions .catalog-start button.primary span::before { content:none; }
+    & .sig-tabs button { font-size:12px; padding:0 3px; }
+    & .service-sort { font-size:12px; padding:0 6px; }
   }
 }
 .service-actions-layer .service-actions-menu .sig-action { color:var(--theme-ink); background:transparent; }

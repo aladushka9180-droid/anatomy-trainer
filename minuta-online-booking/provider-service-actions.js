@@ -281,7 +281,7 @@ if (!list.querySelector('.service-card')) {
   const panel=list.closest?.(PANEL_SELECTOR);
   if (panel?.classList.contains('sig-catalog')) {
     panel.classList.remove('sig-catalog');
-    panel.querySelectorAll('.sig-lotus,.sig-head,.sig-tools,.sig-none,.sig-ico,.service-sort').forEach(el=>el.remove());
+    panel.querySelectorAll('.sig-lotus,.sig-head,.sig-tools,.sig-none,.sig-ico,.sig-more,.service-sort').forEach(el=>el.remove());
     const mark=panel.querySelector('.sig-brand');
     if (mark) {mark.textContent='Каталог';mark.classList.remove('sig-brand');}
   }
@@ -395,14 +395,25 @@ function renderCards(list, userId, services, money, duration, writable) {
     const details = row.querySelector('.service-more');
     const minute = Number(item.duration_minutes) === 1;
     const price = document.createElement('b');
-    price.textContent = money(item.price_rub) + (minute ? '/мин' : '');
+    const amount = money(item.price_rub);
+    price.textContent = amount.replace(/₽$/, '');
+    if (amount.endsWith('₽')) {
+      const unit = document.createElement('em');
+      unit.textContent = '₽';
+      price.append(unit);
+    }
+    if (minute) price.append('/мин');
     const time = document.createElement('span');
     const minutes = Number(item.duration_minutes);
     time.textContent = minute ? 'Обычно ' + duration(item.id) + ' мин' :
       [minutes>=60?Math.floor(minutes/60)+' ч':'',minutes%60?minutes%60+' мин':''].filter(Boolean).join(' ');
     const ready = meta.textContent.endsWith('Карточка заполнена');
     meta.replaceChildren(price,time);
-    if (ready) meta.append('Карточка заполнена');
+    if (ready) {
+      const badge = document.createElement('div');
+      badge.textContent = 'Карточка заполнена';
+      meta.append(badge);
+    }
     row.classList.add('service-card');
     toggle.setAttribute('role','switch');
     toggle.setAttribute('aria-checked',String(Boolean(item.active)));
@@ -502,7 +513,15 @@ function signatureCatalog(panel,list,userId,services,ids,sort,duration) {
   const filtered = () => Boolean(state.query || state.filter !== 'all' || state.sort);
   panel.classList.add('sig-catalog');
   if (!title.querySelector('.sig-lotus')) {
-    title.insertAdjacentHTML('beforeend',lotus());
+    title.querySelector('h2')?.insertAdjacentHTML('afterbegin','<svg class="sig-lotus" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"><path d="M12 20C7 15 7 8 12 2c5 6 5 13 0 18ZM12 20C4 20 2 15 1 9c5 1 9 5 11 11Zm0 0c8 0 10-5 11-11-5 1-9 5-11 11ZM5 10 4 5q3 1 5 4m10 1 1-5q-3 1-5 4M8 22q4 1 8 0"/></svg>');
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'sig-more';
+    more.setAttribute('aria-label','Действия каталога');
+    more.setAttribute('aria-expanded','false');
+    more.textContent = '•••';
+    more.onclick = () => more.setAttribute('aria-expanded',String(more.getAttribute('aria-expanded')!=='true'));
+    title.querySelector('.view-title-actions').prepend(more);
     for (const [selector,path] of [['#openPriceList','M8 10l8-5M8 14l8 5M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],['#openServiceOffers','M3 3h9l10 10-9 9L3 12ZM8 8h1']]) {
       title.querySelector(selector)?.insertAdjacentHTML('afterbegin','<svg class="sig-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="'+path+'"/></svg>');
     }
@@ -512,10 +531,12 @@ function signatureCatalog(panel,list,userId,services,ids,sort,duration) {
       mark.innerHTML = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><path d="M16 28Q3 27 2 12Q15 14 16 28ZM16 28Q29 27 30 12Q17 14 16 28ZM10 15Q10 9 16 3Q22 9 22 15M16 10V28"/></svg> Eldion · Signature';
     }
   }
+  title.querySelector('.sig-more')?.setAttribute('aria-expanded','false');
   panel.querySelector('.sig-tools')?.remove();
   box.querySelectorAll('.sig-head,.sig-none').forEach(el=>el.remove());
-  title.insertAdjacentHTML('afterend','<div class="sig-tools"><div class="sig-tabs"></div><input type="search" placeholder="Найти услугу" aria-label="Найти услугу"></div>');
+  title.insertAdjacentHTML('afterend','<div class="sig-tools"><div class="sig-tabs"></div><label class="sig-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7"/><path d="m15 15 7 7"/></svg><input type="search" placeholder="Найти услугу" aria-label="Найти услугу"></label></div>');
   const tools = title.nextElementSibling;
+  if (sort.parentNode) tools.append(sort);
   const search = tools.querySelector('input');
   search.value = state.query;
   list.insertAdjacentHTML('beforebegin','<div class="sig-head"><button type="button" data-key="name">Услуга</button><button type="button" data-key="duration_minutes">Время</button><button type="button" data-key="price_rub">Цена</button><span>Онлайн-запись</span></div>');
