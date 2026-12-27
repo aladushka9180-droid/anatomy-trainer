@@ -22,9 +22,15 @@ try {
   assert.match(await page.locator('#waitlistManageActions a').getAttribute('href'),/org=org-a&location=loc-a&service=svc-a/);
   await page.evaluate(()=>window.fail=true);
   await page.locator('#cancelWaitlist').click();
-  await page.waitForFunction(()=>!document.querySelector('#cancelWaitlist').disabled);
+  await page.locator('#waitlistRequestRetry').waitFor({state:'visible'});
+  assert.equal(await page.locator('#cancelWaitlist').isDisabled(),true);
+  assert.equal(await page.locator('#waitlistManageStatus').textContent(),'Нужна проверка');
   assert.match(await page.locator('#toast').textContent(),/Не удалось отменить/);
   await page.evaluate(()=>window.fail=false);
+  await page.locator('#waitlistRequestRetry').click();
+  await page.locator('#waitlistRequestRetry').waitFor({state:'hidden'});
+  assert.equal((await page.evaluate(()=>calls)).filter(name=>name.startsWith('cancel')).length,1);
+  assert.equal(await page.locator('#cancelWaitlist').isEnabled(),true);
   await page.locator('#cancelWaitlist').click();
   await page.locator('#cancelWaitlist').waitFor({state:'hidden'});
   assert.equal(await page.locator('#waitlistManageStatus').textContent(),'Отменена');
