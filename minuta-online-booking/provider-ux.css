@@ -1097,15 +1097,17 @@
 #retentionPanel .retention-toggle>input:checked{background-color:var(--theme-accent,var(--green))!important;border-color:var(--theme-accent,var(--green))!important}
 
 /* Account access */
-#dashboard .provider-brand { gap:6px; flex-wrap:nowrap; flex-shrink:0; }
-#dashboard .provider-brand-copy { width:auto; flex:1 0 max-content; }
-@media (min-width:981px) {
-  /* The compact schedule rail is only 180px wide before its scrollbar. */
-  #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:has(.bpp-personal) {
-    & .provider-brand:has(#logoutButton) { padding-inline:0!important; gap:4px; }
-    & .provider-brand .provider-product-signature-link { margin-left:0!important; }
-    & #logoutButton { min-width:44px; padding-inline:5px; }
+@media (min-width:761px) {
+  #dashboard .provider-sidebar {
+    position:sticky!important; top:12px!important;
+    height:calc(100dvh - 36px)!important; gap:8px;
   }
+  .sidebar-scroll {
+    display:flex; flex-direction:column; flex:1; min-height:0;
+    overflow:auto; scrollbar-width:thin; overscroll-behavior:contain;
+  }
+  .sidebar-scroll>*, .provider-sidebar>:is(.provider-brand,.provider-user) { flex:none; }
+  .bpp-folded .provider-user { grid-template-columns:38px; }
 }
 #dashboard #logoutButton, #dashboard #mobileLogoutButton {
   flex:none; margin:0; min-height:44px; padding:0 9px;

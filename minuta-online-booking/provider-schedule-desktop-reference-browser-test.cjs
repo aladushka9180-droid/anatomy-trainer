@@ -170,7 +170,7 @@ function timelineMarkup() {
         assert.equal(geometry.activeBackground, geometry.themeAccent, `${theme}: активное меню не использует акцент темы (${geometry.desktopAccent})`);
         assert.equal(geometry.activeDateBackground, geometry.themeAccent, `${theme}: дата не использует акцент темы`);
       }
-      assert.equal(geometry.sidebarPosition, 'relative', `${theme}: сайдбар остался sticky`);
+      assert.equal(geometry.sidebarPosition, 'sticky', `${theme}: панель аккаунта не закреплена`);
       assert.equal(geometry.sidebarOverflowY, 'visible', `${theme}: сайдбар сохранил свою прокрутку`);
       assert.equal(geometry.sidebarScrolls, false, `${theme}: сайдбар остался внутренне прокручиваемым`);
       assert.equal(geometry.navFontSize, '14px', `${theme}: мелкий текст навигации`);

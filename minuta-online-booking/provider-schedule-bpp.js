@@ -36,13 +36,18 @@
   dialog.id = 'scheduleLookChoices';
   dialog.setAttribute('aria-labelledby', 'bppLookTitle');
   dialog.innerHTML = '<header><h2 id="bppLookTitle">Оформление</h2><button type="button" aria-label="Закрыть">×</button></header>';
-  const opener = button('Оформление', 'Оформление расписания', () => dialog.showModal());
+  const tools=one('#providerTopbarTools');
+  const opener = button('Оформление', 'Оформление расписания', () => {
+    if(tools?.open){tools.open=false;one('summary',tools).focus();}
+    dialog.showModal();
+  });
   opener.id = 'scheduleLookButton';
   opener.setAttribute('aria-haspopup','dialog');
   opener.setAttribute('aria-controls',dialog.id);
   opener.insertAdjacentHTML('afterbegin',uiIcon('settings'));
   const mobile = matchMedia('(max-width:760px)');
   function placeButton(){
+    opener.removeAttribute('role');
     if (mobile.matches) card.before(opener);
     else one('.view-title-actions',panel).prepend(opener);
   }
@@ -67,9 +72,67 @@
   const summary=one('#bppSummary'), mini=one('#bppMini'), free=one('#bppFree');
   const dateTitle=create('span','bpp-date-title');
   one('.schedule-date-picker',card).append(dateTitle);
+  const dateInput=one('#scheduleDatePicker');
+  dateInput.addEventListener('click',event=>{
+    if(mobile.matches || !personalContext() || !dateInput.showPicker)return;
+    try { dateInput.showPicker();event.preventDefault(); } catch { /* Leave the native date control available. */ }
+  });
   const periodInfo=create('span','bpp-period-info');
   one('.schedule-toolbar>div',card).append(periodInfo);
   const compact = matchMedia('(min-width:1160px)');
+  const sidebar=one('.provider-sidebar'), bar=one('.provider-topbar');
+  const home=document.createComment('schedule header');
+  bar.before(home);
+  const actions=one('.view-title-actions',panel);
+  const collapse=button('','Свернуть меню',()=>{
+    folded=!dashboard.classList.contains('bpp-folded');
+    try { localStorage.setItem('eldion-pro:fold-nav',String(folded)); } catch {}
+    arrangeHeader(true);
+    queueSize();
+  });
+  let folded;
+  try {
+    const saved=localStorage.getItem('eldion-pro:fold-nav');
+    if(saved!==null)folded=saved==='true';
+  } catch {}
+  collapse.id='bppFold';
+  collapse.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9 4v16m6-11-3 3 3 3"/></svg>';
+  one('.provider-brand',sidebar).append(collapse);
+  const messageIcon=one('[data-provider-view="messages"] .nav-icon',sidebar);
+  messageIcon?.insertAdjacentHTML('beforeend','<svg class="bpp-chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8 9 9 0 0 1-3.7-.8L4 20l1.2-4.1A8 8 0 1 1 20 11.5Z"/><path d="M8.5 10h7m-7 3.5h4"/></svg>');
+  const clock=one('#currentTimeLabel');
+  const minute=create('time','bpp-minute');
+  clock.after(minute);
+  function readMinute(){
+    const text=clock.textContent.slice(0,5);
+    if(minute.textContent!==text)minute.textContent=text;
+  }
+  readMinute();
+  new MutationObserver(readMinute).observe(clock,{characterData:true,subtree:true,childList:true});
+  const pinned=matchMedia('(min-width:981px)');
+  function arrangeHeader(personal){
+    const active=personal && !mobile.matches;
+    const fold=active && (folded ?? !pinned.matches);
+    dashboard.classList.toggle('bpp-folded',fold);
+    collapse.title=fold?'Развернуть меню':'Свернуть меню';
+    collapse.setAttribute('aria-label',collapse.title);
+    collapse.setAttribute('aria-expanded',String(!fold));
+    for(const entry of sidebar.querySelectorAll('.provider-nav button,.sidebar-bottom a,.provider-feedback-link')){
+      if(fold && !entry.title){entry.title=entry.querySelector('span:last-of-type')?.textContent.trim()||entry.textContent.trim();entry.dataset.bppHint='';}
+      else if(!fold && entry.hasAttribute('data-bpp-hint')){entry.removeAttribute('title');delete entry.dataset.bppHint;}
+    }
+    if(active){
+      if(bar.parentElement!==actions)actions.prepend(bar);
+      if(!tools.contains(opener)){
+        opener.setAttribute('role','menuitem');
+        one('#providerTopbarToolsMenu').prepend(opener);
+      }
+    }else{
+      if(bar.parentElement===actions)home.after(bar);
+      if(tools.contains(opener)){opener.removeAttribute('role');placeButton();}
+    }
+  }
+  pinned.addEventListener('change',()=>arrangeHeader(personalContext()));
   // Match the native Organization → Sales → Certificates entry and its permissions.
   const certificatePanel=one('#certificateDesignerPanel');
   const certificateNav=one('[data-section-target="certificateDesignerPanel"]');
@@ -124,39 +187,62 @@
   fitDay.hidden=true;
   fitDay.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16M4 21h16M8 9l4-4 4 4M8 15l4 4 4-4M12 5v14"/></svg>');
   one('.journal-mode-toggle',card).before(fitDay);
-  // Minimum separation for the existing 36 px cards and their gutters.
-  let hour=76, minimum=48;
-  if(window.PrimeTimeScheduleGrid)window.PrimeTimeScheduleGrid.desktopHeight=items=>{
-    if(!fit || !personalContext() || mobile.matches || calendarView!=='day')return 76;
-    const {end}=timelineBounds(items);
-    const starts=items.map(row=>minutesFromTime(row.booking_time)).sort((a,b)=>a-b);
-    minimum=48;
+  // The mobile layout returns the same button to the title when it exits.
+  new MutationObserver(()=>{
+    if(!mobile.matches && personalContext() && !tools.contains(opener))arrangeHeader(true);
+  }).observe(actions,{childList:true});
+  // Keep the native minute scale for clicks, keyboard, now marks and drag.
+  // A 15 minute interval needs 36px + gutters even with fit turned off.
+  function separation(rows,end,space){
+    const starts=rows.map(row=>minutesFromTime(row.booking_time)).sort((a,b)=>a-b);
+    let required=0;
     for(let i=0;i<starts.length;i++){
       const gap=(starts[i+1]??end)-starts[i];
-      if(gap>0)minimum=Math.max(minimum,Math.ceil(40*60/gap));
+      if(gap>0)required=Math.max(required,Math.ceil(space*60/Math.max(5,gap)));
     }
-    return Math.min(76,Math.max(minimum,hour));
-  };
+    return required;
+  }
+  const daily={height:76,min:48}, weekly={height:66,min:44};
+  if(window.PrimeTimeScheduleGrid){
+    window.PrimeTimeScheduleGrid.desktopHeight=items=>{
+      if(!personalContext() || mobile.matches || calendarView!=='day')return 76;
+      daily.min=Math.max(48,separation(items,timelineBounds(items).end,40));
+      return Math.max(daily.min,fit?daily.height:76);
+    };
+    window.PrimeTimeScheduleGrid.weekHeight=(byDate,end)=>{
+      if(!personalContext() || mobile.matches || calendarView!=='week')return 66;
+      weekly.min=Math.max(44,...Array.from(byDate.values(),items=>separation(items,end,34)));
+      return Math.max(weekly.min,fit?weekly.height:66);
+    };
+  }
   function sizeDay(){
-    const stage=one('.timeline-stage',board);
+    const week=calendarView==='week';
+    const stage=week?one('.calendar-week-axis',three?threeGrid:board):one('.timeline-stage',board);
     const active=window.PrimeTimeScheduleGrid?.desktopHeight && !mobile.matches && personalContext() &&
-      calendarView==='day' && journalMode==='timeline' && stage;
+      (week || calendarView==='day') && journalMode==='timeline' && stage;
     fitDay.hidden=!active;
     fitDay.setAttribute('aria-pressed',String(fit));
     fitDay.title=fit?'Вернуть обычную высоту часов':'Уместить рабочий день на экране';
     if(!stage || mobile.matches || dashboard.hidden || dashboard.dataset.activeView!=='bookings' || teamCalendarController?.isTeamMode)return;
-    const hours=(Number(stage.dataset.timelineEnd)-Number(stage.dataset.timelineStart))/60;
-    if(!(hours>0))return;
-    hour=76;
+    const scale=week?weekly:daily;
+    const style=stage.parentElement.style;
+    const natural=week?parseFloat(style.getPropertyValue('--calendar-week-height')):Number(stage.dataset.timelineNaturalHeight);
+    const hours=week?natural/parseFloat(style.getPropertyValue('--calendar-week-hour')):(Number(stage.dataset.timelineEnd)-Number(stage.dataset.timelineStart))/60;
+    if(!(hours>0) || !natural)return;
+    const regular=week?66:76;
+    scale.height=regular;
     if(active && fit){
       const top=stage.getBoundingClientRect().top + window.scrollY;
       const available=document.documentElement.clientHeight-top-32;
-      hour=Math.min(76,Math.max(minimum,Math.floor(available/hours)));
-      if(hour*hours>available+1)fitDay.title='Для читаемости записей нужна прокрутка. Нажмите для обычного масштаба.';
+      scale.height=Math.min(regular,Math.floor(available/hours));
+      if(Math.max(scale.min,scale.height)*hours>available+1)fitDay.title='Для читаемости записей нужна прокрутка. Нажмите для обычного масштаба.';
     }
-    if(Math.abs(Number(stage.dataset.timelineNaturalHeight)-hour*hours)<0.1)return;
+    // Appearance changes can keep the existing DOM. Reset its scale too.
+    const target=active?Math.max(scale.height,scale.min):regular;
+    if(Math.abs(natural-target*hours)<0.1)return;
     if(timelineBookingDrag || timelineMovePending || timelineMoveConfirmationPending || scheduleDaySwipe?.active)return;
-    renderBookings();
+    if(three)refresh();
+    else renderBookings();
   }
   function queueSize(){
     if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;sizeDay();});
@@ -286,17 +372,20 @@
     share.className='bpp-share';
     const wait=button('Лист ожидания','',()=>setProviderView('waitlist'));
     wait.className='bpp-link';
+    wait.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>');
     wait.append(create('span','',one('#waitlistBadge:not([hidden])')?.textContent||'›'));
     free.replaceChildren(header,list,share,wait);
     const message=text=>list.replaceChildren(create('small','',text));
     if(!navigator.onLine||!bookingCreationReady||bookingsSnapshotFromCache){message('Доступно после синхронизации');return;}
     if(!scheduleStateForDate(iso).working){message('Выходной');return;}
+    list.setAttribute('aria-busy','true');
     message('Проверяем свободное время…');
     timer=setTimeout(async()=>{
       let result;
       try { result=await window.MinutaProviderAssistant.findGeneralAvailability({date:iso}); }
       catch { result=null; }
       if(ticket!==revision||!personalContext()||selectedDate!==iso||org!==organizationController?.getActiveOrganization()?.id)return;
+      list.removeAttribute('aria-busy');
       if(!result?.ok){
         message(result?.reason==='location_required'?'Выберите филиал в разделе «Свободные окна».':'Не удалось проверить окна');
         share.textContent='Открыть свободные окна';
@@ -331,6 +420,7 @@
   }
   function refresh() {
     const personal=personalContext();
+    arrangeHeader(personal);
     side.hidden=!personal;
     syncCertificate();
     queueSize();
@@ -381,11 +471,12 @@
     for(const node of board.querySelectorAll('.timeline-booking[data-open-booking]')){
       const row=byId.get(node.dataset.openBooking);
       if(!row||isScheduleBlock(row)||row.is_imported_history||node.querySelector('.bpp-price'))continue;
-      if(Number(row.duration_minutes||row.services?.duration_minutes||0)<30)continue;
+      if(Number(row.duration_minutes||row.services?.duration_minutes||0)<=1)continue;
+      node.classList.toggle('bpp-short',parseFloat(node.style.height)<48);
       node.append(create('span','bpp-price',money(reportServiceValue(row))));
     }
     renderSummary(iso,items);
-    if(compact.matches&&calendarView!=='month')renderMini(rows,iso);
+    if(compact.matches&&calendarView==='day')renderMini(rows,iso);
     else mini.replaceChildren();
     windowsFor(iso,items);
   }

@@ -33,6 +33,7 @@ try {
    const snapshot=()=>page.evaluate(()=>JSON.stringify([selectedDate,calendarView,journalMode,allBookings.map(i=>[i.id,i.status,i.booking_date,i.booking_time]),scheduleRows]));
    const switchTo=async look=>{
     if(width<=760 && await view()==='soft' && !await page.locator('#scheduleLookButton').isVisible())await page.click('.md-title');
+    if(width>760 && await view()==='soft')await page.click('#providerTopbarToolsButton');
     await page.click('#scheduleLookButton');
     if(output&&look==='classic')await page.screenshot({path:output+'/chooser-'+width+'.png'});
     await page.click('#scheduleLookChoices [data-booking-look="'+look+'"]');
