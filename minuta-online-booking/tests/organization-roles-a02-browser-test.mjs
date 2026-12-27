@@ -76,7 +76,8 @@ try {
   // v1165 payment, service cards, rewards and statistics: 3,981,735 -> 4,001,011 measured LF bytes; same 62 core assets.
 // v1166 client drafts and organization checks: 4,001,011 -> 4,007,594 LF bytes, same 62 assets.
 // v1169 uses a plain service heading and keeps all 62 assets available offline.
-assert.ok(precacheBytes <= 4_040_159, `Core precache is too large: ${precacheBytes} bytes`);
+// v1174 verified account hints and visible logout: +5994 LF bytes; 62 files, no extra reserve.
+assert.ok(precacheBytes <= 4_045_732, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');

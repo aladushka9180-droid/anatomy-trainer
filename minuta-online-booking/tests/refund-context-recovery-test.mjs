@@ -31,7 +31,8 @@ function declaration(name) {
 }
 const construction = between('const paymentController = ', 'paymentController.bind();', true);
 const history = providerSource.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
-const sessionFunction = history + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
+const loginHints = between('const providerRecentKey =', 'async function logout()');
+const sessionFunction = history + loginHints + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
 const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController', 'clientProfileDetailsState', 'clientBlockRoleAllowed'].map(name => {
@@ -91,6 +92,12 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
           select.value = /<option value="([^"]+)"/.exec(select.innerHTML)?.[1] || '';
         },
       };
+      // The synthetic actors have IDs only. Their login forms and empty hint
+      // list must not be counted as resets of the refund form.
+      if (selector === '#loginForm' || selector === '#providerPhoneLoginForm') element.reset = noOp;
+      if (selector === '#providerRecentLogins') Object.assign(element, {
+        parentElement: { hidden: true }, childElementCount: 0, replaceChildren: noOp
+      });
       elements.set(selector, element);
     }
     return elements.get(selector);
@@ -102,6 +109,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
     providerFourController:null,currentUser: { id: actorA }, sessionGeneration: 1, providerSessionTrust:'verified', activeClientOrganizationId: '',
     displayPreferencesSaveRevision: 0, displayPreferencesSaveTimer: null, synchronizationRetryTimer: null,
     notificationTimer: null, bookingsChannel: null, recoveryMode: false, bookingCreationReady: true,
+    providerLoginCodeRequested: false, resetProviderPhoneLogin: noOp, clearFormError: noOp, closeProviderMobileMore: noOp,
     DEFAULT_DISPLAY_PREFERENCES: {}, DEFAULT_TELEGRAM_CLIENT_SETTINGS: {},
     providerCacheMaintenance: Promise.resolve(), ownServices: [], allBookings: [],
     bookingOutcomes: new Map(), bookingSessionItems: new Map(), bookingColors: new Map(), clientNotes: new Map(),
@@ -115,7 +123,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
         return webcrypto.subtle.digest(...args);
       } } },
       localStorage:{getItem:key=>refundStorage.get(key)??null,setItem:(key,value)=>refundStorage.set(key,value),removeItem:key=>refundStorage.delete(key)},
-      confirm: () => true,
+      confirm: () => true, scrollTo: noOp,
       addEventListener: (type, callback) => {
         if (!windowHandlers.has(type)) windowHandlers.set(type, []);
         windowHandlers.get(type).push(callback);
