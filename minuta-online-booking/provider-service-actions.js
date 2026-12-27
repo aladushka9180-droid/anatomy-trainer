@@ -329,6 +329,9 @@ function visibilityRead(userId) {
     valid:() => account.revision === revision,
     confirm() {
       if (account.revision !== revision) return;
+      // loadOwnServices publishes its verified rows synchronously after confirm().
+      account.fresh = true;
+      queueMicrotask(() => { account.fresh = false; });
       for (const [id,state] of account.locks) {
         if (state === 'checking') account.locks.delete(id);
       }
@@ -379,7 +382,7 @@ function renderCards(list, userId, services, money, duration, writable) {
       if (typeof notify === 'function') notify('Порядок изменён только до обновления списка. Браузер не сохранил настройку.');
     }
   }
-  const signature = signatureCatalog(panel,list,userId,services,ids,sort);
+  const signature = signatureCatalog(panel,list,userId,services,ids,sort,duration);
   rows.forEach((row,i) => {
     const item = services[i];
     const meta = row.querySelector('.service-info small');
@@ -472,7 +475,7 @@ function renderCards(list, userId, services, money, duration, writable) {
 
 // Keep the provider's original controls, write locks and account-specific manual order.
 const catalogViews = new WeakMap();
-function signatureCatalog(panel,list,userId,services,ids,sort) {
+function signatureCatalog(panel,list,userId,services,ids,sort,duration) {
   if (!catalogViews.has(list)) setupServiceDrawer();
   const title = panel.querySelector('.view-title');
   const box = list.parentElement;
@@ -486,7 +489,15 @@ function signatureCatalog(panel,list,userId,services,ids,sort) {
     const saved = JSON.parse(localStorage.getItem(archiveKey) || '[]');
     if (Array.isArray(saved)) archive = new Set(saved);
   } catch { /* Storage is optional for viewing the catalog. */ }
+  const account=visibilityFor(userId);
+  const previousSize=archive.size;
   for (const item of services) if (item.active) archive.delete(String(item.id));
+  if (account.fresh && archive.size!==previousSize) {
+    try { localStorage.setItem(archiveKey,JSON.stringify([...archive])); }
+    catch {
+      if (typeof notify==='function') notify('Не удалось обновить архив на этом устройстве.');
+    }
+  }
   const archived = row => archive.has(ids.get(row));
   const filtered = () => Boolean(state.query || state.filter !== 'all' || state.sort);
   panel.classList.add('sig-catalog');
@@ -549,8 +560,9 @@ function signatureCatalog(panel,list,userId,services,ids,sort) {
     }
     if (state.sort) {
       const key=state.sort;
+      const value=item=>key==='duration_minutes' && Number(item[key])===1 ? duration(item.id) : item[key];
       list.append(...manual.slice().sort((a,b)=>{
-        const x=byRow.get(a)[key], y=byRow.get(b)[key];
+        const x=value(byRow.get(a)), y=value(byRow.get(b));
         return state.direction*(key==='name'?String(x).localeCompare(String(y),'ru'):Number(x)-Number(y));
       }));
     }
@@ -595,12 +607,18 @@ function signatureCatalog(panel,list,userId,services,ids,sort) {
     const copy=action('Дублировать',()=>duplicateService(panel,item,userId));
     action('Поделиться услугой',()=>shareService(edit));
     const archiveAction=action(archived(row)?'Вернуть из архива':'Архивировать',async()=>{
+      if (toggle.disabled || currentUser?.id!==userId || !writesAllowed) return;
       const restore=archived(row);
       if (!restore && item.active) {
-        if (toggle.disabled || typeof toggleServiceVisibility!=='function') return;
+        if (typeof toggleServiceVisibility!=='function') return;
         if (!confirm('Скрыть услугу от клиентов и поместить в архив на этом устройстве?')) return;
         if (!await toggleServiceVisibility(toggle)) return;
-        if (catalogViews.get(list)!==state) return;
+        if (catalogViews.get(list)!==state || currentUser?.id!==userId) return;
+        const live=[...list.querySelectorAll('[data-toggle-service]')].find(el=>el.dataset.toggleService===id);
+        if (!writesAllowed || account.locks.has(id) || !live || live.disabled || live.dataset.active!=='false') {
+          notify('Архив не подтверждён. Обновите список и проверьте видимость услуги.');
+          return;
+        }
       }
       try {
         const saved=JSON.parse(localStorage.getItem(archiveKey)||'[]');
@@ -614,9 +632,15 @@ function signatureCatalog(panel,list,userId,services,ids,sort) {
       if (typeof renderOwnServices==='function') renderOwnServices();
       if (typeof notify==='function') notify(restore?'Возвращено в скрытые услуги':'В архиве на этом устройстве');
     });
-    details.addEventListener('toggle',()=>{
+    const syncActions=()=>{
       archiveAction.disabled=toggle.disabled;
       copy.disabled=!panel.querySelector('[data-open-service-creator]:enabled');
+    };
+    const availability=new MutationObserver(syncActions);
+    details.addEventListener('toggle',()=>{
+      availability.disconnect();
+      if (details.open) availability.observe(toggle,{attributes:true,attributeFilter:['disabled']});
+      syncActions();
     });
   }
   return {decorate,refresh,filtered};
@@ -726,6 +750,9 @@ function setupServiceDrawer() {
     sync();
     form.addEventListener('input',sync,{signal});
     form.addEventListener('change',sync,{signal});
+    form.addEventListener('click',event=>{
+      if (event.target.closest('[data-edit-service-default-duration]')) sync();
+    },{signal});
     const check=event=>{
       if (sheet.hidden || !form.isConnected || initial===snapshot() || document.querySelector('dialog[open]')) return;
       if (event.type==='keydown'?event.key!=='Escape':!event.target.closest('[data-close-booking-sheet]')) return;
