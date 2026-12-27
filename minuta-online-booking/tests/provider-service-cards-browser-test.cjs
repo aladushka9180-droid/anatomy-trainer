@@ -137,12 +137,16 @@ renderOwnServices();
     assert.equal(await order(),'1234');
     await page.locator('.service-sort').click();
     await page.evaluate(()=>{ownServices[0].duration_minutes=1;servicePublicDetails.set('1',{short_description:'Test'});renderOwnServices()});
-    // The new row uses content-visibility:auto. Wait for rendered text, not just DOM insertion.
+    // The row uses content-visibility:auto and its mobile metadata uses display:contents.
+    // Wait for all three visible child boxes, not a box on the metadata wrapper.
     const minute = page.locator('.service-card [data-edit-service="1"] small');
     await minute.scrollIntoViewIfNeeded();
     await page.waitForFunction(() => {
       const el = document.querySelector('.service-card [data-edit-service="1"] small');
-      return el?.getClientRects().length && el.innerText.trim().length > 0;
+      const parts = el && [...el.children];
+      return parts?.length === 3 && parts.every(part =>
+        part.getClientRects().length && part.checkVisibility({ contentVisibilityAuto:true, visibilityProperty:true }) &&
+        part.innerText.trim().length > 0);
     });
     assert.match(await minute.innerText(),/\/мин[\s\S]*60 мин[\s\S]*Карточка заполнена/);
     await screenshot('minute');
