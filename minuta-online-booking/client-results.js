@@ -98,11 +98,16 @@
     return FIELD_DEFINITIONS.reduce((count, [key]) => count + (visibleText(result?.[key]) ? 1 : 0), 0);
   }
 
+  function mediaStorageLabel(item) {
+    if (item.keep_from_cleanup) return 'Сохранено без срока';
+    return item.retention_active ? 'Приватно · автоочистка через 12 месяцев' : 'Хранится приватно';
+  }
+
   function mediaMarkup(result, purpose) {
     const label = purpose === 'after' ? 'после' : 'до';
     const item = result?.media?.find(media => media.purpose === purpose);
     if (item) return `<article class="booking-result-media-item" data-result-media-slot="${purpose}">
-      <div><strong>Фото ${label}</strong><small>${item.retention_active ? 'Приватно · автоочистка через 12 месяцев' : 'Хранится приватно'}</small>${item.retention_managed ? `<label class="client-result-keep"><input type="checkbox" data-client-result-keep="${escapeHtml(item.id)}"${item.keep_from_cleanup ? ' checked' : ''}><span>Сохранить без срока</span></label>` : ''}</div>
+      <div><strong>Фото ${label}</strong><small>${mediaStorageLabel(item)}</small>${item.retention_managed ? `<label class="client-result-keep"><input type="checkbox" data-client-result-keep="${escapeHtml(item.id)}"${item.keep_from_cleanup ? ' checked' : ''}><span>Сохранить без срока</span></label>` : ''}</div>
       <button class="client-result-private-preview" type="button" data-client-result-preview="${escapeHtml(item.id)}">Открыть</button>
     </article>`;
     return `<label class="booking-result-media-item booking-result-file-picker" data-result-media-slot="${purpose}">
@@ -202,6 +207,7 @@
     let accessRevision = 0;
     const savingBookings = new Set();
     const preparingFiles = new Map();
+    const pendingKeep = new Map();
     const pendingFiles = new Map();
     const mediaIndex = new Map();
 
@@ -209,6 +215,18 @@
       try { return isOnline() !== false; } catch { return false; }
     };
     const offlineRemote = () => ({ enabled: false, can_enable: false, unavailable: true, offline: true });
+
+    function accessDenied(error) {
+      return /access_denied|42501|permission|membership|suspended|client_records_disabled/i.test(
+        [error?.code, error?.message].join(' ')) || Number(error?.status || error?.statusCode) === 403;
+    }
+
+    function hideRestrictedResults() {
+      accessRevision += 1;
+      savingBookings.clear();
+      clearClient();
+      notify('Доступ к результатам изменился. Откройте карточку заново для проверки.');
+    }
 
     function message(error) {
       const value = `${error?.code || ''} ${error?.message || error || ''}`;
@@ -438,6 +456,13 @@
         else editor.form.append(replacement);
       }
       replacement.open = wasOpen || editor.expandEditor === true;
+      for (const input of replacement.querySelectorAll('[data-client-result-keep]')) {
+        const pending = pendingKeep.get(input.dataset.clientResultKeep);
+        if (pending) {
+          input.checked = pending.next;
+          input.disabled = true;
+        }
+      }
       editor.result = normalizeResult(result) || normalizeResult({});
       indexMedia();
       refreshEditorSummary();
@@ -450,7 +475,7 @@
       const saving = savingBookings.has(editor.bookingId);
       const fields = editor.form.querySelector('#bookingVisitResultFields fieldset');
       if (fields) fields.disabled = saving;
-      const disabled = saving || !connectionAvailable() || editor.access?.enabled !== true;
+      const disabled = saving || editor.result?.media?.some(item => pendingKeep.has(item.id)) || !connectionAvailable() || editor.access?.enabled !== true;
       submit.disabled = disabled;
       submit.setAttribute('aria-disabled', String(disabled));
       if (!connectionAvailable()) submit.title = 'Подключитесь к интернету, чтобы сохранить приватный результат';
@@ -490,6 +515,7 @@
         indexMedia();
       } catch (error) {
         if (!isCurrent(token)) return;
+        if (accessDenied(error)) return hideRestrictedResults();
         remote = connectionAvailable()
           ? { enabled: false, can_enable: false, unavailable: true, error: message(error) }
           : offlineRemote();
@@ -522,6 +548,7 @@
           || normalizeResult({ booking_id:owner.bookingId });
       } catch (error) {
         if (!current()) return;
+        if (accessDenied(error)) return hideRestrictedResults();
         owner.access = connectionAvailable()
           ? { enabled:false, unavailable:true, error:message(error) } : offlineRemote();
       }
@@ -566,37 +593,57 @@
         stage.replaceChildren(image);
       } catch (error) {
         if (!current()) return;
+        if (accessDenied(error)) return hideRestrictedResults();
         stage.innerHTML = `<p class="is-error" role="alert">${escapeHtml(message(error))}</p>`;
       }
     }
 
     async function setMediaKeep(input) {
       const id = String(input?.dataset?.clientResultKeep || '');
-      const media = mediaIndex.get(id);
-      if (!media?.retention_managed || !requireWrites()) {
-        if (input) input.checked = media?.keep_from_cleanup === true;
+      const owner = editor;
+      const media = owner?.result?.media?.find(item => item.id === id);
+      const pending = pendingKeep.get(id);
+      if (!media?.retention_managed || !owner.form?.contains(input) || !isCurrent(owner.token) ||
+          pending || savingBookings.has(owner.bookingId) || !requireWrites()) {
+        if (input) input.checked = pending?.next ?? (media?.keep_from_cleanup === true);
         return;
       }
-      const token = contextToken(), owner = editor;
-      const next = input.checked === true;
+      const token = contextToken(), next = input.checked === true;
+      const change = { next };
+      pendingKeep.set(id, change);
       input.disabled = true;
+      updateEditorSubmitAvailability();
+      const current = () => isCurrent(token) && pendingKeep.get(id) === change;
       try {
-        await rpc('set_minuta_client_result_media_keep_v171', { p_id: id, p_keep: next });
-        if (!isCurrent(token) || owner !== editor) return;
+        const receipt = await rpc('set_minuta_client_result_media_keep_v171', { p_id: id, p_keep: next });
+        if (!current()) return;
+        if (receipt?.id !== id || receipt.keep_from_cleanup !== next) throw new Error('keep_unconfirmed');
         const update = result => result?.media?.forEach(item => { if (item.id === id) item.keep_from_cleanup = next; });
         rows.forEach(update);
         update(editor?.result);
         indexMedia();
-        renderProfile(profileHost?.open === true);
-        if (editor && !editor.dirty) renderEditor(editor.result);
-        setEditorStatus(next ? 'Фото сохранено без срока.' : 'Для фото снова действует автоочистка через 12 месяцев.');
+        if (profileHost?.open) renderProfile(true);
+        if (owner === editor) {
+          setEditorStatus(next ? 'Фото сохранено без срока.' : media.retention_active
+            ? 'Для фото снова действует автоочистка через 12 месяцев.' : 'Отметка «Сохранить без срока» снята.');
+        }
       } catch (error) {
-        if (!isCurrent(token) || owner !== editor) return;
-        input.checked = media.keep_from_cleanup === true;
-        setEditorStatus(message(error), true);
-        notify(message(error));
+        if (!current()) return;
+        if (accessDenied(error)) return hideRestrictedResults();
+        if (owner === editor) setEditorStatus('Не удалось подтвердить срок хранения. Проверьте фото при повторном открытии.', true);
       } finally {
-        if (input.isConnected) input.disabled = false;
+        if (current()) {
+          pendingKeep.delete(id);
+          // Updating one caption must not replace the other checkbox or a text draft.
+          const active = editor?.result?.media?.find(item => item.id === id);
+          const control = editor?.form?.querySelector('[data-client-result-keep="'+id+'"]');
+          if (control && active) {
+            control.checked = active.keep_from_cleanup;
+            control.disabled = false;
+            control.closest('article').querySelector('small').textContent = mediaStorageLabel(active);
+          }
+          updateEditorSubmitAvailability();
+        }
       }
     }
 
@@ -687,7 +734,9 @@
         return { ok: false, reason: 'offline' };
       }
       if (!isCurrent(editor.token) || editor.access?.enabled !== true) return { ok: false, reason: 'access_unavailable' };
-      if (savingBookings.has(editor.bookingId)) return { ok:false, reason:'saving' };
+      if (savingBookings.has(editor.bookingId) || editor.result?.media?.some(item => pendingKeep.has(item.id))) {
+        return { ok:false, reason:'saving' };
+      }
       if (preparingFiles.size) {
         setEditorStatus('Дождитесь подготовки фотографии.', true);
         return { ok: false, reason: 'media_preparing' };
@@ -761,6 +810,29 @@
         await uploadPendingMedia(operation, returned);
         checkAccess();
         if (!ownsEditor()) return { ok:true, request };
+        // v120 writes have no retention settings. Read those once, never replay a confirmed upload.
+        let settingsUnavailable = false;
+        if (operation.files.length) {
+          try {
+            const info = await rpc('get_minuta_client_result_v171', { p_organization:token.organizationId, p_booking:bookingId });
+            if (!ownsEditor()) return { ok:true, request };
+            if (info?.enabled === false) throw new Error('client_records_disabled');
+            const [fresh] = mergeResultMedia([info?.entry || info?.result].filter(Boolean), info?.media);
+            if (fresh?.id === returned.id) {
+              for (const item of returned.media) {
+                const match = fresh.media.find(row => row.id === item.id && row.purpose === item.purpose);
+                if (match) Object.assign(item, match);
+              }
+            }
+          } catch (error) {
+            if (!ownsEditor()) return { ok:true, request };
+            if (accessDenied(error)) {
+              hideRestrictedResults();
+              return { ok:true, request };
+            }
+            settingsUnavailable = !rpcMissing(error);
+          }
+        }
         editor.dirty = false;
         renderEditor(returned);
         if (client?.phone === phone) {
@@ -769,11 +841,14 @@
           rows.sort((left, right) => `${right.visit_at}${right.updated_at}`.localeCompare(`${left.visit_at}${left.updated_at}`));
           renderProfile(profileHost?.open === true);
         }
-        setEditorStatus('Результат сохранён приватно.');
+        setEditorStatus(settingsUnavailable
+          ? 'Результат сохранён. Откройте визит заново, чтобы проверить срок хранения.'
+          : 'Результат сохранён приватно.');
         notify('Результат сеанса сохранён');
         return { ok: true, result: returned, request };
       } catch (error) {
-        if (ownsEditor()) setEditorStatus(message(error), true);
+        if (ownsEditor() && accessDenied(error)) hideRestrictedResults();
+        else if (ownsEditor()) setEditorStatus(message(error), true);
         return { ok: false, error, pending: true };
       } finally {
         if (accessRevision === access) {
@@ -900,6 +975,7 @@
       pendingSubmit = null;
       pendingFiles.clear();
       preparingFiles.clear();
+      pendingKeep.clear();
       editor?.form?.querySelector('#bookingVisitResultFields')?.remove();
       editor = null;
       mediaIndex.clear();

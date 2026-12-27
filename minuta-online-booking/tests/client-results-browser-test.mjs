@@ -168,6 +168,7 @@ try {
   assert.equal(await page.locator('.booking-result-more').evaluate(element => element.open), false, 'Rare external-use consent stays in Additional');
   assert.equal(await page.locator('[name="client_result_external_consent"]').isVisible(), false, 'External-use consent is hidden until requested');
   assert.equal(await page.locator('[data-booking-result-summary]').innerText(), 'Готово', 'Outer status reflects saved content');
+  assert.equal(await page.locator('[data-result-media-slot="before"] small').innerText(), 'Сохранено без срока');
   const compactHeight = await page.locator('#bookingVisitResultForm').evaluate(element => element.getBoundingClientRect().height);
   assert.ok(compactHeight < 430, `Collapsed typical flow stays compact (${compactHeight}px)`);
   const mediaBeforeDescription = await page.evaluate(() => {
@@ -431,6 +432,44 @@ try {
     return {early,after,locked,saves,repeated:repeated.ok,draft,cleared};
   },{organizationId:ORGANIZATION_ID,bookingId:BOOKING_ID});
   assert.deepEqual(isolated,{early:false,after:'B',locked:true,saves:1,repeated:false,draft:'draft A',cleared:true});
+
+  const retention = await page.evaluate(async ({bookingId,mediaId,resultId}) => {
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const slot=purpose=>form.querySelector('[data-result-media-slot="'+purpose+'"]');
+    const keep=purpose=>slot(purpose).querySelector('[data-client-result-keep]');
+    const read=purpose=>slot(purpose).querySelector('small').textContent;
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    const db=window.__testDb, original=db.rpc, operations=[];
+    const after=mediaId.slice(0,-2)+'44';
+    let release, deny=false;
+    db.rpc=async (name,payload)=>{
+      if(name==='get_minuta_client_result_v171')return {data:{enabled:true,
+        entry:{id:resultId,booking_id:bookingId,private_storage_consent:true},
+        media:[mediaId,after].map((id,i)=>({result_id:resultId,id,object_path:'private/'+id,
+          purpose:i?'after':'before',retention_managed:true,retention_active:i===1}))}};
+      if(name==='set_minuta_client_result_media_keep_v171'){
+        operations.push(payload.p_id);
+        if(deny)return {error:{code:'42501'}};
+        if(payload.p_id===after)await new Promise(ok=>{release=ok;});
+        return {data:{id:payload.p_id,keep_from_cleanup:payload.p_keep}};
+      }
+      return original(name,payload);
+    };
+    window.__controller.mount({form,bookingId,phone:'79991112233',expandEditor:true});await tick();
+    keep('after').click();keep('before').click();await tick();
+    const pending=keep('after').checked && keep('after').disabled;
+    const save=await window.__controller.save();
+    release();await tick();
+    const labels=[read('before'),read('after')];
+    keep('before').click();await tick();
+    const status=form.querySelector('[data-client-result-save-status]').textContent;
+    deny=true;keep('after').click();await tick();
+    const removed=!form.querySelector('[data-client-result-keep]') && !form.querySelector('textarea');
+    db.rpc=original;
+    return {pending,blocked:!save.ok,labels,status,commands:operations.length,removed};
+  },{bookingId:BOOKING_ID,mediaId:MEDIA_ID,resultId:RESULT_ID});
+  assert.deepEqual(retention,{pending:true,blocked:true,labels:['Сохранено без срока','Сохранено без срока'],
+    status:'Отметка «Сохранить без срока» снята.',commands:4,removed:true});
 
   console.log('Client results: private profile/editor/media 390/760/1440 PASS (browser fixture)');
 } finally {
