@@ -1,0 +1,56 @@
+name: W4 synthetic GPG and PostgreSQL transport
+on:
+  push:
+    branches: ['codex/w4-empty-0488e5-*']
+    paths: ['.github/workflows/eldion-w4-empty.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-w4-empty-0488e5-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/w4-empty-0488e5-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Check only the isolated public fixtures
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_REF == "refs/heads/codex/w4-empty-0488e5-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push && $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_SHA="$GITHUB_SHA" /bin/bash --noprofile --norc -euo pipefail <<'QUAL'
+          umask 077
+          [[ "$(git rev-list --parents -1 HEAD)" == "$GITHUB_SHA 0488e57bf89f438218d11f1af2221e7657869e3e" ]]
+          d=.github/scripts/w4-empty
+          w=.github/workflows/eldion-w4-empty.yml
+          files=("$d/W4-data.sql" "$d/gpg/capture_parts.py" "$d/gpg/qualify.py" "$d/gpg/runtime_parts.py" "$d/supervise.py" "$d/transport.py" "$w")
+          [[ "$(git diff-tree -r --no-commit-id --name-status --no-renames HEAD)" == "$(printf 'A\t%s\n' "${files[@]}")" ]]
+          git diff --quiet HEAD --
+          for p in "${files[@]}";do
+            [[ -f "$p" && ! -L "$p" && "$(git ls-files -s -- "$p"|cut -d' ' -f1)" == 100644 ]]
+            [[ "$(git rev-parse "HEAD:$p")" == "$(git hash-object --no-filters "$p")" ]]
+          done
+          echo "492248d3bdeaa4a16311810923387ad236b4103bdc48903aa48d509e7430232f  .github/scripts/w4-empty/gpg/capture_parts.py" | sha256sum --status -c
+          echo "2894d6056a91ad215f9c6e5aafec74da50cbc0bc1ba66fa085baf901be0d1b29  .github/scripts/w4-empty/gpg/qualify.py" | sha256sum --status -c
+          echo "0ba285d77d07e17154affb4a43959c662247ef11353629d02b67451e73caabf8  .github/scripts/w4-empty/gpg/runtime_parts.py" | sha256sum --status -c
+          echo "01d110096c5682818db0918751ee48377e430c7bc77379ceb64e1fcc10aaaf97  .github/scripts/w4-empty/supervise.py" | sha256sum --status -c
+          echo "0a26bab8118e447eaf9a4e60e01107c243e7ffffbc8ff54e4a5fc2f7c480b091  .github/scripts/w4-empty/transport.py" | sha256sum --status -c
+          echo "986c030d246dd1f4b36d51aef0cbad729dd3da8a7dbe866c45207bd0eb4f33f0  .github/scripts/w4-empty/W4-data.sql" | sha256sum --status -c
+          exec env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -S -B "$PWD/$d/supervise.py" --empty-only
+          QUAL
