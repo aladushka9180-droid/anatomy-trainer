@@ -18,7 +18,7 @@ import sys
 import time
 import uuid
 
-SCRIPT_PINS={'eldion-messages-metadata.py': '28db8001a8f2a8151aa257945992ad9ba40e8f117102a5fc2068bce857349239', 'eldion-messages-checkpoint.py': '83d0edf8c9896ba439a07cd1d7ad69973e5ba1fe543714a3daa541f677b96563', 'eldion-messages-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-messages-mounts.py': '925dbd08f023454e572d1b868e83914b07081153e3fa38b0ee1b97e239051f3b', 'eldion-messages-inner.sh': '46f58df1788c55bc1e2aaec94be54643275ef9da8dd01d668585236c6d7e3f15', 'eldion-messages-post.py': '0c2120ff5d3c63075c83294cf55d71dbfb1e314197f204b932fc54d57fcde4ed', 'eldion-messages-inputs.py': '92b31de264199a63d3efcdd5c1450671618a9850e92fce3bbc11627c57eb535f', 'eldion-messages-driver.sh': '114c9f4f37470349bf043b4f9adb041d7d4e672abc863426e9151d5ad97bceb3'}
+SCRIPT_PINS={'eldion-messages-metadata.py': 'd8c4b9726367e97ecfd14bc56f2bbe84ff811dfadef73da6419d875c3c26e5b5', 'eldion-messages-checkpoint.py': '83d0edf8c9896ba439a07cd1d7ad69973e5ba1fe543714a3daa541f677b96563', 'eldion-messages-checkpoint-source.py': '1ac63a3b2e82f3c0c2a4b2b5b5dbd4b8b59e87fdfafe0bb70dab6b5aefd371a0', 'eldion-messages-mounts.py': '925dbd08f023454e572d1b868e83914b07081153e3fa38b0ee1b97e239051f3b', 'eldion-messages-inner.sh': '01759241e7cf00de6421324578d83ad71932ebc484a8b49cb4c37ae38fc26c8d', 'eldion-messages-post.py': '0c2120ff5d3c63075c83294cf55d71dbfb1e314197f204b932fc54d57fcde4ed', 'eldion-messages-inputs.py': 'a598ab0ff82dd4912e0e130ddc6014987aa6e9fc66307d62f02aede87fd0a014', 'eldion-messages-driver.sh': '114c9f4f37470349bf043b4f9adb041d7d4e672abc863426e9151d5ad97bceb3'}
 IMAGE='supabase/postgres@sha256:d5424e9f4d0c21d63991c3f3dd77881f23f722c3a212452a61bc91924b79e8c8'
 DRIVER_TIMEOUT=900
 PUBLIC_SQLSTATE="UNKNOWN"
@@ -238,6 +238,12 @@ def main():
         driver=repository/'.github/scripts/eldion-messages-driver.sh'
         DIAG_STAGE = 'driver_launch'
         with open(work/'driver.stdout','xb') as out,open(work/'driver.stderr','xb') as err:
+            DIAG_STAGE = 'budget_time'
+            launch_clock=time.monotonic()
+            remaining=int(deadline-time.time()-CLEANUP_RESERVE)
+            need(remaining>=60)
+            driver_end=launch_clock+min(driver_timeout,remaining)
+            DIAG_STAGE = 'driver_launch'
             driver_started=True
             DIAG_DRIVER = 'launching'
             proc=subprocess.Popen(['/bin/bash',str(driver)],stdin=subprocess.DEVNULL,stdout=out,stderr=err,env=driver_env,cwd=work,close_fds=True,start_new_session=True)
@@ -245,7 +251,7 @@ def main():
             DIAG_DRIVER = 'running'
             DIAG_STAGE = 'driver_wait'
             try:
-                rc=proc.wait(timeout=driver_timeout)
+                rc=proc.wait(timeout=max(0,driver_end-time.monotonic()))
                 DIAG_DRIVER = 'exit_zero' if rc == 0 else 'exit_nonzero'
             except (subprocess.TimeoutExpired,KeyboardInterrupt):
                 rc=124
