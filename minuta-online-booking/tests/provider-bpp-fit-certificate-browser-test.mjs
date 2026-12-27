@@ -9,7 +9,7 @@ const fixture=await serveNativeCaptureFixture();
 const browser=await launch();
 const errors=[];
 try {
- for(const [width,height] of [[1700,880],[1440,900],[1024,900],[760,900],[390,844]]){
+ for(const [width,height] of [[1700,880],[1440,900],[1366,768],[1024,900],[760,900],[390,844]]){
   const page=await browser.newPage({viewport:{width,height},locale:'ru-RU',timezoneId:'Europe/Samara',serviceWorkers:'block',reducedMotion:'reduce'});
   page.setDefaultTimeout(10000);
   const snap=async label=>{
@@ -94,7 +94,9 @@ try {
    await page.click('#bookingSheet .booking-sheet-close');
    await page.locator('.timeline-booking[data-open-booking]').first().click();
    await page.waitForSelector('#bookingSheet:not([hidden])');
+   await snap('visit');
    await page.click('#bookingSheet .booking-sheet-close');
+   await page.click('#providerTopbarToolsButton');
    await page.click('#scheduleLookButton');
    await page.click('#scheduleLookChoices [data-booking-look="classic"]');
    await page.waitForFunction(()=>document.querySelector('.timeline-stage')?.dataset.timelineNaturalHeight==='760');
@@ -102,6 +104,31 @@ try {
    await page.click('#scheduleLookButton');
    await page.click('#scheduleLookChoices [data-booking-look="soft"]');
    await page.waitForFunction(()=>Number(document.querySelector('.timeline-stage')?.dataset.timelineNaturalHeight)<760);
+   const toggle=page.locator('#bppFold');
+   await toggle.click();
+   await snap('fold');
+   assert.ok(await page.locator('.provider-sidebar').evaluate(node=>node.clientWidth<90));
+   await toggle.click();
+   await page.locator('.calendar-view-toggle [data-calendar-view="week"]').click();
+   const week=page.locator('#providerBookings .calendar-week-timeline');
+   await week.waitFor();
+   await snap('week');
+   const bounds=()=>week.evaluate(el=>{
+    const dates=el.querySelectorAll('.calendar-week-date');
+    const axis=el.querySelector('.calendar-week-axis').getBoundingClientRect();
+    return [dates.length,el.scrollWidth-el.clientWidth,dates[6].getBoundingClientRect().right,axis.bottom,axis.height];
+   });
+   const [count,overflow,lastDay,end,fitted]=await bounds();
+   assert.equal(count,7);
+   assert.ok(overflow<=1 && lastDay<=width,'week clipped '+JSON.stringify(await bounds()));
+   assert.ok(end<=height,'week needs scroll '+end);
+   await fit.click();
+   await page.waitForTimeout(300);
+   assert.ok((await bounds())[4]>=fitted);
+   await fit.click();
+   await week.locator('.calendar-week-date.is-selected').click();
+   await page.waitForSelector('.timeline-stage');
+   assert.equal(await state(),initial);
    if(width===1440){
     await page.setViewportSize({width,height:795});
     await page.waitForTimeout(360);
@@ -114,6 +141,27 @@ try {
     await snap('dense');
     const cards=await page.locator('.timeline-booking').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect()));
     assert.ok(cards[0].bottom<=cards[1].top,'short back-to-back bookings cannot overlap');
+    await page.evaluate(()=>{
+     const rows=allBookings.filter(r=>r.booking_date===selectedDate);
+     rows[0].duration_minutes=15;rows[1].booking_time='13:15';renderBookings();
+    });
+    for (const mode of ['fit','normal']){
+     if(mode==='normal')await fit.click();
+     await snap('quarter-'+mode);
+     const visits=page.locator('.timeline-booking[data-open-booking]');
+     const [a,b]=await visits.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect()));
+     assert.ok(a.bottom<=b.top,'15-minute overlap '+(a.bottom-b.top));
+     await page.mouse.click(a.left+a.width*.3,a.top+a.height*.6);
+     await page.waitForSelector('#bookingSheet:not([hidden])');
+     assert.match(await page.locator('#bookingSheet .booking-detail-facts').innerText(),/13:00/);
+     await page.keyboard.press('Escape');
+     await page.waitForSelector('#bookingSheet',{state:'hidden'});
+    }
+    await fit.click();
+    await page.evaluate(()=>{
+     const rows=allBookings.filter(r=>r.booking_date===selectedDate);
+     rows[0].duration_minutes=60;rows[1].booking_time='15:00';renderBookings();
+    });
    }
    if(width<1160){assert.ok(!await shortcut.isVisible());continue;}
    const prior=await state();
