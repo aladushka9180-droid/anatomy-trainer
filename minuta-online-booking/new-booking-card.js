@@ -3,9 +3,46 @@
   'use strict';
   const $ = selector => document.querySelector(selector);
   const text = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
+  // Device-only presentation. Do not send this preference with profile edits or drafts.
+  const lookKey = 'eldion-pro:booking-look:v1';
+  let look = 'soft';
+  try { if (localStorage.getItem(lookKey) === 'classic') look = 'classic'; }
+  catch { /* Storage may be disabled in a private window. */ }
+
+  function installLookPicker() {
+    const form = $('#providerDisplayForm');
+    if (!form || $('#bookingLookPicker')) return;
+    const picker = document.createElement('div');
+    picker.id = 'bookingLookPicker';
+    picker.innerHTML = `
+      <div><strong id="bookingLookTitle">Окно записи</strong><small role="status"></small></div>
+      <div role="group" aria-labelledby="bookingLookTitle">
+        <button type="button" data-booking-look="soft">Новое</button>
+        <button type="button" data-booking-look="classic">Прежнее</button>
+      </div>`;
+    const choices = picker.querySelectorAll('button');
+    function update(saved) {
+      choices.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bookingLook === look)));
+      text(picker.querySelector('small'), saved
+        ? (look === 'classic' ? 'С кнопкой «Записать другого гостя»' : 'Без отдельной кнопки для гостя')
+        : 'Хранилище недоступно. Выбор действует до перезагрузки.');
+    }
+    choices.forEach(button => button.addEventListener('click', () => {
+      look = button.dataset.bookingLook;
+      try { localStorage.setItem(lookKey, look); }
+      catch { update(false); return; }
+      update(true);
+    }));
+    update(true);
+    form.insertBefore(picker, form.querySelector('#providerThemeDisclosure'));
+  }
+  installLookPicker();
+
   function render(options) {
     const form = $('#newBookingForm');
     if (!form) return;
+    // Keep an open draft stable, including a guest restored after workspace load.
+    if (!form.dataset.bookingLook) form.dataset.bookingLook = look;
     const clientMode = options.mode === 'client';
     $('#bookingSheet').classList.toggle('new-booking-card', clientMode);
     $('#bookingSheet').classList.toggle('compact-selected-booking', clientMode && Boolean(options.selected));

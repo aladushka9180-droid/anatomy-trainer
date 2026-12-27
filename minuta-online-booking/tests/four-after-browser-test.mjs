@@ -77,7 +77,9 @@ try{
  }
  const fixture=await startFixture();server=fixture.server;
  for(const width of [390,760,1440]){
-  const page=await browser.newPage({viewport:{width,height:900}});await page.goto(fixture.url);await page.waitForFunction(()=>window.fixtureReady||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError||null),null);
+  const page=await browser.newPage({viewport:{width,height:900}});
+  await page.addInitScript(()=>localStorage.setItem('eldion-pro:booking-look:v1','classic'));
+  await page.goto(fixture.url);await page.waitForFunction(()=>window.fixtureReady||window.fixtureError);assert.equal(await page.evaluate(()=>window.fixtureError||null),null);
   await page.addScriptTag({url:fixture.url+'four-provider-tools.js'});await page.addScriptTag({url:fixture.url+'client-guests.js'});
   await page.evaluate(async()=>{
    const form=document.querySelector('#newBookingForm');
@@ -87,7 +89,14 @@ try{
   });
   const guest=page.locator('.client-guests');await guest.locator('summary').click();await guest.getByLabel('Гость придёт вместо контактного клиента').check();await guest.getByLabel('Имя гостя',{exact:true}).fill('Первый гость');
   const selected=await page.evaluate(()=>guestController.selection('79000000001'));assert.equal(selected.name,'Первый гость');
-  await page.evaluate(async()=>{window.savedGuest=guestController.snapshot();await guestController.booking(document.querySelector('#newBookingForm'),savedGuest);});
+  await page.evaluate(async()=>{
+   window.savedGuest=guestController.snapshot();
+   const form=document.querySelector('#newBookingForm');
+   form.dataset.bookingLook='soft';
+   form.dataset.guestExpected='true';
+   await guestController.booking(form,savedGuest);
+  });
+  assert.equal(await guest.isVisible(),true,'A guest draft must stay visible after switching to the new form');
   assert.equal((await page.evaluate(()=>guestController.selection('79000000001'))).id,selected.id,'Reload must preserve exact guest request identity');
   await noOverflow(page,width);await guest.screenshot({path:`${out}/guest-${width}.png`});
   await page.evaluate(()=>{guestScope={...guestScope,generation:2};guestController.reset();});assert.equal(await page.evaluate(()=>{try{guestController.selection('79000000001');return true}catch{return false}}),false);await page.close();
