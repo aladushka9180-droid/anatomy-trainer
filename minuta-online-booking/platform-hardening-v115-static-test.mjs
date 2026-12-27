@@ -57,8 +57,10 @@ assert.match(provider, /source\.mobile_nav_by_role \?\? source\.mobileNavByRole/
 assert.match(clientMigration, /client_records_enabled/i);
 assert.match(clientMigration, /organization_id/i);
 assert.match(clientMigration, /security definer/i);
-assert.match(providerHtml, /client-records\.js\?v=811/);
-assert.match(sw, /\.\/client-records\.js\?v=811/);
+const recordsVersion = providerHtml.match(/client-records\.js\?v=(\d+)/)?.[1];
+assert.ok(recordsVersion, 'Не найдена версия материалов клиента в кабинете');
+assert.equal(recordsVersion, providerHtml.match(/src="provider\.js\?v=(\d+)"/)?.[1]);
+assert.match(sw, new RegExp(`\\.\\/client-records\\.js\\?v=${recordsVersion}'`));
 
 // Benefit use is one transaction: booking + locked server validation + reservation.
 assert.match(migration, /v115_requires_v68_v73_v76_and_v87/i);
