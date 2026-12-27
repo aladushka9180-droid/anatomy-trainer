@@ -114,11 +114,29 @@
       $('#organizationLoading').removeAttribute('aria-busy');
       $('#organizationWorkspace').hidden = true;
       $('#organizationPersonalInvites').hidden = true;
+      $('#organizationName').disabled = true;
+      $('#organizationUnavailable').querySelector('strong').textContent = unsupported
+        ? 'Раздел пока не активирован' : 'Не удалось загрузить организацию';
       $('#organizationUnavailable').hidden = false;
       $('#organizationUnavailableText').textContent = message;
-      $('#organizationRoleBadge').textContent = unsupported ? 'Не активировано' : 'Нет связи';
+      $('#organizationRoleBadge').textContent = unsupported ? 'Не активировано' : 'Ошибка загрузки';
       if ($('#teamBadge')) $('#teamBadge').textContent = '0';
       emitActiveOrganization(temporaryFailure);
+    }
+
+    function validWorkspace(payload) {
+      const source = payload?.workspace || payload;
+      const rows = value => Array.isArray(value) && value.every(item =>
+        item && typeof item === 'object' && !Array.isArray(item));
+      // Validate the whole snapshot before replacing the current workspace.
+      return rows(source?.organizations)
+        && (source.pending_invitations == null || rows(source.pending_invitations))
+        && source.organizations.every(org => typeof org.id === 'string' && org.id.trim()
+          && typeof org.name === 'string'
+          && (org.can_manage === undefined || typeof org.can_manage === 'boolean')
+          && (org.members == null || (rows(org.members)
+            && org.members.every(member => typeof member.display_name === 'string')))
+          && ['locations', 'invitations', 'audit'].every(key => org[key] == null || rows(org[key])));
     }
 
     function applyPayload(payload) {
@@ -133,8 +151,7 @@
     }
 
     function isUnsupportedError(error) {
-      const text = `${error?.code || ''} ${error?.message || ''} ${error?.details || ''}`;
-      return /PGRST202|42883|get_minuta_workspace|function .* does not exist/i.test(text);
+      return error.code === 'PGRST202' || error.code === '42883';
     }
 
     async function load() {
@@ -151,12 +168,12 @@
       try { response = await db.rpc('get_minuta_workspace'); }
       catch { response = { error: { code: 'NETWORK_ERROR' } }; }
       const { data, error: transportError } = response || {};
-      const error = transportError || (!Array.isArray((data?.workspace || data)?.organizations) ? { code: 'INVALID_WORKSPACE' } : null);
+      const error = transportError || (response?.status === 0 || !validWorkspace(data) ? { code: 'INVALID_WORKSPACE' } : null);
       if (!sessionIsCurrent(userId, generation) || revision !== requestRevision) return { ok: false, optional: true, stale: true };
       if (error) {
-        const unsupported = isUnsupportedError(error);
         const accessDenied = [401, 403].includes(response?.status)
           || ['42501', 'PGRST301', 'PGRST302', 'PGRST303'].includes(error.code);
+        const unsupported = !accessDenied && isUnsupportedError(error);
         setUnavailable(
           unsupported
             ? 'База ещё не обновлена до версии команды. Старые записи, услуги и расписание продолжают работать.'
@@ -166,8 +183,8 @@
         );
         return { ok: false, optional: true, unsupported };
       }
-      writeUnconfirmed = false;
       applyPayload(data);
+      writeUnconfirmed = false;
       return { ok: true, optional: true };
     }
 
@@ -191,6 +208,7 @@
       if (!availableOrganizations.length) {
         availability = 'error';
         if (!pendingInvitations.length) {
+          $('#organizationUnavailable').querySelector('strong').textContent = 'Нет доступной организации';
           $('#organizationUnavailable').hidden = false;
           $('#organizationUnavailableText').textContent = organizations.length
             ? 'Рабочая организация пока не создана. Создайте её или обратитесь к владельцу команды.'
@@ -338,7 +356,8 @@
       try { response = await db.rpc(rpc, parameters); }
       catch { response = { error: { code: 'UNCONFIRMED_WRITE' } }; }
       const { data, error: transportError } = response || {};
-      const error = transportError || (!Array.isArray((data?.workspace || data)?.organizations) ? { code: 'UNCONFIRMED_WRITE' } : null);
+      const error = response?.status === 0 ? { code: 'UNCONFIRMED_WRITE' }
+        : transportError || (!validWorkspace(data) ? { code: 'UNCONFIRMED_WRITE' } : null);
       if (write !== done) return false;
       done();
       if (!sessionIsCurrent(userId, generation)) return false;

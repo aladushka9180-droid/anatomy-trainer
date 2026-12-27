@@ -88,12 +88,29 @@
     let organization = null;
     let api = null;
     let workspace = null;
+    let workspaceRole = '';
     let selectedPhone = '';
     let clientRevision = 0;
     const savingClients = new Set();
     const clientKey = phone => JSON.stringify([organization?.id, phone]);
     let bound = false;
     let definitionEditorOpen = false;
+
+    function resetDefinitionEditor() {
+      definitionEditorOpen = false;
+      $('#clientFieldDefinitionForm')?.reset?.();
+      const optionsField = $('#clientFieldOptionsField');
+      if (optionsField) optionsField.hidden = true;
+    }
+
+    function acceptWorkspace(data) {
+      // A temporary empty workspace while changing cards is not a role change.
+      if (data?.current_role && data.current_role !== workspaceRole) {
+        resetDefinitionEditor();
+        workspaceRole = data.current_role;
+      }
+      workspace = data;
+    }
 
     function isManager() {
       return ['owner', 'admin'].includes(String(workspace?.current_role || organization?.current_role || ''));
@@ -267,7 +284,7 @@
       const revision = ++clientRevision;
       const data = await owner.loadConfiguration();
       if (revision !== clientRevision || owner !== api) return;
-      workspace = data;
+      acceptWorkspace(data);
       render();
     }
 
@@ -276,7 +293,11 @@
       activeVisit?.remove();
       activeVisit = null;
       visitDefinitions = [];
-      organization = next?.id ? next : null;
+      if (!next?.id || organization?.id !== next.id || organization.current_role !== next.current_role) {
+        resetDefinitionEditor();
+        workspaceRole = next?.current_role || '';
+      }
+      organization = next?.id ? { id:next.id, current_role:next.current_role } : null;
       api = organization ? createClientFieldsController({ db:options.db, organizationId:organization.id, notify }) : null;
       workspace = null;
       selectedPhone = '';
@@ -304,7 +325,7 @@
       try { data = await api.load(nextPhone); }
       catch { /* Never display the previous client's values after a failed read. */ }
       if (revision !== clientRevision) return;
-      workspace = data;
+      acceptWorkspace(data);
       render();
     }
 
@@ -343,8 +364,7 @@
               sort_order:Number($('#clientFieldSort').value || 0)
             },visitEpoch);
             if (!response) return;
-            event.target.reset();
-            definitionEditorOpen = false;
+            resetDefinitionEditor();
             render();
             await loadVisitDefinitions();
             notify('Поле визита сохранено');
@@ -359,8 +379,7 @@
             sortOrder:Number($('#clientFieldSort').value || 0)
           });
           if (owner !== api) return;
-          event.target.reset();
-          definitionEditorOpen = false;
+          resetDefinitionEditor();
           await loadConfiguration();
           notify('Поле клиента сохранено');
         } catch { notify('Не удалось сохранить поле клиента'); }
@@ -395,7 +414,7 @@
         if (revision !== clientRevision) return;
         const data = await owner.load(phone);
         if (revision !== clientRevision) return;
-        workspace = data;
+        acceptWorkspace(data);
         render();
         notify('Дополнительные данные сохранены');
       } catch (cause) {
@@ -427,10 +446,7 @@
           $('#clientFieldLabel')?.focus();
         }
         if (event.target.closest('#cancelClientFieldForm')) {
-          definitionEditorOpen = false;
-          $('#clientFieldDefinitionForm')?.reset();
-          const optionsField = $('#clientFieldOptionsField');
-          if (optionsField) optionsField.hidden = true;
+          resetDefinitionEditor();
           render();
         }
       });
