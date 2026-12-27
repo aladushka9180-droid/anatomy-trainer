@@ -31,6 +31,7 @@ function between(start, end) {
 const clientSource = [
   between('function normalizePhone(value)', 'function clientAvatar(phone)'),
   between('function normalizedClientProfileDetails(', 'async function loadClientProfileDetails('),
+  between('const clientIdentityLocks = new Map();', 'const clientNoteSaveQueues = new Map();'),
   between('function moveClientMapEntry(', 'async function saveClientIdentity('),
   between('async function saveClientIdentity(', 'function openClientBlockConfirmation('),
   between('async function confirmClientOnlineBlock(', 'function resetClientProfileReturnContext(')
@@ -45,6 +46,14 @@ const deferred = () => { let resolve; const promise = new Promise(done => { reso
 const cases = [];
 function record(name, expected, actual) { cases.push({ name, expected, actual }); }
 
+function expectMovedSource(view, target) {
+  const [booking] = view.bookings, [client] = view.imported;
+  booking.client_phone = target;
+  booking.client_name = 'Synthetic changed A';
+  client.phone = client.display_phone = target;
+  client.name = 'Synthetic changed A';
+}
+
 function clientFixture() {
   const nodes = new Map(), calls = [], notices = [], outcome = deferred();
   const node = id => {
@@ -57,6 +66,8 @@ function clientFixture() {
   const state = phone => ({ phone, birthday:'1990-02-03', onlineBookingBlocked:false, onlineBookingBlockReason:'', supportsBlockReason:true, canEdit:true, canManageBlock:true, available:true });
   const box = { Map, Set, Date, String, Boolean, JSON, currentUser:{ id:'synthetic-user-A' }, sessionGeneration:1,
     activeClientOrganizationId:'synthetic-organization-A', selectedClientPhone:phoneA, clientProfileDetailsState:state(phoneA), clientProfileDetailsLoadRevision:1,
+    bookingMetadataRevision:0, localStorage:{ setItem() {}, removeItem() {}, getItem() { return null; } },
+    clientLabelDraftTimers:new Map(), clientLabelSaveQueues:new Map(), clientNoteSaveQueues:new Map(),
     allBookings:[], importedBookingHistory:[], importedClients:[], clientNotes:new Map(), clientLabels:new Map(), clientAvatars:new Map(), pendingClientNotes:new Map(), pendingClientLabels:new Set(), providerBookingViewRevisions:new Map(),
     $:node, requireWrites:() => true, businessTodayIso:() => '2026-10-17', newBookingClientPhoneLabel:phone => phone,
     clearFormError:id => { node(id).textContent = ''; }, showFormError:(id, message) => { node(id).textContent = message; },
@@ -90,6 +101,7 @@ for (const action of ['identity','birthday','block']) {
     const f = clientFixture(), pending = f.invoke(action); assert.equal(f.calls.length, 1);
     f.choose(transition === 'organization' ? { organization:'synthetic-organization-B', phone:f.phoneA } : transition === 'session' ? { user:'synthetic-user-B', phone:f.phoneA } : {});
     const before = f.view(); f.outcome.resolve(f.response(action)); await pending; const after = f.view();
+    if (action === 'identity' && transition === 'selection') expectMovedSource(before, f.newPhone);
     record('client-' + action + '-' + transition, before, after); assert.deepEqual(after, before);
   });
   test('clients ' + action + ': ordinary current success remains effective', async () => {
@@ -104,6 +116,63 @@ for (const action of ['identity','birthday','block']) {
     const f = clientFixture(), initial = f.box.clientProfileDetailsState, pending = f.invoke(action); f.outcome.resolve(f.response(action, true)); await pending;
     assert.equal(f.calls.length, 1); assert.equal(f.box.clientProfileDetailsState, initial);
     assert.equal(f.node(action === 'identity' ? '#clientIdentityDialog' : action === 'birthday' ? '#clientBirthdayDialog' : '#clientBlockDialog').open, true);
+  });
+}
+
+for (const change of ['refresh','selection','organization','session','refusal','reopen']) {
+  test('identity transfers pending data only on success in the same session and organization: ' + change, async () => {
+    const f = clientFixture(), b = f.box;
+    const saved = [];
+    b.persistClientLabels = () => { saved.push([...b.pendingClientLabels]); return true; };
+    b.persistPendingClientNotes = () => { saved.push([...b.pendingClientNotes.keys()]); return true; };
+    b.clientLabels.set(f.phoneA, { vip:true, vip_note:'NEW VIP' });
+    b.pendingClientLabels.add(f.phoneA);
+    b.pendingClientNotes.set(f.phoneA, 'Note A');
+    const sent = f.invoke('identity');
+    if (change === 'refresh') b.clientProfileDetailsLoadRevision++;
+    if (change === 'selection') f.choose();
+    if (change === 'session') b.sessionGeneration++;
+    if (change === 'organization') f.choose({ organization:'B', phone:f.phoneA });
+    if (change === 'reopen') vm.runInContext('clientIdentityDialogRevision++', b);
+    const before = f.view();
+    f.outcome.resolve(f.response('identity', change === 'refusal'));
+    await sent;
+    const moved = ['refresh','selection','reopen'].includes(change);
+    const target = moved ? f.newPhone : f.phoneA;
+    assert.deepEqual([...b.pendingClientLabels], [target]);
+    assert.equal(b.clientLabels.get(target).vip_note, 'NEW VIP');
+    assert.deepEqual([...b.pendingClientNotes], [[target,'Note A']]);
+    assert.deepEqual(saved, moved ? [[target],[target]] : []);
+    if (change === 'refresh') assert.equal(b.selectedClientPhone, target);
+    else if (change === 'reopen') {
+      assert.equal(b.selectedClientPhone, target);
+      assert.equal(f.node('#clientIdentityDialog').open, true);
+      assert.deepEqual(f.notices, []);
+    } else {
+      if (change === 'selection') expectMovedSource(before, f.newPhone);
+      assert.deepEqual(f.view(), before);
+    }
+  });
+}
+for (const side of ['phoneA','newPhone']) for (const kind of ['draft','label','note']) {
+  test('identity waits for ' + kind + ' at ' + side + ' without dropping the draft', async () => {
+    const f = clientFixture(), b = f.box, phone = f[side];
+    const key = JSON.stringify([b.currentUser.id,b.sessionGeneration,phone]);
+    const draft = { isCurrent:() => true, value:{ vip_note:'NEW VIP' }, timer:450 };
+    if (kind === 'draft') b.clientLabelDraftTimers.set(phone, draft);
+    else (kind === 'note' ? b.clientNoteSaveQueues : b.clientLabelSaveQueues).set(key, Promise.resolve());
+    f.outcome.resolve(f.response('identity'));
+    await f.invoke('identity');
+    assert.equal(f.calls.length, 0);
+    assert.ok(f.node('#clientIdentityError').textContent);
+    assert.equal(f.node('#clientIdentityDialog').open, true);
+    if (kind === 'draft') assert.equal(b.clientLabelDraftTimers.get(phone), draft);
+    b.clientLabelDraftTimers.clear();
+    b.clientNoteSaveQueues.clear();
+    b.clientLabelSaveQueues.clear();
+    await f.invoke('identity');
+    assert.equal(f.calls.length, 1);
+    assert.equal(b.selectedClientPhone, f.newPhone);
   });
 }
 
