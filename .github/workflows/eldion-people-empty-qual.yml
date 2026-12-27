@@ -1,0 +1,57 @@
+name: People empty Linux qualification 969d52
+on:
+  push:
+    branches: ['codex/people-empty-969d52-*']
+    paths: ['.github/workflows/eldion-people-empty-qual.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-people-empty-969d52-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/people-empty-969d52-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Pin five additions and exercise only synthetic mechanisms
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_REF == "refs/heads/codex/people-empty-969d52-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push && $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_SHA="$GITHUB_SHA" /bin/bash --noprofile --norc -euo pipefail <<'QUAL'
+          umask 077
+          [[ "$(git rev-list --parents -1 HEAD)" == "$GITHUB_SHA 969d52f81a981a1862a71387f573e01ca4da6e18" ]]
+          d=.github/scripts/eldion-people-empty
+          a=$d/binding_parts.py
+          b=$d/capture_parts.py
+          c=$d/qualify.py
+          e=$d/runtime_parts.py
+          w=.github/workflows/eldion-people-empty-qual.yml
+          [[ "$(git diff-tree -r --no-commit-id --name-status --no-renames HEAD)" == "$(printf 'A\t%s\n' "$a" "$b" "$c" "$e" "$w")" ]]
+          git diff --quiet HEAD --
+          for p in "$a" "$b" "$c" "$e" "$w";do
+            [[ -f "$p" && ! -L "$p" && "$(git ls-files -s -- "$p"|cut -d' ' -f1)" == 100644 ]]
+            [[ "$(git rev-parse "HEAD:$p")" == "$(git hash-object --no-filters "$p")" ]]
+          done
+          echo "48bce00b9c45477e66697aee8971d881c8b7ebec2439c63fae2be9b6865be2df  $a"|sha256sum -c --status
+          echo "1f321e47717d6208d8f8cccc6d700d0c8f61d8a95d51e2344b8a2d1e6c07b82a  $b"|sha256sum -c --status
+          echo "ee8f87d17954d348bade8bd10afea17bfc7bf94749581fef37cb8d638afc2b5e  $c"|sha256sum -c --status
+          echo "0ba285d77d07e17154affb4a43959c662247ef11353629d02b67451e73caabf8  $e"|sha256sum -c --status
+          exec env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -S -B "$PWD/$c" --empty-only 2>/dev/null
+          QUAL
