@@ -162,13 +162,13 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[da
       & .timeline-hour {font-size:14px!important;}
       & .timeline-half-hour {font-size:12px!important;}
       & #providerBookings.timeline-view .timeline-booking:has(.bpp-price) {
-        display:grid!important;grid-template-columns:clamp(115px,9vw,155px) minmax(0,1fr) minmax(70px,12%) minmax(110px,17%)!important;gap:10px!important;padding-right:10px!important;
+        display:grid!important;grid-template-columns:clamp(115px,9vw,155px) minmax(0,1fr) minmax(70px,12%) minmax(128px,17%)!important;gap:10px!important;padding-right:10px!important;
         & .bpp-price {display:inline!important;grid-column:3;grid-row:1;font-size:13px;white-space:nowrap;font-weight:550;text-align:center;}
         & .timeline-booking-status {display:inline-flex!important;grid-column:4;grid-row:1;position:static!important;align-self:center!important;align-items:center;justify-content:center;gap:5px;background:none!important;color:inherit!important;font-size:13px!important;font-weight:500!important;text-transform:none!important;letter-spacing:normal!important;padding:0!important;}
         & .timeline-booking-client {font-size:15px!important;font-weight:620!important;min-width:0!important;}
         & .timeline-client-name {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
         & .timeline-client-visit-wrap {margin-left:0!important;padding-left:5px!important;font-size:12px!important;font-weight:450!important;gap:4px;}
-        & .timeline-booking-status {line-height:1.2!important;white-space:normal!important;text-align:center;max-width:100%;overflow-wrap:anywhere;}
+        & .timeline-booking-status {line-height:1.2!important;white-space:normal!important;text-align:center;max-width:100%;overflow-wrap:normal;word-break:normal;}
         &.status-confirmed .timeline-booking-status:not(.timeline-booking-status-icon)::before {
           content:"✓";display:inline-grid;place-items:center;flex:none;width:14px;height:14px;border:1px solid currentColor;
           color:color-mix(in srgb,#418358 78%,var(--theme-ink));border-radius:50%;font-size:11px;font-weight:650;
