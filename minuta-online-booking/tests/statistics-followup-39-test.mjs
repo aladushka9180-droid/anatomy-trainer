@@ -152,3 +152,59 @@ test('Pending button inside the insight clears stale search and keeps the report
   assert.equal(c.bookingSearchQuery,'');
   assert.deepEqual(ids(),['a']);
 });
+
+// Authentication is provided by a synthetic in-memory account. No real users or services.
+test('A newer saved goal is read without replacing a draft or unrelated preferences',async()=>{
+  const src=core.slice(core.indexOf('async function refreshReportGoalsFromAccount('),core.indexOf('function reportGoals()'));
+  const pref=amount=>({theme:'same',analytics_goals_by_scope:{org:{revenue_rub:amount}}});
+  const account={id:'p',user_metadata:{provider_display_preferences:{updated_at:20,preferences:pref(345000)}}};
+  const c=fixture({
+    currentUser:{id:'p'},sessionGeneration:1,providerSessionTrust:'verified',reportDataSource:'own',navigator:{onLine:true},
+    reportGoalsScopeKey:()=>c.scope,scope:'org',sessionIsCurrent:(user,generation)=>user===c.currentUser?.id&&generation===c.sessionGeneration,
+    displayPreferences:pref(231000),displayPreferencesUpdatedAt:10,displayPreferencesPending:false,displayPreferencesSaveRevision:0,
+    normalizeDisplayPreferencesRecord:x=>({preferences:x.preferences,updatedAt:x.updated_at}),
+    displayPreferencesEqual:(a,b)=>JSON.stringify(a)===JSON.stringify(b),persistLocalDisplayPreferences:()=>c.saved++,
+    reportGoalsDirty:()=>c.dirty,renderAnalytics:()=>c.drawn++,renderReportGoalsForm:()=>c.filled++,reportGoalsFormValues:()=>['345000'],
+    $:k=>k==='#dashboard'?{dataset:{activeView:'analytics'}}:{open:c.open},dirty:false,open:true,saved:0,drawn:0,filled:0,
+    db:{auth:{getUser:async()=>({data:{user:account}})}}
+  });
+  assert.match(src,/async function refreshReportGoalsFromAccount/);
+  vm.runInContext(src,c);
+  const read=()=>c.refreshReportGoalsFromAccount();
+  c.dirty=true;await read();c.dirty=false;
+  c.displayPreferencesPending=true;await read();c.displayPreferencesPending=false;
+  c.reportDataSource='demo';await read();c.reportDataSource='own';
+  c.providerSessionTrust='cached';await read();c.providerSessionTrust='verified';
+  account.id='another';await read();account.id='p';
+  account.user_metadata.provider_display_preferences.preferences.theme='other';await read();
+  account.user_metadata.provider_display_preferences.preferences.theme='same';
+  const pending=read();c.scope='another';await pending;c.scope='org';
+  const late=read();c.sessionGeneration++;await late;
+  const editing=read();c.dirty=true;await editing;c.dirty=false;
+  const changed=read();c.displayPreferencesSaveRevision++;await changed;
+  assert.equal(c.saved,0);
+  assert.equal(c.displayPreferences.analytics_goals_by_scope.org.revenue_rub,231000);
+  await read();await read();
+  assert.equal(c.displayPreferences.analytics_goals_by_scope.org.revenue_rub,345000);
+  assert.equal(c.displayPreferencesUpdatedAt,20);assert.deepEqual([c.saved,c.drawn,c.filled],[1,1,1]);
+});
+
+test('Export scope is unavailable during logout or an incomplete organization refresh',()=>{
+  const a=optional.indexOf('    getScope:() =>'), b=optional.indexOf('    getSegments,',a);
+  assert.ok(a>0&&b>a);
+  let actor={id:'p'},org={id:'org',current_role:'owner'};
+  const c=fixture({
+    currentUser:actor,sessionGeneration:1,reportDataSource:'own',reportPerformerFilter:'all',
+    reportOrganizationId:()=>org?.id||'',reportOrganization:()=>org,reportPerformerName:()=> 'Все',
+    range:()=>({start:'2026-01-01',end:'2026-02-01'}),document:{querySelector:()=>null},
+    reportUsesScopedBookings:()=>true,reportScopedBookingsState:{status:'ready'}
+  });
+  vm.runInContext(read('statistics-branch-scope.js'),c);
+  c.MinutaStatisticsBranchRuntime=c.MinutaStatisticsBranchScope.create({backendAccepted:true,
+    getIdentity:()=>({userId:c.currentUser?.id,organizationId:org?.id,role:org?.current_role})});
+  const scope=vm.runInContext('({'+optional.slice(a,b)+'}).getScope',c);
+  assert.equal(scope().status,'ready');
+  org.current_role='';assert.equal(scope(),null);
+  org=null;assert.equal(scope(),null);
+  org={id:'org',current_role:'owner'};c.currentUser=null;assert.equal(scope(),null);
+});
