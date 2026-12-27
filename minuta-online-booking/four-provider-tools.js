@@ -77,7 +77,7 @@
         if(!valid(key,version)||currentVisit!==visitRevision||!recipient.isConnected||sheet.hidden||sheet.dataset.bookingId!==String(booking.id))return;
         if(r.error||r.data?.booking_id!==booking.id||r.data?.organization_id!==getScope().organizationId)throw Error('guest_read_failed');
         if(r.data.guest)recipient.textContent=`Гость: ${r.data.guest.name}. Контактный клиент: ${booking.client_name}.`;else recipient.remove();
-      }catch{if(valid(key,version)&&recipient.isConnected)recipient.textContent='Получатель визита не подтверждён. Переоткройте запись для проверки.';}
+      }catch{if(valid(key,version)&&recipient.isConnected)recipient.textContent='Не удалось проверить получателя. Откройте запись ещё раз.';}
     }
     return Object.freeze({organization,booking,client,bookingView,reset,
       selection(phone){const form=$('#newBookingForm');if(form?.dataset.guestContextInvalid==='true'||form?.dataset.guestExpected==='true'&&(!guest||!guest.snapshot()))throw Error('guest_context_unavailable');return guestForm?.isConnected?guest?.selection(phone)||null:null;},
