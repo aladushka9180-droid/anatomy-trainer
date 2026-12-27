@@ -34,6 +34,7 @@ function listenerContaining(startText, marker) {
   return source.slice(start, end + 4);
 }
 const functions = ['openBookingSeriesCancellation', 'cancelBookingSeries', 'closeBookingSheet',
+  'resetClientProfileDialogs', 'closeClientProfileDialogs', 'clearClientBlockAccess', 'closeClientBlockConfirmation',
   'sessionIsCurrent', 'requireWrites', 'applyWriteAvailability', 'bookingOutcome',
   'actionableSeriesBookings', 'seriesBookingCountLabel', 'bookingSeriesScopeMarkup',
   'seriesRpcErrorMessage', 'showFormError', 'clearFormError', 'escapeHtml'];
@@ -47,7 +48,8 @@ const resetHooks = [...source.matchAll(/window\.addEventListener\('minuta:provid
   .map(match => listener(resetPrefix, match.index));
 assert.ok(resetHooks.length, 'All actual session reset hooks must be loaded');
 const reset = resetHooks.join('\n');
-const revisionDeclaration = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision']
+const revisionDeclaration = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision',
+  'clientProfileDetailsState', 'clientBlockRoleAllowed']
   .map(name => {
     const declaration = source.match(new RegExp(`^let ${name} = .*;$`, 'm'))?.[0];
     assert.ok(declaration, `Actual lifecycle declaration: ${name}`);
@@ -93,7 +95,7 @@ async function fixture() {
   await page.goto(fixtureUrl);
   await page.evaluate(({html,ids}) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    for (const id of ['bookingSheet', 'portfolioEditorDialog']) {
+    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog']) {
       const element = parsed.getElementById(id);
       if (!element) throw new Error(`Missing actual provider #${id}`);
       document.body.append(document.importNode(element, true));

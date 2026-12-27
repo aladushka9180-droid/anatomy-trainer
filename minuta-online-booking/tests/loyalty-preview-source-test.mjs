@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const source=fs.readFileSync(process.env.O19_SOURCE_MODULE_PATH || new URL('../loyalty-program-v166.js',import.meta.url),'utf8');
 function fixture(){
 const nodes=new Map(), listeners={},calls=[],storage=new Map();let handler,session=true,id=0,userId='user',generation=1,writesAllowed=true;
-const node=(key)=>{if(nodes.has(key))return nodes.get(key);const x={id:key.slice(1),value:'',textContent:'',hidden:false,disabled:false,dataset:{},querySelectorAll:()=>[],parentElement:{querySelector:()=>null,firstChild:{nodeType:3,textContent:''}},classList:{contains:()=>false,toggle(){},add(){}},setAttribute(){},removeAttribute(){},setCustomValidity(){},focus(){},reset(){},closest:s=>s==='#loyaltyAdjustmentForm'?node('#loyaltyAdjustmentForm'):null,insertBefore(item){nodes.set('#'+item.id,item);}};nodes.set(key,x);return x;};
+const node=(key)=>{if(nodes.has(key))return nodes.get(key);const x={id:key.slice(1),value:'',textContent:'',hidden:false,disabled:false,dataset:{},style:{setProperty(){}},querySelectorAll:()=>[],parentElement:{querySelector:()=>null,firstChild:{nodeType:3,textContent:''}},classList:{contains:()=>false,toggle(){},add(){},remove(){}},setAttribute(){},removeAttribute(){},setCustomValidity(){},focus(){},reset(){},closest:s=>s==='#loyaltyAdjustmentForm'?node('#loyaltyAdjustmentForm'):null,insertBefore(item){nodes.set('#'+item.id,item);}};nodes.set(key,x);return x;};
 node('#loyaltyAdjustmentForm').id='loyaltyAdjustmentForm';
 const button=node('#loyaltyAdjustmentForm button[type="submit"]');
 const doc={currentScript:null,addEventListener:(type,fn)=>listeners[type]=fn,createElement:()=>({setAttribute(){}})};
