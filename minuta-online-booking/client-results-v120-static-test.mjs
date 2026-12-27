@@ -44,7 +44,7 @@ assert.match(workflow,/client-results-v120-pglite-test\.mjs/);
 assert.match(providerHtml,/client-results\.css\?v=876/);
 const resultVersion = providerHtml.match(/client-results\.js\?v=(\d+)/)?.[1];
 assert.ok(resultVersion, 'Client results script must be loaded');
-assert.match(providerHtml,new RegExp(`client-results\\.js\\?v=${resultVersion}[\\s\\S]*provider\\.js\\?v=${resultVersion}"`));
+assert.match(providerHtml,new RegExp(`src="client-results\\.js\\?v=${resultVersion}"[\\s\\S]*src="provider\\.js\\?v=${resultVersion}"`));
 for(const call of ['mount','save','setClient','setOrganization','reset']) assert.match(providerJs,new RegExp(`clientResultsController\\.${call}\\(`));
 assert.match(providerJs,/bookingClientResultMarkup/);
 assert.match(providerJs,/id="bookingVisitResultForm"/);
