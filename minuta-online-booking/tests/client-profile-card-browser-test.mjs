@@ -40,6 +40,13 @@ try{
  assert.equal(await page.locator('dialog[open]').count(),0);
  await page.locator('#clientLoyaltyLevel').click();assert.equal(await page.getByRole('dialog').isVisible(),true);await page.keyboard.press('Escape');
  for(const id of ['clientQuickRepeat','clientContactButton','clientBirthdayEdit','clientLoyaltyOpenSettings','clientCopyPhone'])await page.locator('#'+id).click();
+ for(const focus of ['.profile-card-menu summary','#clientMoreButton']){
+  await page.locator('.profile-card-menu summary').click();
+  await page.locator(focus).focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.profile-card-menu').evaluate(menu=>menu.open),false);
+  assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('.profile-card-menu summary')),true);
+ }
  await page.locator('.profile-card-menu summary').click();await page.locator('#clientMoreButton').click();
  await page.locator('[data-open-booking=future]').click();
  assert.deepEqual(await page.evaluate(()=>fixtureClicks),['clientQuickRepeat','clientContactButton','clientBirthdayEdit','clientLoyaltyOpenSettings','clientCopyPhone','clientMoreButton','future']);
