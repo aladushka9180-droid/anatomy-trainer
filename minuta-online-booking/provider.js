@@ -9610,7 +9610,7 @@ function clientNextBookingAfter(client, currentItem, now = new Date()) {
   return (client?.bookings || [])
     .filter(candidate => {
       if (String(candidate.id || '') === String(currentItem?.id || '')) return false;
-      if (candidate.status === 'cancelled' || bookingOutcome(candidate).visit_status !== 'scheduled') return false;
+      if (candidate.is_imported_history || candidate.status === 'cancelled' || bookingOutcome(candidate).visit_status !== 'scheduled') return false;
       const candidateStart = new Date(`${candidate.booking_date}T${String(candidate.booking_time).slice(0,5)}:00+04:00`);
       return !Number.isNaN(candidateStart.getTime()) && candidateStart > threshold;
     })
@@ -13497,7 +13497,8 @@ function buildClients(sort = true) {
 
 function clientUpcoming(client, now = new Date()) {
   return client.bookings
-    .filter(item => item.status !== 'cancelled' && new Date(`${item.booking_date}T${String(item.booking_time).slice(0,5)}:00+04:00`) >= now)
+    .filter(item => !item.is_imported_history && item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'scheduled'
+      && new Date(`${item.booking_date}T${String(item.booking_time).slice(0,5)}:00+04:00`) >= now)
     .sort((left, right) => `${left.booking_date}T${left.booking_time}`.localeCompare(`${right.booking_date}T${right.booking_time}`))[0] || null;
 }
 
@@ -13635,11 +13636,16 @@ function renderClientFavoriteServices(bookings) {
   section.hidden = !favorites.length;
 }
 
-function setClientProfileDetailMode(active) {
+function setClientProfileDetailMode(active, source = null) {
   const enabled = active === true;
   if(!enabled)resetClientCertificates();
   if (!enabled) closeClientProfileDialogs();
-  $('#clientsLayout')?.classList.toggle('is-detail', enabled);
+  const layout = $('#clientsLayout');
+  if (layout) {
+    layout.clientListAnchor = enabled && source?.matches('.client-list-item') && matchMedia('(max-width:980px)').matches
+      ? { phone:source.dataset.clientPhone, top:source.getBoundingClientRect().top } : null;
+    layout.classList.toggle('is-detail', enabled);
+  }
   document.body.classList.toggle('client-profile-detail-open', enabled);
   if (enabled && matchMedia('(max-width:980px)').matches) requestAnimationFrame(() => window.scrollTo({ top:0, behavior:'auto' }));
 }
@@ -14144,8 +14150,21 @@ function returnFromClientProfile() {
   const context = clientProfileReturnContext;
   resetClientProfileReturnContext();
   if (!context) {
+    const anchor = $('#clientsLayout')?.clientListAnchor;
     setClientProfileDetailMode(false);
-    $$('.client-list-item[data-client-phone]').find(button => button.dataset.clientPhone === selectedClientPhone)?.focus();
+    const row = $$('.client-list-item[data-client-phone]').find(button => button.dataset.clientPhone === selectedClientPhone);
+    if (!row || !anchor || anchor.phone !== selectedClientPhone || !matchMedia('(max-width:980px)').matches || anchor.top < 0 || anchor.top >= innerHeight) {
+      row?.focus();
+      return;
+    }
+    row.focus({ preventScroll:true });
+    // Offscreen rows use intrinsic heights until the list becomes visible again.
+    const restore = () => {
+      if (!row.isConnected || document.activeElement !== row) return;
+      window.scrollBy({ top:row.getBoundingClientRect().top - anchor.top, behavior:'instant' });
+    };
+    restore();
+    requestAnimationFrame(() => requestAnimationFrame(restore));
     return;
   }
   setClientProfileDetailMode(false);
@@ -18386,7 +18405,7 @@ document.addEventListener('click', async event => {
   if (closeSheet) closeBookingSheet();
   if (editService) openServiceEditor(editService.dataset.editService);
   if (client) {
-    setClientProfileDetailMode(true);
+    setClientProfileDetailMode(true, client);
     renderClientDetail(client.dataset.clientPhone);
   }
   if (clientProfileBack) returnFromClientProfile();
@@ -19126,6 +19145,10 @@ const organizationController = window.MinutaOrganization.createController({
       importedBookingHistory = [];
       importantNotificationState = { key:'', rows:[], status:'idle' };
       selectedClientPhone = '';
+      if ($('#clientsLayout')?.classList.contains('is-detail')) {
+        resetClientProfileReturnContext();
+        setClientProfileDetailMode(false);
+      }
       const clientSearch = $('#clientSearch');
       if (clientSearch) clientSearch.value = '';
       const clientProfileEmpty = $('#clientProfileEmpty');
