@@ -323,15 +323,13 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
   color:var(--sig-ink); background:#f8f7f1!important; padding:0 clamp(12px,1.6vw,28px) 25px;
   border-radius:23px; container-type:inline-size;
   & > .view-title {
-    position:relative; isolation:isolate; overflow:clip!important; display:flex!important; flex-wrap:wrap;
-    gap:16px!important; align-items:center!important; justify-content:space-between;
-    margin:0 clamp(-28px,-1.6vw,-12px) 0!important; padding:22px clamp(15px,2vw,32px)!important;
-    background:radial-gradient(ellipse at 28% 130%,#235b46,transparent 65%),linear-gradient(112deg,#082e26,#103e32 55%,#092f28)!important;
-    border-radius:22px 22px 0 0; border-bottom:1px solid #d1b16f;
+    display:flex!important; flex-wrap:wrap; gap:12px!important;
+    align-items:center!important; justify-content:space-between;
+    margin:0!important; padding:18px 0 0!important;
+    background:transparent!important; border:0!important; box-shadow:none!important;
   }
-  & .sig-lotus { position:absolute; display:block; width:335px; height:210px; top:-29px; left:17%; opacity:.38; color:#efce87; z-index:-1; pointer-events:none; }
-  & .view-title h2 { font:400 40px/1.2 "Palatino Linotype",Georgia,serif!important; color:#fffdf6!important; letter-spacing:-1.6px; margin:5px 0 0; }
-  & .view-title .sig-brand { display:flex!important; align-items:center; gap:9px; color:#f3d9a3!important; font:600 10px/1.4 "Segoe UI",sans-serif!important; text-transform:uppercase; letter-spacing:2.5px; }
+  & .view-title :is(.sig-lotus,.sig-brand) { display:none!important; }
+  & .view-title h2 { font:400 40px/1.2 "Palatino Linotype",Georgia,serif!important; color:var(--sig-ink)!important; letter-spacing:-1.6px; margin:0; }
   & #servicesCount, & .view-title button::after, & .view-title button::before { display:none!important; }
   & .view-title-actions { display:flex!important; align-items:center!important; flex-wrap:wrap; gap:9px!important; width:auto!important; max-width:100%; min-width:0; }
   & .view-title-actions :is(.catalog-start,.catalog-price) { display:contents!important; }
@@ -348,7 +346,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
   & .view-title-actions .catalog-start button.primary :is(span,svg) { color:#14392f!important; }
   & .view-title-actions :is(#openPriceList,#openServiceOffers) .sig-ico { width:17px; height:17px; flex:none; color:inherit; }
   & .view-title-actions .catalog-start:disabled button { opacity:.65!important; }
-  & .service-sort { color:#ffedc7!important; min-height:40px; font-size:12px; background:transparent!important; }
+  & .service-sort { color:var(--sig-green)!important; min-height:40px; font-size:12px; background:transparent!important; }
   & .sig-tools,& .sig-tabs { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
   & .sig-tools { margin:18px 0; justify-content:space-between; gap:9px; }
   & .sig-tools input { width:min(100%,245px)!important; height:40px!important; min-height:40px!important; padding:0 16px!important; color:#14392f!important; background:white!important; border:1px solid #dfe8df!important; border-radius:25px!important; font-size:14px; }
@@ -398,7 +396,6 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
   & [hidden] { display:none!important; }
   & #serviceManageList .service-card[hidden] { display:none!important; }
   @container(max-width:900px) {
-    & .view-title .sig-lotus { left:auto; right:-35px; top:-60px; }
     & .service-catalog { --sig-actions:205px; --sig-price:100px; --sig-time:105px; }
     & #serviceManageList .service-card .service-info strong { font-size:14px; }
   }
