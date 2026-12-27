@@ -137,6 +137,40 @@ try {
   }
   for(const s of ['[data-message-client]','[data-open-message-booking]','[data-quick-complete-booking]'])await page.locator(s).click();
   assert.ok(await page.evaluate(()=>['messageClient','chat','quick'].every(key=>fixtureEffects.includes(key))));
+  // A user can scroll to the summaries while the initial sync is still read-only.
+  const tick=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))));
+  const sync=()=>page.evaluate(()=>PrimeTimeBookingDetailCard.refreshSync($('#bookingSheet'),fixtureOutcome));
+  const reads=()=>page.evaluate(()=>calls.slice());
+  await page.evaluate(()=>{writesAllowed=false;calls.length=0;renderFixture()});
+  await end();await tick();await sync();await tick();
+  assert.deepEqual(await reads(),[],'read-only intersection');
+  await page.evaluate(()=>{writesAllowed=true;bookingsSnapshotFromCache=true});
+  await sync();await tick();assert.deepEqual(await reads(),[],'cached snapshot');
+  await page.evaluate(()=>{bookingsSnapshotFromCache=false;$('#bookingSheet').hidden=true});
+  await sync();await tick();assert.deepEqual(await reads(),[],'hidden sheet');
+  await page.evaluate(()=>{writesAllowed=false;$('#bookingSheet').hidden=false;$('.booking-sheet-panel').scrollTop=0});
+  await tick();await page.evaluate(()=>{writesAllowed=true});await sync();await tick();
+  assert.deepEqual(await reads(),[],'offscreen rows stay lazy');
+  await page.evaluate(()=>{writesAllowed=false});await end();await tick();
+  await page.context().setOffline(true);
+  await page.evaluate(()=>{writesAllowed=true});await sync();await tick();
+  assert.deepEqual(await reads(),[],'offline');
+  await page.context().setOffline(false);
+  await page.evaluate(()=>{
+    PrimeTimeBookingDetailCard.refreshSync($('#bookingSheet'),fixtureOutcome);
+    writesAllowed=false;
+  });
+  await tick();assert.deepEqual(await reads(),[],'recheck ready in observer callback');
+  await page.evaluate(()=>{writesAllowed=true});await sync();await sync();
+  await wait('3 материала · 450 ₽');await wait('2 непрочитанных сообщения');await wait('2 записи · Общий расчёт');
+  await tick();const once=await reads();
+  assert.equal(once.length,6);assert.equal(new Set(once).size,6);
+  await sync();await tick();assert.deepEqual(await reads(),once,'no repeat after success');
+  await shot('resumed');
+  await page.evaluate(()=>{writesAllowed=false;calls.length=0;renderFixture()});await end();await tick();
+  await page.evaluate(()=>{resetHistoryViews();writesAllowed=true});await sync();await tick();
+  assert.deepEqual(await reads(),[],'no wake after reset');
+  console.log('PASS delayed sync: false/cache/hidden/offscreen/offline, callback guard, resume once, reset');
   await page.evaluate(()=>{mode='empty';payment='unpaid';renderFixture()});
   assert.equal(await text('[data-quick-complete-booking]'),'Подтвердить визит');
   assert.equal(await text('#quickOutcomeDetail'),'Не оплачено');

@@ -68,6 +68,7 @@
     }
   }
   function refreshSync(sheet, outcome) {
+    resumeVisit?.(sheet);
     renderSync(sheet?.querySelector('.booking-outcome-disclosure .detail-card-row-copy'), outcome);
   }
   function render({ sheet, item, outcome, dateLabel, receivedLabel }) {
@@ -271,24 +272,30 @@
       date.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
   }
 
-  let clearVisit;
+  let clearVisit, resumeVisit;
   function reset() {
     clearVisit?.();
-    clearVisit = null;
+    clearVisit = resumeVisit = null;
   }
   function visit(root,item,db,org,ready) {
     const sheet = root.closest('#bookingSheet.booking-sheet-reference');
     if (!sheet || !org?.id || org.id !== item.organization_id || item.is_imported_history) return;
     const manager = ['owner','admin'].includes(org.current_role);
-    const rows = new Map();
+    const rows = new Map(), pending = new Set();
     const current = () => clearVisit === dispose && !sheet.hidden && sheet.dataset.bookingId === String(item.id) &&
       !item.is_offline && navigator.onLine && ready();
     const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) if (entry.isIntersecting) {
-        observer.unobserve(entry.target);
+      for (const entry of entries) if (entry.isIntersecting && pending.has(entry.target)) {
         rows.get(entry.target)?.load();
       }
-    },{root:sheet.querySelector('.booking-sheet-panel'),rootMargin:'64px'});
+    },{root:sheet.querySelector('.booking-sheet-panel')});
+    // A row may already be visible when synchronization finishes. Ask the
+    // observer for fresh geometry, never start reads for hidden rows here.
+    resumeVisit = target => {
+      if (target !== sheet || !pending.size || !current()) return;
+      observer.disconnect();
+      for (const panel of pending) observer.observe(panel);
+    };
     function dispose() {
       observer.disconnect();
       for (const [panel,row] of rows) {
@@ -306,19 +313,25 @@
       else panel.querySelector('.detail-card-row-value').replaceWith(value);
       let token = 0;
       const load = async () => {
+        if (!current() || !value.isConnected) return;
+        pending.delete(panel);
+        observer.unobserve(panel);
         const version = ++token;
         const valid = () => current() && version === token && value.isConnected;
-        if (!valid()) return;
         try {
           const label = await read(db,org,item,valid);
           if (!valid()) return;
           value.textContent = label || fallback;
           value.classList.toggle('detail-unread',read === chatSummary && /^\d/.test(label));
         } catch { if (valid()) value.textContent = fallback; }
+        finally {
+          if (clearVisit === dispose && version === token && value.isConnected && !current()) pending.add(panel);
+        }
       };
       const refresh = () => { if (!panel.open) void load(); };
       rows.set(panel,{value,fallback,load,refresh});
       if (title) panel.addEventListener('toggle',refresh);
+      pending.add(panel);
       observer.observe(panel);
     }
     bind('[data-open-message-booking]',null,null,'Открыть переписку',chatSummary);
