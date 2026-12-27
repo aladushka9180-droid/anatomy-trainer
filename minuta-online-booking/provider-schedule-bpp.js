@@ -1,0 +1,308 @@
+/* Presentation adapter over the personal journal. Booking actions stay with provider.js. */
+(() => {
+  'use strict';
+  const one = (selector, root = document) => root.querySelector(selector);
+  const dashboard = one('#dashboard');
+  const panel = one('[data-provider-panel="bookings"]');
+  const board = one('#providerBookings');
+  const card = panel && one('.schedule-card', panel);
+  const prefs = window.PrimeTimeNewBookingCard;
+  if (!dashboard || !board || !card || !prefs?.installLookPicker || one('#scheduleLookButton')) return;
+  const create = (tag, cls, content) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (content !== undefined) node.textContent = content;
+    return node;
+  };
+  const button = (title, label, action) => {
+    const el = create('button', '', title);
+    el.type = 'button';
+    if (label) el.setAttribute('aria-label', label);
+    el.addEventListener('click', action);
+    return el;
+  };
+  function offset(iso, days) {
+    const cursor = parseLocalIsoDate(iso);
+    cursor.setDate(cursor.getDate() + days);
+    return localIsoDate(cursor);
+  }
+  function fmt(iso, options) {
+    return parseLocalIsoDate(iso).toLocaleDateString('ru-RU', options);
+  }
+  const shortDate = iso => fmt(iso, {day:'numeric', month:'short'}).replace('.', '');
+  const duration = n => [n >= 60 ? Math.floor(n / 60)+' ч' : '', n % 60 ? n % 60+' мин' : ''].filter(Boolean).join(' ') || '0 мин';
+
+  const dialog = create('dialog');
+  dialog.id = 'scheduleLookChoices';
+  dialog.setAttribute('aria-labelledby', 'bppLookTitle');
+  dialog.innerHTML = '<header><h2 id="bppLookTitle">Оформление</h2><button type="button" aria-label="Закрыть">×</button></header>';
+  const opener = button('Оформление', 'Оформление расписания', () => dialog.showModal());
+  opener.id = 'scheduleLookButton';
+  opener.setAttribute('aria-haspopup','dialog');
+  opener.setAttribute('aria-controls',dialog.id);
+  opener.insertAdjacentHTML('afterbegin',uiIcon('settings'));
+  const mobile = matchMedia('(max-width:760px)');
+  function placeButton(){
+    if (mobile.matches) card.before(opener);
+    else one('.view-title-actions',panel).prepend(opener);
+  }
+  placeButton();
+  mobile.addEventListener('change',placeButton);
+  document.body.append(dialog);
+  prefs.installLookPicker(dialog, 'quickBookingLook');
+  one('header button',dialog).onclick = () => dialog.close();
+  dialog.addEventListener('click', event => {
+    if (event.target.closest('button[data-booking-look]')) dialog.close();
+  });
+  const themes = button('Все темы и компоновки', '', () => { dialog.close(); openProviderAppearanceSettings(); });
+  themes.className='bpp-link';
+  dialog.append(themes);
+
+  const side = create('aside');
+  side.id='bppSide';
+  side.hidden=true;
+  side.setAttribute('aria-label','Выбранный день');
+  side.innerHTML='<section id="bppSummary" aria-label="Итоги дня"></section><div id="bppMini"></div><section id="bppFree"></section>';
+  card.append(side);
+  const summary=one('#bppSummary'), mini=one('#bppMini'), free=one('#bppFree');
+  const dateTitle=create('span','bpp-date-title');
+  one('.schedule-date-picker',card).append(dateTitle);
+  const periodInfo=create('span','bpp-period-info');
+  one('.schedule-toolbar>div',card).append(periodInfo);
+  const compact = matchMedia('(min-width:1160px)');
+  let three=false, cursor='', lastDate='', pending=0, revision=0, cacheKey='', timer;
+  const threeGrid=create('div','provider-bookings calendar-overview calendar-overview-week');
+  threeGrid.id='bppThreeGrid';
+  threeGrid.hidden=true;
+  board.after(threeGrid);
+  const threeButton=button('3 дня', '3 дня', () => {
+    three=true;
+    setCalendarView('week');
+    refresh();
+  });
+  threeButton.id='bppThree';
+  one('.calendar-view-toggle [data-calendar-view="day"]',card).after(threeButton);
+  card.addEventListener('click',event=>{
+    if(!three)return;
+    const shift=event.target.closest('[data-date-shift]');
+    if(shift) {
+      event.stopPropagation();
+      selectScheduleDate(offset(selectedDate,3*Number(shift.dataset.dateShift)));
+      return;
+    }
+    if(event.target.closest('[data-calendar-view],[data-calendar-open-date],[data-date-today]')){
+      three=false;
+      schedule();
+    }
+  },true);
+
+  function renderMini(rows, selected) {
+    const month = cursor || selected.slice(0,7)+'-01';
+    const first = offset(month, -((parseLocalIsoDate(month).getDay()+6)%7));
+    const today = businessTodayIso();
+    const counts=new Map();
+    for(const row of rows) if(!isScheduleBlock(row))counts.set(row.booking_date,(counts.get(row.booking_date)||0)+1);
+    const head=create('div','bpp-row');
+    const move = step => {
+      const dt=parseLocalIsoDate(month);
+      dt.setMonth(dt.getMonth()+step);
+      cursor=localIsoDate(dt);
+      renderMini(rows,selected);
+      one(step<0?'button:first-child':'button:last-child',mini).focus({preventScroll:true});
+    };
+    head.append(button('‹','Предыдущий месяц',()=>move(-1)),create('strong','',fmt(month,{month:'long',year:'numeric'}).replace(/ г\.$/,'')),button('›','Следующий месяц',()=>move(1)));
+    const grid=create('div','bpp-month');
+    for(const wd of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(create('small','',wd));
+    for(let i=0;i<42;i++){
+      const iso=offset(first,i);
+      if(i>=28&&i%7===0&&iso.slice(0,7)!==month.slice(0,7))break;
+      const day=button(String(Number(iso.slice(-2))),fmt(iso,{weekday:'long',day:'numeric',month:'long'})+(counts.has(iso)?', записей '+counts.get(iso):''),()=>{
+        three=false;
+        cursor='';
+        setCalendarView('day');
+        selectScheduleDate(iso);
+      });
+      day.dataset.day=iso;
+      day.classList.toggle('outside',iso.slice(0,7)!==month.slice(0,7));
+      day.classList.toggle('marked',counts.has(iso));
+      day.setAttribute('aria-pressed',String(iso===selected));
+      if(iso===today)day.setAttribute('aria-current','date');
+      grid.append(day);
+    }
+    mini.replaceChildren(head,grid);
+  }
+
+  function renderSummary(iso,items) {
+    const visits=items.filter(row=>!isScheduleBlock(row));
+    const counted=visits.filter(row=>bookingStatusClass(row)!=='no-show');
+    const shift=scheduleStateForDate(iso);
+    const weekly=shift.weekly;
+    let capacity=0, used=0;
+    if(shift.working&&weekly){
+      const start=minutesFromTime(weekly.start_time),end=minutesFromTime(weekly.end_time);
+      const busy=counted.map(row=>{
+        const a=minutesFromTime(row.booking_time);
+        return [a,a+Number(row.duration_minutes||row.services?.duration_minutes||0)];
+      });
+      const closed=(globalThis.providerDayRuntime?.closures(iso,daysOff)||daysOff).filter(row=>row.off_date===iso&&!row.all_day).map(row=>[minutesFromTime(row.start_time),minutesFromTime(row.end_time)]);
+      if(weekly.break_start&&weekly.break_end)closed.push([minutesFromTime(weekly.break_start),minutesFromTime(weekly.break_end)]);
+      const inside=(n,intervals)=>intervals.some(([a,b])=>n>=a&&n<b);
+      for(let m=start;m<end&&m<1440;m++)if(!inside(m,closed)){
+        capacity++;
+        if(inside(m,busy))used++;
+      }
+    }
+    const value=counted.reduce((sum,row)=>sum+Number(reportServiceValue(row)||0),0);
+    const hours=shift.working&&weekly?[weekly.start_time,weekly.end_time].map(t=>String(t).slice(0,5)).join(' – '):'';
+    if(calendarView==='day')periodInfo.textContent=hours;
+    const head=create('div','bpp-row');
+    head.append(create('strong','','Итоги дня'),create('small','',shortDate(iso)));
+    const metrics=create('div','bpp-metrics');
+    for(const [label,amount,tip] of [['Записи',visits.length,'Записи без отмен и перерывов'],['Загрузка',capacity?Math.round(used*100/capacity)+'%':'—','Доля рабочих минут с визитами'],['Прогноз',money(value),'Стоимость визитов без отмен и неявок. Оплаты учитываются в статистике.']]){
+      const group=create('div');
+      group.title=tip;
+      group.append(create('b','',String(amount)),create('small','',label));
+      metrics.append(group);
+    }
+    summary.replaceChildren(head,metrics);
+  }
+
+  function clearWindows() {
+    clearTimeout(timer);
+    revision++;
+    cacheKey='';
+    free.replaceChildren();
+  }
+  function windowsFor(iso,items) {
+    if(!compact.matches||iso<businessTodayIso()||calendarView!=='day') {clearWindows();return;}
+    const org=organizationController?.getActiveOrganization()?.id;
+    const key=JSON.stringify([iso,sessionGeneration,currentUser?.id,org,bookingCreationReady,bookingsSnapshotFromCache,navigator.onLine,
+      scheduleStateForDate(iso),items.map(i=>[i.id,i.booking_time,i.duration_minutes,i.status])]);
+    if(cacheKey===key)return;
+    clearWindows();
+    cacheKey=key;
+    const ticket=revision;
+    const header=create('div','bpp-row');
+    const refreshButton=button('Обновить','Обновить свободное время',()=>{cacheKey='';refresh();});
+    header.append(create('strong','','Свободное время'),refreshButton);
+    const list=create('div','bpp-windows');
+    const share=button('Поделиться окнами','',()=>one('#openFreeSlots').click());
+    share.className='bpp-share';
+    const wait=button('Лист ожидания','',()=>setProviderView('waitlist'));
+    wait.className='bpp-link';
+    wait.append(create('span','',one('#waitlistBadge:not([hidden])')?.textContent||'›'));
+    free.replaceChildren(header,list,share,wait);
+    const message=text=>list.replaceChildren(create('small','',text));
+    if(!navigator.onLine||!bookingCreationReady||bookingsSnapshotFromCache){message('Доступно после синхронизации');return;}
+    if(!scheduleStateForDate(iso).working){message('Выходной');return;}
+    message('Проверяем свободное время…');
+    timer=setTimeout(async()=>{
+      let result;
+      try { result=await window.MinutaProviderAssistant.findGeneralAvailability({date:iso}); }
+      catch { result=null; }
+      if(ticket!==revision||!personalContext()||selectedDate!==iso||org!==organizationController?.getActiveOrganization()?.id)return;
+      if(!result?.ok){
+        message(result?.reason==='location_required'?'Выберите филиал в разделе «Свободные окна».':'Не удалось проверить окна');
+        share.textContent='Открыть свободные окна';
+        return;
+      }
+      if(!result.windows.length){message('Свободных окон нет');return;}
+      list.replaceChildren();
+      for(const win of result.windows){
+        const title=win.startTime+' – '+win.endTime;
+        const start=Math.ceil(minutesFromTime(win.startTime)/NEW_BOOKING_GRID_MINUTES)*NEW_BOOKING_GRID_MINUTES;
+        const row=button('','Свободно '+title+'. Начать в '+timeFromMinutes(start),()=>{
+          if(ticket!==revision||!personalContext()||selectedDate!==iso||org!==organizationController?.getActiveOrganization()?.id)return;
+          if(start>=minutesFromTime(win.endTime)||bookingMoveTimeIsPast(iso,timeFromMinutes(start))){
+            cacheKey='';refresh();notify('Уточните доступное время в расписании.');return;
+          }
+          openTimelineBookingAtTime(timeFromMinutes(start),iso);
+        });
+        row.append(create('span','',title),create('small','',duration(win.durationMinutes)),create('span','','+'));
+        if(start!==minutesFromTime(win.startTime))row.title='Начать в '+timeFromMinutes(start);
+        if(start>=minutesFromTime(win.endTime)){
+          row.disabled=true;row.title='В этом промежутке нет начала по сетке записи';row.lastChild.textContent='';
+          row.setAttribute('aria-label',title+'. '+row.title);
+        }
+        list.append(row);
+      }
+    },420);
+  }
+
+  function personalContext() {
+    return !dashboard.hidden&&dashboard.dataset.activeView==='bookings'&&dashboard.dataset.scheduleLook==='soft'&&
+      !teamCalendarController?.isTeamMode&&!bookingAnalyticsScope&&!bookingUsesDemoData()&&currentFilter==='day';
+  }
+  function refresh() {
+    const personal=personalContext();
+    side.hidden=!personal;
+    card.classList.toggle('bpp-personal',personal);
+    card.dataset.bppPeriod=calendarView;
+    if(!personal)lastDate='';
+    if(!personal||calendarView!=='week'||mobile.matches)three=false;
+    threeGrid.hidden=!three;
+    threeButton.hidden=!personal;
+    threeButton.setAttribute('aria-pressed',String(three));
+    card.classList.toggle('bpp-three',three);
+    periodInfo.textContent='';
+    if (three || threeButton.dataset.wasActive) {
+      one('[data-calendar-view="week"]',card).setAttribute('aria-pressed',String(!three&&calendarView==='week'));
+      for (const arrow of card.querySelectorAll('.date-navigation [data-date-shift]')) {
+        if(three)arrow.setAttribute('aria-label',Number(arrow.dataset.dateShift)<0?'Предыдущие три дня':'Следующие три дня');
+        else if(calendarView==='week')arrow.setAttribute('aria-label',Number(arrow.dataset.dateShift)<0?'Показать предыдущую неделю':'Показать следующую неделю');
+      }
+      threeButton.dataset.wasActive=three?'1':'';
+    }
+    if(!personal){
+      board.querySelectorAll('.bpp-price').forEach(node=>node.remove());
+      clearWindows();
+      mini.replaceChildren();
+      summary.replaceChildren();
+      threeGrid.replaceChildren();
+      dateTitle.textContent='';
+      return;
+    }
+    const iso=selectedDate;
+    if(lastDate!==iso){lastDate=iso;cursor='';}
+    const rows=bookingSourceItems().filter(i=>i.status!=='cancelled');
+    const items=rows.filter(i=>i.booking_date===iso);
+    const range=calendarRange(calendarView,iso);
+    const label=calendarView==='day'?fmt(iso,{weekday:'long',day:'numeric',month:'long',year:'numeric'}):
+      calendarView==='month'?fmt(iso,{month:'long',year:'numeric'}):shortDate(three?iso:range.start)+' — '+shortDate(three?offset(iso,2):range.end);
+    dateTitle.textContent=label.replace(/ г\.$/,'');
+    if(three){
+      const days=[iso,offset(iso,1),offset(iso,2)];
+      const byDate=new Map(days.map(d=>[d,rows.filter(i=>i.booking_date===d)]));
+      threeGrid.innerHTML=calendarWeekTimelineMarkup(days.map(d=>parseLocalIsoDate(d)),byDate,businessTodayIso());
+      one('.calendar-week-timeline',threeGrid).setAttribute('aria-label','Расписание на три дня');
+      periodInfo.textContent='Записей за три дня — '+rows.filter(i=>days.includes(i.booking_date)&&!isScheduleBlock(i)).length;
+      updateScheduleNowMarkers();
+    } else threeGrid.replaceChildren();
+    // Add only values already available to this user's personal visit details.
+    const byId=new Map(items.map(item=>[String(item.id),item]));
+    for(const node of board.querySelectorAll('.timeline-booking[data-open-booking]')){
+      const row=byId.get(node.dataset.openBooking);
+      if(!row||isScheduleBlock(row)||row.is_imported_history||node.querySelector('.bpp-price'))continue;
+      if(Number(row.duration_minutes||row.services?.duration_minutes||0)<30)continue;
+      node.append(create('span','bpp-price',money(reportServiceValue(row))));
+    }
+    renderSummary(iso,items);
+    if(compact.matches&&calendarView!=='month')renderMini(rows,iso);
+    else mini.replaceChildren();
+    windowsFor(iso,items);
+  }
+
+  function schedule() {
+    if(pending)return;
+    pending=requestAnimationFrame(()=>{pending=0;refresh();});
+  }
+  new MutationObserver(schedule).observe(board,{childList:true});
+  new MutationObserver(()=>{
+    const badge=one('#bppFree .bpp-link span');
+    if(badge)badge.textContent=one('#waitlistBadge:not([hidden])')?.textContent||'›';
+  }).observe(one('#waitlistBadge'),{childList:true,attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(schedule).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
+  for(const media of [compact,mobile])media.addEventListener('change',schedule);
+  for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{clearWindows();schedule();});
+  schedule();
+})();

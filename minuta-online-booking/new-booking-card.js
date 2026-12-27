@@ -9,34 +9,38 @@
   try { if (localStorage.getItem(lookKey) === 'classic') look = 'classic'; }
   catch { /* Storage may be disabled in a private window. */ }
 
-  function installLookPicker() {
-    const form = $('#providerDisplayForm');
-    if (!form || $('#bookingLookPicker')) return;
-    const picker = document.createElement('div');
-    picker.id = 'bookingLookPicker';
-    picker.innerHTML = `
-      <div><strong id="bookingLookTitle">Окно записи</strong><small role="status"></small></div>
-      <div role="group" aria-labelledby="bookingLookTitle">
-        <button type="button" data-booking-look="soft">Новое</button>
-        <button type="button" data-booking-look="classic">Прежнее</button>
-      </div>`;
-    const choices = picker.querySelectorAll('button');
-    function update(saved) {
-      choices.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bookingLook === look)));
+  const pickers = [];
+  function applyLook(saved = true) {
+    const dashboard = $('#dashboard');
+    if (dashboard) dashboard.dataset.scheduleLook = look;
+    for (const picker of pickers) {
+      picker.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bookingLook === look)));
       text(picker.querySelector('small'), saved
-        ? (look === 'classic' ? 'С кнопкой «Записать другого гостя»' : 'Без отдельной кнопки для гостя')
+        ? 'Расписание и окно записи · на этом устройстве'
         : 'Хранилище недоступно. Выбор действует до перезагрузки.');
     }
-    choices.forEach(button => button.addEventListener('click', () => {
+  }
+  function installLookPicker(form, id) {
+    if (!form || document.getElementById(id)) return;
+    const picker = document.createElement('div');
+    picker.id = id;
+    picker.innerHTML = `
+      <div><strong id="${id}Title">Вид расписания</strong><small role="status"></small></div>
+      <div role="group" aria-labelledby="${id}Title">
+        <button type="button" data-booking-look="soft">Б++</button>
+        <button type="button" data-booking-look="classic">Прежнее</button>
+      </div>`;
+    picker.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
       look = button.dataset.bookingLook;
       try { localStorage.setItem(lookKey, look); }
-      catch { update(false); return; }
-      update(true);
+      catch { applyLook(false); return; }
+      applyLook();
     }));
-    update(true);
-    form.insertBefore(picker, form.querySelector('#providerThemeDisclosure'));
+    pickers.push(picker);
+    applyLook();
+    form.insertBefore(picker, form.querySelector(':scope > #providerThemeDisclosure'));
   }
-  installLookPicker();
+  installLookPicker($('#providerDisplayForm'), 'bookingLookPicker');
 
   function render(options) {
     const form = $('#newBookingForm');
@@ -163,5 +167,5 @@
     const error = $('#newBookingError');
     if (phone && error?.textContent === 'Укажите полный номер телефона.') error.hidden = true;
   }
-  window.PrimeTimeNewBookingCard = Object.freeze({ render, clearPhoneError });
+  window.PrimeTimeNewBookingCard = Object.freeze({ render, clearPhoneError, installLookPicker });
 })();

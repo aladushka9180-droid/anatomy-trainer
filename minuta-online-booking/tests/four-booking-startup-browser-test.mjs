@@ -61,7 +61,7 @@ try {
       await page.locator('#dashboard').waitFor({state:'visible'});
       assert.equal(await previous.getAttribute('aria-pressed'),'true');
       await page.evaluate(()=>openProviderAppearanceSettings());
-      await picker.getByRole('button',{name:'Новое'}).click();
+      await picker.getByRole('button',{name:'Б++'}).click();
       assert.equal(await previous.getAttribute('aria-pressed'),'false');
       evidence.push({width,defaultLook:true,reversible:true});
       await context.close();page=null;continue;

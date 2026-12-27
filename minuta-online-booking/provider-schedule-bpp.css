@@ -1,0 +1,233 @@
+/* One entry point in both layouts. The sheet inherits the master's current theme. */
+#dashboard #scheduleLookButton, #scheduleLookChoices button, #dashboard #bppSide button {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:36px;margin:0;
+  border:0;border-radius:11px;background:transparent;color:var(--theme-ink);padding:5px 10px;
+  font:inherit;font-size:14px;line-height:1.3;letter-spacing:normal;box-shadow:none;cursor:pointer;
+}
+#dashboard #scheduleLookButton {
+  min-height:42px;padding:8px 14px;border:1px solid var(--theme-line);
+  background:var(--theme-surface);font-weight:550;white-space:nowrap;flex:none;
+}
+#scheduleLookButton svg {width:17px;height:17px;}
+#dashboard #scheduleLookButton:hover,#dashboard #bppSide button:hover,#scheduleLookChoices button:hover {background:var(--theme-accent-soft);}
+#scheduleLookChoices {
+  margin:auto;position:fixed;inset:0;width:min(385px,94vw);max-height:92dvh;overflow:auto;
+  color:var(--theme-ink);background:var(--theme-surface);padding:18px 22px 14px;border:1px solid var(--theme-line);
+  border-radius:24px;box-shadow:0 12px 58px #14221e1a;
+}
+#scheduleLookChoices::backdrop {background:#13241e45;backdrop-filter:blur(3px);}
+#scheduleLookChoices header,#bppSide .bpp-row {display:flex;align-items:center;justify-content:space-between;gap:6px;}
+#scheduleLookChoices header h2 {margin:0;font-size:21px;}
+#scheduleLookChoices header button {font-size:23px;width:42px;min-height:42px;}
+#quickBookingLook {margin:16px 0;}
+#quickBookingLook small {display:block;margin:5px 0 15px;color:var(--theme-muted);font-size:14px;}
+#quickBookingLook [role=group] {display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+#scheduleLookChoices #quickBookingLook button {min-height:46px;border:1px solid var(--theme-line);font-weight:550;}
+#scheduleLookChoices #quickBookingLook button[aria-pressed=true] {border-color:var(--theme-accent);background:var(--theme-accent-soft);}
+#scheduleLookChoices .bpp-link {min-height:44px;width:100%;font-weight:600;}
+#dashboard :is(#bppSide,#bppThreeGrid,#bppThree)[hidden],#dashboard:not([data-schedule-look="soft"]) :is(#bppSide,#bppThreeGrid,#bppThree,.bpp-price,.bpp-date-title),
+#dashboard .bpp-date-title:empty,#dashboard #bppMini:empty,#dashboard #bppFree:empty {display:none!important;}
+#dashboard #bppSide {color:var(--theme-ink);min-width:0;align-self:start;}
+#dashboard #bppSide strong {font-weight:650;font-size:15px;}
+#dashboard #bppSide small {color:var(--theme-muted);font-size:13px;font-weight:450;}
+#dashboard #bppSummary {font-variant-numeric:tabular-nums;}
+#bppSide .bpp-metrics {display:grid;grid-template-columns:1fr 1fr auto;gap:5px;margin-top:12px;}
+#bppSide .bpp-metrics>div {display:grid;gap:2px;align-content:center;min-width:0;}
+#bppSide .bpp-metrics b {font-weight:650;font-size:18px;line-height:1.3;overflow-wrap:anywhere;}
+#bppSide .bpp-metrics>div:last-child {text-align:right;}
+#dashboard #bppMini {padding-block:12px;border-top:1px solid var(--theme-line);}
+#dashboard #bppMini .bpp-row strong::first-letter,.bpp-date-title::first-letter {text-transform:uppercase;}
+#dashboard #bppMini .bpp-row button {width:32px;font-size:23px;min-height:32px;}
+#bppMini .bpp-month {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));align-items:center;gap:2px 0;text-align:center;margin-top:10px;}
+#dashboard #bppMini .bpp-month small {font-size:11px;padding:4px;}
+#dashboard #bppMini .bpp-month button {padding:0;min-height:31px;position:relative;font-size:13px;border-radius:16px;font-weight:550;}
+#dashboard #bppMini .outside {color:var(--theme-muted);font-weight:400;}
+#dashboard #bppMini button[aria-current] {box-shadow:inset 0 0 0 1px var(--theme-accent);}
+#dashboard #bppMini button[aria-pressed=true] {color:var(--theme-accent-contrast,#fff);background:var(--theme-accent);font-weight:700;}
+#dashboard #bppMini button.marked::after {content:"";position:absolute;bottom:2px;width:4px;height:4px;border-radius:50%;background:currentColor;}
+#bppFree {border-top:1px solid var(--theme-line);padding-top:10px;}
+#dashboard #bppFree .bpp-row button {font-size:12px;padding-inline:3px;color:var(--theme-muted);}
+#dashboard #bppFree .bpp-windows {display:grid;gap:3px;padding:6px 0 12px;}
+#dashboard #bppFree .bpp-windows button {display:grid;grid-template-columns:minmax(0,1fr) auto 18px;text-align:left;padding:6px 5px;min-height:40px;font-variant-numeric:tabular-nums;}
+#dashboard #bppFree .bpp-windows button:disabled {opacity:.65;cursor:default;}
+#dashboard #bppFree .bpp-windows button span:last-child {text-align:right;font-size:20px;}
+#dashboard #bppFree .bpp-share {width:100%;background:var(--theme-accent-soft);min-height:42px;font-weight:600;}
+#dashboard #bppFree .bpp-link {width:100%;margin-top:12px;justify-content:space-between;min-height:44px;font-weight:600;text-align:left;}
+#dashboard #bppFree .bpp-link span {border-radius:20px;background:var(--theme-surface-alt);padding:3px 8px;}
+
+/* Use the original timeline, including its hit targets and minute-based geometry. */
+html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:not([hidden]) {
+  --bpp-line:color-mix(in srgb,var(--theme-ink) 10%,var(--theme-surface));
+  --bpp-tint:color-mix(in srgb,var(--theme-accent) 9%,var(--theme-surface));
+  --bpp-radius:19px;
+  & .schedule-card.bpp-personal:has(#dateStrip) :is(#providerBookings,#bppThreeGrid) :is(.timeline-booking,.calendar-week-booking,.provider-booking,.calendar-overview-booking) {
+    --arc:var(--schedule-entry-tone,var(--theme-accent));
+    border-radius:12px!important;
+    border-left:3px solid var(--arc)!important;
+    box-shadow:none!important;
+    background-image:none!important;
+  }
+  & .schedule-card.bpp-personal:has(#dateStrip) :is(#providerBookings,#bppThreeGrid) :is(.timeline-booking,.calendar-week-booking,.provider-booking,.calendar-overview-booking).color-auto:not(.automatic-break) {
+    --arc:#77a688;
+    background-color:color-mix(in srgb,var(--arc) 16%,var(--theme-surface))!important;
+    color:var(--theme-ink)!important;
+    border-color:transparent!important;
+    border-left-color:var(--arc)!important;
+    &.is-online-booking {border-color:color-mix(in srgb,var(--arc) 60%,var(--theme-surface))!important;border-left-color:var(--arc)!important;}
+    &:is(.status-new,.status-needs-result) {--arc:#df956c;}
+    &:is(.status-visited,.status-no-show,.status-cancelled) {--arc:#92a59e;}
+    &:is(.status-block,.is-block,.is-schedule-block) {--arc:#b5aaa0;}
+    &:hover {background-color:color-mix(in srgb,var(--arc) 23%,var(--theme-surface))!important;}
+  }
+  & .bpp-personal #providerBookings.timeline-view .timeline-booking:not(.minute-only,.status-block) {padding-inline-start:14px!important;}
+  & .bpp-price {display:none;}
+  & #bppSide {border:1px solid var(--bpp-line);background:var(--theme-surface);border-radius:var(--bpp-radius);padding:16px;}
+  & #bppSummary {padding-bottom:15px;}
+  & .schedule-card.bpp-three #providerBookings {display:none!important;}
+  & #bppThreeGrid .calendar-week-timeline-grid {grid-template-columns:58px repeat(3,minmax(0,1fr))!important;min-width:0!important;}
+  & #bppThreeGrid .calendar-week-timeline {display:block!important;min-width:0!important;}
+  & .schedule-card.bpp-three .calendar-view-toggle [data-calendar-view="week"] {
+    background:transparent!important;box-shadow:none!important;color:var(--theme-ink)!important;
+  }
+  & #bppThree[aria-pressed=true] {background:var(--theme-surface)!important;color:var(--theme-ink)!important;}
+  & .schedule-card:not(.bpp-personal) :is(#bppSide,#bppThree,.bpp-date-title) {display:none!important;}
+}
+
+#dashboard .bpp-period-info {display:none!important;}
+@media (min-width:761px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:not([hidden]):has(.bpp-personal) {
+    & .provider-workspace {max-width:none!important;width:100%!important;padding:0!important;min-width:0!important;}
+    & .provider-topbar, & .provider-view[data-provider-panel=bookings] {max-width:none!important;width:100%!important;}
+    & .provider-topbar {padding:0 2px 6px!important;margin:0!important;min-height:42px!important;height:auto!important;}
+    & #providerTopbarTools>summary {min-height:36px!important;padding:5px 12px!important;font-size:14px!important;}
+    & .schedule-view-title:has(#newBookingButton) {
+      margin:0!important;min-height:64px!important;padding:10px 0!important;gap:10px!important;border:0!important;
+      & h2 {font-size:clamp(23px,1.8vw,29px)!important;letter-spacing:-.03em!important;}
+      & .schedule-title-line {gap:14px!important;flex-wrap:wrap!important;row-gap:2px!important;}
+      & .dashboard-summary {font-size:13px!important;line-height:1.35!important;gap:7px!important;}
+      & .dashboard-summary :is(span,strong) {font-size:13px!important;}
+      & .view-title-actions {display:flex!important;gap:9px!important;align-items:center;}
+      & :is(#newBookingButton,#scheduleLookButton) {height:42px!important;min-height:42px!important;padding:7px 15px!important;font-size:14px!important;border-radius:22px!important;}
+    }
+    & .schedule-card.bpp-personal:has(#dateStrip) {
+      gap:0 14px!important;padding:0!important;background:transparent!important;min-width:0;
+      & #teamCalendarToolbar:not([hidden]) {padding:0 0 7px!important;min-height:0!important;gap:5px!important;border:0!important;background:none!important;}
+      & .team-calendar-mode button {min-height:30px!important;padding:5px 12px!important;font-size:13px!important;}
+      & .schedule-context {display:block!important;position:static!important;padding:0!important;min-width:0;margin:0!important;gap:0!important;}
+      & .date-navigation {display:flex!important;align-items:center!important;gap:6px!important;min-height:50px!important;margin:0!important;padding:0 0 10px!important;}
+      & .calendar-view-toggle {display:inline-flex!important;order:4;flex:none!important;margin:0 0 0 auto!important;width:auto!important;gap:2px!important;padding:3px!important;background:var(--bpp-tint)!important;border-radius:24px!important;}
+      & .calendar-view-toggle button:not([hidden]), & .date-today-button {
+        display:inline-flex!important;align-items:center!important;justify-content:center!important;min-width:0!important;width:auto!important;
+        min-height:34px!important;height:34px!important;padding:4px clamp(10px,1vw,21px)!important;border:0!important;
+        border-radius:20px!important;font-size:14px!important;font-weight:550!important;color:var(--theme-ink)!important;
+      }
+      & .calendar-view-toggle button {background:transparent!important;box-shadow:none!important;}
+      & .calendar-view-toggle button[aria-pressed=true], & .date-today-button {
+        background:var(--theme-surface)!important;box-shadow:0 1px 3px #15261d14!important;
+      }
+      &.bpp-three .calendar-view-toggle [data-calendar-view=week] {background:transparent!important;box-shadow:none!important;}
+      & .date-nav-button {display:inline-flex!important;align-items:center;justify-content:center;width:34px!important;height:36px!important;min-width:34px!important;min-height:36px!important;padding:0!important;border:0!important;background:none!important;}
+      & .date-nav-button span {display:none!important;}
+      & .date-nav-button svg {width:17px!important;height:17px!important;}
+      & .date-nav-button[data-date-shift="-1"] {order:0;}
+      & .date-nav-button[data-date-shift="1"] {order:2;}
+      & .date-today-button {order:3;}
+      & .date-navigation :is(button,.schedule-date-picker):hover {background:var(--theme-accent-soft)!important;}
+      & .schedule-date-picker {
+        display:flex!important;position:relative!important;order:1!important;align-items:center!important;
+        padding:0!important;margin:0!important;height:38px!important;min-height:38px!important;min-width:0!important;width:auto!important;
+        border:0!important;background:none!important;grid-template-columns:none!important;box-shadow:none!important;
+      }
+      & .schedule-date-picker :is(svg,time), & .schedule-date-picker::after {display:none!important;}
+      & .schedule-date-picker #scheduleDatePicker {display:block!important;position:absolute!important;inset:0!important;min-width:0!important;width:100%!important;height:100%!important;opacity:0!important;cursor:pointer!important;}
+      & .schedule-date-picker:focus-within {outline:2px solid var(--theme-accent);outline-offset:3px;}
+      & .bpp-date-title {display:block;font-size:clamp(15px,1.16vw,19px);font-weight:620;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+      & .date-strip-frame {display:none!important;}
+      & .schedule-toolbar {
+        min-height:53px!important;margin:0!important;padding:7px 15px!important;gap:8px!important;
+        background:var(--theme-surface)!important;border:1px solid var(--bpp-line)!important;border-bottom:0!important;
+        border-radius:var(--bpp-radius) var(--bpp-radius) 0 0!important;
+      }
+      & #selectedDateTitle {font-size:17px!important;font-weight:620!important;}
+      & .schedule-toolbar>div:first-child:has(.bpp-period-info:not(:empty)) #selectedDateTitle,
+      &.bpp-three #selectedDateSummary {display:none!important;}
+      & .schedule-toolbar>div:first-child .bpp-period-info:not(:empty) {display:block!important;order:-1;font-weight:550!important;font-size:15px!important;color:var(--theme-ink)!important;}
+      & #selectedDateSummary {font-size:14px!important;}
+      & .journal-mode-toggle {gap:3px!important;}
+      & .journal-mode-toggle button {height:34px!important;min-height:34px!important;min-width:0!important;padding:4px 12px!important;font-size:14px!important;background:none!important;color:var(--theme-ink)!important;border:0!important;border-radius:20px!important;}
+      & .journal-mode-toggle button.active {background:var(--bpp-tint)!important;}
+      & .schedule-workspace {display:block!important;margin:0!important;min-width:0;max-width:100%;padding:10px 12px 16px!important;border:1px solid var(--bpp-line)!important;background:var(--theme-surface)!important;border-radius:0 0 var(--bpp-radius) var(--bpp-radius)!important;}
+      & #providerBookings.timeline-view {border:0!important;background:transparent!important;padding:0!important;box-shadow:none!important;border-radius:0!important;}
+      & #providerBookings .day-timeline {border:0!important;padding-inline:0!important;grid-template-columns:63px minmax(0,1fr)!important;}
+      & .timeline-hour {font-size:14px!important;}
+      & .timeline-half-hour {font-size:12px!important;}
+      & #providerBookings.timeline-view .timeline-booking:has(.bpp-price) {
+        display:grid!important;grid-template-columns:clamp(115px,9vw,155px) minmax(0,1fr) minmax(70px,12%) minmax(110px,17%)!important;gap:10px!important;padding-right:10px!important;
+        & .bpp-price {display:inline!important;grid-column:3;grid-row:1;font-size:13px;white-space:nowrap;font-weight:550;text-align:center;}
+        & .timeline-booking-status {display:inline-flex!important;grid-column:4;grid-row:1;position:static!important;align-self:center!important;align-items:center;justify-content:center;gap:5px;background:none!important;color:inherit!important;font-size:13px!important;font-weight:500!important;text-transform:none!important;letter-spacing:normal!important;padding:0!important;}
+        & .timeline-booking-client {font-size:15px!important;font-weight:620!important;min-width:0!important;}
+        & .timeline-client-name {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        & .timeline-client-visit-wrap {margin-left:0!important;padding-left:5px!important;font-size:12px!important;font-weight:450!important;gap:4px;}
+        & .timeline-booking-status {line-height:1.2!important;white-space:normal!important;text-align:center;max-width:100%;overflow-wrap:anywhere;}
+        &.status-confirmed .timeline-booking-status:not(.timeline-booking-status-icon)::before {
+          content:"✓";display:inline-grid;place-items:center;flex:none;width:14px;height:14px;border:1px solid currentColor;
+          color:color-mix(in srgb,#418358 78%,var(--theme-ink));border-radius:50%;font-size:11px;font-weight:650;
+        }
+        & .timeline-booking-copy>strong {font-size:13px!important;}
+        & .timeline-booking-copy .timeline-service-duration {font-size:12px!important;}
+      }
+    }
+  }
+}
+@media(min-width:981px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:not([hidden]):has(.bpp-personal) {
+    grid-template-columns:clamp(202px,14vw,235px) minmax(0,1fr)!important;gap:16px!important;padding:14px 18px!important;
+    & .provider-sidebar {
+      position:sticky!important;align-self:start!important;width:100%!important;padding:14px 10px!important;gap:8px!important;top:14px!important;
+      height:calc(100dvh - 28px)!important;min-height:0!important;max-height:calc(100dvh - 28px)!important;
+      overflow:auto;scrollbar-width:thin;border-radius:var(--bpp-radius)!important;
+      & .provider-brand {margin:0!important;padding:4px 9px!important;min-height:38px!important;}
+      & .provider-product-signature-link {font-size:23px!important;}
+      & .provider-nav {gap:1px!important;margin:0!important;padding:0!important;}
+      & .provider-nav-group-label {font-size:10px!important;letter-spacing:.11em!important;padding:0 11px!important;margin:10px 0 4px!important;line-height:1.5!important;}
+      & .provider-nav button {padding:5px 10px!important;min-height:36px!important;font-size:14px!important;font-weight:500!important;border-radius:20px!important;gap:9px!important;}
+      & .provider-nav button.active {background:var(--bpp-tint)!important;color:var(--theme-ink)!important;font-weight:650!important;}
+      & .nav-icon, & .ui-icon {width:17px!important;height:17px!important;}
+      & .sidebar-bottom {gap:5px!important;padding-top:8px!important;}
+      & .provider-help-link {min-height:30px!important;padding:4px 6px!important;font-size:12px!important;}
+    }
+  }
+}
+@media(min-width:1160px) {
+  html body.provider-body #dashboard[data-active-view="bookings"][data-schedule-look="soft"] .schedule-card.bpp-personal:has(#dateStrip) {
+    display:grid!important;grid-template-columns:minmax(0,1fr) clamp(254px,19vw,304px)!important;
+    grid-template-rows:max-content max-content 1fr!important;align-items:start;
+    & #teamCalendarToolbar {grid-row:1!important;}
+    & .schedule-context {grid-row:2!important;}
+    & .schedule-workspace {grid-row:3!important;}
+    & > :not(#bppSide) {grid-column:1;}
+    & #bppSide {display:block;grid-column:2;grid-row:1/span 3;align-self:stretch;overflow:visible;}
+    & #bppSummary {position:sticky;top:0;background:var(--theme-surface);z-index:2;padding-top:16px;margin-top:-16px;border-bottom:1px solid var(--bpp-line);}
+    & #bppMini {border-top:0;}
+    & #bppSide:not(:has(#bppMini button)) {position:sticky;top:12px;align-self:start;padding-bottom:0;}
+    & #bppSide:not(:has(#bppMini button)) #bppSummary {border-bottom:0;}
+  }
+}
+@media(max-width:1159px) {
+  html body.provider-body #dashboard[data-active-view="bookings"][data-schedule-look="soft"] .schedule-card.bpp-personal:has(#dateStrip) {
+    display:flex!important;flex-direction:column!important;
+    & > * {width:100%;min-width:0;}
+    & #bppSide {order:-1;padding:8px 14px;margin-bottom:8px;position:sticky;top:0;z-index:5;}
+    & #bppSummary {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0;}
+    & #bppSummary .bpp-row {flex-direction:column;align-items:start;gap:0;}
+    & #bppSummary .bpp-metrics {margin:0;gap:clamp(6px,2vw,16px);grid-template-columns:auto auto minmax(0,auto);}
+    & #bppSummary .bpp-metrics b {font-size:15px;}
+    & #bppSummary small {font-size:12px;}
+  }
+}
+@media(max-width:760px) {
+  #dashboard[data-schedule-look=soft] .bpp-personal #teamCalendarToolbar:not([hidden]) {padding:4px 6px!important;gap:0!important;min-height:0!important;background:none!important;border:0!important;}
+  #dashboard[data-schedule-look=soft] .bpp-personal #teamCalendarToolbar .team-calendar-mode button {padding:6px!important;min-height:36px!important;border-radius:20px!important;}
+  #dashboard .bpp-date-title,#dashboard #bppThree {display:none!important;}
+  #dashboard #scheduleLookButton {min-height:36px;font-size:13px;margin:4px 0 6px;padding:6px 12px;}
+}
