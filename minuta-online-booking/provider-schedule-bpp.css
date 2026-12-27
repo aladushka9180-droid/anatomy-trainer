@@ -326,12 +326,6 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[da
       & #bppFold svg,& .bpp-chat {display:block;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;}
       & .nav-icon:has(.bpp-chat) .ui-icon {display:none!important;}
       & .provider-nav .nav-icon,& .provider-nav .ui-icon {width:18px!important;height:18px!important;}
-      & .provider-brand:has(#logoutButton) {
-        display:grid!important;grid-template-columns:minmax(0,1fr) 44px;gap:4px!important;
-        & .provider-brand-copy {grid-column:1;grid-row:1;min-width:0;}
-        & #bppFold {grid-column:2;grid-row:1;}
-        & #logoutButton {grid-column:1/-1;grid-row:2;min-width:44px;}
-      }
     }
     &.bpp-folded {
       grid-template-columns:66px minmax(0,1fr)!important;
@@ -343,11 +337,6 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[da
         & .provider-nav button span:not(.nav-icon),& .sidebar-bottom :is(a,button) span {position:absolute!important;width:1px!important;height:1px!important;clip-path:inset(50%);overflow:hidden;}
         & .provider-nav button b:not([hidden]) {position:absolute;top:0;right:0;font-size:10px;min-width:16px;height:16px;padding:0 3px;}
         & .logout-button {padding-inline:0!important;font-size:12px!important;}
-        & .provider-brand:has(#logoutButton) {
-          grid-template-columns:44px;justify-content:center!important;gap:4px!important;
-          & #bppFold {grid-column:1;grid-row:1;}
-          & #logoutButton {grid-column:1;grid-row:2;}
-        }
       }
     }
   }
