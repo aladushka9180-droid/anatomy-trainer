@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../payment-management.js', import.meta.url)
 async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], reconciliations = [],
   attemptStatus = 'succeeded', confirmed = true, storage = new Map(), checkRow = null, checkError = null, possibleAlias = null,
   response = null, serverBalance = undefined } = {}) {
-  const elements = new Map();
+  const elements = new Map(),refundButton={};
   const listeners = new Map();
   const notifications = [], prompts = [];
   const invocations = [];
@@ -23,7 +23,7 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
       const element = {
         id: selector.slice(1), value: '', checked: false, disabled: false,
         hidden: false, textContent: '', max: '', dataset: {},
-        querySelector: () => null, querySelectorAll: () => [...elements.values()], addEventListener() {},
+        querySelector: s => selector==='#paymentRefundForm'&&s==='button[type="submit"]'?refundButton:null, querySelectorAll: () => [...elements.values()], addEventListener() {},
         reset() { resets += 1; select('#paymentRefundAmount').value = ''; },
         get innerHTML() { return markup; },
         set innerHTML(value) {
@@ -79,7 +79,7 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
   await controller.setOrganization({ id: 'org-1', current_role: 'owner' });
   const initialRpcCount = rpcCalls.length;
   return {
-    select, controller, payload, prompts, notifications, invocations, rpcCalls, storage,
+    select, controller, payload, refundButton, prompts, notifications, invocations, rpcCalls, storage,
     newRefund:()=>listeners.get('click')({target:{closest:selector=>selector==='#paymentRefundNew'?{id:'paymentRefundNew',dataset:{}}:null}}),
     get uuidCount() { return uuidCount; }, get resets() { return resets; },
     get extraRpcCount() { return rpcCalls.length - initialRpcCount; },
@@ -90,6 +90,7 @@ async function harness({ captured = 1000, refunded = 0, pendingRefunds = [], rec
       await listeners.get('submit')({ target: select('#paymentRefundForm'), preventDefault() { prevented = true; } });
       assert.equal(prevented, true);
     },
+    toggleReceipts() { listeners.get('change')({target:select('#paymentFiscalizationEnabled')}); },
     changeAttempt() { listeners.get('change')({ target: select('#paymentRefundAttempt') }); },
   };
 }
@@ -154,7 +155,8 @@ test('reload reconciles original success even if it is absent from recent worksp
   await first.submit('1.00');
   const original=first.invocations[0][1].body;
   const reopened=await harness({storage,checkRow:{...original,id:'refund-1',status:'succeeded'}});
-  await reopened.submit('1.00');
+  assert.equal(reopened.refundButton.formNoValidate,true);
+  await reopened.submit('1.00','тест');
   assert.equal(reopened.invocations.length,0);
   assert.match(reopened.notifications.at(-1),/выполнен/);
 });
@@ -468,4 +470,17 @@ test('historical balance below one ruble is not advertised as refundable',async(
   assert.match(ui.select('#paymentAttemptsList').innerHTML,/остаток 0,50 ₽ · минимум для возврата 1 ₽/);
   assert.doesNotMatch(ui.select('#paymentAttemptsList').innerHTML,/доступно к возврату/);
   assert.equal(ui.select('#paymentRefundForm').hidden,true);
+});
+
+test('an intentionally empty refund stays empty through receipt changes and same-payment reads',async()=>{
+  const ui=await harness();
+  const amount=ui.select('#paymentRefundAmount');
+  assert.equal(ui.refundButton.formNoValidate,false);
+  assert.equal(amount.value,'10.00');
+  amount.value='';
+  ui.toggleReceipts();
+  assert.equal(amount.value,'');
+  await ui.controller.load();
+  assert.equal(amount.value,'');
+  assert.equal(ui.invocations.length,0);
 });

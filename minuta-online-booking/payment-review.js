@@ -155,11 +155,21 @@
     form.addEventListener('change', event => {
       if (fields.includes(event.target.id)) clearConfirmation();
     });
+    const useSaved = document.createElement('button');
+    useSaved.id = 'paymentUseSaved';
+    useSaved.type = 'button';
+    useSaved.className = 'secondary-button';
+    useSaved.textContent = 'Отменить мои правки';
+    useSaved.hidden = true;
+    soft.footer.append(useSaved);
     function renderDraft() {
       const draft = values();
       const dirty = draft.slice(0, draft[2] ? 6 : 3).some((value, index) => value !== savedValues[index]);
-      const saving = form.dataset.saveState;
-      soft.hint.textContent = saving || (dirty ? 'Есть несохранённые изменения' : 'Изменений нет');
+      const saving = form.dataset.saveState || (form.dataset.refreshing && 'Обновляем настройки…');
+      const conflict = dirty && form.dataset.conflict;
+      useSaved.hidden = !conflict;
+      useSaved.disabled = Boolean(saving) || environment.disabled;
+      soft.hint.textContent = saving || (conflict && 'Настройки изменены в другом окне. Здесь остался ваш черновик.') || (dirty ? 'Есть несохранённые изменения' : 'Изменений нет');
       form.querySelector('button[type="submit"]').disabled = Boolean(saving) || !dirty || environment.disabled;
       soft.hint.dataset.dirty = String(dirty);
     }
@@ -189,7 +199,7 @@
       clearConfirmation(); renderDraft(); render();
     })
       .observe(providerState, { childList:true, characterData:true, subtree:true });
-    new MutationObserver(renderDraft).observe(form, { attributes:true, attributeFilter:['data-save-state'] });
+    new MutationObserver(renderDraft).observe(form, { attributes:true, attributeFilter:['data-save-state','data-refreshing','data-conflict'] });
     new MutationObserver(renderDraft).observe(environment, { attributes:true, attributeFilter:['disabled'] });
     new MutationObserver(render).observe(sandboxState, { childList:true, characterData:true, subtree:true });
     new MutationObserver(render).observe(form, { attributes:true, attributeFilter:['hidden'] });

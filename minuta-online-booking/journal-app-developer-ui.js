@@ -41,6 +41,12 @@
     container.append(panel);
     let active='',epoch=0,apps=[],selectedApp='',model=null,busy=false,disposed=false;
     const revokeButtons=[];
+    let refreshQueued=false;
+    const unsubscribe=window.MinutaJournalAppsUI?.onChange?.(()=>{
+      if(!active||disposed||schemaUnavailable||active!==key(getScope))return;
+      if(busy){refreshQueued=true;return;}
+      void load();
+    });
     const current=(snapshot,version)=>!disposed&&active===snapshot&&epoch===version&&key(getScope)===snapshot;
     const canWrite=()=>{try{return requireWrites()!==false;}catch{return false;}};
     const verified=()=>Boolean(selectedApp&&model?.app_id===selectedApp&&model.organization_id===getScope().organizationId);
@@ -48,6 +54,11 @@
       model=null;revokeButtons.length=0;list.replaceChildren();
     }
     function lock(){
+      if(!busy&&refreshQueued&&active&&!disposed&&!schemaUnavailable){
+        refreshQueued=false;
+        void load();
+        return;
+      }
       const allowed=canWrite()&&verified(),frozen=busy;
       reload.disabled=busy;
       appSelect.disabled=busy||!apps.length;
@@ -159,7 +170,7 @@
       try{ok=await requestConfirmation({title:'Назначить разработчика?',message:`Пользователь ${developer} увидит отчёт об установках, использованиях и ошибках приложения. Данные клиентов ему не передаются.`,confirmLabel:'Назначить',cancelLabel:'Отмена'});}
       catch{if(current(snapshot,version))status.textContent='Подтверждение не открылось. Повторите действие.';}
       finally{if(current(snapshot,version)){busy=false;lock();}}
-      if(!ok||!current(snapshot,version))return;
+      if(!ok||!current(snapshot,version)||busy)return;
       await write('assign',Object.freeze({p_organization:organizationId,p_app:selectedApp,p_developer:developer}));
     }
     async function revoke(developer){
@@ -180,14 +191,14 @@
     reload.addEventListener('click',()=>void load());
     panel.addEventListener('toggle',()=>{if(panel.open&&!model&&!busy&&!schemaUnavailable)void refreshDevelopers();});
     function reset(){
-      epoch++;active='';apps=[];selectedApp='';model=null;busy=false;
+      epoch++;active='';apps=[];selectedApp='';model=null;busy=false;refreshQueued=false;
       devInput.value='';appSelect.replaceChildren();list.replaceChildren();revokeButtons.length=0;
       status.textContent='';panel.hidden=true;panel.open=false;lock();
     }
     return Object.freeze({setContext(){
       const next=key(getScope);if(next===active)return;
       reset();active=next;if(next&&!schemaUnavailable)void load();
-    },reset,destroy(){disposed=true;reset();panel.remove();}});
+    },reset,destroy(){disposed=true;unsubscribe?.();reset();panel.remove();}});
   }
 
   function createReport({db,container,getScope}){

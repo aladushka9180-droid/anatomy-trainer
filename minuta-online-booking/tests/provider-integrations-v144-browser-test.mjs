@@ -424,6 +424,7 @@ try {
       await page.locator('#reloadProviderIntegrations').click();
       await page.locator('#providerIntegrationsWorkspace').waitFor({ state:'visible' });
       assert.equal(await dikidiAccount.inputValue(),'studio-lost-readback');
+      assert.equal((await cardSnapshot(page,'dikidi')).binding,'ID соединения: '+readbackCall.p_connection);
       assert.equal(await configureCount(page), beforeReadback + 1, 'Retry after lost response must not duplicate the draft');
       await dikidiAccount.fill('studio-lost-readback');
       await noticeAction(page, () => dikidiDraftButton.click(), 'Черновик уже сохранён.');
