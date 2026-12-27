@@ -12,13 +12,13 @@ const offer=id(7),token=id(6),request=id(5),bookingToken=id(30);
 const base={state:'offered',offerId:offer,bookingDate:'2026-10-11',bookingTime:'10:00:00',expiresAt:'2026-10-10T20:00:00Z',serverNow:'2026-10-09T08:00:00Z',priceRub:1500,durationMinutes:60,reason:null,booking:null};
 const settled=()=>new Promise(resolve=>setImmediate(resolve));
 async function check(name,fn){await fn();results.push({name,pass:true});}
-function clientDOM({state='offered',failAccept=false,badOffer=false,bookingStatus='new',bookingCode='GEN'}={}) {
+function clientDOM({state='offered',failAccept=false,badOffer=false,bookingStatus='new',bookingCode='GEN',requestState={status:'waiting'},bookingFields={}}={}) {
   const dom=new JSDOM(read(tree+'waitlist.html'),{url:`https://example.invalid/waitlist.html?scope=organization#token=${token}&offer=${offer}`,runScripts:'outside-only'});
   let next=state;const calls=[];
   const db={rpc:async(name,args)=>{calls.push({name,args});
-    if(name==='get_minuta_waitlist_request_v111')return{data:[{status:'waiting',desired_date:'2026-10-11',service_name:'Generated service',performer_name:'Generated specialist',request_code:'SYN',time_period:'any'}]};
+    if(name==='get_minuta_waitlist_request_v111')return{data:[{status:requestState.status,desired_date:'2026-10-11',service_name:'Generated service',performer_name:'Generated specialist',request_code:'SYN',time_period:'any'}]};
     if(name==='accept_minuta_waitlist_offer_v196'){if(failAccept)throw Error('lost_response');next='accepted';}
-    return{data:{...base,state:next,offerId:badOffer?id(99):offer,booking:next==='accepted'?{bookingCode,manageToken:bookingToken,requestId:id(31),status:bookingStatus}:null,reason:next==='busy'?'slot_busy':next==='expired'?'deadline':null}};
+    return{data:{...base,state:next,offerId:badOffer?id(99):offer,booking:next==='accepted'?{bookingCode,manageToken:bookingToken,requestId:id(31),status:bookingStatus,...bookingFields}:null,reason:next==='busy'?'slot_busy':next==='expired'?'deadline':null}};
   }};
   dom.window.MINUTA_CONFIG={};dom.window.supabase={createClient:()=>db};
   dom.window.eval(read(tree+'waitlist-offers.js'));dom.window.eval(read(tree+'waitlist.js'));
@@ -35,6 +35,38 @@ for(const [state,label] of Object.entries({offered:'Предложено',accept
     if(state==='accepted'){const url=new URL(doc.querySelector('#waitlistOfferBooking').href);assert.equal(url.pathname,'/booking.html');assert.equal(url.search,'');assert.equal(new URLSearchParams(url.hash.slice(1)).get('token'),bookingToken);}
     assert(calls.every(call=>!call.name.startsWith('book_minuta')));await settled();dom.window.close();});
 }
+for (const status of ['closed','cancelled']) await check('repeat accepted conflict '+status,async()=>{
+  const requestState={status};
+  const {dom,calls}=clientDOM({state:'accepted',requestState});
+  const doc=dom.window.document;
+  await settled();
+  for (let i=0;i<2;i++) {
+    doc.querySelector('#waitlistOfferReload').click();
+    await settled();
+    assert.equal(doc.querySelector('#waitlistManageStatus').textContent,status==='closed'?'Закрыта':'Отменена');
+    assert.equal(doc.querySelector('#waitlistOfferState').textContent,'Не удалось подтвердить');
+    assert(!doc.querySelector('#waitlistOfferBooking').hasAttribute('href'));
+  }
+  requestState.status='booked';
+  doc.querySelector('#waitlistOfferReload').click();
+  await settled();
+  assert.equal(doc.querySelector('#waitlistManageStatus').textContent,'Запись создана');
+  assert(doc.querySelector('#waitlistOfferBooking').hasAttribute('href'));
+  assert.equal(calls.filter(c=>c.name==='get_minuta_waitlist_request_v111').length,4);
+  assert(calls.every(c=>c.name.startsWith('get_')));
+  dom.window.close();
+});
+
+for (const key of ['manageToken','requestId']) await check('reject array in '+key,async()=>{
+  const {dom}=clientDOM({state:'accepted',bookingFields:{[key]:[id(30)]}});
+  await settled();
+  const doc=dom.window.document;
+  assert.equal(doc.querySelector('#waitlistManageStatus').textContent,'Нужна проверка');
+  assert(!doc.querySelector('#waitlistOfferBooking').hasAttribute('href'));
+  assert(!doc.querySelector('#waitlistOfferReload').disabled);
+  dom.window.close();
+});
+
 for (const [label,bookingStatus,bookingCode] of [
   ['cancelled visit','cancelled','GEN'], ['blank code','new','  '], ['unknown visit state','unknown','GEN']
 ]) await check(label,async()=>{

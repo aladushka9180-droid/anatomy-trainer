@@ -1,6 +1,6 @@
 (function (global) {
   'use strict';
-  const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value || '');
+  const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
   const labels = { offered:'Предложено', accepted:'Принято', expired:'Истекло', busy:'Уже занято' };
   const reasons = { deadline:'Срок предложения истёк.', request_closed:'Заявка закрыта или отменена.', service_terms_changed:'Условия услуги изменились. Попросите новое предложение.', slot_busy:'Это время уже занято. Попросите другое предложение.' };
   function samaraInputToISO(value) {
@@ -35,7 +35,8 @@
     async function invoke(accept) {
       if(running || (accept && latest?.state!=='offered')) return;
       const current = ++revision;
-      running=true; render({loading:true,offer:latest});
+      // Only a completed read may reconcile the offer with the current request.
+      running=true; render({loading:true});
       try {
         const value=validOffer(await rpc(db,accept?'accept_minuta_waitlist_offer_v196':'get_minuta_waitlist_offer_v196',{p_offer:offer,p_token:token}),offer);
         if (current !== revision) return;
