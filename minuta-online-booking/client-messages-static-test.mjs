@@ -4,7 +4,7 @@ for(const rpc of ['get_minuta_client_message_capability_v162','open_minuta_clien
 assert.ok(js.includes('p_booking_code'));assert.ok(js.includes("sessionStorage"));assert.ok(!/manage_token|p_booking:|recipient_id/.test(js));assert.ok(!/localStorage\.getItem\(SESSION_KEY/.test(js));
 assert.ok(!/sessionToken\.slice|scope:[^\n]*sessionToken/.test(js));
 assert.ok(js.includes("digest('SHA-256'"));assert.ok(js.includes('scope:`client:${sessionDigest}`'));
-for(const asset of ['messages-center.css?v=1167','messages-core.js?v=1167','provider-messages-center.js?v=1167','client-messages.js?v=1167'])assert.ok(html.includes(asset),asset);
+for(const asset of ['messages-center.css?v=1168','messages-core.js?v=1168','provider-messages-center.js?v=1168','client-messages.js?v=1168'])assert.ok(html.includes(asset),asset);
 assert.ok(html.includes('Content-Security-Policy'));assert.ok(html.includes('my-bookings.html'));
 assert.ok(bookingsHtml.includes('href="messages.html"'));assert.ok(bookingsJs.includes('bookingMessagesUrl(item.booking_code)'));assert.ok(!/messages\.html[^\n]*manage_token/.test(bookingsJs));
 console.log('client-messages-static-test: ok');
