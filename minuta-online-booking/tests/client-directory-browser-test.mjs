@@ -9,7 +9,7 @@ const filterSelector=providerSource.match(/root:\$\('(#[^']+)'\),\n\s+refresh:\(
 const browser=await chromium.launch({headless:true,channel:process.env.BROWSER_CHANNEL || 'chromium'});
 try {
   for(const width of [390,1280]) {
-    const page=await browser.newPage({viewport:{width,height:850}});
+    const page=await browser.newPage({viewport:{width,height:850},timezoneId:width===390?'UTC':'Europe/Samara'});
     const errors=[]; page.on('pageerror',e=>errors.push(e.message));
     await page.setContent('<body class="provider-body" data-provider-theme="snow-leopard" data-provider-layout="linear"></body>');
     await page.evaluate(html=>{
@@ -33,7 +33,7 @@ try {
       ];
       window.context='A'; window.search='';
       window.refresh=()=>{window.result=window.controller.apply(clients,search,context);};
-      window.controller=MinutaClientDirectory.create({root:filterRoot,refresh,outcome:b=>b,getLabels:p=>({vip:p==='2'}),services:()=>[{id:'massage',name:'Массаж'}],nameKey:s=>s.toLowerCase(),today:()=> '2026-09-06'});
+      window.controller=MinutaClientDirectory.create({root:filterRoot,refresh,outcome:b=>b,getLabels:p=>({vip:p==='2'}),services:()=>[{id:'massage',name:'Массаж'},{id:'other',name:'Массаж'}],nameKey:s=>s.toLowerCase(),today:()=> '2026-09-06'});
       refresh();
     });
     const toolsSummary=await page.$('#clientDirectoryTools>summary');
@@ -125,6 +125,41 @@ try {
     assert.ok(footer.y+footer.height<=600,`Actions must remain in viewport: ${JSON.stringify(footer)}`);
     await page.keyboard.press('Escape');
     assert.equal(await page.$eval('.client-directory-dialog',d=>d.open),false);
+    const boundary=await page.evaluate(()=>{
+      const now=new Date('2026-03-12T08:00:00Z');
+      const next=(time,extra={})=>MinutaClientDirectory.facts({bookings:[{
+        booking_date:'2026-03-12',booking_time:time,visit_status:'scheduled',...extra
+      }]},row=>row,[],s=>s,now).next;
+      return [next('11:59'),next('12:00'),next('12:01'),next('12:02',{status:'cancelled'}),
+        next('12:02',{visit_status:'no_show'}),next('12:02',{is_imported_history:true})];
+    });
+    assert.deepEqual(boundary,['','2026-03-12T12:00','2026-03-12T12:01','','','']);
+    await page.click('[data-client-filters]');
+    for (const value of ['-1','0.5']) {
+      await page.fill('[name=min]',value);
+      assert.equal(await page.textContent('[data-client-apply]'),'Проверьте диапазон');
+    }
+    await page.fill('[name=min]','1');
+    assert.match(await page.textContent('[data-client-apply]'),/Показать 2 клиента/);
+    await page.evaluate(()=>{
+      clients[2].bookings=[{booking_date:'2020-01-03',visit_status:'completed',service_id:'other',services:{name:'Массаж'}}];
+      refresh();
+    });
+    assert.equal(await page.inputValue('[name=min]'),'1');
+    assert.match(await page.textContent('[data-client-apply]'),/Показать 3 клиента/);
+    await page.click('[data-client-close]');
+    await page.click('[data-client-filters]');
+    await page.click('.client-service-picker summary');
+    const options=page.locator('.client-directory-options label');
+    const names=await options.allTextContents();
+    assert.equal(names.length,2);
+    assert.equal(new Set(names).size,2,'Services with the same name must be distinguishable');
+    const selected=await page.locator('[value="id:other"]').evaluate(e=>e.parentNode.textContent);
+    await page.check('[value="id:other"]');
+    await page.click('[data-client-apply]');
+    assert.deepEqual(await page.evaluate(()=>result.map(c=>c.name)),['Вера']);
+    assert.equal(await page.textContent('[data-clear-client-filter=services]'),selected+' ×');
+    await page.click('[data-clear-client-filter=all]');
     assert.deepEqual(errors,[]);
     if(process.env.MINUTA_FILTER_SCREENSHOT){await page.click('[data-client-filters]');await page.screenshot({path:`${process.env.MINUTA_FILTER_SCREENSHOT}-${width}.png`});}
     await page.close();

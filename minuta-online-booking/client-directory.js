@@ -28,7 +28,7 @@
     const dates = completed.map(b => b.booking_date).filter(Boolean);
     if (client.imported?.last_visit_on) dates.push(client.imported.last_visit_on);
     const last = dates.slice().sort().at(-1) || '';
-    const future = client.bookings.filter(b => !b.is_imported_history && b.status !== 'cancelled' && outcome(b).visit_status === 'scheduled' && new Date(stamp(b)) >= now).sort((a,b) => stamp(a).localeCompare(stamp(b)))[0];
+    const future = client.bookings.filter(b => !b.is_imported_history && b.status !== 'cancelled' && outcome(b).visit_status === 'scheduled' && new Date(stamp(b) + '+04:00') >= now).sort((a,b) => stamp(a).localeCompare(stamp(b)))[0];
     const visited = new Map();
     for (const b of completed) {
       const raw = b.services?.name || '';
@@ -39,6 +39,34 @@
       if (service || name) visited.set(key, service?.name || raw);
     }
     return { client, count, dates, last, next:future ? stamp(future) : '', visited };
+  }
+  function serviceOptions(rows, index, nameKey) {
+    const options = new Map(rows.flatMap(row => [...row.visited]));
+    const groups = new Map();
+    for (const [key,label] of options) {
+      const name = nameKey(label);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(key);
+    }
+    for (const keys of groups.values()) {
+      if (keys.length < 2) continue;
+      const variants = new Map();
+      for (const key of keys.sort()) {
+        const service = key.startsWith('id:') && index.ids.get(key.slice(3));
+        const details = service ? [
+          Number(service.duration_minutes) === 1 ? 'поминутно' : Number(service.duration_minutes) > 0 && service.duration_minutes + ' мин',
+          service.price_rub != null && service.price_rub + ' ₽',
+          service.active === false && 'отключена'
+        ].filter(Boolean) : ['по названию'];
+        const label = [options.get(key), ...details].join(' · ');
+        if (!variants.has(label)) variants.set(label, []);
+        variants.get(label).push(key);
+      }
+      for (const [label, matches] of variants) {
+        matches.forEach((key,i) => options.set(key, matches.length > 1 ? label + ' · №' + (i + 1) : label));
+      }
+    }
+    return options;
   }
   function matches(row, state, getLabels, today) {
     if (state.min !== '' && row.count < Number(state.min)) return false;
@@ -55,7 +83,7 @@
   window.MinutaClientDirectory = {
     facts, matches,
     create({ root, refresh, outcome, getLabels, services, nameKey, today }) {
-      let state = defaults(), rows = [], scope = '', query = '';
+      let state = defaults(), rows = [], serviceNames = new Map(), scope = '', query = '';
       root.innerHTML = `<div class="client-directory-toolbar"><button type="button" class="secondary-button" data-client-filters>Фильтры</button><span data-client-found role="status" aria-live="polite" hidden></span></div><div class="client-directory-chips"></div><dialog class="client-directory-dialog"><form><header><h3>Фильтры клиентов</h3><button type="button" class="secondary-button" data-client-close aria-label="Закрыть фильтры">×</button></header><label class="client-directory-sort">Сортировка<select data-client-sort>${Object.entries(sorts).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label><div class="client-directory-fields"></div><footer><button type="button" class="secondary-button" data-client-reset>Сбросить</button><button type="submit" class="primary" data-client-apply>Показать клиентов</button></footer></form></dialog>`;
       const dialog = root.querySelector('dialog');
       const form = root.querySelector('form');
@@ -71,18 +99,17 @@
       }
       function preview() {
         const next = draft();
-        const invalid = (next.min !== '' && next.max !== '' && Number(next.min) > Number(next.max)) || (next.from && next.to && next.from > next.to);
         form.querySelector('[name="max"]').setCustomValidity(next.min !== '' && next.max !== '' && Number(next.min) > Number(next.max) ? 'Максимум должен быть не меньше минимума' : '');
         form.querySelector('[name="to"]').setCustomValidity(next.from && next.to && next.from > next.to ? 'Конец периода должен быть не раньше начала' : '');
-        const count = filtered(next).length;
+        const invalid = !!form.querySelector('input:invalid');
+        const count = invalid ? 0 : filtered(next).length;
         const noun = count % 10 >= 1 && count % 10 <= 4 && !(count % 100 >= 11 && count % 100 <= 14) ? 'клиента' : 'клиентов';
         root.querySelector('[data-client-apply]').textContent = invalid ? 'Проверьте диапазон' : `Показать ${count} ${noun}`;
         root.querySelector('[data-service-count]').textContent = next.services.length ? `Выбрано: ${next.services.length}` : 'Любую';
       }
       function open() {
-        const options = new Map(rows.flatMap(row => [...row.visited]));
         const checks = (name, values, selected) => [...values].map(([key,label]) => `<label class="client-directory-check"><input type="checkbox" name="${name}" value="${escape(key)}" ${selected.includes(key) ? 'checked' : ''}><span>${escape(label)}</span></label>`).join('');
-        root.querySelector('.client-directory-fields').innerHTML = `<details class="client-service-picker"><summary>Посещал услугу <span data-service-count>Любую</span></summary><label><span class="sr-only">Найти услугу</span><input type="search" data-service-search placeholder="Найти услугу" autocomplete="off"></label><small>Любая из выбранных услуг</small><div class="client-directory-options">${checks('services', [...options].sort((a,b)=>a[1].localeCompare(b[1],'ru')), state.services) || '<p>Пока нет состоявшихся посещений</p>'}</div><p data-service-empty hidden>Услуги не найдены</p></details><fieldset><legend>Метки <small>Все выбранные</small></legend><div class="client-label-options">${checks('labels',Object.entries(labels),state.labels)}</div></fieldset><fieldset><legend>Сеансы</legend><div class="client-directory-range"><label>От<input type="number" min="0" step="1" name="min" value="${escape(state.min)}"></label><label>До<input type="number" min="0" step="1" name="max" value="${escape(state.max)}"></label></div><small>Состоявшиеся, включая импорт.</small></fieldset><fieldset><legend>Дата посещения</legend><div class="client-directory-range"><label>С<input type="date" name="from" value="${escape(state.from)}"></label><label>По<input type="date" name="to" value="${escape(state.to)}"></label></div></fieldset><label>Не приходили, дней<input type="number" name="absent" min="1" step="1" placeholder="Например, 60" value="${escape(state.absent)}"><small>Только клиенты с известной датой посещения.</small></label><label>Будущая запись<select name="upcoming"><option value="">Любая</option><option value="yes" ${state.upcoming==='yes'?'selected':''}>Есть</option><option value="no" ${state.upcoming==='no'?'selected':''}>Нет</option></select></label>`;
+        root.querySelector('.client-directory-fields').innerHTML = `<details class="client-service-picker"><summary>Посещал услугу <span data-service-count>Любую</span></summary><label><span class="sr-only">Найти услугу</span><input type="search" data-service-search placeholder="Найти услугу" autocomplete="off"></label><small>Любая из выбранных услуг</small><div class="client-directory-options">${checks('services', [...serviceNames].sort((a,b)=>a[1].localeCompare(b[1],'ru')), state.services) || '<p>Пока нет состоявшихся посещений</p>'}</div><p data-service-empty hidden>Услуги не найдены</p></details><fieldset><legend>Метки <small>Все выбранные</small></legend><div class="client-label-options">${checks('labels',Object.entries(labels),state.labels)}</div></fieldset><fieldset><legend>Сеансы</legend><div class="client-directory-range"><label>От<input type="number" min="0" step="1" name="min" value="${escape(state.min)}"></label><label>До<input type="number" min="0" step="1" name="max" value="${escape(state.max)}"></label></div><small>Состоявшиеся, включая импорт.</small></fieldset><fieldset><legend>Дата посещения</legend><div class="client-directory-range"><label>С<input type="date" name="from" value="${escape(state.from)}"></label><label>По<input type="date" name="to" value="${escape(state.to)}"></label></div></fieldset><label>Не приходили, дней<input type="number" name="absent" min="1" step="1" placeholder="Например, 60" value="${escape(state.absent)}"><small>Только клиенты с известной датой посещения.</small></label><label>Будущая запись<select name="upcoming"><option value="">Любая</option><option value="yes" ${state.upcoming==='yes'?'selected':''}>Есть</option><option value="no" ${state.upcoming==='no'?'selected':''}>Нет</option></select></label>`;
         preview();
         if (!dialog.open) dialog.showModal();
         root.querySelector('.client-directory-fields').scrollTop = 0;
@@ -115,7 +142,13 @@
       });
       return {
         apply(clients, search, context) {
-          if(scope!==context){scope=context;state=defaults();dialog.close();root.querySelector('[data-client-sort]').value=state.sort;}
+          if (scope !== context) {
+            scope=context;
+            state=defaults();
+            dialog.close();
+            root.querySelector('.client-directory-fields').innerHTML='';
+            root.querySelector('[data-client-sort]').value=state.sort;
+          }
           query=search; const now=new Date(); const catalog=services();
           const index = serviceIndex(catalog, nameKey);
           rows=clients.map(client=>facts(client,outcome,catalog,nameKey,now,index));
@@ -129,7 +162,8 @@
           });
           const found=root.querySelector('[data-client-found]');
           found.textContent=`Найдено: ${result.length}`;
-          const serviceNames=new Map(rows.flatMap(row=>[...row.visited]));
+          serviceNames=serviceOptions(rows,index,nameKey);
+          if (dialog.open) preview();
           const chips=[];
           const chip=(key,value,label)=>chips.push(`<button type="button" data-clear-client-filter="${key}" data-value="${escape(value)}" aria-label="Убрать фильтр: ${escape(label)}">${escape(label)} ×</button>`);
           state.services.forEach(key=>chip('services',key,serviceNames.get(key)||'Услуга'));
