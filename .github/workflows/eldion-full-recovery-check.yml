@@ -67,7 +67,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path" --metadata-only
       - name: Messages source gate before checkpoint
-        if: github.event_name == 'push' && github.event.before == '494ac1414c28ae21ff059046231e1c5a3ea5bf8a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1a1d80f37f0a82cc256aa109d8d79b8c85b76a2a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           MMSG: ${{ github.token }}
         run: |
@@ -75,7 +75,7 @@ jobs:
           set -euo pipefail
           m="$MMSG"; export -n m; unset MMSG
           p=.github/scripts/eldion-messages-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = d8c4b9726367e97ecfd14bc56f2bbe84ff811dfadef73da6419d875c3c26e5b5
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = eeb1c29e865a4b3cc4fa8e3684ffe24da9a253461aab9c6f464f9084a817c0e8
           MESSAGES_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
@@ -6036,7 +6036,7 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
       - name: Messages exact isolated full copy
-        if: github.event_name == 'push' && github.event.before == '494ac1414c28ae21ff059046231e1c5a3ea5bf8a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.event.before == '1a1d80f37f0a82cc256aa109d8d79b8c85b76a2a' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
         env:
           KMSG: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
           MMSG: ${{ github.token }}
@@ -6047,5 +6047,5 @@ jobs:
           export -n messages_backup messages_metadata
           unset KMSG MMSG
           p=.github/scripts/eldion-messages-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = e930069a88d25513c713f06e2f3be59a7fad5e8bc8387445f2c27e8d06dc8b7d
+          test "$(sha256sum "$p" | cut -d' ' -f1)" = 0d6a22a129ceaf7716b18f01c654802237834e263d963b131f451a85a2ba3b2a
           source "$p"

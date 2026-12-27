@@ -184,7 +184,18 @@ select current_user='postgres' and session_user='postgres' and current_setting('
 rollback;"""%(db,base[1][0])
         require(sql(db,'postgres',q)==b't\n')
         guard(names)
-    fw=pinned('forward.sql','52955cfb939063d558575104a46891a6b797d3814717947d2d2b62dce18cf1f9')
+    source=pinned('forward.sql','52955cfb939063d558575104a46891a6b797d3814717947d2d2b62dce18cf1f9')
+    # Exact source without transaction lines 3 and 727, under the reviewed one-DO envelope.
+    rows=source.splitlines(keepends=True)
+    require(len(rows)==727 and rows[2]==b'begin;\n' and rows[-1]==b'commit;\n')
+    inner=b''.join(rows[:2]+rows[3:-1])
+    require(len(inner)==78989 and hashlib.sha256(inner).hexdigest()=='3abdaac5fb637a3faa68b3a7fd6fd89b71b591a9602af30082495f0d7e77b90a')
+    prefix=b"set local eldion.messages_atomic_attempt = 'f24d1f97-3a78-4c71-88fd-75e2d22123dc';\nset local search_path = pg_catalog;\nset local lock_timeout = '2s';\nset local statement_timeout = '10s';\nset local transaction_timeout = '60s';\ndo language plpgsql $messages_atomic_v1$\nbegin\n  if (\n    pg_catalog.current_setting('eldion.messages_atomic_attempt',true) = 'f24d1f97-3a78-4c71-88fd-75e2d22123dc'\n    and pg_catalog.current_setting('server_version_num') = '170006'\n    and pg_catalog.current_setting('server_encoding') = 'UTF8'\n    and pg_catalog.current_setting('client_encoding') = 'UTF8'\n    and pg_catalog.current_setting('search_path') = 'pg_catalog'\n    and current_user = 'postgres' and session_user = 'postgres'\n    and pg_catalog.current_setting('role') = 'none'\n    and pg_catalog.current_database() = 'postgres'\n    and pg_catalog.current_setting('transaction_isolation') = 'read committed'\n    and pg_catalog.current_setting('transaction_read_only') = 'off'\n    and pg_catalog.current_setting('check_function_bodies') = 'on'\n    and pg_catalog.current_setting('standard_conforming_strings') = 'on'\n    and not pg_catalog.pg_is_in_recovery()\n    and (select pg_catalog.count(*) = 3 from pg_catalog.pg_settings\n         where unit = 'ms' and (name, setting) in\n          (('lock_timeout','2000'), ('statement_timeout','10000'), ('transaction_timeout','60000')))\n    and pg_catalog.clock_timestamp() < pg_catalog.transaction_timestamp() + interval '60 seconds'\n    and pg_catalog.clock_timestamp() < pg_catalog.statement_timestamp() + interval '10 seconds'\n  ) is not true then\n    raise exception using errcode='55000', message='messages_atomic_context_refused';\n  end if;\n  execute $messages_source_v1$"
+    suffix=b"$messages_source_v1$;\n  if pg_catalog.clock_timestamp() >= pg_catalog.statement_timestamp() + interval '10 seconds'\n     or pg_catalog.clock_timestamp() >= pg_catalog.transaction_timestamp() + interval '60 seconds' then\n    raise exception using errcode='55000', message='messages_atomic_elapsed_refused';\n  end if;\nend;\n$messages_atomic_v1$;\n"
+    atomic=prefix+inner+suffix
+    require(len(atomic)==81039 and hashlib.sha256(atomic).hexdigest()=='5842c47864f43d77d8a218f930972c888fa65556c95945b52f1c6f116cf7a2c3')
+    fw=b'begin;\n'+atomic+b'commit;\n'
+    require(len(fw)==81054 and hashlib.sha256(fw).hexdigest()=='f3f88f7622523ff6c9a84435cc73a1ea81219200bbeb24be5382377b040248ca')
     rb=pinned('readback.sql','47d0323ce8e34924506336dd766da545cc13a82a0aea07a0e538f39b908c7b46')
     undo=pinned('message-support-lifecycle-rollback.sql','5194354ea1c0baaefbae5add3e5c7920188af4655f459466bb2fff339f099ddb')
     body=pinned('message-support-lifecycle-candidate.sql','a5a2dac97f65fefac16f67bcf23f57ecaa69313d1ca827580dd7953e66743dc3')
