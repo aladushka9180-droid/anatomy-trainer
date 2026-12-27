@@ -194,3 +194,9 @@ body.provider-body #dashboard #shiftsPanel[data-team-schedule-ready] .ts-drawer 
 @media (prefers-reduced-motion: reduce) {
   #shiftsPanel[data-team-schedule-ready] * { scroll-behavior: auto !important; transition: none !important; }
 }
+
+/* Keep the desktop calendar. Give the week controls a separate row in the narrow workspace. */
+@media (min-width: 1001px) and (max-width: 1320px) {
+  #shiftsPanel[data-team-schedule-ready] .shift-toolbar { grid-template-columns: 1fr 1fr; }
+  #shiftsPanel[data-team-schedule-ready] .ts-navigation { grid-column: 1 / -1; }
+}

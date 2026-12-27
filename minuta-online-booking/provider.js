@@ -13607,7 +13607,8 @@ function clientFavoriteServiceFacts(bookings) {
     if (!rawName) return;
     const nameKey = favoriteServiceNameKey(rawName);
     if (!nameKey || nameKey === 'услуга') return;
-    const service = servicesById.get(String(item.service_id || '')) || servicesByName.get(nameKey);
+    const serviceId = String(item.service_id || '');
+    const service = serviceId ? servicesById.get(serviceId) : servicesByName.get(nameKey);
     if (!service && !item.is_imported_history) return;
     const key = service ? `service:${service.id}` : `imported:${nameKey}`;
     const current = totals.get(key) || {

@@ -72,7 +72,8 @@ try {
   // v1161 audited UI adds 6,764 measured LF bytes (3,910,139 -> 3,916,903), same 62 core assets.
   // v1162 clients and bookings add 44,465 measured LF bytes (3,916,903 -> 3,961,368), same 62 core assets.
   // v1163 Clients and Messages: 19,933 measured LF bytes, 3,961,368 -> 3,981,301; same 62 core assets.
-assert.ok(precacheBytes <= 3_981_301, `Core precache is too large: ${precacheBytes} bytes`);
+// v1164 T06/C58/C59: 3,981,301 -> 3,981,735 measured LF bytes; same 62 core assets.
+assert.ok(precacheBytes <= 3_981_735, `Core precache is too large: ${precacheBytes} bytes`);
   const roleArticle = help.split("makeArticle('roles-access-safety'")[1]?.split("makeArticle('service-resources'")[0] || '';
   assert.ok(roleArticle.includes('Доступа к организации') && roleArticle.includes('аккаунт сохраняется'), 'linked article must explain this organization and account preservation');
   assert.ok(!roleArticle.includes('«Доступ активен»'), 'stale A02 toggle label must be gone');
