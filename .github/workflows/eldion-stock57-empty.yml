@@ -1,0 +1,77 @@
+name: Empty Linux S57 transport qualification
+on:
+  push:
+    branches: ['codex/s57-empty-153e4-*']
+    paths: ['.github/workflows/eldion-stock57-empty.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-s57-empty-153e4-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.actor == 'aladushka9180-droid' && github.triggering_actor == github.actor &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/s57-empty-153e4-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Freeze the empty qualification deadline
+        id: anchor
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          t0=$(/usr/bin/date -u +%s)
+          [[ $t0 =~ ^[1-9][0-9]{9}$ ]]
+          printf 'until=%s\n' "$((t0+1200))" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        timeout-minutes: 3
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Pin the four-file delta and run the empty Linux checks
+        env:
+          S57_READ_UNTIL: ${{ steps.anchor.outputs.until }}
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_REF == "refs/heads/codex/s57-empty-153e4-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == aladushka9180-droid && $GITHUB_TRIGGERING_ACTOR == "$GITHUB_ACTOR" ]]
+          [[ -z "${DOCKER_CONTEXT:-}${DOCKER_HOST:-}" ]]
+          [[ $(git rev-list --parents -1 HEAD) == "$GITHUB_SHA 153e4b653d38e250023b8e6c9730eea5904857c8" ]]
+          d=.github/scripts/eldion-s57-empty
+          paths=("$d/inputs/capture.sh" "$d/qualify.py" "$d/writers.py" .github/workflows/eldion-stock57-empty.yml)
+          [[ $(git diff-tree --no-commit-id --name-status -r --no-renames HEAD) == "$(printf 'A\t%s\n' "${paths[@]}")" ]]
+          for path in "${paths[@]}"; do
+            [[ -f $path && ! -L $path ]]
+            [[ $(git ls-tree HEAD -- "$path") == "100644 blob $(git hash-object --no-filters "$path")"$'\t'"$path" ]]
+          done
+          printf '%s  %s\n' '9b667b3621f2677d609b5b97c35e24a9df09a18942c8d4b8bf4aca270497e9b0' "$d/qualify.py" 'a9003ad22b25feb923aee6985b5b5b43fead443eab643a3e7f927239ce2ae941' "$d/inputs/capture.sh" 'cfcb61e484a7983500d2b43df660c29302cf17acbb26bd7fab37da57db6a9949' "$d/writers.py" | sha256sum --status -c
+          exec env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/nonexistent RUNNER_TEMP="$RUNNER_TEMP" S57_READ_UNTIL="$S57_READ_UNTIL" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" /usr/bin/python3 -I -S -B "$d/qualify.py" run
+      - name: Independently stop only the identified test client and verify teardown
+        if: always()
+        timeout-minutes: 3
+        env:
+          S57_READ_UNTIL: ${{ steps.anchor.outputs.until }}
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          d=.github/scripts/eldion-s57-empty
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          printf '%s  %s\n' '9b667b3621f2677d609b5b97c35e24a9df09a18942c8d4b8bf4aca270497e9b0' "$d/qualify.py" 'a9003ad22b25feb923aee6985b5b5b43fead443eab643a3e7f927239ce2ae941' "$d/inputs/capture.sh" 'cfcb61e484a7983500d2b43df660c29302cf17acbb26bd7fab37da57db6a9949' "$d/writers.py" | sha256sum --status -c
+          exec env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/nonexistent RUNNER_TEMP="$RUNNER_TEMP" S57_READ_UNTIL="$S57_READ_UNTIL" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" /usr/bin/python3 -I -S -B "$d/qualify.py" cleanup
