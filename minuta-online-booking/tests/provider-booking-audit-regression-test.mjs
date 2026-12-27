@@ -246,6 +246,7 @@ async function checkBatchClientContinuation(change = 'none', afterCallback = fal
     let client = {name:'SYNTHETIC_CLIENT_A',phone:'SYNTHETIC_PHONE_A'},
       organization = {id:'SYNTHETIC_ORGANIZATION'}, revision = 1,
       actor = getCurrentUser().id, generationAtOpen = getSessionGeneration(),
+      normalizePhone = String, phoneMoveLocked,
       applyWriteAvailability, workspace = {enabled:true, locations:[{}], services:[{}]}, availability = 'ready',
       requestId = 'SYNTHETIC_DRAFT_ID_A';
     const pendingBatches = new Map();

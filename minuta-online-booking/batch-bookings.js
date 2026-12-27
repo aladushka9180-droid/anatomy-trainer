@@ -21,6 +21,7 @@ return /PGRST202|42883/i.test(text) || new RegExp(`function\\s+[^\\n]*${name}[^\
 
 function createController(options) {
 const { db, $, escapeHtml, notify, requireWrites, getCurrentUser, getSessionGeneration, sessionIsCurrent, applyWriteAvailability, onCreated } = options;
+const { normalizePhone = String, phoneMoveLocked } = options;
 let organization = null;
 let client = null;
 let workspace = null;
@@ -39,6 +40,18 @@ let bound = false;
 const pendingBatches = new Map();
 function batchScope() {
 return JSON.stringify([organization?.id, organization?.current_role, client?.phone, client?.clientAccountId || '']);
+}
+
+// Like v134's identity lock, check both ends by operator and canonical phone.
+// Only the existence of a reservation crosses organization boundaries.
+function hasPendingForPhone(phone,userId,generation) {
+if (actor !== userId || generationAtOpen !== generation || !sessionIsCurrent(userId,generation)) return false;
+const key = normalizePhone(phone);
+if (!key) return false;
+for (const pending of pendingBatches.values()) {
+if (pending.phone === key || normalizePhone(pending.args.p_client_phone) === key) return true;
+}
+return false;
 }
 
 function newDraftIdentity() {
@@ -366,8 +379,17 @@ const scope = batchScope();
 const previous = pendingBatches.get(scope);
 if (button.dataset.batchRequestId || previous?.busy) return;
 const draft = batchValues();
+// Consult the shared move lock at submit time, including a replay from a reopened form.
+const phone = normalizePhone(client.phone);
+const destination = normalizePhone(previous?.args.p_client_phone || draft.p_client_phone);
+if (phoneMoveLocked?.(phone) || (destination !== phone && phoneMoveLocked?.(destination))) {
+const errorNode = $('#batchBookingError');
+errorNode.textContent = 'Смена номера ещё не подтверждена. Новая отправка приостановлена. Сверьте номер клиента.';
+errorNode.hidden = false;
+return;
+}
 if (previous && !sameDraft(previous.args,draft)) return showUnconfirmed();
-const pending = previous || { args:draft, role:organization.current_role };
+const pending = previous || { args:draft, phone, role:organization.current_role };
 pending.busy = true;
 pendingBatches.set(scope,pending);
 const { args } = pending;
@@ -571,7 +593,7 @@ function attachLinks(item,root) {
   panel.addEventListener('toggle',() => { if (panel.open) void loadLinks(); });
 }
 
-return { bind,load,setOrganization,setClient,attachLinks };
+return { bind,load,setOrganization,setClient,attachLinks,hasPendingForPhone };
 }
 
 window.MinutaBatchBookings = Object.freeze({ createController });

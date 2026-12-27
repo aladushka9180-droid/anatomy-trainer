@@ -39,6 +39,8 @@ function fixture() {
     $, db, notify:t => notices.push(t), requireWrites:() => true, escapeHtml:x => x,
     getCurrentUser:() => ({id:state.actor}), getSessionGeneration:() => state.generation,
     sessionIsCurrent:(user,gen) => gen === state.generation && user === state.actor,
+    normalizePhone:phone => String(phone).replace(/^8 \(000\) 000-00-01$/, '70000000001'),
+    phoneMoveLocked:phone => state.moves?.has(phone),
     onCreated:data => state.refresh(data)
   });
   controller.bind();
@@ -49,7 +51,8 @@ function fixture() {
   const tick = async () => { for (const fn of [...timers.keys()]) { timers.delete(fn); await fn(); } };
   org('one');
   client('A');
-  return {state, $, client, org, disconnect:() => controller.setOrganization(null), submit, edit, tick, sent, saves, notices};
+  const reserved = (phone,user = state.actor) => controller.hasPendingForPhone(phone,user,state.generation);
+  return {state, $, client, org, reserved, disconnect:() => controller.setOrganization(null), submit, edit, tick, sent, saves, notices};
 }
 
 function receipt(args) {
@@ -465,4 +468,98 @@ test('a transport failure during temporary suspension is restored as unknown onl
   f.state.reply = receipt;
   await f.submit();
   assert.deepEqual(f.sent[1],f.sent[0]);
+});
+
+test('a busy or unresolved batch reserves its normalized phone for identity moves without exposing its draft', async () => {
+  const f = fixture();
+  await flush();
+  const a = '70000000001', c = '70000000003';
+  f.client(a, 'Первый','8 (000) 000-00-01');
+  typeComment(f,'Только первому');
+  let release;
+  f.state.reply = () => new Promise(resolve => { release = resolve; });
+  const pending = f.submit();
+  assert.equal(f.reserved(a),true);
+  assert.equal(f.reserved(c),false);
+  assert.equal(f.reserved(a,'other'),false);
+  f.client(c,'Второй');
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.reserved(a),true);
+  release({error:{message:'Failed to fetch'}});
+  await pending;
+  assert.equal(f.reserved(a),true);
+  f.org('two');
+  await flush();
+  assert.equal(f.reserved(a),true);
+  f.org('one');
+  await flush();
+  f.client(a,'Первый после изменения имени');
+  assert.equal(f.sent.length,1);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[0],f.sent[1]);
+  assert.equal(f.reserved(a),false);
+});
+
+test('an identity lock prevents fresh and repeated submits, including changed display formatting', async () => {
+  const f = fixture();
+  await flush();
+  const a = '70000000001', b = '70000000002';
+  f.state.moves = new Set([a,b]);
+  for (const phone of [a,b]) {
+    f.client(phone);
+    await f.submit();
+    assert.equal(f.sent.length,0);
+    assert.equal(f.$('#batchBookingError').hidden,false);
+  }
+  f.state.moves.clear();
+  f.client(a,'Первый','8 (000) 000-00-01');
+  f.state.reply = () => ({error:{message:'Failed to fetch'}});
+  typeComment(f,'Первый запрос');
+  await f.submit();
+  f.state.moves.add(a);
+  f.client(a,'Новое имя',a);
+  await f.submit();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.reserved(a),true);
+  f.state.moves.clear();
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[0],f.sent[1]);
+  assert.equal(f.reserved(a),false);
+});
+
+test('a refusal releases the phone, an incomplete result holds it through a temporary outage', async () => {
+  const f = fixture();
+  await flush();
+  await f.submit();
+  assert.equal(f.reserved('A'),false);
+  f.state.reply = () => ({data:{batch_id:'b',created:[]}});
+  await f.submit();
+  outage(f);
+  assert.equal(f.reserved('A'),true);
+  f.org('one');
+  f.client('A');
+  await flush();
+  assert.equal(f.reserved('A'),true);
+  f.state.generation++;
+  f.org('one');
+  await flush();
+  assert.equal(f.reserved('A'),false);
+});
+
+test('refresh after an accepted batch retains the lock until completion without issuing a second write', async () => {
+  const f = fixture();
+  await flush();
+  let finish;
+  f.state.reply = receipt;
+  f.state.refresh = () => new Promise(resolve => {finish = resolve;});
+  const pending = f.submit();
+  await flush();
+  assert.equal(f.reserved('A'),true);
+  finish(false);
+  await pending;
+  assert.equal(f.sent.length,1);
+  assert.equal(f.reserved('A'),false);
+  assert.match(f.$('#batchBookingError').textContent,/Пакет создан/);
 });
