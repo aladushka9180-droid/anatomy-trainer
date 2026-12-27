@@ -13,22 +13,34 @@ const panel = html.match(/<section class="provider-view" data-provider-panel="se
   .replace(' hidden','').replace('provider-view','provider-view active');
 const setup = `
 const $ = selector => document.querySelector(selector);
-const currentUser={id:'owner'}, serviceOffersController=null, servicePublicDetails=new Map();
+const currentUser={id:'owner'}, serviceOffersController=null;
+let servicePublicDetails=new Map(), servicePublicDetailsReady=false, sessionGeneration=1;
+const saveProviderCache=async()=>{}, SCHEDULE_BLOCK_SERVICE_NAME='blocked';
+const $$=s=>[...document.querySelectorAll(s)],bookingCreationReady=false,bookingFormLauncherSelector='#newBookingButton';
+const canQueueOfflineBooking=()=>false,canQueueOfflineOutcome=()=>false,updateScheduleSaveState=()=>{};
+${provider.slice(provider.indexOf('const writeSelectors ='),provider.indexOf('function setBookingCreationReady('))}
+${provider.slice(provider.indexOf('function requireWrites()'),provider.indexOf('function canQueueOfflineOutcome()'))}
+${provider.slice(provider.indexOf('function sessionIsCurrent('),provider.indexOf('\n',provider.indexOf('function sessionIsCurrent(')))}
 const refreshSettingsQuickStart=()=>{}, serviceName=String, escapeHtml=String, serviceDefaultDuration=()=>60;
 const uiIcon=n=>'<svg class="ui-icon"><use href="ui-icons.svg#icon-'+n+'"></use></svg>';
 const money=n=>n.toLocaleString('ru-RU')+' ₽';
 let writesAllowed=true;
-const ownServices=['Массаж спины','Классический массаж всего тела','Массаж лица','Лимфодренажный массаж']
+let ownServices=['Массаж спины','Классический массаж всего тела','Массаж лица','Лимфодренажный массаж']
   .map((name,i)=>({id:String(i+1),name,duration_minutes:[40,60,30,90][i],price_rub:[2500,3800,1900,4500][i],active:i!==3}));
 ${source}
-const notify=()=>{}, refreshAfterWrite=async()=>renderOwnServices();
-const db={from(table){
+const notify=()=>{}, refreshAfterWrite=()=>loadOwnServices({silent:true});
+let updates=0, hold=false, release, readFails=false;
+const db={rpc:async()=>({data:[]}),from(table){
   if(table!=='services')throw Error('Unexpected table');
   const filters={};
-  return {update({active}){return {
+  return {select(){return {eq(){return this},async order(){
+    if(readFails)throw Error('offline');
+    return {data:structuredClone(ownServices)};
+  }}},update({active}){updates++;return {
     eq(k,v){filters[k]=v;return this},select(){return this},
     async maybeSingle(){
       if(filters.performer_id!==currentUser.id)throw Error('Unexpected owner');
+      if(hold)await new Promise((_,reject)=>{release=()=>reject(Error('lost ACK'))});
       const data=ownServices.find(s=>s.id===filters.id);
       data.active=active;
       return {data};
@@ -36,9 +48,10 @@ const db={from(table){
   }}};
 }};
 ${provider.slice(provider.indexOf('async function toggleServiceVisibility('),provider.indexOf('function refreshSettingsQuickStart()'))}
+${provider.slice(provider.indexOf('async function loadOwnServices('),provider.indexOf('async function queryAllProviderRows('))}
 document.addEventListener('click',e=>{
   const toggle=e.target.closest('[data-toggle-service]');
-  if(toggle)toggleServiceVisibility(toggle);
+  if(toggle)window.lastToggle=toggleServiceVisibility(toggle);
 });
 renderOwnServices();
 `;
@@ -89,6 +102,19 @@ renderOwnServices();
     assert.equal(await firstSwitch.getAttribute('aria-checked'),'false');
     await firstSwitch.click();
     assert.equal(await firstSwitch.getAttribute('aria-checked'),'true');
+    await page.evaluate(()=>{hold=true});
+    await firstSwitch.click();
+    await page.evaluate(()=>loadOwnServices({silent:true}));
+    assert.equal(await firstSwitch.isDisabled(),true);
+    await firstSwitch.evaluate(el=>el.click());
+    assert.equal(await page.evaluate(()=>updates),3);
+    await page.evaluate(async()=>{readFails=true;release();await window.lastToggle;renderOwnServices()});
+    assert.equal(await firstSwitch.isDisabled(),true);
+    await page.evaluate(async()=>{readFails=false;hold=false;setWritesAllowed(false);await loadOwnServices({silent:true})});
+    assert.equal(await firstSwitch.isDisabled(),true);
+    await page.evaluate(()=>setWritesAllowed(true));
+    assert.equal(await firstSwitch.isEnabled(),true);
+    assert.equal(await page.evaluate(()=>updates),3);
     const menu=page.locator('.service-actions-layer .service-actions-menu');
     await page.locator('.service-more summary').first().click();
     await menu.waitFor({state:'visible'});

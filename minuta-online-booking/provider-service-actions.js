@@ -288,8 +288,47 @@ window.visualViewport?.addEventListener('scroll', () => position(), { passive: t
 return true;
 }
 
+// A render can replace every button while a write is in flight. Only a
+// server read started after settlement may clear the account's locks.
+const visibilityByAccount = new Map();
+function visibilityFor(userId) {
+  if (!visibilityByAccount.has(userId)) visibilityByAccount.set(userId,{revision:0, locks:new Map()});
+  return visibilityByAccount.get(userId);
+}
+function reflectVisibility(button, state) {
+  if (!state) return;
+  delete button.dataset.reliabilityDisabled;
+  button.disabled = true;
+  button.setAttribute('aria-busy','true');
+  button.querySelector('span').textContent = state === 'writing' ? 'Сохраняем…' : 'Проверяем…';
+}
+function beginVisibility(button, userId) {
+  const id = button.dataset.toggleService;
+  const account = visibilityFor(userId);
+  if (!button.isConnected || button.disabled || account.locks.has(id)) return null;
+  account.locks.set(id,'writing');
+  reflectVisibility(button,'writing');
+  return () => {
+    account.locks.set(id,'checking');
+    account.revision++;
+  };
+}
+function visibilityRead(userId) {
+  const account = visibilityFor(userId);
+  const revision = account.revision;
+  return {
+    valid:() => account.revision === revision,
+    confirm() {
+      if (account.revision !== revision) return;
+      for (const [id,state] of account.locks) {
+        if (state === 'checking') account.locks.delete(id);
+      }
+    }
+  };
+}
+
 // Reorder only the provider's presentation, never the booking or client catalog.
-function renderCards(list, userId, services, money, duration) {
+function renderCards(list, userId, services, money, duration, writable) {
   const panel = list.closest(PANEL_SELECTOR);
   const heading = panel?.querySelector('.view-title-actions');
   if (!heading) return;
@@ -335,6 +374,11 @@ function renderCards(list, userId, services, money, duration) {
     const item = services[i];
     const meta = row.querySelector('.service-info small');
     const toggle = row.querySelector('[data-toggle-service]');
+    if (!writable) {
+      toggle.disabled = true;
+      toggle.dataset.reliabilityDisabled = 'true';
+    }
+    reflectVisibility(toggle,visibilityByAccount.get(userId)?.locks.get(toggle.dataset.toggleService));
     const details = row.querySelector('.service-more');
     const minute = Number(item.duration_minutes) === 1;
     const price = document.createElement('b');
@@ -412,7 +456,7 @@ function renderCards(list, userId, services, money, duration) {
   });
 }
 
-window.MinutaServiceActions = { bind, close, open, position, renderCards };
+window.MinutaServiceActions = { bind, close, open, position, renderCards, beginVisibility, visibilityRead };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
 else bind();
 })();
