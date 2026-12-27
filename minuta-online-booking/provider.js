@@ -6685,6 +6685,7 @@ function openProviderMobileMore({ historyMode = 'push', returnView = '' } = {}) 
   panel.hidden = false;
   panel.classList.add('is-open');
   panel.setAttribute('aria-hidden', 'false');
+  panel.querySelector('.mobile-more-sheet')?.scrollTo(0, 0);
   renderMobileNavigation();
   if (historyMode !== 'none') {
     window.history[historyMode === 'replace' ? 'replaceState' : 'pushState']({
@@ -15958,6 +15959,78 @@ async function applyProviderLogoutSignal(userId) {
   return true;
 }
 
+// Device-local hints for verified providers. Never persist sessions or credentials here.
+const providerRecentKey = 'eldion-pro-recent-logins-v1';
+function providerLoginHint(user, flow) {
+  const social = flow?.mode === 'provider-login' ? flow.provider
+    : String(user?.app_metadata?.provider || user?.identities?.[0]?.provider || '').replace(/^custom:/, '');
+  if (['telegram','yandex'].includes(social) && (!user?.email || flow?.mode === 'provider-login')) return social;
+  if (user?.phone && (providerLoginCodeRequested || !user.email)) return '+' + user.phone.replace(/^\+/, '');
+  return user?.email?.trim().toLowerCase() || '';
+}
+function providerRecentLogins(add = '', forget = '') {
+  let items = [];
+  try {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(providerRecentKey)); } catch { saved = []; }
+    const valid = value => typeof value === 'string' && value.length <= 320 &&
+      /^(?:telegram|yandex|\+\d{7,15}|[^\s@]+@[^\s@]+)$/.test(value);
+    items = [...new Set([add, ...(Array.isArray(saved) ? saved : [])])].filter(v => valid(v) && v !== forget).slice(0,5);
+    if (add || forget) {
+      if (items.length) localStorage.setItem(providerRecentKey, JSON.stringify(items));
+      else localStorage.removeItem(providerRecentKey);
+    }
+  } catch { /* Storage may be disabled. Keep ordinary sign-in available. */ }
+  return items;
+}
+function providerHintLabel(value) {
+  if (value === 'telegram') return 'Telegram';
+  if (value === 'yandex') return 'Яндекс ID';
+  if (/^\+\d+$/.test(value)) return 'Телефон •••• ' + value.slice(-4);
+  return value.replace(/^([^@]{1,2})[^@]*@/, '$1•••@');
+}
+function renderProviderRecentLogins() {
+  const list = $('#providerRecentLogins');
+  list.replaceChildren();
+  for (const value of providerRecentLogins()) {
+    const social = ['telegram','yandex'].includes(value);
+    const phone = /^\+\d+$/.test(value);
+    const label = providerHintLabel(value);
+    const row = document.createElement('div');
+    const choose = document.createElement('button');
+    const forget = document.createElement('button');
+    choose.type = forget.type = 'button';
+    choose.textContent = label;
+    choose.title = 'Войти — ' + label;
+    choose.onclick = () => {
+      clearFormError('#loginError');
+      $('#loginPassword').value = '';
+      if (social || phone) {
+        const button = phone ? $('#showPhoneLoginButton') : $('#loginForm [data-social-auth-provider="' + value + '"]');
+        if (!button || button.hidden || button.disabled) return showFormError('#loginError', 'Этот способ входа сейчас недоступен.');
+        if (phone) $('#providerLoginPhone').value = value;
+        button.click();
+      } else {
+        $('#loginEmail').value = value;
+        $('#loginPassword').focus();
+      }
+    };
+    forget.textContent = '×';
+    forget.title = 'Убрать с устройства';
+    forget.setAttribute('aria-label', forget.title + ' — ' + label);
+    forget.onclick = () => {
+      providerRecentLogins('', value);
+      if ($('#loginEmail').value === value) $('#loginForm').reset();
+      if ($('#providerLoginPhone').value === value) $('#providerLoginPhone').value = '';
+      renderProviderRecentLogins();
+      (list.querySelector('button') || $('#loginEmail')).focus();
+    };
+    row.append(choose, forget);
+    list.append(row);
+  }
+  list.parentElement.hidden = !list.childElementCount;
+}
+
 async function logout() {
 const userId=currentUser?.id;
 const logoutWarnings=[];
@@ -16089,6 +16162,7 @@ async function handleSession(session) {
   } else if (currentUser && !localSessionOnly && completedSocialFlow?.mode === 'provider-login') {
     window.MinutaSocialAuth.clearFlow();
   }
+  const loginHint = providerLoginHint(currentUser, completedSocialFlow);
   let displayPreferencesNeedSync = false;
   let serviceScheduleNamesNeedSync = false;
   if (currentUser) {
@@ -16136,6 +16210,15 @@ async function handleSession(session) {
   $('#dashboard').hidden = !currentUser;
   finishProviderBoot();
   if (!currentUser) {
+    closeProviderMobileMore({ historyMode:'replace' });
+    if (previousUserId) {
+      $('#loginForm').reset();
+      $('#providerPhoneLoginForm').reset();
+      resetProviderPhoneLogin();
+      clearFormError('#loginError');
+      window.scrollTo(0, 0);
+    }
+    renderProviderRecentLogins();
     closeBookingSheet();
     allBookings = [];
     waitlistRequests = [];
@@ -16173,6 +16256,8 @@ async function handleSession(session) {
     renderOfflineBookingQueue();
     return;
   }
+  if (!localSessionOnly && loginHint) providerRecentLogins(loginHint);
+  $('#mobileAccount').textContent = providerHintLabel(loginHint) || 'Аккаунт';
   const userId = currentUser.id;
   // The user's own snapshot can be shown immediately. Until server access is
   // verified, the cached-session path remains strictly read-only.
@@ -16191,7 +16276,7 @@ async function handleSession(session) {
   $('#sidebarName').textContent = name;
   $('#userAvatar').textContent = name.slice(0, 1).toUpperCase();
   if (!localSessionOnly && navigator.onLine) void loadProviderDisplayName(userId, generation);
-  $('#accountEmail').textContent = currentUser.email || (currentUser.phone ? (window.MinutaPhoneAuth?.formatPhone(currentUser.phone) || currentUser.phone) : '');
+  $('#accountEmail').textContent = currentUser.email || (currentUser.phone ? (window.MinutaPhoneAuth?.formatPhone(currentUser.phone) || currentUser.phone) : providerHintLabel(loginHint));
   renderProviderPhoneState();
   renderTopbarDateTime();
   renderDateStrip();
@@ -20764,6 +20849,7 @@ $('#forgotPasswordButton').addEventListener('click', showRecoveryRequest);
 $('#retryPasswordRecovery').addEventListener('click', showRecoveryRequest);
 $$('[data-back-to-login]').forEach(button => button.addEventListener('click', () => setAuthTab('login')));
 $('#logoutButton').addEventListener('click', logout);
+$('#mobileLogoutButton').addEventListener('click', logout);
 $('#manualSyncButton').addEventListener('click', manualSynchronizeProvider);
 $('#manualSyncButton').addEventListener('click', () => {
   if ($('#dashboard')?.dataset.activeView === 'analytics') void refreshReportGoalsFromAccount();
@@ -20946,6 +21032,7 @@ $('#portfolioManageList').addEventListener('dragend', () => {
   $$('.portfolio-card.dragging,.portfolio-card.drag-target').forEach(card => card.classList.remove('dragging', 'drag-target'));
 });
 window.addEventListener('storage', event => {
+  if (event.key === providerRecentKey && !currentUser) renderProviderRecentLogins();
   if (event.key !== providerLogoutSignalKey || !event.newValue) return;
   try {
     const signal = JSON.parse(event.newValue);

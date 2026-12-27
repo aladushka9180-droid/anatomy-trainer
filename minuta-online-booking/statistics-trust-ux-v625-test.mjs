@@ -5,7 +5,7 @@ const read = name => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')
 const html = read('provider.html');
 const provider = read('provider.js');
 const ux = read('provider-ux.css');
-const statisticsUx = ux.slice(ux.indexOf('/* Statistics: compact'));
+const statisticsUx = ux.slice(ux.indexOf('/* Statistics: compact')).split('/* Account access */')[0];
 
 function declaration(name) {
   const start = provider.search(new RegExp(`^(?:async )?function ${name}\\(`, 'm'));
