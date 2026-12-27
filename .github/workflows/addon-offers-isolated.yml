@@ -1,6 +1,10 @@
 name: Addon offers isolated synthetic PostgreSQL
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - minuta-online-booking/addon-slot-fix/*.sql
+      - minuta-online-booking/tests/addon-offers-sql-pglite-test.mjs
   push:
     branches: [codex/pro-addon-offers-20261007]
     paths:
