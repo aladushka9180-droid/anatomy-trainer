@@ -58,6 +58,9 @@
 .client-profile-card #clientRecords [data-cr-view=history] {display:none;}
 .profile-card-history h4 {margin:22px 0 6px;font-size:16px;color:var(--theme-muted);font-weight:600;}
 .profile-card-visit {display:grid;grid-template-columns:26px minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--theme-line);}
+@media screen {
+ .profile-card-visit {content-visibility:auto;contain-intrinsic-block-size:auto 157px;}
+}
 .profile-card-visit>.ui-icon {margin-top:3px;color:var(--theme-ink);}
 .profile-card-visit time,.profile-card-visit-details,.profile-card-visit small {display:block;font-size:14px;line-height:1.5;color:var(--theme-muted);}
 .provider-body .client-profile-card .profile-card-visit-open {display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:44px;text-align:left;margin:3px 0;padding:0;border:0;background:none;box-shadow:none;color:var(--theme-ink);font-size:17px;line-height:1.4;}

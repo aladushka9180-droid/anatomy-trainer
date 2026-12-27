@@ -47,6 +47,36 @@ try{
  await page.evaluate(()=>{fixtureClient.bookings.push(...Array.from({length:20},(_,i)=>({...fixtureClient.bookings[1],id:'extra-'+i})));renderProfile();renderProfile();});
  assert.equal(await page.locator('.profile-card-toolbar').count(),1);assert.equal(await page.locator('.profile-card-avatar-slot').count(),1);
  assert.equal(await page.locator('.profile-card-visit').count(),9);await page.locator('[data-profile-history-more]').click();assert.equal(await page.locator('.profile-card-visit').count(),21);
+ const groups=await page.evaluate(()=>{
+   const row=fixtureClient.bookings.find(x=>x.id==='done');
+   fixtureClient.phone='79000000001';
+   fixtureClient.bookings=['2099','2020'].flatMap(year=>Array.from({length:21},(_,i)=>({
+     ...row,id:year+'-'+i,booking_date:year+'-01-'+String(i+1).padStart(2,'0'),
+     outcome:{visit_status:year==='2099'?'scheduled':'completed',amount_rub:0}
+   })));
+   renderProfile();
+   const list=()=>Array.from(document.querySelectorAll('.profile-card-visit-open'));
+   const more=()=>document.querySelector('[data-profile-history-more]');
+   const first=list()[0],sizes=[list().length];more().click();sizes.push(list().length);
+   const kept=first===list()[0];
+   fixtureClient.bookings.find(item=>item.id==='2020-20').outcome.amount_rub=222;
+   more().click();sizes.push(list().length);
+   const ordered=list().map(button=>button.dataset.openBooking);
+   const updated=list()[21].closest('article').textContent.includes('222');
+   return {sizes,kept,updated,last:!more(),ordered};
+ });
+ assert.deepEqual(groups.sizes,[16,40,42]);assert.ok(groups.kept&&groups.updated&&groups.last);
+ assert.deepEqual(groups.ordered,[...Array.from({length:21},(_,i)=>'2099-'+i),...Array.from({length:21},(_,i)=>'2020-'+(20-i))]);
+ for(const width of [390,760,1440]){
+   await page.setViewportSize({width,height:900});
+   const tail=page.locator('.profile-card-visit-open').last();
+   await tail.focus();
+   await page.keyboard.press('Enter');
+   assert.equal(await page.evaluate(()=>fixtureClicks.at(-1)),'2020-0');
+   await page.locator('.profile-card-visit-open').first().click();
+   assert.equal(await page.evaluate(()=>fixtureClicks.at(-1)),'2099-0');
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ }
  await page.evaluate(()=>{fixtureClient.phone='';renderProfile();});assert.equal(await page.locator('#clientProfileCall').getAttribute('aria-disabled'),'true');
  await page.evaluate(()=>{fixtureClient.bookings=[];fixtureClient.imported={};renderProfile();});assert.match(await page.locator('#clientProfileVisitHistory').innerText(),/после первой записи/);
  assert.deepEqual(errors,[]);console.log('Compact profile: 4 themes × 390/760/1440, photo clearance, actions, history grouping/debt/import, tabs, pagination, empty phone/history PASS (isolated fixture)');

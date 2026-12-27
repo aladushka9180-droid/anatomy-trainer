@@ -84,6 +84,25 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{document.body.dataset.providerTheme='sage';});
     const preview=path.join(os.tmpdir(),'minuta-client-records-preview.png');
     await page.screenshot({path:preview,fullPage:true});
+    const timeline=await page.evaluate(()=>{
+      const bookings=Array.from({length:21},(_,i)=>({...client.bookings[0],
+        id:'aaaaaaaa-aaaa-4aaa-8aaa-'+String(i).padStart(12,'0'),
+        at:new Date(Date.UTC(2025,0,i+1)).toISOString(),title:i===0?'<i>test</i>':'Visit '+i}));
+      controller.setClient({...client,bookings});controller.setView('history');
+      const events=()=>Array.from(document.querySelectorAll('.cr-view[data-cr-view="history"] .cr-event'));
+      const first=events()[0],upload=document.querySelector('[data-cr-upload] select');
+      const more=()=>document.querySelector('[data-cr-history-more]');
+      const counts=[events().length];
+      const before=calls.length;
+      more().click();counts.push(events().length);more().click();counts.push(events().length);
+      const result={counts,first:first===events()[0],select:upload===document.querySelector('[data-cr-upload] select'),
+        done:!more(),calls:calls.length-before,latest:events()[0].querySelector('strong').textContent,
+        last:events().at(-1).querySelector('strong').textContent,safe:!events().at(-1).querySelector('i')};
+      controller.setClient(client);controller.setView('files');
+      return result;
+    });
+    assert.deepEqual(timeline,{counts:[8,20,21],first:true,select:true,done:true,calls:0,
+      latest:'Visit 20',last:'<i>test</i>',safe:true});
     const originalRpc=await page.evaluateHandle(()=>db.rpc);
     const checks=await page.evaluate(async()=>{
       const one=s=>document.querySelector(s);
