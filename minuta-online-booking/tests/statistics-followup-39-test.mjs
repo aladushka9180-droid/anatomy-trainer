@@ -208,3 +208,18 @@ test('Export scope is unavailable during logout or an incomplete organization re
   org=null;assert.equal(scope(),null);
   org={id:'org',current_role:'owner'};c.currentUser=null;assert.equal(scope(),null);
 });
+
+test('History and acquisition do not request a branch key while identity is incomplete',async()=>{
+  const c=fixture({currentUser:{id:'p'},sessionGeneration:1,reportDataSource:'own',reportOrganizationId:()=>c.org,
+    reportOrganization:()=>({current_role:c.role}),reportSessionKey(){throw Error('unexpected branch token')},
+    MinutaStatisticsBranchRuntime:{enabled:true},renderReportEvents:rows=>assert.equal(rows.length,0),navigator:{onLine:true}});
+  for (const name of ['loadReportEvents','loadReportUtmFunnel']){
+    const start=optional.indexOf('async function '+name+'(');
+    assert.ok(start>=0);
+    vm.runInContext(optional.slice(start,optional.indexOf('\n}',start)+2),c);
+    for(const [org,role,user] of [['','owner','p'],['org','','p'],['org','owner','']]){
+      c.org=org;c.role=role;c.currentUser=user?{id:user}:null;
+      await c[name]({start:'2026-01-01',end:'2026-02-01'});
+    }
+  }
+});
