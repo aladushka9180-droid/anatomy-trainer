@@ -208,6 +208,8 @@
     const savingBookings = new Set();
     const preparingFiles = new Map();
     const pendingKeep = new Map();
+    const restrictedBookings = new Set();
+    let previewMediaId = '';
     const pendingFiles = new Map();
     const mediaIndex = new Map();
 
@@ -314,6 +316,7 @@
 
     function revokePreview() {
       previewRevision += 1;
+      previewMediaId = '';
       if (previewUrl) global.URL.revokeObjectURL(previewUrl);
       previewUrl = '';
       const stage = previewDialog?.querySelector('.client-result-preview-stage');
@@ -525,7 +528,8 @@
         const normalized = mergeResultMedia(source, data?.media);
         more = data?.has_more === true || normalized.length > PAGE;
         const page = normalized.slice(0, PAGE);
-        rows = append ? [...new Map([...rows, ...page].map(item => [item.id || item.booking_id, item])).values()] : page;
+        const visible = page.filter(item => !restrictedBookings.has(item.booking_id));
+        rows = append ? [...new Map([...rows, ...visible].map(item => [item.id || item.booking_id, item])).values()] : visible;
         rows.sort((left, right) => `${right.visit_at}${right.updated_at}`.localeCompare(`${left.visit_at}${left.updated_at}`));
         offset = (append ? offset : 0) + page.length;
         indexMedia();
@@ -560,6 +564,7 @@
           { p_organization:token.organizationId, p_booking:owner.bookingId });
         if (!current()) return;
         owner.access = { enabled:data?.enabled === true, can_enable:data?.can_enable === true };
+        if (owner.access.enabled) restrictedBookings.delete(owner.bookingId);
         owner.result = mergeResultMedia([data?.result || data?.entry].filter(Boolean), data?.media)[0]
           || normalizeResult({ booking_id:owner.bookingId });
       } catch (error) {
@@ -594,6 +599,7 @@
       const dialog = ensurePreviewDialog();
       const stage = dialog.querySelector('.client-result-preview-stage');
       revokePreview();
+      previewMediaId = media.id;
       const revision = previewRevision, token = contextToken();
       const current = () => revision === previewRevision && dialog.open && isCurrent(token);
       stage.innerHTML = '<p role="status">Загружаем приватное фото…</p>';
@@ -645,7 +651,16 @@
         }
       } catch (error) {
         if (!current()) return;
-        if (accessDenied(error)) return hideRestrictedResults();
+        if (accessDenied(error)) {
+          // A remount of this visit is still affected. A different visit has its own access check.
+          if (!editor || editor.bookingId === owner.bookingId) return hideRestrictedResults();
+          restrictedBookings.add(owner.bookingId);
+          if (owner.result.media.some(item => item.id === previewMediaId)) closePreview();
+          rows = rows.filter(item => item.booking_id !== owner.bookingId);
+          indexMedia();
+          renderProfile();
+          return;
+        }
         if (owner === editor) setEditorStatus('Не удалось подтвердить срок хранения. Проверьте фото при повторном открытии.', true);
       } finally {
         if (current()) {
@@ -992,6 +1007,7 @@
       pendingFiles.clear();
       preparingFiles.clear();
       pendingKeep.clear();
+      restrictedBookings.clear();
       if (editor?.form) {
         const button = editor.form.querySelector('button[type="submit"]');
         if (button) {

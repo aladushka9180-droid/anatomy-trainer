@@ -471,6 +471,39 @@ try {
   assert.deepEqual(retention,{pending:true,blocked:true,labels:['Сохранено без срока','Сохранено без срока'],
     status:'Отметка «Сохранить без срока» снята.',commands:4,removed:true});
 
+  const lateKeep = await page.evaluate(async ({bookingId,mediaId,resultId}) => {
+    const db=window.__testDb, original=db.rpc, controller=window.__controller;
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const other=bookingId.slice(0,-2)+'71';
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    const mount=async id=>{controller.mount({form,bookingId:id,phone:'79991112233',expandEditor:true});await tick()};
+    const input=()=>form.querySelector('textarea');
+    const state=()=>[input()?.value || '',form.querySelector('button[type="submit"]').disabled];
+    let release, writes=0;
+    db.rpc=async (name,v)=>{
+      if(name==='get_minuta_client_result_v171')return {data:{enabled:true,
+        entry:{id:resultId,booking_id:v.p_booking,private_storage_consent:true,before_session:'read'},
+        media:v.p_booking===bookingId?[{id:mediaId,result_id:resultId,purpose:'before',object_path:'private/test',retention_managed:true}]:[]}};
+      if(name==='set_minuta_client_result_media_keep_v171'){
+        writes++;await new Promise(ok=>{release=ok});return {error:{code:'42501'}};
+      }
+      return original(name,v);
+    };
+    const results=[];
+    for(const back of [false,true]){
+      await mount(bookingId);
+      form.querySelector('[data-client-result-keep]').click();
+      await mount(other);
+      if(back)await mount(bookingId);
+      input().value='draft';input().dispatchEvent(new Event('input',{bubbles:true}));
+      release();await tick();results.push(state());
+    }
+    await mount(bookingId);results.push(state());
+    db.rpc=original;
+    return {results,writes};
+  },{bookingId:BOOKING_ID,mediaId:MEDIA_ID,resultId:RESULT_ID});
+  assert.deepEqual(lateKeep,{results:[['draft',false],['',true],['read',false]],writes:2});
+
   const revoke = await page.evaluate(async bookingId => {
     const db=window.__testDb, original=db.rpc, controller=window.__controller;
     const form=document.querySelector('#offlineBookingVisitResultForm');
