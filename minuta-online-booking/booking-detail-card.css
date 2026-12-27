@@ -113,8 +113,6 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .detail-card-extras>h3 { margin:0 0 6px; color:var(--detail-ink)!important; font-size:20px; font-weight:600; line-height:1.5; }
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .detail-card-extras>.detail-card-row:first-of-type { border-top:0!important; }
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .detail-card-row>form { margin:0 0 12px; padding:10px; background:var(--detail-surface); border-radius:12px; }
-#bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .detail-card-conversation { margin:0; border-top:1px solid var(--detail-line); }
-#bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .detail-card-conversation>summary { min-height:44px; padding:12px 0; color:var(--detail-muted); font-size:14px; cursor:pointer; }
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .booking-delete-zone { margin:4px 0 0; padding:12px 0 0; border-top:1px solid var(--detail-line); }
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .booking-delete-action { display:flex; align-items:center; gap:16px; justify-content:flex-start; width:100%; min-height:48px; padding:11px 14px; border:0!important; border-radius:11px!important; background:var(--detail-soft)!important; color:var(--detail-accent)!important; box-shadow:none!important; font:400 15px/1.4 Arial,Helvetica,sans-serif; }
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) :is(button,a,summary):focus-visible { outline:2px solid var(--detail-accent); outline-offset:3px; }
@@ -151,9 +149,98 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
 #bookingSheet .visit-links-panel .visit-link-item span {display:grid;gap:3px;min-width:0;}
 #bookingSheet .visit-links-panel .visit-link-item small {font-size:13px;font-weight:500;line-height:1.4;}
 #bookingSheet .visit-links-panel p {margin-block:8px;font-weight:700;font-variant-numeric:tabular-nums;}
-#bookingSheet :is(.visit-links-panel,.visit-materials-panel,.visit-history-panel,.visit-fields-panel) summary {
+#bookingSheet :is(.visit-links-panel,.visit-materials-panel,.visit-history-panel,.visit-fields-panel):not(.detail-card-row) summary {
   display:list-item;
   cursor:pointer;
   font-weight:650;
   line-height:1.5;
+}
+
+/* Keep the existing visit actions and disclosures, including their focus order. */
+#bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) #bookingSheetContent {
+  & .detail-card-row:is(.visit-materials-panel,.visit-history-panel,.visit-links-panel) {
+    display:block;min-width:0;background:transparent!important;
+  }
+  & .detail-card-row>summary, & button.detail-card-chat {
+    display:grid!important;grid-template-columns:28px minmax(0,1fr) 16px;
+    align-items:center;gap:16px;min-height:76px;padding:13px 0!important;
+    color:var(--detail-ink)!important;text-align:left;white-space:normal;
+    list-style:none;cursor:pointer;
+  }
+  & button.detail-card-chat {
+    width:100%;margin:0;border:0!important;border-top:1px solid var(--detail-line)!important;
+    border-radius:0!important;background:none!important;box-shadow:none!important;
+    font:400 18px/1.35 Arial,Helvetica,sans-serif;
+  }
+  & .detail-card-chat>.detail-card-icon:last-child {width:16px;height:16px}
+  & .detail-card-chat .detail-card-row-copy strong {font:500 18px/1.35 Arial,Helvetica,sans-serif}
+  & :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel) .detail-card-row-value {
+    font-size:16px;font-weight:400;line-height:1.4;text-transform:none;
+    color:color-mix(in srgb,var(--detail-muted) 78%,var(--detail-ink))!important;
+    overflow-wrap:anywhere;
+  }
+  & .detail-card-chat .detail-unread {color:color-mix(in srgb,var(--detail-accent) 78%,var(--detail-ink))!important}
+  & .booking-outcome-quick {margin-top:12px;padding:10px 12px 8px;gap:5px}
+  & .booking-outcome-quick button.primary {
+    min-height:46px;font:700 17px/1.25 Arial,Helvetica,sans-serif;
+    height:auto;padding:10px;white-space:normal;
+  }
+  & .booking-outcome-quick small {
+    color:color-mix(in srgb,var(--detail-ink) 76%,var(--detail-muted))!important;
+    font:600 18px/1.3 Arial,Helvetica,sans-serif!important;
+    text-align:center;font-variant-numeric:tabular-nums;
+  }
+  & .booking-delete-action {
+    background:#fff3f2!important;color:#b33735!important;
+  }
+}
+/* The personal B+++ schedule also styles the repeat row. Keep the payment
+   action visually primary only when quick confirmation is available. */
+body.provider-body[data-provider-layout][data-provider-theme]:has(#dashboard) #bookingSheet.booking-sheet-reference,
+#bookingSheet.booking-sheet-reference {
+  & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>:is(button,a):not(.primary) {
+    min-height:48px!important;
+  }
+  & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>button.primary[data-repeat-booking] {
+    min-height:52px!important;
+  }
+  & #bookingSheetContent:has(.booking-outcome-quick) .booking-repeat-actions.detail-card-quick-actions>button.primary[data-repeat-booking] {
+    background:color-mix(in srgb,var(--detail-soft) 64%,var(--detail-surface))!important;
+    color:color-mix(in srgb,var(--detail-accent) 85%,var(--detail-ink))!important;
+    border:1px solid var(--detail-line)!important;font-weight:600;
+  }
+  & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>button[data-message-client] .detail-card-icon:last-child {
+    width:16px;height:16px;flex:0 0 16px;
+  }
+}
+body.provider-body[data-provider-theme]:is([data-provider-theme="graphite"],[data-provider-theme="midnight"],[data-provider-theme="noir-rose"],[data-provider-theme="luxury"],[data-provider-theme="carbon-ember"],[data-provider-theme="noir-safari"],[data-provider-theme="carbon-crimson"],[data-provider-theme="cocoa-pearl"],[data-provider-theme="plum-cashmere"],[data-provider-theme="obsidian-champagne"])
+#bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) #bookingSheetContent .booking-delete-action {
+  background:color-mix(in srgb,#ee5555 12%,var(--detail-surface))!important;color:#ffb6b2!important;
+}
+@media(max-width:430px) {
+  body.provider-body[data-provider-layout][data-provider-theme]:has(#dashboard) #bookingSheet.booking-sheet-reference,
+  #bookingSheet.booking-sheet-reference {
+    & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>:is(button,a):not(.primary) {
+      padding:8px 2px!important;gap:3px!important;
+    }
+    & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>button[data-message-client] .detail-card-icon:last-child {
+      width:13px;height:13px;flex-basis:13px;
+    }
+  }
+}
+@media(max-width:379px) {
+  body.provider-body[data-provider-layout][data-provider-theme]:has(#dashboard) #bookingSheet.booking-sheet-reference,
+  #bookingSheet.booking-sheet-reference {
+    & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>:is(button,a):not(.primary) {
+      flex-direction:column;gap:2px!important;padding:5px 1px!important;
+    }
+    & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>button[data-message-client] {
+      position:relative;
+    }
+    & #bookingSheetContent .booking-repeat-actions.detail-card-quick-actions>button[data-message-client] .detail-card-icon:last-child {
+      position:absolute;top:10px;left:calc(50% + 13px);
+    }
+  }
+  #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) #bookingSheetContent
+  :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel) .detail-card-row-value {font-size:15px}
 }
