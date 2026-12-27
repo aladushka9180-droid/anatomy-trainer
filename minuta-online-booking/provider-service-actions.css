@@ -355,6 +355,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
   & .sig-search svg { position:absolute; left:14px; width:17px; height:17px; pointer-events:none; color:var(--sig-muted); }
   & .sig-tools input { width:100%!important; height:44px!important; min-height:44px!important; margin:0!important; padding:0 12px 0 39px!important; color:#14392f!important; background:#fcfdfc!important; border:1px solid #dfe8df!important; border-radius:25px!important; font-size:14px; }
   & .sig-tools input:focus { background:white!important; border-color:var(--sig-green)!important; box-shadow:0 0 0 3px #145c4320!important; }
+  & .sig-tools input,& .sig-tools input::placeholder { font-weight:400!important; }
   & .sig-tools input::placeholder { color:#52695f!important; opacity:1; }
   & .sig-tabs button,& .sig-head button,& .sig-pencil {
     display:inline-flex; align-items:center; justify-content:center; width:auto; min-width:0; min-height:38px; height:auto;
@@ -416,7 +417,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
     & .view-title h2 { font-size:clamp(21px,7.6cqi,29px)!important; letter-spacing:-.9px; white-space:nowrap; }
     & .view-title-actions { display:contents!important; }
     & .view-title-actions .sig-more { display:block!important; grid-area:1/3; width:44px!important; min-width:0!important; min-height:44px; padding:0; color:var(--sig-green); background:white; border:1px solid #dce7df; border-radius:14px; }
-    & .view-title-actions .catalog-start button.primary[data-open-service-creator] { grid-area:1/2; min-height:44px!important; border-radius:14px!important; padding:8px 10px!important; }
+    & .view-title-actions .catalog-start :is(#openPriceList,button.primary[data-open-service-creator]) { grid-area:1/2; width:104px!important; gap:4px!important; min-height:44px!important; border-radius:14px!important; padding:8px 5px!important; }
     & .view-title-actions .catalog-start button.primary span { font-size:0!important; }
     & .view-title-actions .catalog-start button.primary span::before { content:"Добавить"; font:650 13px "Segoe UI",sans-serif; }
     & .view-title-actions :is(#openPriceList,#openServiceOffers) { grid-area:auto / 1 / auto / -1; justify-self:start; }
@@ -436,6 +437,7 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
     & #serviceManageList .service-card {
       grid-template-columns:minmax(0,1fr); padding:11px 5px 2px 15px; min-height:80px;
       border:1px solid #dce7df!important; border-radius:18px!important; background:white!important; box-shadow:0 3px 9px #0e372909;
+      &:last-child { border-radius:18px!important; }
       & .service-grip,& .sig-pencil { display:none; }
       & .service-info { grid-column:1; padding:0; }
       & .service-info>div { grid-template-columns:minmax(0,1fr) fit-content(45%); align-items:start; }
@@ -456,8 +458,8 @@ body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provid
       & .service-info small span { margin-right:0; }
     }
   }
-  @container(max-width:305px) {
-    & .view-title-actions .catalog-start button.primary[data-open-service-creator] { width:44px!important; }
+  @container(max-width:319px) {
+    & .view-title-actions .catalog-start :is(#openPriceList,button.primary[data-open-service-creator]) { width:44px!important; gap:0!important; }
     & .view-title-actions .catalog-start button.primary span::before { content:none; }
     & .sig-tabs button { font-size:12px; padding:0 3px; }
     & .service-sort { font-size:12px; padding:0 6px; }
