@@ -13399,7 +13399,7 @@ function stackWeekTimelineItems(items, gap = 3) {
 
 function calendarWeekTimelineMarkup(days, byDate, today) {
   const { start, end } = calendarWeekTimelineBounds(days, byDate);
-  const hourHeight = 66;
+  const hourHeight = window.PrimeTimeScheduleGrid?.weekHeight?.(byDate,end) || 66;
   const height = ((end - start) / 60) * hourHeight;
   const labels = [];
   for (let minute = start; minute <= end; minute += 30) {
