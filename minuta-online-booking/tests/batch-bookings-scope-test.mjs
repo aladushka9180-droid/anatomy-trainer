@@ -27,7 +27,7 @@ function fixture() {
   holder.querySelectorAll = () => holder.children;
   const window = {};
   runInNewContext(source, {window, crypto:webcrypto, setTimeout:fn => { timers.set(fn,fn); return fn; }, clearTimeout:fn => timers.delete(fn)});
-  const state = {generation:1, refresh:() => true, reply:() => ({error:{message:'slot_unavailable'}})};
+  const state = {actor:'actor', generation:1, refresh:() => true, reply:() => ({error:{message:'slot_unavailable'}})};
   const db = {rpc:async (name,args) => {
     if (name === 'create_minuta_batch_bookings') { sent.push(args); return state.reply(args); }
     if (name === 'set_minuta_batch_bookings_enabled') { saves.push(args); return state.save?.() || {data:true}; }
@@ -37,19 +37,19 @@ function fixture() {
   }};
   const controller = window.MinutaBatchBookings.createController({
     $, db, notify:t => notices.push(t), requireWrites:() => true, escapeHtml:x => x,
-    getCurrentUser:() => ({id:'actor'}), getSessionGeneration:() => state.generation,
-    sessionIsCurrent:(user,gen) => gen === state.generation && user === 'actor',
+    getCurrentUser:() => ({id:state.actor}), getSessionGeneration:() => state.generation,
+    sessionIsCurrent:(user,gen) => gen === state.generation && user === state.actor,
     onCreated:data => state.refresh(data)
   });
   controller.bind();
-  const org = id => controller.setOrganization({id,current_role:'owner'});
-  const client = (phone,name='Тест',displayPhone) => controller.setClient({name,phone,displayPhone});
+  const org = (id,current_role='owner') => controller.setOrganization({id,current_role});
+  const client = (phone,name='Тест',displayPhone,clientAccountId) => controller.setClient({name,phone,displayPhone,clientAccountId});
   const submit = () => $('#batchBookingForm').handlers.submit({preventDefault() {}});
   const edit = () => $('#batchBookingsMaxItems').handlers.change();
   const tick = async () => { for (const fn of [...timers.keys()]) { timers.delete(fn); await fn(); } };
   org('one');
   client('A');
-  return {state, $, client, org, submit, edit, tick, sent, saves, notices};
+  return {state, $, client, org, disconnect:() => controller.setOrganization(null), submit, edit, tick, sent, saves, notices};
 }
 
 function receipt(args) {
@@ -377,4 +377,92 @@ test('a definitive validation failure allows correction but a mismatched receipt
   await f.submit();
   assert.equal(f.sent.length,2);
   assert.match(f.$('#batchBookingError').textContent,/подтвердить/);
+});
+
+function outage(f, temporary = true) {
+  f.$('#organizationOverviewSection').dataset.retryWorkspace = String(temporary);
+  f.disconnect();
+}
+
+test('temporary workspace loss hides the form, restores the same intent only after both reads, never auto-replays', async () => {
+  const f = fixture();
+  await flush();
+  f.state.reply = () => ({error:{message:'Failed to fetch'}});
+  typeComment(f,'Личный');
+  await f.submit();
+  outage(f);
+  outage(f);
+  await f.submit();
+  assert.equal(f.$('#batchBookingComposer').hidden,true);
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#batchBookingError').hidden,true);
+  let release;
+  f.state.load = () => new Promise(resolve => {release = resolve;});
+  f.org('one');
+  f.client('A');
+  assert.equal(f.$('#batchBookingComment').value,'');
+  assert.equal(f.$('#batchBookingComposer').hidden,true);
+  await f.submit();
+  f.state.load = null;
+  release({data:{organization_id:'one',current_role:'owner',enabled:true,locations:[{id:'l'}],services:[{id:'s'}]}});
+  await flush();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.$('#batchBookingComment').value,'Личный');
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
+});
+
+for (const change of ['revoked','session','actor','role','org','client','account','workspaceRole','workspaceOrg','workspaceDenied']) {
+  test('temporary workspace recovery never leaks to a changed scope: '+change, async () => {
+    const f = fixture();
+    await flush();
+    f.state.reply = () => ({error:{message:'Failed to fetch'}});
+    typeComment(f,'Личный');
+    await f.submit();
+    outage(f);
+    if (change === 'revoked') outage(f,false);
+    if (change === 'session') f.state.generation++;
+    if (change === 'actor') f.state.actor = 'someone';
+    if (change.startsWith('workspace')) f.state.load = () => change === 'workspaceDenied'
+      ? {status:403,error:{code:'42501'}}
+      : {data:{organization_id:change === 'workspaceOrg' ? 'two' : 'one',current_role:change === 'workspaceRole' ? 'admin' : 'owner',enabled:true}};
+    f.org(change === 'org' ? 'two' : 'one',change === 'role' ? 'admin' : 'owner');
+    f.client(change === 'client' ? 'B' : 'A','Тест',undefined,change === 'account' ? 'other' : undefined);
+    await flush();
+    assert.equal(f.sent.length,1);
+    assert.equal(f.$('#batchBookingComment').value,'');
+    assert.equal(f.$('#batchBookingError').hidden,true);
+    if (change.startsWith('workspace')) assert.equal(f.$('#batchBookingComposer').hidden,true);
+    if (['role','workspaceDenied','workspaceRole'].includes(change)) {
+      f.state.load = null;
+      f.org('one');
+      f.client('A');
+      await flush();
+      assert.equal(f.$('#batchBookingComment').value,'');
+      assert.equal(f.$('#batchBookingError').hidden,true);
+    }
+  });
+}
+
+test('a transport failure during temporary suspension is restored as unknown only in the original scope', async () => {
+  const f = fixture();
+  await flush();
+  let release;
+  f.state.reply = () => new Promise(resolve => {release = resolve;});
+  typeComment(f,'До обрыва');
+  const pending = f.submit();
+  outage(f);
+  release({error:{message:'Failed to fetch'}});
+  await pending;
+  assert.equal(f.$('#batchBookingError').hidden,true);
+  f.org('one');
+  await flush();
+  f.client('A');
+  assert.equal(f.$('#batchBookingError').hidden,false);
+  assert.equal(f.sent.length,1);
+  f.state.reply = receipt;
+  await f.submit();
+  assert.deepEqual(f.sent[1],f.sent[0]);
 });

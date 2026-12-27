@@ -135,6 +135,12 @@ else renumberRows();
 renderRecent();
 }
 
+function forgetOrganizationRequests(id, keepRole) {
+for (const [scope,pending] of pendingBatches) {
+if (pending.args.p_organization === id && (!keepRole || pending.role !== keepRole)) pendingBatches.delete(scope);
+}
+}
+
 async function load() {
 const userId = getCurrentUser()?.id;
 const generation = getSessionGeneration();
@@ -147,7 +153,14 @@ try { reply = await db.rpc('get_minuta_batch_booking_workspace', { p_organizatio
 catch (error) { reply = { error }; }
 const { data, error } = reply || { error:new Error('missing_workspace') };
 if (!sessionIsCurrent(userId,generation) || currentRevision !== revision) return { ok:false, optional:true, stale:true };
-if (error) {
+const wrongOrg = data?.organization_id != null && data.organization_id !== organization.id;
+const changedRole = data?.current_role && data.current_role !== organization.current_role;
+if (error || wrongOrg || !data?.current_role || changedRole) {
+const denied = [401,403].includes(reply?.status) || ['42501','PGRST301','PGRST302','PGRST303'].includes(error?.code);
+if (denied || (!wrongOrg && changedRole)) {
+forgetOrganizationRequests(organization.id);
+resetClientDraft();
+}
 queuedSettings = null;
 workspace = null;
 availability = missingRpc(error,'get_minuta_batch_booking_workspace') ? 'unsupported' : 'error';
@@ -157,6 +170,7 @@ return { ok:false, optional:true, unsupported:availability === 'unsupported' };
 workspace = data || {};
 if (workspace.current_role !== 'owner') queuedSettings = null;
 availability = 'ready';
+if (pendingBatches.get(batchScope())?.restoreAfterRead) resetClientDraft();
 render();
 // If a refresh outlasted the debounce, only the current owner can finish its saved intent.
 if (queuedSettings && settingsSaveTimer === null) void saveSettings();
@@ -174,6 +188,9 @@ delete button.dataset.batchRequestId;
 button.textContent = 'Создать весь пакет';
 const pending = pendingBatches.get(batchScope());
 if (!pending || !sessionIsCurrent(actor,generationAtOpen)) return resetRows();
+// A client can be selected before the batch workspace confirms membership.
+pending.restoreAfterRead = availability !== 'ready';
+if (pending.restoreAfterRead) return resetRows();
 const { args, busy } = pending;
 requestId = args.p_request_id;
 $('#batchBookingComment').value = args.p_comment;
@@ -189,11 +206,15 @@ button.textContent = 'Проверяем все окна…';
 function setOrganization(next) {
 const userId = getCurrentUser()?.id;
 const generation = getSessionGeneration();
-const changed = next?.id !== organization?.id || next?.current_role !== organization?.current_role
-|| actor !== userId || generationAtOpen !== generation;
+const sessionChanged = actor !== userId || generationAtOpen !== generation;
+const changed = next?.id !== organization?.id || next?.current_role !== organization?.current_role || sessionChanged;
+// organization.js sets this marker synchronously before emitting null. A later
+// denial/reset can also emit null, so process it even when the scope is unchanged.
+const temporary = !next && $('#organizationOverviewSection')?.dataset?.retryWorkspace === 'true';
+if (sessionChanged || !userId || (!next && !temporary)) pendingBatches.clear();
+else if (next) forgetOrganizationRequests(next.id, next.current_role);
 organization = next || null;
 if (changed) {
-if (!next || actor !== userId || generationAtOpen !== generation) pendingBatches.clear();
 queuedSettings = null;
 actor = userId;
 generationAtOpen = generation;
@@ -346,7 +367,7 @@ const previous = pendingBatches.get(scope);
 if (button.dataset.batchRequestId || previous?.busy) return;
 const draft = batchValues();
 if (previous && !sameDraft(previous.args,draft)) return showUnconfirmed();
-const pending = previous || { args:draft };
+const pending = previous || { args:draft, role:organization.current_role };
 pending.busy = true;
 pendingBatches.set(scope,pending);
 const { args } = pending;
