@@ -3732,8 +3732,10 @@ function paymentMethodLabel(method) {
 function quickVisitOutcomeMarkup(item) {
   if (item.status === 'cancelled' || bookingOutcome(item).visit_status !== 'scheduled' || bookingSessionEnd(item) > new Date()) return '';
   const draft = completedOutcomeDraft(item, 'manual');
-  const amount = draft.payment_method === 'unpaid' ? '' : ` · ${money(draft.amount_rub)}`;
-  return `<div class="booking-outcome-quick"><button class="primary" type="button" data-quick-complete-booking="${item.id}">${uiIcon('check')}Состоялся · ${paymentMethodLabel(draft.payment_method)}${amount}</button><small>Одним нажатием. При необходимости результат можно исправить ниже.</small></div>`;
+  const paid = draft.payment_method !== 'unpaid' && draft.amount_rub > 0;
+  const label = paid ? 'Подтвердить визит и оплату' : 'Подтвердить визит';
+  const detail = draft.payment_method === 'unpaid' ? 'Не оплачено' : money(draft.amount_rub) + ' · ' + paymentMethodLabel(draft.payment_method);
+  return `<div class="booking-outcome-quick"><button class="primary" type="button" aria-describedby="quickOutcomeDetail" data-quick-complete-booking="${item.id}">${uiIcon('check')}${label}</button><small id="quickOutcomeDetail">${escapeHtml(detail)}</small></div>`;
 }
 function autoCompleteSettingsActionMarkup(item) {
   if (bookingPolicy.auto_complete_visits || item.status === 'cancelled' || bookingOutcome(item).visit_status !== 'scheduled' || bookingSessionEnd(item) > new Date()) return '';
@@ -9823,6 +9825,7 @@ function closeOrganizationHistory() {
   }
 }
 function resetHistoryViews() {
+  window.PrimeTimeBookingDetailCard?.reset?.();
   for (const key of openHistoryViews.keys()) closeHistoryView(key);
   closeOrganizationHistory();
   const roles = $('#organizationNamedRoles');
@@ -9897,6 +9900,7 @@ function attachHistoryView(panel,key,bookingId='') {
 }
 
 function openBookingSheet(id) {
+  window.PrimeTimeBookingDetailCard?.reset?.();
   closeHistoryView('visit');
   closeHistoryView('materials');
   const item = bookingSourceItems().find(booking => booking.id === id);
@@ -10007,6 +10011,7 @@ function openBookingSheet(id) {
     }
     batchBookingsController?.attachLinks?.(item,root);
     clientFieldsController?.attachVisit?.(item,root);
+    window.PrimeTimeBookingDetailCard?.visit?.(root,item,db,organizationController.getActiveOrganization(),()=>writesAllowed&&!bookingsSnapshotFromCache);
   }
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
@@ -13240,6 +13245,7 @@ async function createNewBooking(event) {
 }
 
 function closeBookingSheet() {
+  window.PrimeTimeBookingDetailCard?.reset?.();
   closeHistoryView('visit');
   closeHistoryView('materials');
   providerFourBookingRequest = null;
