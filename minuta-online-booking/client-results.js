@@ -222,10 +222,19 @@
     }
 
     function hideRestrictedResults() {
+      const form = editor?.form;
       accessRevision += 1;
       savingBookings.clear();
       clearClient();
-      notify('Доступ к результатам изменился. Откройте карточку заново для проверки.');
+      const message = 'Доступ к результатам изменился. Откройте карточку заново для проверки.';
+      const button = form?.querySelector('button[type="submit"]');
+      if (!button) { notify(message); return; }
+      const status = document.createElement('p');
+      status.id = 'bookingVisitResultFields';
+      status.setAttribute('data-client-results-disabled','');
+      status.setAttribute('role','status');
+      status.textContent = message;
+      button.before(status);
     }
 
     function message(error) {
@@ -473,6 +482,13 @@
       const submit = editor?.form?.querySelector('button[type="submit"]');
       if (!submit) return;
       const saving = savingBookings.has(editor.bookingId);
+      if (saving && !submit.dataset.idleCaption) {
+        submit.dataset.idleCaption = submit.textContent;
+        submit.textContent = 'Сохраняем…';
+      } else if (!saving && submit.dataset.idleCaption) {
+        submit.textContent = submit.dataset.idleCaption;
+        delete submit.dataset.idleCaption;
+      }
       const fields = editor.form.querySelector('#bookingVisitResultFields fieldset');
       if (fields) fields.disabled = saving;
       const disabled = saving || editor.result?.media?.some(item => pendingKeep.has(item.id)) || !connectionAvailable() || editor.access?.enabled !== true;
@@ -976,7 +992,21 @@
       pendingFiles.clear();
       preparingFiles.clear();
       pendingKeep.clear();
-      editor?.form?.querySelector('#bookingVisitResultFields')?.remove();
+      if (editor?.form) {
+        const button = editor.form.querySelector('button[type="submit"]');
+        if (button) {
+          button.disabled = true;
+          button.setAttribute('aria-disabled','true');
+          if (button.dataset.idleCaption) {
+            button.textContent = button.dataset.idleCaption;
+            delete button.dataset.idleCaption;
+          }
+        }
+        editor.form.dataset.clientResultHasContent = 'false';
+        editor.form.querySelector('#bookingVisitResultFields')?.remove();
+        const summary = editor.form.closest('.booking-client-result-disclosure')?.querySelector('[data-booking-result-summary]');
+        if (summary) summary.textContent = '';
+      }
       editor = null;
       mediaIndex.clear();
       closePreview();

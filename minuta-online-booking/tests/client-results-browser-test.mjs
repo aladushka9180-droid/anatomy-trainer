@@ -471,6 +471,31 @@ try {
   assert.deepEqual(retention,{pending:true,blocked:true,labels:['Сохранено без срока','Сохранено без срока'],
     status:'Отметка «Сохранить без срока» снята.',commands:4,removed:true});
 
+  const revoke = await page.evaluate(async bookingId => {
+    const db=window.__testDb, original=db.rpc, controller=window.__controller;
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const button=form.querySelector('button[type="submit"]');
+    const open=()=>controller.mount({form,bookingId,phone:'79991112233',expandEditor:true});
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    let count=0;
+    db.rpc=async(name,payload)=>{
+      if(name!=='save_minuta_client_result_v120')return original(name,payload);
+      count++;
+      return {error:{code:'42501',message:'client_result_access_denied'}};
+    };
+    open();await tick();
+    form.querySelector('[name="client_result_private_consent"]').checked=true;
+    await controller.save();
+    await controller.save();
+    const blocked=button.disabled && !form.querySelector('textarea, [data-client-result-preview]');
+    open();
+    const checking=button.disabled;
+    await tick();
+    db.rpc=original;
+    return {count,blocked,checking,restored:!button.disabled};
+  },BOOKING_ID);
+  assert.deepEqual(revoke,{count:1,blocked:true,checking:true,restored:true});
+
   console.log('Client results: private profile/editor/media 390/760/1440 PASS (browser fixture)');
 } finally {
   await browser.close();
