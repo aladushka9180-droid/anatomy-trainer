@@ -124,7 +124,7 @@ function setup(action) {
     f.node('#clientBirthdayDialog').showModal = function () { this.open = true; };
   }
   const reply = (index, error = false) => {
-    if (error) return { data:null, error:{ code:'42501', message:'Synthetic refusal' } };
+    if (error) return { data:null, error:{ code:'22023', message:'Synthetic validation refusal' } };
     const p = f.calls[index].parameters;
     return { data:{ client_phone:action === 'identity' ? p.p_new_client_phone : p.p_client_phone,
       client_name:p.p_client_name || 'Synthetic current', birthday:p.p_birthday,
@@ -165,6 +165,30 @@ function run(action, scenario, evaluate) {
       assert.equal(c.f.calls.length, 1); assert.equal(c.button.disabled, false);
       assert.equal(c.f.box.clientProfileDetailsState, state); assert.equal(c.f.node(controls[action].dialog).open, true);
       assert(feedback); assert.equal(c.f.notices.length, action === 'identity' ? 0 : 1);
+    });
+    run(action, 'access-denied-clears-profile-permissions', async observe => {
+      const c = setup(action), f = c.f, revision = f.box.clientProfileDetailsLoadRevision;
+      f.box.clientProfileDetailsState.onlineBookingBlockReason = 'Private';
+      f.node('#clientBlockExistingReason').textContent = 'Private';
+      f.node('#clientBlockReasonSummary').textContent = 'Private';
+      const pending = f.invoke(action);
+      c.gates[0].resolve(f.response(action, true));
+      await pending;
+      const state = f.box.clientProfileDetailsState;
+      assert.equal(state.onlineBookingBlockReason, '');
+      assert.equal(f.node('#clientBlockExistingReason').textContent, '');
+      assert.equal(f.node('#clientBlockReasonSummary').textContent, '');
+      assert.equal(f.node('#clientBlockDialog').open, false);
+      assert.equal(state.canEdit, false);
+      assert.equal(state.canManageBlock, false);
+      assert.equal(state.available, false);
+      assert.ok(f.box.clientProfileDetailsLoadRevision > revision);
+      assert.equal(c.button.disabled, false);
+      if (action !== 'block') assert.equal(f.node(controls[action].dialog).open, true);
+      assert.ok(action === 'identity' ? f.node('#clientIdentityError').textContent : f.notices[0]);
+      await f.invoke(action);
+      assert.equal(f.calls.length, 1);
+      observe({ requestCount:f.calls.length, revoked:true, staleReadInvalidated:true });
     });
     run(action, 'stale-no-new-owner-releases-and-explicit-reuse', async observe => {
       const c = setup(action), old = c.f.invoke(action);

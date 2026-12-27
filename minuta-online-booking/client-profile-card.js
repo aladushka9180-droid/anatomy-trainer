@@ -26,6 +26,13 @@
     for (const id of ['clientCommerceSale','clientMoreButton']) { const button = $(`#${id}`); if (button) menuBody.append(button); }
     const help=profile.querySelector('[data-contextual-help]');if(help)menuBody.append(help);
     menuBody.addEventListener('click', event => { if (event.target.closest('button')) menu.open = false; });
+    menu.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !menu.open || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      menu.open = false;
+      menu.querySelector('summary').focus({preventScroll:true});
+    });
     const avatar = $('#clientProfileOrbit');
     const avatarSlot = document.createElement('div'); avatarSlot.className = 'profile-card-avatar-slot'; avatar.before(avatarSlot); avatarSlot.append(avatar);
     const identity = profile.querySelector('.client-profile-identity');

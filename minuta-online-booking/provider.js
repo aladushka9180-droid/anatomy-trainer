@@ -734,7 +734,7 @@ function cachePayload(name, data) {
   cutoff.setHours(0, 0, 0, 0);
   cutoff.setDate(cutoff.getDate() - 90);
   const cutoffIso = localIsoDate(cutoff);
-  return data.filter(item => item.booking_date >= cutoffIso).slice(-500).map(item => ({
+  return data.filter(item => item.booking_date >= cutoffIso).slice(-500).map(({ client_card_account_id, ...item }) => ({
     ...item,
     booking_code: '',
     client_name: isScheduleBlock(item) ? (item.client_name || 'Перерыв') : item.client_name,
@@ -13655,6 +13655,7 @@ function closeClientProfileDialogs() {
 }
 
 function normalizedClientProfileDetails(value = {}, fallbackBirthday = '') {
+  const canManage = clientBlockRoleAllowed && Boolean(value?.can_manage_block);
   const birthday = /^\d{4}-\d{2}-\d{2}$/.test(String(value?.birthday || ''))
     ? String(value.birthday)
     : /^\d{4}-\d{2}-\d{2}$/.test(String(fallbackBirthday || '')) ? String(fallbackBirthday) : '';
@@ -13662,14 +13663,15 @@ function normalizedClientProfileDetails(value = {}, fallbackBirthday = '') {
     phone:normalizePhone(value?.client_phone || selectedClientPhone),
     birthday,
     onlineBookingBlocked:Boolean(value?.online_booking_blocked),
-    onlineBookingBlockReason:String(value?.online_booking_block_reason || '').trim(),
+    onlineBookingBlockReason:canManage && value?.online_booking_blocked ? String(value.online_booking_block_reason || '').trim() : '',
     supportsBlockReason:Boolean(value?.supports_block_reason),
     canEdit:Boolean(value?.can_edit),
-    canManageBlock:Boolean(value?.can_manage_block),
+    canManageBlock:canManage,
     available:Boolean(value?.available)
   };
 }
 
+let clientBlockRoleAllowed = true;
 function clientBirthdayLabel(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return '';
   return new Date(`${value}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric', month:'long', year:'numeric' });
@@ -13700,8 +13702,12 @@ function renderClientProfileDetails(client, state = clientProfileDetailsState) {
   $('#clientBirthdayEdit').hidden = !state.canEdit;
   $('#clientBirthdayEdit').textContent = birthdayText ? 'Изменить' : 'Указать';
   $('#clientIdentityAction').hidden = !state.available || !state.canEdit;
-  $('#clientBirthdayInput').value = state.birthday;
+  const birthdayDialog = $('#clientBirthdayDialog');
+  if (birthdayDialog.open && birthdayDialog.clientIntent &&
+      (birthdayDialog.clientIntent.key !== clientProfileKey(client.phone) || (state.available && !state.canEdit))) birthdayDialog.close();
+  if (!birthdayDialog.open) $('#clientBirthdayInput').value = state.birthday;
   $('#clientBirthdayInput').max = businessTodayIso();
+  syncClientBlockConfirmation(state);
   const blocked = state.onlineBookingBlocked;
   $('#clientOnlineBlockBadge').hidden = !blocked;
   const blockAction = $('#clientBlockAction');
@@ -13724,18 +13730,25 @@ async function loadClientProfileDetails(client) {
   const generation = sessionGeneration;
   const organizationId = activeClientOrganizationId;
   if (!userId || !organizationId || !client.phone) return;
-  let { data, error } = await db.rpc('get_minuta_client_profile_v135', { p_organization:organizationId, p_client_phone:client.phone });
-  let supportsBlockReason = !error;
-  if (error && isMissingRpc(error, 'get_minuta_client_profile_v135')) {
-    ({ data, error } = await db.rpc('get_minuta_client_profile_v119', { p_organization:organizationId, p_client_phone:client.phone }));
-    supportsBlockReason = false;
-  }
-  if (revision !== clientProfileDetailsLoadRevision || !sessionIsCurrent(userId, generation) || selectedClientPhone !== client.phone || activeClientOrganizationId !== organizationId) return;
-  if (error) {
-    if (!isMissingRpc(error, 'get_minuta_client_profile_v119')) console.warn('Client profile details unavailable:', error.message);
+  const current = () => revision === clientProfileDetailsLoadRevision && sessionIsCurrent(userId, generation)
+    && selectedClientPhone === client.phone && activeClientOrganizationId === organizationId;
+  let data, error, supportsBlockReason = true;
+  try {
+    ({ data, error } = await db.rpc('get_minuta_client_profile_v135', { p_organization:organizationId, p_client_phone:client.phone }));
+    if (!current()) return;
+    if (error && isMissingRpc(error, 'get_minuta_client_profile_v135')) {
+      ({ data, error } = await db.rpc('get_minuta_client_profile_v119', { p_organization:organizationId, p_client_phone:client.phone }));
+      supportsBlockReason = false;
+    }
+  } catch (failure) { error = failure; }
+  if (!current()) return;
+  if (error || !data || normalizePhone(data.client_phone) !== client.phone) {
+    if (error?.code === '42501') clearClientBlockAccess();
     return;
   }
-  clientProfileDetailsState = normalizedClientProfileDetails({ ...data, supports_block_reason:supportsBlockReason, available:true }, fallback.birthday);
+  // An explicit null overrides the imported birthday, including after a full reload.
+  const fallbackBirthday = 'birthday' in data ? '' : fallback.birthday;
+  clientProfileDetailsState = normalizedClientProfileDetails({ ...data, supports_block_reason:supportsBlockReason, available:true }, fallbackBirthday);
   renderClientProfileDetails(client, clientProfileDetailsState);
 }
 
@@ -13766,7 +13779,9 @@ function openClientMoreDialog() {
 }
 
 function openClientBirthdayDialog() {
+  if (!clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
   $('#clientMoreDialog')?.close();
+  $('#clientBirthdayDialog').clientIntent = {key:clientProfileKey(selectedClientPhone)};
   $('#clientBirthdayInput').value = clientProfileDetailsState.birthday;
   $('#clientBirthdayDialog').showModal();
 }
@@ -13833,6 +13848,10 @@ function refreshClientIdentityControls() {
   if (labels) labels.inert = Boolean(clientIdentityLock(labels.dataset.bookingClientLabels));
   if (note) note.inert = Boolean(clientIdentityLock(note.dataset.clientPhone));
 }
+let clientAvatarReadRevision = 0;
+const clientAvatarWrites = new Set();
+const clientAvatarWriteKey = (userId, generation, phone) => JSON.stringify([userId, generation, phone]);
+
 function beginClientPhoneMove(userId, oldPhone, newPhone) {
   if (oldPhone === newPhone) return null;
   const keys = [oldPhone, newPhone].map(phone => JSON.stringify([userId, phone]));
@@ -13845,7 +13864,7 @@ function beginClientPhoneMove(userId, oldPhone, newPhone) {
     fields.forEach(item => clientIdentityHold(userId, oldPhone, item, 'clear'));
     return false;
   }
-  const move = { keys, fields, userId, oldPhone, message:'Меняем номер. Сохранение заметок и меток приостановлено.' };
+  const move = { keys, fields, userId, oldPhone, message:'Меняем номер. Дождитесь завершения переноса.' };
   for (const key of keys) clientIdentityLocks.set(key, move);
   refreshClientIdentityControls();
   return move;
@@ -13870,6 +13889,7 @@ function clientIdentityMetadataBusy(phone, userId, generation) {
 
 function moveClientIdentityMetadata(oldPhone, newPhone) {
   if (oldPhone !== newPhone) {
+    ++clientAvatarReadRevision;
     const moveLabels = clientLabels.has(oldPhone) || pendingClientLabels.has(oldPhone);
     const movePendingNote = pendingClientNotes.has(oldPhone);
     [clientNotes,clientLabels,clientAvatars,pendingClientNotes].forEach(map => moveClientMapEntry(map, oldPhone, newPhone));
@@ -13915,6 +13935,115 @@ function applyClientIdentityLocally(oldPhone, newPhone, newName) {
   renderClientDetail(newPhone, { preserveReturn:true });
 }
 
+// Only one profile mutation per phone in the current account, organization and session.
+const clientProfileMutations = new Set();
+function clientProfileKey(phone) {
+  return JSON.stringify([currentUser?.id, sessionGeneration, activeClientOrganizationId, phone]);
+}
+function reserveClientProfileWrite(button, ...phones) {
+  const move = phones.map(phone => clientIdentityLock(phone)).find(Boolean);
+  if (move) {
+    notify(move.message);
+    return null;
+  }
+  const keys = [...new Set(phones.map(clientProfileKey))];
+  if (keys.some(key => clientProfileMutations.has(key))) {
+    notify('Дождитесь сохранения данных клиента.');
+    return null;
+  }
+  const operation = beginClientProfileWrite(button);
+  operation.keys = keys;
+  keys.forEach(key => clientProfileMutations.add(key));
+  return operation;
+}
+function closeClientBlockConfirmation() {
+  const dialog = $('#clientBlockDialog');
+  dialog.clientIntent = null;
+  if (dialog.open) dialog.close();
+  $('#clientBlockReason').value = '';
+  $('#clientBlockExistingReason').textContent = '';
+  $('#clientBlockExistingReason').hidden = true;
+}
+function clearClientBlockAccess() {
+  closeClientBlockConfirmation();
+  clientProfileDetailsState = { ...clientProfileDetailsState, canManageBlock:false, onlineBookingBlockReason:'' };
+  $('#clientBlockReasonSummary').textContent = '';
+  $('#clientRestrictions').hidden = true;
+  $('#clientBlockAction').hidden = true;
+}
+function revokeClientProfileAccess() {
+  // A read started before the denial must not restore the old permissions.
+  ++clientProfileDetailsLoadRevision;
+  clearClientBlockAccess();
+  clientProfileDetailsState = { ...clientProfileDetailsState, available:false, canEdit:false };
+  const client = buildClients().find(item => item.phone === selectedClientPhone);
+  if (client) renderClientProfileDetails(client);
+}
+function syncClientBlockConfirmation(state) {
+  const dialog = $('#clientBlockDialog');
+  const intent = dialog.clientIntent;
+  if (!intent) return;
+  const existing = $('#clientBlockExistingReason');
+  existing.textContent = '';
+  existing.hidden = true;
+  if (intent.key !== clientProfileKey(selectedClientPhone) || (state.available && !state.canManageBlock)) {
+    closeClientBlockConfirmation();
+    return;
+  }
+  if (!dialog.open) return;
+  const confirm = $('#clientBlockConfirm');
+  if (!state.available) {
+    confirm.disabled = true;
+    return;
+  }
+  if (intent.blocked === state.onlineBookingBlocked || intent.supportsReason !== state.supportsBlockReason) {
+    intent.stale = true;
+    $('#clientBlockDescription').textContent = 'Ограничение изменилось. Проверьте статус в карточке и откройте окно заново.';
+  }
+  confirm.disabled = Boolean(intent.stale || clientProfileWriteOwners.has(confirm));
+  if (!intent.stale && state.onlineBookingBlocked && state.onlineBookingBlockReason) {
+    existing.textContent = 'Причина блокировки: ' + state.onlineBookingBlockReason;
+    existing.hidden = false;
+  }
+}
+function applyClientProfileReceipt(client, data) {
+  // Birthday v119 does not return the v135 reason or capability.
+  const prior = clientProfileDetailsState;
+  const keepReason = data.can_manage_block && data.online_booking_blocked && prior.onlineBookingBlocked;
+  clientProfileDetailsState = normalizedClientProfileDetails({
+    supports_block_reason:prior.supportsBlockReason,
+    online_booking_block_reason:keepReason ? prior.onlineBookingBlockReason : '',
+    ...data, available:true
+  });
+  if (client) renderClientProfileDetails(client);
+}
+async function finishClientProfileChange({button,operation,key,phone,revision,accepted,data,error}) {
+  const current = () => clientProfileWriteOwners.get(button) === operation && key === clientProfileKey(selectedClientPhone);
+  try {
+    if (error?.code === '42501' && key === clientProfileKey(phone)) {
+      revokeClientProfileAccess();
+      notify('Нет доступа к изменению данных клиента.');
+      return;
+    }
+    if (!current()) return;
+    const client = buildClients().find(item => item.phone === phone);
+    if (!client) return;
+    if (!accepted && /^(22|23|42|P0)[0-9A-Z]{3}$/.test(error?.code || '')) return 'refused';
+    if (!accepted || revision !== clientProfileDetailsLoadRevision) {
+      // A lost response is not permission to repeat the write or invert the action.
+      await loadClientProfileDetails(client);
+      if (!current()) return;
+      if (!accepted || !clientProfileDetailsState.available) return 'unknown';
+    } else {
+      applyClientProfileReceipt(client, data);
+    }
+    return 'saved';
+  } finally {
+    const released = releaseClientProfileWrite(button, operation);
+    if (released && key === clientProfileKey(selectedClientPhone)) syncClientBlockConfirmation(clientProfileDetailsState);
+  }
+}
+
 const clientProfileWriteOwners = new WeakMap();
 function beginClientProfileWrite(button) {
 const operation = {};
@@ -13923,6 +14052,7 @@ button.disabled = true;
 return operation;
 }
 function releaseClientProfileWrite(button, operation) {
+operation.keys?.forEach(key => clientProfileMutations.delete(key));
 if (clientProfileWriteOwners.get(button) !== operation) return false;
 clientProfileWriteOwners.delete(button);
 button.disabled = false;
@@ -13957,6 +14087,10 @@ if (newPhone !== oldPhone && typeof batchBookingsController !== 'undefined'
   showFormError('#clientIdentityError', 'Смена номера приостановлена. Проверьте результат пакетной записи для этих номеров.');
   return;
 }
+if (newPhone !== oldPhone && [oldPhone, newPhone].some(phone => clientAvatarWrites.has(clientAvatarWriteKey(userId, generation, phone)))) {
+  showFormError('#clientIdentityError', 'Дождитесь изменения фотографии клиента.');
+  return;
+}
 if (newPhone !== oldPhone && [oldPhone, newPhone].some(phone => clientIdentityMetadataBusy(phone, userId, generation))) {
   showFormError('#clientIdentityError', 'Дождитесь сохранения заметок и меток и повторите смену номера.');
   return;
@@ -13967,7 +14101,8 @@ if (newPhone !== oldPhone && (pendingClientLabels.has(newPhone) || pendingClient
   }
 const dialogRevision = clientIdentityDialogRevision;
 const button = $('#clientIdentityForm button[type="submit"]');
-const operation = beginClientProfileWrite(button);
+const operation = reserveClientProfileWrite(button, oldPhone, newPhone);
+if (!operation) return;
 const move = beginClientPhoneMove(userId, oldPhone, newPhone);
 if (move === false) {
   releaseClientProfileWrite(button, operation);
@@ -14012,6 +14147,13 @@ if (accepted) {
   }
 }
 endClientPhoneMove(move, accepted || refused, stored);
+if (error?.code === '42501') {
+  revokeClientProfileAccess();
+  if (ownsForm && sourceSelected && sameDialog && dialog.open && !changed) {
+    showFormError('#clientIdentityError', 'Нет доступа к изменению данных клиента.');
+  }
+  return;
+}
 if (!ownsForm || !sourceSelected || !sameDialog) return;
 if (!accepted && (!dialog.open || changed || clientProfileDetailsLoadRevision !== profileRevision)) return;
 if (!accepted && !refused) {
@@ -14034,32 +14176,44 @@ if (keepDraft) {
 }
 
 async function saveClientBirthday(event, clear = false) {
-event?.preventDefault?.();
-if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
-const organizationId = activeClientOrganizationId;
-const phone = selectedClientPhone;
-const userId = currentUser?.id, generation = sessionGeneration, profileRevision = clientProfileDetailsLoadRevision;
-const birthday = clear ? null : ($('#clientBirthdayInput').value || null);
-if (birthday && (birthday > businessTodayIso() || birthday < '1900-01-01')) {
-notify('Проверьте дату рождения');
-return;
+  event?.preventDefault?.();
+  if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canEdit) return;
+  const organizationId = activeClientOrganizationId, phone = selectedClientPhone;
+  const dialog = $('#clientBirthdayDialog'), intent = dialog.clientIntent;
+  const key = clientProfileKey(phone), revision = clientProfileDetailsLoadRevision;
+  if (!dialog.open || (intent && intent.key !== key)) return;
+  const input = $('#clientBirthdayInput'), submitted = input.value;
+  const birthday = clear ? null : (submitted || null);
+  if (birthday && (birthday > businessTodayIso() || birthday < '1900-01-01')) {
+    notify('Проверьте дату рождения');
+    return;
   }
-const submit = $('#clientBirthdayForm button[type="submit"]');
-const operation = beginClientProfileWrite(submit);
-const { data, error } = await db.rpc('save_minuta_client_birthday_v119', {
+  const button = $('#clientBirthdayForm button[type="submit"]');
+  const operation = reserveClientProfileWrite(button, phone);
+  if (!operation) return;
+  let data, error;
+  try {
+    ({ data, error } = await db.rpc('save_minuta_client_birthday_v119', {
     p_organization:organizationId,p_client_phone:phone,p_birthday:birthday
-  });
-if (!releaseClientProfileWrite(submit, operation)) return;
-if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId || selectedClientPhone !== phone || clientProfileDetailsLoadRevision !== profileRevision) return;
-if (error) { notify('Не удалось сохранить дату рождения'); return; }
-clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
-const client = buildClients().find(item => item.phone === phone);
-if (client) renderClientProfileDetails(client);
-$('#clientBirthdayDialog').close();
-notify(birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена');
+  }));
+  } catch (failure) { error = failure; }
+  const accepted = !error && data?.client_phone === phone && data.birthday === birthday && data.can_edit === true;
+  const status = await finishClientProfileChange({button,operation,key,phone,revision,accepted,data,error});
+  if (!status || intent !== dialog.clientIntent || !dialog.open || key !== clientProfileKey(selectedClientPhone)) return;
+  if (status !== 'saved' || clientProfileDetailsState.birthday !== (birthday || '')) {
+    notify(status === 'refused' ? 'Не удалось сохранить дату рождения' : 'Сохранение даты не подтверждено. Сверьте данные в карточке.');
+    return;
+  }
+  if (input.value !== submitted) {
+    notify('Предыдущая дата сохранена. Новая дата ещё не отправлена.');
+    return;
+  }
+  dialog.close();
+  notify(birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена');
 }
 
 function openClientBlockConfirmation() {
+  if (!clientProfileDetailsState.available || !clientProfileDetailsState.canManageBlock) return;
   $('#clientMoreDialog')?.close();
   const blocked = clientProfileDetailsState.onlineBookingBlocked;
   $('#clientBlockTitle').textContent = blocked ? 'Разблокировать клиента?' : 'Заблокировать клиента?';
@@ -14078,37 +14232,54 @@ function openClientBlockConfirmation() {
   existingReason.textContent = clientProfileDetailsState.onlineBookingBlockReason
     ? `Причина блокировки: ${clientProfileDetailsState.onlineBookingBlockReason}`
     : '';
-  $('#clientBlockDialog').showModal();
+  const dialog = $('#clientBlockDialog');
+  dialog.clientIntent = {
+    key:clientProfileKey(selectedClientPhone), blocked:!blocked,
+    supportsReason:clientProfileDetailsState.supportsBlockReason
+  };
+  confirmButton.disabled = clientProfileWriteOwners.has(confirmButton);
+  dialog.showModal();
 }
 
 async function confirmClientOnlineBlock() {
-if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canManageBlock) return;
-const organizationId = activeClientOrganizationId;
-const phone = selectedClientPhone;
-const userId = currentUser?.id, generation = sessionGeneration, profileRevision = clientProfileDetailsLoadRevision;
-const blocked = !clientProfileDetailsState.onlineBookingBlocked;
-const button = $('#clientBlockConfirm');
-const operation = beginClientProfileWrite(button);
-const reason = blocked ? String($('#clientBlockReason')?.value || '').trim() : '';
-let data;
-let error;
-if (clientProfileDetailsState.supportsBlockReason) {
-({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v135', {
+  if (!requireWrites() || !clientProfileDetailsState.available || !clientProfileDetailsState.canManageBlock) return;
+  const organizationId = activeClientOrganizationId, phone = selectedClientPhone;
+  const dialog = $('#clientBlockDialog'), intent = dialog.clientIntent;
+  const key = clientProfileKey(phone), revision = clientProfileDetailsLoadRevision;
+  if (!dialog.open || (intent && (intent.key !== key || intent.stale ||
+      intent.blocked === clientProfileDetailsState.onlineBookingBlocked ||
+      intent.supportsReason !== clientProfileDetailsState.supportsBlockReason))) return;
+  const blocked = intent?.blocked ?? !clientProfileDetailsState.onlineBookingBlocked;
+  const button = $('#clientBlockConfirm');
+  const operation = reserveClientProfileWrite(button, phone);
+  if (!operation) return;
+  const input = $('#clientBlockReason'), submitted = input.value;
+  const reason = blocked ? submitted.trim() : '';
+  let data, error;
+  try {
+    if (clientProfileDetailsState.supportsBlockReason) {
+      ({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v135', {
       p_organization:organizationId,p_client_phone:phone,p_blocked:blocked,p_reason:reason || null
     }));
-  } else {
-({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v119', {
+    } else {
+      ({ data, error } = await db.rpc('set_minuta_client_online_booking_block_v119', {
       p_organization:organizationId,p_client_phone:phone,p_blocked:blocked
     }));
+    }
+  } catch (failure) { error = failure; }
+  const accepted = !error && data?.client_phone === phone && data.online_booking_blocked === blocked && data.can_manage_block === true;
+  const status = await finishClientProfileChange({button,operation,key,phone,revision,accepted,data,error});
+  if (!status || intent !== dialog.clientIntent || !dialog.open || key !== clientProfileKey(selectedClientPhone)) return;
+  if (status !== 'saved' || clientProfileDetailsState.onlineBookingBlocked !== blocked) {
+    notify(status === 'refused' ? 'Не удалось изменить блокировку' : 'Ответ не подтверждён. Сверьте ограничение в карточке.');
+    return;
   }
-if (!releaseClientProfileWrite(button, operation)) return;
-if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId || selectedClientPhone !== phone || clientProfileDetailsLoadRevision !== profileRevision) return;
-if (error) { notify('Не удалось изменить блокировку'); return; }
-clientProfileDetailsState = normalizedClientProfileDetails({ ...clientProfileDetailsState, ...data, available:true });
-const client = buildClients().find(item => item.phone === phone);
-if (client) renderClientProfileDetails(client);
-$('#clientBlockDialog').close();
-notify(blocked ? 'Онлайн-запись для клиента заблокирована' : 'Онлайн-запись для клиента разблокирована');
+  if (input.value !== submitted) {
+    notify('Ограничение сохранено. Изменённый текст ещё не отправлен.');
+    return;
+  }
+  closeClientBlockConfirmation();
+  notify(blocked ? 'Онлайн-запись для клиента заблокирована' : 'Онлайн-запись для клиента разблокирована');
 }
 
 function resetClientProfileReturnContext() {
@@ -14235,6 +14406,19 @@ async function loadClientCommerceHistory(client) {
   list.innerHTML = salesMarkup || '<p class="report-empty-inline">Оплаченных продаж пока нет.</p>';
 }
 
+function clientForLoyalty(client) {
+  // Use the existing visit link only for loyalty, without enabling unrelated sales or benefit reads.
+  const org = organizationController?.getActiveOrganization?.();
+  if (!org?.id || org.id !== activeClientOrganizationId || !['owner', 'admin'].includes(org.current_role)) return null;
+  const accounts = new Set();
+  for (const visit of client.bookings) {
+    if (visit.is_imported_history || visit.organization_id !== org.id) continue;
+    const account = visit.client_card_account_id || visit.client_account_id;
+    if (account) accounts.add(account);
+  }
+  return { ...client, clientAccountId:accounts.size === 1 ? accounts.values().next().value : '' };
+}
+
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
   resetClientCertificates();
   const clients = buildClients(!globalThis.MinutaClientDirectory);
@@ -14242,6 +14426,7 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   if (!client) return;
   if (!preserveReturn) resetClientProfileReturnContext();
   const clientChanged = selectedClientPhone !== phone;
+  if (clientChanged) closeClientProfileDialogs();
   selectedClientPhone = phone;
   void providerFour('client',phone);
   renderClients(clients);
@@ -14324,7 +14509,17 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   void clientBenefitLifecycleController?.setClient(client, organizationController?.getActiveOrganization?.());
   void loadClientCertificates(client).catch(()=>{});
   void loadClientCommerceHistory(client);
-  void ensureOrganizationFeature('loyaltyPanel').then(controller => controller?.setClient?.(client)).catch(() => {
+  // A late workspace response must not attach a different client's reward to this card.
+  const loyaltyRequest = Symbol();
+  milestoneCard.loyaltyRequest = loyaltyRequest;
+  const actor = currentUser?.id, generation = sessionGeneration, context = organizationFeatureContextRevision;
+  const currentCard = () => milestoneCard.loyaltyRequest === loyaltyRequest && selectedClientPhone === client.phone
+    && sessionIsCurrent(actor, generation) && context === organizationFeatureContextRevision;
+  loyaltyController?.setClient?.(null);
+  void ensureOrganizationFeature('loyaltyPanel').then(controller => {
+    if (currentCard()) controller?.setClient?.(clientForLoyalty(client));
+  }).catch(() => {
+    if (!currentCard()) return;
     milestoneCard.hidden = false;
     $('#clientMilestoneText').textContent = 'Программа временно недоступна';
     $('#clientMilestoneHint').textContent = 'Данные клиента не изменены.';
@@ -14382,41 +14577,110 @@ async function loadClientNotes() {
   return { ok: true };
 }
 
-async function signedClientAvatarUrl(path) {
-  const { data, error } = await db.storage.from(CLIENT_AVATAR_BUCKET).createSignedUrl(path, 3600);
-  return { url:error ? '' : data?.signedUrl || '', expiresAt:Date.now() + 55 * 60 * 1000 };
+function lockClientAvatarWrite(phone, userId, generation) {
+  const move = clientIdentityLock(phone, userId);
+  const key = clientAvatarWriteKey(userId, generation, phone);
+  if (move || clientAvatarWrites.has(key)) {
+    notify(move?.message || 'Дождитесь изменения фотографии клиента.');
+    return null;
+  }
+  clientAvatarWrites.add(key);
+  return () => clientAvatarWrites.delete(key);
 }
 
-async function loadClientAvatars() {
+function refreshBookingClientAvatar(phone = '') {
+  const sheet = $('#bookingSheet');
+  if (!sheet || sheet.hidden) return;
+  const visual = sheet.querySelector('.booking-sheet-summary .booking-sheet-client')?.firstElementChild;
+  if (!visual || visual.matches('.booking-sheet-client-copy')) return;
+  const id = sheet.dataset.bookingId;
+  const item = bookingSourceItems().find(row => String(row.id) === id);
+  if (!item || (phone && normalizePhone(item.client_phone) !== phone)) return;
+  // Refresh the image only. Reopening the sheet would lose unsaved notes.
+  const editable = !item.is_imported_history && clientAvatarsRemoteAvailable && Boolean(normalizePhone(item.client_phone));
+  if (visual.matches('.booking-client-avatar-control') === editable &&
+      (visual.querySelector('img')?.getAttribute('src') || '') === (clientAvatar(item.client_phone)?.signed_url || '') &&
+      Boolean(visual.querySelector('[data-remove-client-avatar]')) === Boolean(editable && clientAvatar(item.client_phone))) return;
+  visual.outerHTML = editable ? clientAvatarEditorMarkup(item.client_phone, item.client_name, id)
+    : clientFramedAvatarMarkup(item.client_phone, item.client_name);
+}
+
+async function signedClientAvatarUrl(path, version) {
+  const { data, error } = await db.storage.from(CLIENT_AVATAR_BUCKET).createSignedUrl(path, 3600);
+  const url = error ? '' : data?.signedUrl || '';
+  const suffix = url && version ? (url.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(version) : '';
+  return { url:url + suffix, expiresAt:Date.now() + 55 * 60 * 1000 };
+}
+
+function clientAvatarOrganizationGuard() {
+  const organizationId = activeClientOrganizationId;
+  const context = organizationFeatureContextRevision;
+  return () => organizationId === activeClientOrganizationId && context === organizationFeatureContextRevision;
+}
+
+async function loadClientAvatars(verifyPhone = '', inOrganization = verifyPhone ? clientAvatarOrganizationGuard() : null) {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok:false, optional:true };
-  const { data, error } = await db.from('client_avatars').select('client_phone,storage_path,width,height,updated_at').eq('performer_id', userId);
-  if (!sessionIsCurrent(userId, generation)) return { ok:false, optional:true, stale:true };
+  const revision = ++clientAvatarReadRevision;
+  // A metadata check holds the write lock for this phone. Other phones may
+  // change in parallel, but a replaced cache, changed row or move supersedes it.
+  const cache = clientAvatars;
+  const previous = verifyPhone && cache.get(verifyPhone);
+  const current = () => sessionIsCurrent(userId, generation) && (!inOrganization || inOrganization()) && (verifyPhone
+    ? cache === clientAvatars && cache.get(verifyPhone) === previous && !clientIdentityLock(verifyPhone, userId)
+    : revision === clientAvatarReadRevision);
+  const stale = { ok:false, optional:true, stale:true };
+  let data, error, status;
+  try {
+    ({ data, error, status } = await db.from('client_avatars').select('client_phone,storage_path,width,height,updated_at').eq('performer_id', userId));
+  } catch (failure) { error = failure; }
+  if (!current()) return stale;
   if (error) {
+    // A failed connection during a single-photo check says nothing about other photos.
+    const code = String(error.code || '');
+    const denied = code === '42501' || [status, error.status].some(value => [401, 403].includes(Number(value)));
+    if (verifyPhone && !denied &&
+        (/^MINUTA_READ_(NETWORK|TIMEOUT|UNAVAILABLE)$/.test(code) ||
+         (!code && ((status ?? error.status) === 0 || /Failed to fetch|NetworkError|Read cancelled/i.test(error.message || ''))))) {
+      return { ok:false, optional:true, transport:true };
+    }
+    // Another phone's write cannot supersede an access denial in the current scope.
+    if (!denied && revision !== clientAvatarReadRevision) return stale;
+    if (denied) ++clientAvatarReadRevision;
     clientAvatarsLoaded = false;
     clientAvatarsRemoteAvailable = false;
     clientAvatars = new Map();
     renderClients();
     refreshNewBookingCard();
+    refreshBookingClientAvatar();
     if (selectedClientPhone) renderClientDetail(selectedClientPhone);
     return { ok:false, optional:true };
   }
-  const entries = await Promise.all((data || []).map(async item => {
+  const rows = verifyPhone ? (data || []).filter(row => normalizePhone(row.client_phone) === verifyPhone) : data || [];
+  const entries = await Promise.all(rows.map(async item => {
     const clientPhone = normalizePhone(item.client_phone);
     const cached = clientAvatars.get(clientPhone);
-    if (cached?.storage_path === item.storage_path && cached.signed_url && cached.signed_url_expires_at > Date.now()) {
-      return { ...item, client_phone:clientPhone, signed_url:cached.signed_url, signed_url_expires_at:cached.signed_url_expires_at };
+    const version = item.updated_at;
+    if (cached?.storage_path === item.storage_path && cached.updated_at === version &&
+        (cached.file_removed || (cached.signed_url && cached.signed_url_expires_at > Date.now()))) {
+      return { ...item, client_phone:clientPhone, file_removed:cached.file_removed, signed_url:cached.signed_url, signed_url_expires_at:cached.signed_url_expires_at };
     }
-    const signed = await signedClientAvatarUrl(item.storage_path);
-    return { ...item, client_phone:clientPhone, signed_url:signed.url, signed_url_expires_at:signed.expiresAt };
+    const signed = await signedClientAvatarUrl(item.storage_path, version).catch(() => null);
+    return { ...item, client_phone:clientPhone, signed_url:signed?.url || '', signed_url_expires_at:signed?.expiresAt || 0 };
   }));
-  if (!sessionIsCurrent(userId, generation)) return { ok:false, optional:true, stale:true };
-  clientAvatars = new Map(entries.filter(item => item.client_phone).map(item => [item.client_phone, item]));
-  clientAvatarsLoaded = true;
-  clientAvatarsRemoteAvailable = true;
+  if (!current()) return stale;
+  if (verifyPhone) {
+    if (entries.length) cache.set(verifyPhone, entries[0]);
+    else cache.delete(verifyPhone);
+  } else {
+    clientAvatars = new Map(entries.filter(item => item.client_phone).map(item => [item.client_phone, item]));
+    clientAvatarsLoaded = true;
+    clientAvatarsRemoteAvailable = true;
+  }
   renderClients();
   refreshNewBookingCard();
+  refreshBookingClientAvatar();
   if (selectedClientPhone) renderClientDetail(selectedClientPhone);
   return { ok:true, optional:true };
 }
@@ -14452,13 +14716,17 @@ async function saveClientAvatar(input) {
   if (file.size > CLIENT_AVATAR_INPUT_LIMIT) { input.value = ''; notify('Фото должно быть не больше 8 МБ'); return; }
   const userId = currentUser.id;
   const generation = sessionGeneration;
-  const bookingId = input.dataset.bookingId || '';
+  const release = lockClientAvatarWrite(phone, userId, generation);
+  if (!release) { input.value = ''; return; }
+  const inOrganization = clientAvatarOrganizationGuard();
+  const current = () => sessionIsCurrent(userId, generation) && inOrganization();
   const existing = clientAvatar(phone);
+  let uploaded = false;
   input.disabled = true;
   let path = '';
   try {
     const prepared = await prepareClientAvatar(file);
-    if (!sessionIsCurrent(userId, generation)) return;
+    if (!current()) return;
     // A phone correction keeps the original file path (v134). It may still be in use
     // when the old number is assigned to a different person.
     path = existing?.storage_path || `${userId}/${phone}/avatar.webp`;
@@ -14466,7 +14734,7 @@ async function saveClientAvatar(input) {
     for (;;) {
       const { data:holder, error:lookupError } = await db.from('client_avatars').select('client_phone')
         .eq('performer_id', userId).eq('storage_path', path).maybeSingle();
-      if (!sessionIsCurrent(userId, generation)) return;
+      if (!current()) return;
       if (lookupError) throw lookupError;
       if (existing) {
         if (holder?.client_phone !== phone) throw new Error('avatar_owner_changed');
@@ -14481,27 +14749,54 @@ async function saveClientAvatar(input) {
     const { error: uploadError } = await db.storage.from(CLIENT_AVATAR_BUCKET).upload(path, prepared.blob, { contentType:'image/webp', cacheControl:'3600', ...mode });
     if (!sessionIsCurrent(userId, generation)) return;
     if (uploadError) throw uploadError;
-    const { error: saveError } = await db.from('client_avatars').upsert({ performer_id:userId, client_phone:phone, storage_path:path, width:prepared.width, height:prepared.height, updated_at:new Date().toISOString() }, { onConflict:'performer_id,client_phone' });
-    if (!sessionIsCurrent(userId, generation)) return;
+    uploaded = true;
+    const row = { performer_id:userId, client_phone:phone, storage_path:path, width:prepared.width, height:prepared.height, updated_at:new Date().toISOString() };
+    // v70 replaces updated_at on update. Use the database version for the cache key.
+    const { data:saved, error:saveError } = await db.from('client_avatars')
+      .upsert(row, { onConflict:'performer_id,client_phone' }).select('updated_at').single();
+    if (saved?.updated_at) row.updated_at = saved.updated_at;
+    if (!current()) return;
     if (saveError) {
       if (!existing) {
         const check = await db.from('client_avatars').select('client_phone')
           .eq('performer_id', userId).eq('storage_path', path).maybeSingle();
-        if (!check.error && !check.data && sessionIsCurrent(userId, generation)) {
+        if (!check.error && !check.data && current()) {
           await db.storage.from(CLIENT_AVATAR_BUCKET).remove([path]);
         }
       }
       throw saveError;
     }
-    const signed = await signedClientAvatarUrl(path);
-    if (!sessionIsCurrent(userId, generation)) return;
-    clientAvatars.set(phone, { client_phone:phone, storage_path:path, width:prepared.width, height:prepared.height, signed_url:signed.url, signed_url_expires_at:signed.expiresAt });
-    renderBookingData();
-    if (bookingId && !$('#bookingSheet').hidden) openBookingSheet(bookingId);
+    const signed = await signedClientAvatarUrl(path, row.updated_at).catch(() => null);
+    if (!current()) return;
+    ++clientAvatarReadRevision;
+    if (signed?.url) {
+      clientAvatars.set(phone, { ...row, signed_url:signed.url, signed_url_expires_at:signed.expiresAt });
+      renderBookingData();
+      refreshBookingClientAvatar(phone);
+    } else {
+      // Storage and metadata are already saved. Only retry the read.
+      clientAvatars.delete(phone);
+      await loadClientAvatars('', inOrganization);
+      if (!current()) return;
+      if (!clientAvatar(phone)?.signed_url) {
+        notify('Фото сохранено. Не удалось загрузить изображение для просмотра.');
+        return;
+      }
+    }
     notify(existing ? 'Фото клиента обновлено' : 'Фото клиента добавлено');
   } catch {
-    notify('Не удалось сохранить фото. Попробуйте другое изображение.');
+    if (!current()) return;
+    if (uploaded) {
+      // Never repeat an upload just because the metadata acknowledgement was lost.
+      const read = await loadClientAvatars(phone, inOrganization);
+      if (current()) notify(read.transport
+        ? 'Сохранение фото для номера …' + phone.slice(-4) + ' не подтверждено. Проверьте карточку после восстановления связи.'
+        : 'Сохранение фото не подтверждено. Сверьте данные в карточке.');
+    } else {
+      notify('Не удалось сохранить фото. Попробуйте другое изображение.');
+    }
   } finally {
+    release();
     input.value = '';
     input.disabled = false;
     applyWriteAvailability();
@@ -14515,23 +14810,55 @@ async function removeClientAvatar(phone, bookingId = '', options = {}) {
   if (!existing || (options.confirm !== false && !confirm('Удалить фото клиента?'))) return;
   const userId = currentUser.id;
   const generation = sessionGeneration;
-  const { data:holder, error:lookupError } = await db.from('client_avatars').select('client_phone')
-    .eq('performer_id', userId).eq('storage_path', existing.storage_path).maybeSingle();
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (lookupError || holder?.client_phone !== normalizedPhone) {
-    notify('Не удалось подтвердить принадлежность фото. Обновите карточку.');
-    return;
+  const release = lockClientAvatarWrite(normalizedPhone, userId, generation);
+  if (!release) return;
+  const inOrganization = clientAvatarOrganizationGuard();
+  const current = () => sessionIsCurrent(userId, generation) && inOrganization();
+  let removing = false;
+  try {
+    const { data:holder, error:lookupError } = await db.from('client_avatars').select('client_phone')
+      .eq('performer_id', userId).eq('storage_path', existing.storage_path).maybeSingle();
+    if (!current()) return;
+    if (lookupError || holder?.client_phone !== normalizedPhone) {
+      notify('Не удалось подтвердить принадлежность фото. Обновите карточку.');
+      return;
+    }
+    removing = true;
+    const { error:storageError } = await db.storage.from(CLIENT_AVATAR_BUCKET).remove([existing.storage_path]);
+    if (!sessionIsCurrent(userId, generation)) return;
+    if (storageError) throw storageError;
+    // Do not redisplay the deleted bytes while a stale metadata row still exists.
+    if (current()) {
+      ++clientAvatarReadRevision;
+      clientAvatars.set(normalizedPhone, { ...existing, signed_url:'', signed_url_expires_at:0, file_removed:true });
+    }
+    const { error } = await db.from('client_avatars').delete().eq('performer_id', userId)
+      .eq('client_phone', normalizedPhone).eq('storage_path', existing.storage_path);
+    if (!current()) return;
+    if (error) throw error;
+    ++clientAvatarReadRevision;
+    clientAvatars.delete(normalizedPhone);
+    renderBookingData();
+    refreshBookingClientAvatar(normalizedPhone);
+    if (!options.silent) notify('Фото клиента удалено');
+  } catch {
+    if (!current()) return;
+    if (removing) {
+      const read = await loadClientAvatars(normalizedPhone, inOrganization);
+      if (!current()) return;
+      if (read.transport) {
+        notify('Удаление фото для номера …' + normalizedPhone.slice(-4) + ' не подтверждено. Проверьте карточку после восстановления связи.');
+        return;
+      }
+      if (read.ok && !clientAvatar(normalizedPhone)) {
+        if (!options.silent) notify('Фото клиента удалено');
+        return;
+      }
+    }
+    notify('Удаление фото не подтверждено. Сверьте данные в карточке.');
+  } finally {
+    release();
   }
-  const { error:storageError } = await db.storage.from(CLIENT_AVATAR_BUCKET).remove([existing.storage_path]);
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (storageError) { notify('Не удалось удалить файл фото клиента'); return; }
-  const { error } = await db.from('client_avatars').delete().eq('performer_id', userId).eq('client_phone', normalizedPhone);
-  if (!sessionIsCurrent(userId, generation)) return;
-  if (error) { notify('Файл удалён, но карточка фото не очистилась. Повторите удаление.'); return; }
-  clientAvatars.delete(normalizedPhone);
-  renderBookingData();
-  if (bookingId && !$('#bookingSheet').hidden) openBookingSheet(bookingId);
-  if (!options.silent) notify('Фото клиента удалено');
 }
 
 async function loadClientLabels() {
@@ -17617,11 +17944,36 @@ async function queryAllProviderRows(table, selection, userId, orderColumns, maxR
 }
 
 async function queryAllProviderBookings(userId, selection) {
-  return queryAllProviderRows('bookings', selection, userId, ['booking_date','booking_time','id']);
+  // Page by the immutable UUID so rescheduling or deleting a visit cannot shift the next page.
+  const rows = [];
+  let lastId = '';
+  const invalid = message => ({ data:null, error:{ code:'MINUTA_BOOKING_PAGE_INVALID', message } });
+  for (;;) {
+    const limit = rows.length === 50000 ? 1 : 1000;
+    let query = db.from('bookings').select(selection).eq('performer_id', userId).order('id', { ascending:true });
+    if (lastId) query = query.gt('id', lastId);
+    const result = await query.range(0, limit - 1);
+    if (result.error) return result;
+    const page = result.data;
+    if (!Array.isArray(page) || page.length > limit) return invalid('Некорректная страница записей');
+    if (rows.length === 50000 && page.length) return invalid('Слишком большой объём данных для безопасной загрузки');
+    for (const row of page) {
+      if (typeof row?.id !== 'string' || row.id <= lastId) return invalid('Нарушен порядок записей');
+      lastId = row.id;
+      rows.push(row);
+    }
+    if (page.length < limit) break;
+  }
+  // Restore the journal's original date, time and UUID order only after a complete read.
+  const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  rows.sort((a, b) => compare(a.booking_date, b.booking_date)
+    || compare(a.booking_time, b.booking_time) || compare(a.id, b.id));
+  return { data:rows, error:null };
 }
 
 function shouldTryCompatibleProviderRead(error) {
-  return Boolean(error) && !window.MinutaProviderReadFetch.isConnectionError(error);
+  return Boolean(error) && error.code !== 'MINUTA_BOOKING_PAGE_INVALID'
+    && !window.MinutaProviderReadFetch.isConnectionError(error);
 }
 function providerCoreReadFailure(error) {
   if (!error) return 'other';
@@ -17667,10 +18019,30 @@ async function loadBookings(options = {}) {
     applyCachedBookings(cached, !options.silent || !sameBookingData(allBookings, cached.data));
     return { ok:false, cached:true, savedAt:cached.savedAt };
   }
-  let { data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,series_id,series_occurrence,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,provider_note,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_series(occurrence_count),booking_policy_snapshot');
-  if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_policy_snapshot'));
-  if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
-  if (shouldTryCompatibleProviderRead(error)) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
+  // Retry only the optional account projection. Never lose organization or location on a denied read.
+  const accountUnavailable = failure => failure?.code === '42501'
+    || (['42703','PGRST204'].includes(failure?.code) && /client_account_id/.test(failure.message || ''));
+  const compatible = () => isCurrent() && shouldTryCompatibleProviderRead(error)
+    && String(error.code) !== '57014' && providerCoreReadFailure(error) !== 'authorization';
+  let withoutAccount = false;
+  let { data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,client_card_account_id:client_account_id,series_id,series_occurrence,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,provider_note,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_series(occurrence_count),booking_policy_snapshot');
+  if (isCurrent() && accountUnavailable(error)) {
+    withoutAccount = true;
+    const fields = 'id,organization_id,location_id,booking_code,request_id,service_id,series_id,series_occurrence,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,provider_note,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_series(occurrence_count),booking_policy_snapshot';
+    ({ data, error } = await queryAllProviderBookings(userId, fields));
+  }
+  if (compatible()) {
+    if (!withoutAccount) ({ data, error } = await queryAllProviderBookings(userId, 'id,organization_id,location_id,booking_code,request_id,service_id,client_card_account_id:client_account_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_policy_snapshot'));
+    if (isCurrent() && (withoutAccount || accountUnavailable(error))) {
+      withoutAccount = true;
+      const fields = 'id,organization_id,location_id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,cancellation_reason,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,booking_source,created_by_user_id,created_by_role,services(name,price_rub,duration_minutes),booking_policy_snapshot';
+      ({ data, error } = await queryAllProviderBookings(userId, fields));
+    }
+  }
+  const legacy = () => !withoutAccount && compatible()
+    && (typeof activeClientOrganizationId === 'undefined' || !activeClientOrganizationId);
+  if (legacy()) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,original_price_rub,total_price_rub,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
+  if (legacy()) ({ data, error } = await queryAllProviderBookings(userId, 'id,booking_code,request_id,service_id,client_name,client_phone,booking_date,booking_time,duration_minutes,status,created_at,reschedule_count,deposit_amount_rub,payment_status,payment_url,services(name,price_rub,duration_minutes)'));
   if (!isCurrent()) return { ok:false, stale:true };
   if (error) {
     const cached = await readProviderCache('bookings', userId);
@@ -18911,11 +19283,15 @@ async function ensureOrganizationFeature(sectionId) {
     await loadProviderFeatureScript(definition.script);
     if (!sessionIsCurrent(userId, generation) || revision !== organizationFeatureContextRevision
       || organizationController.getActiveOrganization()?.id !== organization.id) return null;
-    const api = definition.api();
-    if (!api?.createController) throw new Error(`Модуль ${definition.script} недоступен`);
-    controller = api.createController(organizationFeatureOptions());
-    controller.bind();
-    definition.set(controller);
+    // Another client card can finish loading loyalty while this one awaits the same script.
+    if (sectionId === 'loyaltyPanel') controller = definition.get();
+    if (!controller) {
+      const api = definition.api();
+      if (!api?.createController) throw new Error(`Модуль ${definition.script} недоступен`);
+      controller = api.createController(organizationFeatureOptions());
+      controller.bind();
+      definition.set(controller);
+    }
   }
   const section = document.getElementById(sectionId);
   await controller.setOrganization(organization);
@@ -19162,6 +19538,9 @@ const organizationController = window.MinutaOrganization.createController({
       if (clientProfileEmpty) clientProfileEmpty.hidden = false;
       if (clientProfileContent) clientProfileContent.hidden = true;
     }
+    clientBlockRoleAllowed = organization?.can_manage !== false &&
+      (!organization?.current_role || ['owner','admin'].includes(organization.current_role));
+    if (!clientBlockRoleAllowed || clientOrganizationChanged) clearClientBlockAccess();
     resetReportSessionState();
     renderReportDataSourceControl();
     void loadClientAppearanceSettings(organization);
@@ -20055,6 +20434,11 @@ $('#desktopAppInstallButton').addEventListener('click', installProviderApp);
 $('#providerFullscreenButton').addEventListener('click', toggleProviderFullscreen);
 $('#depositEnabled').addEventListener('change', event => { $('#depositSettings').hidden = !event.target.checked; });
 $('#notificationTemplatesForm').addEventListener('submit', saveNotificationTemplates);
+function resetClientProfileDialogs() {
+  closeClientProfileDialogs();
+  clearClientBlockAccess();
+}
+window.addEventListener('minuta:provider-session-reset', resetClientProfileDialogs);
 $('#clientBirthdayForm').addEventListener('submit', saveClientBirthday);
 $('#clientIdentityForm').addEventListener('submit', saveClientIdentity);
 $('#clientIdentityPhone').addEventListener('input', updateClientIdentityNote);

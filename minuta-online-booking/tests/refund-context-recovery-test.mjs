@@ -34,7 +34,7 @@ const history = providerSource.includes('const openHistoryViews =') ? between('c
 const sessionFunction = history + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
-const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController'].map(name => {
+const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController', 'clientProfileDetailsState', 'clientBlockRoleAllowed'].map(name => {
   const declaration = providerSource.match(new RegExp(`^let ${name} = [^;]+;`, 'm'))?.[0];
   assert.ok(declaration, `Missing actual lifecycle declaration: ${name}`);
   return declaration;
@@ -192,6 +192,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
   ctx.TextEncoder = TextEncoder;
   const vm = createContext(ctx);
   runInContext(controllerSource, vm, { filename: 'actual-payment-management.js' });
+  runInContext(['closeClientBlockConfirmation', 'clearClientBlockAccess'].map(declaration).join('\n'), vm, { filename: 'actual-client-block-helpers.js' });
   const actualCreate = ctx.window.MinutaPayments.createController;
   ctx.window.MinutaPayments.createController = options => {
     optionsKeys = Object.keys(options).sort(); return actualCreate(options);

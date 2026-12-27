@@ -69,9 +69,9 @@ function bridge(overrides={}){
     send:payload=>{calls.send.push({...payload});return handlers.send(payload);},lookup:parameters=>{calls.lookup.push({...parameters});return handlers.lookup(parameters);}};
   return{calls,handlers,value};
 }
-async function mount(w,b,options={}){return w.api.mount({root:w.root,bridge:b.value,organizationId:'synthetic-org',...options});}
+async function mount(w,b,options={}){return w.api.mount({root:w.root,bridge:b.value,organizationId:'synthetic-org',userId:'synthetic-user',...options});}
 function submit(w,body){w.root.querySelector('[data-message-input]').value=body;const form=w.root.querySelector('[data-message-composer]');form.emit('submit',{currentTarget:form});}
-const storageKey='minuta-message-outbox-v1:provider:synthetic-org';
+const storageKey='minuta-message-outbox-v1:provider:synthetic-user:synthetic-org';
 const persisted=w=>JSON.parse(w.global.sessionStorage.getItem(storageKey)||'[]');
 function validatedAck(w,payload){const response=ack(payload);assert.ok(w.global.MinutaMessagesCore.normalizeMessage(response));return response;}
 function retry(w,requestId){w.root.emit('click',{target:{closest:selector=>selector==='[data-message-retry]'?{dataset:{messageRetry:requestId}}:null}});}
@@ -102,6 +102,16 @@ test('current lookup miss keeps unknown ACK and manual retry reuses the same req
 test('current deterministic rejection retains failed queue without lookup',async()=>{
   const w=world(),b=bridge({send:async()=>{throw Error('synthetic denied');}}),c=await mount(w,b);submit(w,'synthetic-denied');await settle();
   const entry=c.snapshot().outbox[0];assert.equal(entry.status,'failed');assert.equal(entry.error_code,'send_rejected');assert.equal(entry.lost_ack,false);assert.equal(b.calls.lookup.length,0);assert.equal(persisted(w).length,1);c.destroy();
+});
+
+test('switching users in one organization never delivers the previous user queue',async()=>{
+  const w=world(),first=bridge(),old=await mount(w,first);
+  w.context.navigator.onLine=false;submit(w,'private-draft');await settle();
+  const request=old.snapshot().outbox[0].client_request_id;
+  old.destroy();w.context.navigator.onLine=true;
+  const other=bridge(),next=await mount(w,other,{userId:'another-user'});
+  assert.equal(next.snapshot().outbox.length,0);assert.equal(other.calls.send.length,0);
+  assert.equal(persisted(w)[0].client_request_id,request);next.destroy();
 });
 
 test('current offline queue still flushes once on a synthetic online event',async()=>{

@@ -29,7 +29,7 @@ assert.match(provider, /openRepeatBookingFromSheet[\s\S]*get_provider_repeat_vis
 assert.match(repeatMigration, /booking_session_items[\s\S]{0,500}services service[\s\S]{0,250}service\.active[\s\S]{0,150}repeat_service_unavailable/i, 'repeat action must fail closed when any source service is inactive');
 assert.match(provider, /CLIENT_AVATAR_BUCKET = 'client-avatars'/i, 'provider must use the private avatar bucket');
 assert.match(provider, /prepareClientAvatar[\s\S]*Math\.min\(sourceWidth, sourceHeight\)[\s\S]*image\/webp/i, 'avatars must be square-cropped and converted before upload');
-assert.match(provider, /from\('client_avatars'\)\.upsert[\s\S]*onConflict:'performer_id,client_phone'/i, 'avatar metadata must replace only the current provider client');
+assert.match(provider, /from\('client_avatars'\)\s*\.upsert[\s\S]*onConflict:'performer_id,client_phone'/i, 'avatar metadata must replace only the current provider client');
 assert.match(provider, /\$\{userId\}\/\$\{phone\}\/avatar\.webp[\s\S]*upsert:true/i, 'parallel avatar replacements must share one deterministic object path');
 assert.match(provider, /createSignedUrl\(path, 3600\)/i, 'private avatar images must use expiring signed URLs');
 assert.match(provider, /data-remove-client-avatar/i, 'provider must allow avatar removal');

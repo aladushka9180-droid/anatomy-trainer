@@ -50,7 +50,7 @@
       id:item?.conversation_id || item?.id,
       kind:item?.conversation_kind || item?.kind,
       title:item?.title || item?.counterparty_name || item?.client_name || (item?.kind === 'support' ? 'Поддержка Eldion' : 'Клиент'),
-      subtitle:item?.subtitle || item?.booking_summary || item?.service_name,
+      subtitle:item?.state === 'closed' && (item?.conversation_kind || item?.kind) === 'support' ? 'Обращение завершено' : item?.subtitle || item?.booking_summary || item?.service_name,
       preview:item?.last_message_preview || item?.last_preview || item?.preview,
       updated_at:item?.last_activity_at || item?.updated_at,
       unread_count:item?.unread_count ?? 0,
@@ -114,7 +114,7 @@
     if (messages.some(item => !item || item.conversation_id !== conversationId)) throw new Error('timeline_response_invalid');
     return {
       items:messages,
-      before_sequence:source?.next_before_sequence || null,
+      before_sequence:source?.has_more === true ? source?.first_sequence || messages[0]?.sequence || null : source?.next_before_sequence || null,
       after_sequence:source?.last_sequence || messages.at(-1)?.sequence || 0
     };
   }
@@ -165,7 +165,9 @@
           p_booking:String(bookingCode || ''),
           p_request_id:requestId
         }));
-        return conversationFromRow(data);
+        const conversationId = core.identifier(data?.conversation_id);
+        if (!conversationId || data?.kind !== 'client' || data?.booking_id !== String(bookingCode || '')) throw new Error('conversation_open_unconfirmed');
+        return { ...data,conversation_id:conversationId };
       },
       async timeline({ conversationId, afterSequence = null, beforeSequence = null }) {
         const data = await call('timeline', {
@@ -187,7 +189,7 @@
         return message;
       },
       async lookup({ conversationId, requestId }) {
-        const timeline = await this.timeline({ conversationId, afterSequence:null, beforeSequence:null });
+        const timeline = await this.timeline({ conversationId, afterSequence:null, beforeSequence:Number.MAX_SAFE_INTEGER });
         return timeline.items.find(item => item.client_request_id === requestId) || null;
       },
       async markRead({ conversationId, sequence }) {
@@ -237,7 +239,8 @@
   function actorSide(item, actorKind) {
     if (item.author_kind === 'system') return 'system';
     if (actorKind === 'client' && item.author_kind === 'client') return 'client-self';
-    return item.author_kind;
+    if (actorKind === 'support' && item.author_kind === 'support') return 'client-self';
+    return item.author_kind === 'provider' && actorKind !== 'provider' ? 'client' : item.author_kind;
   }
 
   function messageMarkup(item, actorKind) {
@@ -264,8 +267,8 @@
   function createMessageCenter(options) {
     const root = options.root;
     const bridge = options.bridge;
-    const actorKind = options.actorKind === 'client' ? 'client' : 'provider';
-    const productName = actorKind === 'provider' ? 'Eldion Pro' : 'Eldion';
+    const actorKind = ['client','support'].includes(options.actorKind) ? options.actorKind : 'provider';
+    const productName = actorKind !== 'client' ? 'Eldion Pro' : 'Eldion';
     const conversationTitle = item => item?.kind === 'support' && /^(?:Поддержка (?:Prime ?Time|Eldion)(?: Pro)?)$/.test(item.title || '') ? `Поддержка ${productName}` : item?.title || '';
     if (!root || !bridge || !core) throw new Error('message_center_contract_required');
     let destroyed = false;
@@ -287,12 +290,19 @@
     let selectedId = core.identifier(options.initialConversationId);
     let messages = [];
     let afterSequence = 0;
+    let beforeSequence = null;
+    let conversationCursor = null;
+    let listExpanded = false;
     let loading = false;
     let timelineRevision = 0;
     let pendingTimelineRevision = 0;
     let timelineConversationId = '';
     let query = '';
     let unreadOnly = false;
+    let conversationKind = actorKind === 'support' ? 'support' : 'client';
+    let pendingSupport = null;
+    let supportBookingContext = '';
+    const pendingSupportOperations = new Map();
     let pollTimer = null;
     let lastDialogTrigger = null;
     let preparedAction = null;
@@ -314,19 +324,20 @@
 
     root.classList.add('message-center');
     root.innerHTML = `<section class="message-center-shell" aria-labelledby="messageCenterTitle">
-      <header class="message-center-heading"><div class="message-center-heading-copy"><small class="message-center-eyebrow">${actorKind === 'provider' ? 'Связь с клиентами' : 'Личный раздел'}</small><h1 id="messageCenterTitle" tabindex="-1">Сообщения</h1><p>Переписка по записям и отдельная помощь ${productName}.</p>${actorKind === 'provider' ? '<nav class="message-center-context-links" aria-label="Связанные разделы"><button type="button" data-provider-view="notifications">Доставка уведомлений</button><button type="button" data-open-notification-templates>Шаблоны сообщений</button></nav>' : ''}</div><span class="message-center-state" data-message-connection role="status" aria-live="polite">Проверяем доступ…</span></header>
-      <div class="message-center-toolbar"><label class="message-center-search"><span class="sr-only">Поиск диалогов</span><svg aria-hidden="true"><use href="ui-icons.svg#icon-search"></use></svg><input type="search" maxlength="120" placeholder="Найти клиента или запись" data-message-search></label><label class="message-center-unread"><input type="checkbox" data-message-unread><span>Только непрочитанные</span></label></div>
-      <div class="message-center-notice" data-message-notice hidden><div><strong data-message-notice-title></strong><span data-message-notice-text></span></div><div class="message-center-notice-actions"><button type="button" data-message-reload>Повторить</button><button class="message-center-enable" type="button" data-message-enable hidden>Включить сообщения</button></div></div>
+      <header class="message-center-heading"><div class="message-center-heading-copy"><small class="message-center-eyebrow">${actorKind === 'support' ? 'Рабочее место поддержки' : actorKind === 'provider' ? 'Связь с клиентами' : 'Личный раздел'}</small><h1 id="messageCenterTitle" tabindex="-1">${actorKind === 'support' ? 'Обращения' : 'Сообщения'}</h1><p>${actorKind === 'support' ? 'Обращения пользователей и ответы сотрудников поддержки.' : `${actorKind === 'client' ? 'Переписка с мастерами' : 'Переписка с клиентами'} и техподдержка ${productName} в одном разделе.`}</p>${actorKind === 'provider' ? '<nav class="message-center-context-links" aria-label="Связанные разделы"><button type="button" data-provider-view="notifications">Доставка уведомлений</button><button type="button" data-open-notification-templates>Шаблоны сообщений</button></nav>' : ''}</div><span class="message-center-state" data-message-connection role="status" aria-live="polite">Проверяем доступ…</span></header>
+      <nav class="message-center-kinds" aria-label="Тип переписки" ${actorKind === 'support' ? 'hidden' : ''}><button type="button" data-message-kind="client" aria-pressed="true">${actorKind === 'client' ? 'Мои записи' : 'Клиенты'}</button><button type="button" data-message-kind="support" aria-pressed="false">Техподдержка</button></nav>
+      <div class="message-center-toolbar"><label class="message-center-search"><span class="sr-only">Поиск диалогов</span><svg aria-hidden="true"><use href="ui-icons.svg#icon-search"></use></svg><input type="search" maxlength="80" placeholder="Найти клиента или запись" data-message-search></label><label class="message-center-unread"><input type="checkbox" data-message-unread><span>Только непрочитанные</span></label>${canManageSettings ? '<button type="button" class="message-center-settings" data-message-enable>Настроить сообщения</button>' : ''}</div>
+      <div class="message-center-notice" data-message-notice hidden><div><strong data-message-notice-title></strong><span data-message-notice-text></span></div><div class="message-center-notice-actions"><button type="button" data-message-reload>Повторить</button></div></div>
       <div class="message-center-workspace" data-message-workspace data-mobile-pane="list">
-        <aside class="message-center-conversations" aria-label="Диалоги"><div class="message-center-conversation-head"><strong>Диалоги</strong><span data-message-total>0</span></div><ul class="message-center-list" data-message-list></ul><div class="message-center-support-cta" data-message-support-cta hidden><p>Помощник сначала покажет безопасное решение. К человеку можно перейти явно.</p><button type="button" data-message-open-support>Поддержка ${productName}</button></div></aside>
-        <section class="message-center-thread" aria-labelledby="messageThreadTitle"><header class="message-center-thread-head"><button class="message-center-back" type="button" data-message-back aria-label="Назад к диалогам"><svg aria-hidden="true"><use href="ui-icons.svg#icon-arrow-left"></use></svg></button><div class="message-center-thread-title"><strong id="messageThreadTitle" tabindex="-1">Выберите диалог</strong><span data-message-thread-subtitle></span></div><a class="message-center-booking-link" data-message-booking-link href="my-bookings.html" hidden>Запись</a><details class="message-center-thread-actions" data-message-provider-actions hidden><summary>Действия</summary><div>${Object.entries(ACTION_LABELS).map(([key,label]) => `<button type="button" data-message-propose="${key}">${escapeHtml(label)}</button>`).join('')}</div></details></header>
+        <aside class="message-center-conversations" aria-label="Диалоги"><div class="message-center-conversation-head"><strong>Диалоги</strong><span data-message-total>0</span></div><ul class="message-center-list" data-message-list></ul><button type="button" class="message-center-page-more" data-message-more-conversations hidden>Загрузить ещё диалоги</button><div class="message-center-support-cta" data-message-support-cta hidden><p>Ответ сотрудника поддержки появится в этом же диалоге.</p><button type="button" data-message-open-support>Поддержка ${productName}</button></div></aside>
+        <section class="message-center-thread" aria-labelledby="messageThreadTitle"><header class="message-center-thread-head"><button class="message-center-back" type="button" data-message-back aria-label="Назад к диалогам"><svg aria-hidden="true"><use href="ui-icons.svg#icon-arrow-left"></use></svg></button><div class="message-center-thread-title"><strong id="messageThreadTitle" tabindex="-1">Выберите диалог</strong><span data-message-thread-subtitle></span></div><a class="message-center-booking-link" data-message-booking-link href="my-bookings.html" hidden>Запись</a><details class="message-center-thread-actions" data-message-provider-actions hidden><summary>Действия</summary><div>${Object.entries(ACTION_LABELS).map(([key,label]) => `<button type="button" data-message-propose="${key}">${escapeHtml(label)}</button>`).join('')}</div></details>${actorKind === 'support' ? '<button type="button" data-message-claim hidden>Взять в работу</button><button type="button" data-message-resolve hidden>Завершить обращение</button>' : ''}<button type="button" class="message-center-page-more" data-message-older hidden>Показать предыдущие сообщения</button></header>
           <ol class="message-center-timeline" data-message-timeline aria-live="polite" aria-busy="false"><li class="message-center-empty"><div><strong>Выберите диалог</strong><p>Здесь появится переписка и контекст записи.</p></div></li></ol>
           <form class="message-center-composer" data-message-composer hidden><div class="message-center-composer-row"><button class="message-center-media-button" type="button" disabled aria-describedby="messageMediaAvailability" title="Вложения пока недоступны"><span aria-hidden="true">＋</span><span class="sr-only">Добавить вложение — недоступно</span></button><label><span class="sr-only">Сообщение</span><textarea data-message-input rows="1" maxlength="4000" placeholder="Сообщение…"></textarea></label><button class="message-center-send" type="submit" aria-label="Отправить сообщение"><svg aria-hidden="true"><use href="ui-icons.svg#icon-arrow-right"></use></svg></button></div><small class="message-center-media-help" id="messageMediaAvailability" data-message-media-help>Вложения, голос и расшифровка пока недоступны.</small></form>
         </section>
       </div>
       <dialog class="message-center-dialog" data-message-confirm-dialog aria-labelledby="messageConfirmTitle"><form method="dialog" data-message-confirm-form><header class="message-center-dialog-head"><h2 id="messageConfirmTitle">Подтвердите действие</h2><button class="message-center-dialog-close" type="button" data-message-dialog-close aria-label="Закрыть">×</button></header><div class="message-center-dialog-body"><p data-message-confirm-summary></p><div data-message-proposed-time hidden><label>Дата<input type="date" data-message-action-date></label><label>Время<input type="time" data-message-action-time></label></div><div data-message-action-note hidden><label><span data-message-action-note-label>Текст для клиента</span><textarea maxlength="2000" rows="4" data-message-action-note-input></textarea></label></div><p class="message-center-dialog-error" data-message-confirm-error role="alert" hidden></p></div><footer class="message-center-dialog-actions"><button type="button" data-message-dialog-close>Отмена</button><button type="submit" data-message-confirm-submit>Подтвердить</button></footer></form></dialog>
       <dialog class="message-center-dialog" data-message-support-dialog aria-labelledby="messageSupportTitle"><form method="dialog" data-message-support-form><header class="message-center-dialog-head"><h2 id="messageSupportTitle">Поддержка Eldion</h2><button class="message-center-dialog-close" type="button" data-message-dialog-close aria-label="Закрыть">×</button></header><div class="message-center-dialog-body"><p>Опишите вопрос. Ничего не будет отправлено, пока вы не нажмёте «Передать человеку».</p><label>Сообщение<textarea maxlength="2000" required data-message-support-text></textarea></label><details class="message-center-diagnostics"><summary>Что можно приложить</summary><ul data-message-diagnostics></ul></details><label class="message-center-consent"><input type="checkbox" data-message-diagnostics-consent><span>Разрешаю приложить только перечисленную диагностику. Логи, секреты и персональные данные не отправляются.</span></label><p class="message-center-dialog-error" data-message-support-error role="alert" hidden></p></div><footer class="message-center-dialog-actions"><button type="button" data-message-dialog-close>Не отправлять</button><button type="submit">Передать человеку</button></footer></form></dialog>
-      <dialog class="message-center-dialog" data-message-settings-dialog aria-labelledby="messageSettingsTitle"><form method="dialog" data-message-settings-form><header class="message-center-dialog-head"><h2 id="messageSettingsTitle">Включить сообщения</h2><button class="message-center-dialog-close" type="button" data-message-dialog-close aria-label="Закрыть">×</button></header><div class="message-center-dialog-body"><p>Клиенты с подтверждённым доступом к записи смогут писать вам в Eldion. Никаких сообщений автоматически отправлено не будет.</p><p>Поддержка, файлы, голос и расшифровка останутся выключены.</p><p class="message-center-dialog-error" data-message-settings-error role="alert" hidden></p></div><footer class="message-center-dialog-actions"><button type="button" data-message-dialog-close>Отмена</button><button type="submit" data-message-settings-submit>Включить</button></footer></form></dialog>
+      <dialog class="message-center-dialog" data-message-settings-dialog aria-labelledby="messageSettingsTitle"><form method="dialog" data-message-settings-form><header class="message-center-dialog-head"><h2 id="messageSettingsTitle">Настроить сообщения</h2><button class="message-center-dialog-close" type="button" data-message-dialog-close aria-label="Закрыть">×</button></header><div class="message-center-dialog-body"><label class="message-center-consent"><input type="checkbox" data-message-settings-client><span>Переписка с клиентами по записям</span></label><label class="message-center-consent"><input type="checkbox" data-message-settings-support><span>Обращения в техподдержку Eldion Pro</span></label><p>Никаких сообщений автоматически отправлено не будет.</p><p class="message-center-dialog-error" data-message-settings-error role="alert" hidden></p></div><footer class="message-center-dialog-actions"><button type="button" data-message-dialog-close>Отмена</button><button type="submit" data-message-settings-submit>Сохранить</button></footer></form></dialog>
     </section>`;
 
     const find = selector => root.querySelector(selector);
@@ -352,16 +363,19 @@
     }
 
     function visibleConversations() {
-      return conversations.filter(item => (!unreadOnly || item.unread_count > 0)
+      return conversations.filter(item => item.kind === conversationKind && (!unreadOnly || item.unread_count > 0)
         && (!query || `${conversationTitle(item)} ${item.subtitle} ${item.preview}`.toLocaleLowerCase('ru-RU').includes(query)));
     }
 
     function renderConversationList() {
       if (!isActive()) return;
+      root.querySelectorAll('[data-message-kind]').forEach(button => button.setAttribute('aria-pressed',String(button.dataset.messageKind === conversationKind)));
+      find('[data-message-support-cta]').hidden = actorKind === 'support' || conversationKind !== 'support' || capability.support_enabled !== true;
+      find('[data-message-search]').placeholder = conversationKind === 'support' ? 'Найти обращение' : actorKind === 'client' ? 'Найти мастера или запись' : 'Найти клиента или запись';
       const items = visibleConversations();
       find('[data-message-total]').textContent = String(items.length);
       if (!items.length) {
-        listNode.innerHTML = `<li class="message-center-empty"><div><strong>${query || unreadOnly ? 'Ничего не найдено' : 'Диалогов пока нет'}</strong><p>${query || unreadOnly ? 'Измените поиск или фильтр.' : 'Переписка появится после безопасного открытия диалога по записи.'}</p></div></li>`;
+        listNode.innerHTML = `<li class="message-center-empty"><div><strong>${query || unreadOnly ? 'Ничего не найдено' : conversationKind === 'support' ? 'Обращений пока нет' : 'Диалогов пока нет'}</strong><p>${query || unreadOnly ? 'Измените поиск или фильтр.' : conversationKind === 'support' ? actorKind === 'support' ? 'Здесь появятся доступные вам обращения.' : capability.support_enabled ? 'Опишите вопрос, чтобы начать разговор с поддержкой.' : 'Обращения в поддержку пока выключены.' : 'Переписка появится после открытия диалога по записи.'}</p></div></li>`;
         return;
       }
       listNode.innerHTML = items.map(item => `<li><button type="button" data-message-conversation="${escapeHtml(item.id)}" aria-current="${item.id === selectedId}">${(item.kind === 'client' && options.renderClientAvatar?.(item)) || `<span class="message-center-avatar" aria-hidden="true">${escapeHtml(item.kind === 'support' ? 'E' : initials(item.title))}</span>`}<span class="message-center-list-copy"><strong>${escapeHtml(conversationTitle(item))}</strong><span>${escapeHtml(item.preview || item.subtitle || 'Диалог открыт')}</span></span><span class="message-center-list-meta"><time datetime="${escapeHtml(item.updated_at)}">${escapeHtml(formatMoment(item.updated_at))}</time>${item.unread_count ? `<b class="message-center-unread-count" aria-label="Непрочитанных: ${item.unread_count}">${item.unread_count > 99 ? '99+' : item.unread_count}</b>` : ''}</span></button></li>`).join('');
@@ -390,6 +404,8 @@
     function renderThreadHeader() {
       if (!isActive()) return;
       const conversation = selectedConversation();
+      if (conversation?.kind === 'client' && conversation.booking?.booking_code) supportBookingContext = conversation.booking.booking_code;
+      find('[data-message-older]').hidden = !conversation || !beforeSequence;
       find('#messageThreadTitle').textContent = conversationTitle(conversation) || 'Выберите диалог';
       find('[data-message-thread-subtitle]').textContent = conversation?.subtitle || (conversation?.kind === 'support' ? 'Отдельный канал поддержки' : '');
       const bookingLink = find('[data-message-booking-link]');
@@ -401,26 +417,39 @@
       }
       const actions = find('[data-message-provider-actions]');
       actions.hidden = actorKind !== 'provider' || !conversation?.booking || !conversation.can_send;
-      composer.hidden = !conversation || !conversation.can_send || capability.enabled !== true;
+      const available = conversation?.kind === 'support' && actorKind !== 'support' ? capability.support_enabled : capability.enabled;
+      composer.hidden = !conversation || !conversation.can_send || available !== true;
       input.disabled = composer.hidden;
+      if (actorKind === 'support') {
+        find('[data-message-claim]').hidden = !conversation || bridge.requestState?.(conversation.id) !== 'waiting_for_human';
+        find('[data-message-resolve]').hidden = !conversation?.can_send;
+      }
     }
 
-    async function loadConversations({ keepSelection = true } = {}) {
+    async function loadConversations({ keepSelection = true, more = false, poll = false } = {}) {
       if (loading || !isActive()) return false;
       loading = true;
       setConnection(navigator.onLine ? 'loading' : 'offline', navigator.onLine ? 'Обновляем…' : 'Нет сети');
       try {
         if (!navigator.onLine) throw new Error('offline');
-        const response = await bridge.listConversations({ query:query.trim() });
+        const previous = selectedId, revision = timelineRevision, requestedQuery = query;
+        const response = await bridge.listConversations({ query:query.trim(),beforeActivity:more ? conversationCursor?.before_activity : null,beforeId:more ? conversationCursor?.before_id : null });
         if (!isActive()) return false;
-        conversations = response.items;
-        if (!keepSelection || !conversations.some(item => item.id === selectedId)) selectedId = conversations[0]?.id || '';
+        if (poll && (revision !== timelineRevision || selectedId !== previous || requestedQuery !== query)) return false;
+        const preservePages = listExpanded && keepSelection && !more;
+        conversations = more || preservePages ? [...new Map([...conversations,...response.items].map(item => [item.id,item])).values()] : response.items;
+        if (!preservePages) conversationCursor = response.next_cursor;
+        if (more) listExpanded = true;
+        find('[data-message-more-conversations]').hidden = !conversationCursor;
+        if (!keepSelection || !conversations.some(item => item.id === selectedId && item.kind === conversationKind)) {
+          selectedId = visibleConversations()[0]?.id || ''; messages = []; afterSequence = 0; beforeSequence = null;
+        }
         renderConversationList();
         renderThreadHeader();
         setNotice();
         setConnection('online', 'Синхронизировано');
-        find('[data-message-support-cta]').hidden = capability.support_enabled !== true;
-        if (selectedId) await loadTimeline({ focus:false });
+        if (selectedId) await loadTimeline({ focus:false, incremental:poll && selectedId === previous });
+        else renderTimeline();
         return true;
       } catch (error) {
         if (!isActive()) return false;
@@ -432,7 +461,7 @@
       } finally { loading = false; }
     }
 
-    async function loadTimeline({ focus = false, incremental = false } = {}) {
+    async function loadTimeline({ focus = false, incremental = false, older = false } = {}) {
       if (!isActive()) return false;
       const conversation = selectedConversation();
       const revision = ++timelineRevision;
@@ -447,14 +476,16 @@
       pendingTimelineRevision = revision;
       timelineNode.setAttribute('aria-busy', 'true');
       try {
-        const response = await bridge.timeline({ conversationId:conversation.id, afterSequence:incremental ? afterSequence : null });
+        const response = await bridge.timeline({ conversationId:conversation.id, afterSequence:incremental ? afterSequence : null,beforeSequence:incremental ? null : older ? beforeSequence : Number.MAX_SAFE_INTEGER });
         if (!isCurrent()) return false;
-        messages = incremental ? core.mergeMessages([...messages, ...response.items]) : response.items;
+        messages = core.mergeMessages([...messages, ...response.items]);
+        if (!incremental) beforeSequence = response.before_sequence;
+        find('[data-message-older]').hidden = !beforeSequence;
         afterSequence = Math.max(afterSequence, response.after_sequence || messages.at(-1)?.sequence || 0);
         for (const entry of outbox.list(conversation.id)) {
           if (messages.some(item => item.client_request_id === entry.client_request_id)) outbox.acknowledge(entry.client_request_id);
         }
-        renderTimeline({ preserveScroll:incremental });
+        renderTimeline({ preserveScroll:incremental || older });
         if (focus) find('#messageThreadTitle').focus({ preventScroll:true });
         const highest = messages.at(-1)?.sequence || 0;
         if (highest && conversation.unread_count) {
@@ -491,8 +522,8 @@
           return bridge.lookup({ conversationId:entry.conversation_id, requestId });
         }
       });
-      if (!isActive()) return result;
-      if (result?.id && !result.local) messages = core.mergeMessages([...messages, result]);
+      if (!isActive()) return null;
+      if (result?.id && !result.local && entry.conversation_id === selectedId) messages = core.mergeMessages([...messages, result]);
       renderTimeline();
       if (result?.status === 'failed') setNotice('Отправка не подтверждена', 'Проверьте связь и нажмите «Повторить безопасно»: используется тот же номер запроса.');
       else if (result?.id) setNotice();
@@ -645,18 +676,25 @@
       submit.disabled = true;
       errorNode.hidden = true;
       try {
+        const diagnostics = consent ? diagnosticsPreview() : [];
+        const bookingCode = selectedConversation()?.booking?.booking_code || supportBookingContext || (typeof options.supportBookingCode === 'function' ? options.supportBookingCode() : '');
+        const payload = JSON.stringify({message,diagnostics,consent,bookingCode});
+        if (!pendingSupport || pendingSupport.payload !== payload) pendingSupport = {payload,requestId:core.createRequestId()};
         const result = await bridge.openSupport({
-          requestId:core.createRequestId(),
+          requestId:pendingSupport.requestId,
           message,
-          diagnostics:diagnosticsPreview(),
+          diagnostics,
           diagnosticsConsent:consent,
-          bookingCode:selectedConversation()?.booking?.booking_code || (typeof options.supportBookingCode === 'function' ? options.supportBookingCode() : '')
+          bookingCode
         });
         if (!isActive()) return;
-        if (!result) throw new Error('support_not_confirmed');
+        const conversationId = core.identifier(result?.conversation_id || result?.id);
+        if (!conversationId) throw new Error('support_not_confirmed');
+        pendingSupport = null;
         closeDialog(find('[data-message-support-dialog]'));
         find('[data-message-support-text]').value = '';
         await loadConversations({ keepSelection:false });
+        controller.select(conversationId);
       } catch {
         if (!isActive()) return;
         errorNode.textContent = navigator.onLine ? 'Обращение не подтверждено сервером. Ничего не было отмечено как отправленное.' : 'Нет соединения. Текст сохранён в поле; отправьте после подключения.';
@@ -678,9 +716,8 @@
       if (!isActive()) return;
       pollTimer = setTimeout(async () => {
         // Pro polling must not supersede the selected conversation's pending read.
-        if (!document.hidden && navigator.onLine && selectedId
-            && (actorKind !== 'provider' || pendingTimelineRevision !== timelineRevision)) {
-          await loadTimeline({ incremental:true });
+        if (!document.hidden && navigator.onLine && !pendingTimelineRevision) {
+          await loadConversations({poll:true});
         }
         schedulePoll();
       }, 15000);
@@ -698,14 +735,17 @@
       mediaHelp.textContent = capability.media_enabled
         ? 'Сервер разрешил медиа, но загрузка в этом интерфейсе пока не включена.'
         : 'Вложения, голос и расшифровка пока недоступны.';
-      if (!capability.enabled) {
+      if (!capability.enabled && !capability.support_enabled) {
+        clearTimeout(pollTimer);
+        conversations = []; selectedId = ''; messages = []; afterSequence = 0; beforeSequence = null; conversationCursor = null;
+        find('[data-message-more-conversations]').hidden = true;
+        renderConversationList(); renderThreadHeader(); renderTimeline();
         setConnection('error', 'Раздел пока выключен');
-        setNotice('Сообщения ещё не подключены', capability.reason || 'Схема v162 или доступ организации не подтверждены. Остальные разделы работают.');
+        setNotice(actorKind === 'support' ? 'Доступ сотрудника не подтверждён' : capability.reason ? 'Не удалось подключить сообщения' : 'Переписка выключена', actorKind === 'support' ? 'Войдите под учётной записью, которой назначен доступ к техподдержке.' : capability.reason ? 'Повторите проверку подключения. Если ошибка сохраняется, обратитесь к администратору.' : canManageSettings ? 'Выберите нужные каналы в настройках сообщений.' : 'Включить переписку может владелец или администратор организации.');
         listNode.innerHTML = '<li class="message-center-empty"><div><strong>Раздел пока недоступен</strong><p>Здесь не показаны тестовые собеседники или фиктивные статусы.</p></div></li>';
-        find('[data-message-enable]').hidden = !canManageSettings;
         return false;
       }
-      find('[data-message-enable]').hidden = true;
+      if (!capability.enabled && capability.support_enabled) conversationKind = 'support';
       await loadConversations();
       if (!isActive()) return false;
       await flushOutbox();
@@ -715,23 +755,27 @@
     }
 
     function openSettingsActivation(trigger) {
-      if (!isActive() || !canManageSettings || capability.enabled) return;
+      if (!isActive() || !canManageSettings) return;
       lastDialogTrigger = trigger;
       find('[data-message-settings-error]').hidden = true;
+      find('[data-message-settings-client]').checked = capability.enabled;
+      find('[data-message-settings-support]').checked = capability.support_enabled;
       find('[data-message-settings-dialog]').showModal();
     }
 
     async function submitSettingsActivation(event) {
       event.preventDefault();
-      if (!isActive() || !canManageSettings || capability.enabled) return;
+      if (!isActive() || !canManageSettings) return;
       const submit = find('[data-message-settings-submit]');
       const errorNode = find('[data-message-settings-error]');
       submit.disabled = true;
       errorNode.hidden = true;
       try {
-        const result = await bridge.setCapability({ enabled:true, supportEnabled:false });
+        const enabled = find('[data-message-settings-client]').checked;
+        const supportEnabled = find('[data-message-settings-support]').checked;
+        const result = await bridge.setCapability({ enabled,supportEnabled });
         if (!isActive()) return;
-        if (result?.enabled !== true || result?.support_enabled === true) throw new Error('message_activation_unconfirmed');
+        if (result?.enabled !== enabled || result?.support_enabled !== supportEnabled) throw new Error('message_activation_unconfirmed');
         capability = result;
         closeDialog(find('[data-message-settings-dialog]'));
         await initialize();
@@ -744,11 +788,31 @@
 
     listen(root, 'click', event => {
       if (!isActive()) return;
+      const kind = event.target.closest('[data-message-kind]');
+      if (kind) {
+        conversationKind = kind.dataset.messageKind; selectedId = ''; messages = []; afterSequence = 0; beforeSequence = null;
+        workspace.dataset.mobilePane = 'list'; renderConversationList(); renderThreadHeader(); renderTimeline();
+        return;
+      }
+      const supportOperation = event.target.closest('[data-message-claim],[data-message-resolve]');
+      if (supportOperation && actorKind === 'support' && selectedId) {
+        supportOperation.disabled = true;
+        const operation = supportOperation.hasAttribute('data-message-claim') ? 'claim' : 'resolve';
+        const operationKey = `${operation}:${selectedId}`;
+        if (!pendingSupportOperations.has(operationKey)) pendingSupportOperations.set(operationKey,core.createRequestId());
+        void bridge[operation]({conversationId:selectedId,requestId:pendingSupportOperations.get(operationKey)}).then(() => {
+          pendingSupportOperations.delete(operationKey); return loadConversations();
+        }).catch(() => {
+          if (isActive()) setNotice('Действие не подтверждено', 'Обновите обращение. Для завершения сначала отправьте ответ пользователю.');
+        }).finally(() => {supportOperation.disabled=false;});
+        return;
+      }
       const conversation = event.target.closest('[data-message-conversation]');
       if (conversation) {
         selectedId = conversation.dataset.messageConversation;
         messages = [];
         afterSequence = 0;
+        beforeSequence = null;
         workspace.dataset.mobilePane = 'thread';
         renderConversationList();
         renderThreadHeader();
@@ -756,6 +820,8 @@
         return;
       }
       const retry = event.target.closest('[data-message-retry]');
+      if (event.target.closest('[data-message-more-conversations]')) { void loadConversations({more:true}); return; }
+      if (event.target.closest('[data-message-older]')) { void loadTimeline({older:true}); return; }
       if (retry) { void retryMessage(retry.dataset.messageRetry); return; }
       const action = event.target.closest('[data-message-action]');
       if (action) { void prepareMessageAction(action.dataset.messageAction, action); return; }
@@ -765,7 +831,7 @@
       if (support) { openSupport(support); return; }
       const enable = event.target.closest('[data-message-enable]');
       if (enable) { openSettingsActivation(enable); return; }
-      if (event.target.closest('[data-message-reload]')) { void loadConversations(); return; }
+      if (event.target.closest('[data-message-reload]')) { void initialize(); return; }
       if (event.target.closest('[data-message-back]')) {
         workspace.dataset.mobilePane = 'list';
         [...listNode.querySelectorAll('[data-message-conversation]')].find(node => node.dataset.messageConversation === selectedId)?.focus();
@@ -782,39 +848,68 @@
     listen(find('[data-message-search]'), 'input', event => {
       clearTimeout(callbacks.get('search'));
       query = event.target.value.trim().toLocaleLowerCase('ru-RU');
+      listExpanded = false;
       renderConversationList();
-      callbacks.set('search', setTimeout(() => { void loadConversations(); }, 300));
+      callbacks.set('search', setTimeout(() => { void loadConversations({keepSelection:false}); }, 300));
     });
     listen(find('[data-message-unread]'), 'change', event => { unreadOnly = event.target.checked; renderConversationList(); });
     const onlineHandler = () => { setConnection('loading', 'Восстанавливаем связь…'); void loadConversations().then(flushOutbox); };
     const offlineHandler = () => { setConnection('offline', 'Нет сети'); setNotice('Работаем без сети', 'Новое сообщение останется в очереди на этом устройстве до повторной отправки.'); };
-    const sessionResetHandler = () => { outbox.clear(); destroy(); };
+    const sessionResetHandler = () => { outbox.clear(); destroy(); root.innerHTML = ""; };
     listen(global, 'online', onlineHandler);
     listen(global, 'offline', offlineHandler);
     listen(global, 'minuta:provider-session-reset', sessionResetHandler);
     if (options.signal) listen(options.signal, 'abort', destroy);
 
-    return Object.freeze({
+    const controller = Object.freeze({
       initialize,
       isActive,
-      reload:() => loadConversations(),
+      reload:() => initialize(),
       async openBooking(bookingId) {
         if (!isActive() || actorKind !== 'provider' || !core.identifier(bookingId) || capability.enabled !== true) return false;
         const opened = await bridge.openConversation({ bookingCode:bookingId, requestId:core.createRequestId() });
         if (!isActive()) return false;
         const conversationId = core.identifier(opened?.conversation_id || opened?.id);
         if (!conversationId) throw new Error('conversation_open_unconfirmed');
-        await loadConversations({ keepSelection:false });
+        const refreshed = await loadConversations({ keepSelection:false });
+        if (!isActive()) return false;
+        // An existing acknowledged dialog may be older than the first page.
+        // Find real metadata using the current read API; the visible list's
+        // query/cursor stays intact and the ACK never becomes a fake card.
+        if (!conversations.some(item => item.id === conversationId)) {
+          let cursor = refreshed && !query ? conversationCursor : null;
+          const seen = new Set();
+          let search = !refreshed || Boolean(query) || Boolean(cursor);
+          while (search && isActive()) {
+            const key = JSON.stringify(cursor);
+            if (seen.has(key)) break;
+            seen.add(key);
+            const response = await bridge.listConversations({ query:'', beforeActivity:cursor?.before_activity || null, beforeId:cursor?.before_id || null });
+            if (!isActive()) return false;
+            const target = response.items.find(item => item.id === conversationId);
+            if (target) {
+              conversations = [...conversations, target];
+              listExpanded = true;
+              break;
+            }
+            cursor = response.next_cursor;
+            search = Boolean(cursor);
+          }
+        }
         return this.select(conversationId);
       },
       select:conversationId => {
         if (!isActive()) return false;
         if (!conversations.some(item => item.id === conversationId)) return false;
-        selectedId = conversationId; renderConversationList(); renderThreadHeader(); void loadTimeline({ focus:true }); return true;
+        selectedId = conversationId; conversationKind = selectedConversation().kind; messages = []; afterSequence = 0; beforeSequence = null;
+        workspace.dataset.mobilePane = 'thread';
+        renderConversationList(); renderThreadHeader(); void loadTimeline({ focus:true }); return true;
       },
+      clearSession:() => outbox.clear(),
       destroy,
       snapshot:() => ({ capability:{ ...capability }, conversationCount:conversations.length, selectedId, messageCount:messages.length, outbox:outbox.list() })
     });
+    return controller;
   }
 
   async function mount(options = {}) {
@@ -831,24 +926,40 @@
     providerMounts.set(root, entry);
     try {
       const bridge = options.bridge || createProviderBridge(options);
+      const session = options.db?.auth?.getSession ? await options.db.auth.getSession() : null;
+      if (!isCurrent()) return null;
+      const actorId = core.identifier(session?.data?.session?.user?.id || options.userId) || (options.bridge ? 'preview' : '');
+      if (!actorId) throw new Error('authentication_required');
       const controller = createMessageCenter({
         ...options,
         root,
         bridge,
         isCurrent,
         actorKind:'provider',
-        scope:`provider:${options.organizationId || 'unknown'}`,
+        scope:`provider:${actorId}:${options.organizationId || 'unknown'}`,
         bookingReturnUrl:'provider.html?section=bookings'
       });
       entry.controller = controller;
       await controller.initialize();
       if (!isCurrent() || !controller.isActive()) { controller.destroy(); return null; }
+      if (options.db?.rpc && session?.data?.session?.user?.id) {
+        void (async () => {
+          const {data,error} = await options.db.rpc('get_minuta_support_capability_v1', {});
+          if (error || data?.enabled !== true || !controller.isActive()) return;
+          const links = root.querySelector('.message-center-context-links');
+          if (!links) return;
+          const link = document.createElement('a');
+          link.href = 'support.html';
+          link.textContent = 'Обращения пользователей';
+          links.append(link);
+        })().catch(() => { /* The operator entry is optional for ordinary providers. */ });
+      }
       return controller;
     } catch (error) {
       entry.controller?.destroy();
       if (!isCurrent()) return null;
       root.classList.add('message-center');
-      root.innerHTML = '<div class="message-center-error"><div><strong>Сообщения пока недоступны</strong><p>Контекст организации или схема v162 не подтверждены. Остальные разделы продолжают работать.</p></div></div>';
+      root.innerHTML = '<div class="message-center-error"><div><strong>Сообщения пока недоступны</strong><p>Не удалось подтвердить доступ к сообщениям. Остальные разделы продолжают работать.</p></div></div>';
       return null;
     }
   }
