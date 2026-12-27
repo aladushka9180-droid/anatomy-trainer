@@ -99,22 +99,24 @@
     return { provider:'vk', redirect:url.href };
   }
 
-  async function start(db, key, mode, page) {
+  async function start(db, key, mode, page, userId) {
     const provider = definition(key);
     const context = mode === 'client-login' ? 'client' : 'provider';
     if (!enabled(key, context)) throw new Error('social_provider_disabled');
     if (!navigator.onLine) throw new Error('social_auth_offline');
     if (String(key).toLowerCase() === 'vk') return startVkClientLogin(page);
-    const attempt = saveFlow(key, mode);
+    const attempt = saveFlow(key, mode, mode==='provider-link' ? {userId} : {});
     const options = { redirectTo:callbackUrl(page) };
-    const result = mode === 'provider-link'
-      ? await db.auth.linkIdentity({ provider:provider.id, options })
-      : await db.auth.signInWithOAuth({ provider:provider.id, options });
-    if (result.error) {
+    try {
+      const result = mode === 'provider-link'
+        ? await db.auth.linkIdentity({ provider:provider.id, options })
+        : await db.auth.signInWithOAuth({ provider:provider.id, options });
+      if (result.error) throw result.error;
+      return result.data;
+    } catch (error) {
       if (activeFlowAttempt === attempt) clearFlow();
-      throw result.error;
+      throw error;
     }
-    return result.data;
   }
 
   function vkCallbackPayload(search = location.search) {

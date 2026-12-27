@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const read = file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
+const source = read('provider.js');
+const start = source.indexOf('  const social = window.MinutaSocialAuth, flow = social?.flow();');
+const end = source.indexOf('  const loginHint =',start);
+assert.ok(start>0 && end>start);
+const check = source.indexOf('  if (currentUser && !localSessionOnly && flow?',start);
+assert.ok(check>start && end>check);
+const finish = new vm.Script('{'+source.slice(start,source.indexOf('\n',start))+source.slice(check,end)+'}');
+const store = new Map(), messages = [];
+const context = vm.createContext({
+  window:{MINUTA_CONFIG:{socialAuthProviders:{telegram:true}}},
+  navigator:{onLine:true}, location:{href:'https://fixture.invalid/provider.html'}, URL,
+  sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
+  notify:msg=>messages.push(msg)
+});
+vm.runInContext(read('social-auth.js'),context);
+const auth = context.window.MinutaSocialAuth;
+const db = {auth:{
+  linkIdentity:async ({provider})=>{assert.equal(provider,'custom:telegram');return {data:{}};},
+  signInWithOAuth:async()=>{throw Error('wrong method');}
+}};
+const link = ()=>auth.start(db,'telegram','provider-link','provider.html?view=settings','primary');
+for (const [id,linked,ok] of [['primary',true,true],['primary',false,false],['other',true,false]]) {
+  await link();
+  context.currentUser={id,identities:linked?[{provider:'custom:telegram'}]:[]};
+  context.localSessionOnly=true;
+  finish.runInContext(context);
+  assert.equal(messages.length,0);
+  assert.equal(auth.flow().userId,'primary');
+  context.localSessionOnly=false;
+  finish.runInContext(context);
+  assert.equal(messages.length,1);
+  assert.equal(messages.pop()==='Telegram привязан',ok);
+  assert.equal(auth.flow(),null);
+}
+db.auth.linkIdentity=async()=>{throw Error('network');};
+await assert.rejects(link,/network/);
+assert.equal(auth.flow(),null);
+const init = source.slice(source.indexOf('let recoveryMode, socialError;'),source.indexOf('\n}',source.indexOf('let recoveryMode, socialError;'))+2);
+for (const [search,hash,expected] of [
+  ['?social_auth=1','#error_code=identity_already_exists',false],
+  ['?social_auth=1','#error_code=access_denied',false],
+  ['','#error_code=otp_expired',true],
+  ['?social_auth=1','#type=recovery',true],
+  ['','',false]
+]) {
+  const recover = vm.runInNewContext(init+'\nrecoveryMode',{URLSearchParams,location:{search,hash}});
+  assert.equal(recover,expected);
+}
+console.log('PASS verified return, missing identity, switched user, cached session, SDK rejection and recovery routing');

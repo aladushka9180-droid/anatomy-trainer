@@ -55,10 +55,10 @@
 <div id="providerSocialOptions" hidden>
 <div class="auth-divider"><span>или через</span></div>
 <div class="social-auth-buttons" aria-label="Вход через внешний аккаунт">
-<button class="social-auth-button social-auth-telegram" type="button" data-social-auth-login data-social-auth-provider="telegram" disabled><span class="social-auth-mark">➤</span><strong>Telegram</strong><small data-social-auth-state>Не подключён</small></button>
-<button class="social-auth-button social-auth-yandex" type="button" data-social-auth-login data-social-auth-provider="yandex" disabled><span class="social-auth-mark">Я</span><strong>Яндекс ID</strong><small data-social-auth-state>Не подключён</small></button>
+<button class="social-auth-button social-auth-telegram" type="button" data-social-auth-login data-social-auth-provider="telegram" disabled><span class="social-auth-mark">➤</span><strong>Telegram</strong><small data-social-auth-state></small></button>
+<button class="social-auth-button social-auth-yandex" type="button" data-social-auth-login data-social-auth-provider="yandex" disabled><span class="social-auth-mark">Я</span><strong>Яндекс ID</strong><small data-social-auth-state></small></button>
 </div>
-<p class="social-auth-hint" id="providerSocialAuthStatus">Перед первым входом привяжите нужный аккаунт в настройках кабинета.</p>
+<p class="social-auth-hint" id="providerSocialAuthStatus">Telegram можно привязать к своему кабинету.</p>
 </div>
     <div id="providerPhoneOptions" hidden>
         <div class="auth-divider"><span>или по номеру</span></div>
@@ -1873,14 +1873,14 @@
               </form>
               <details class="security-more-methods">
                 <summary>Дополнительно: другие способы входа</summary>
-              <section class="provider-social-link" aria-labelledby="providerSocialLinkTitle">
-                <div><strong id="providerSocialLinkTitle">Внешние аккаунты</strong><p>Привяжите их один раз, чтобы затем входить без пароля. Недоступная кнопка означает, что этот способ входа ещё не подключён администратором Eldion Pro.</p></div>
-                <div class="social-auth-link-list" id="providerSocialLinkList">
-                  <button type="button" data-social-auth-link data-social-auth-provider="telegram" disabled><span>Telegram</span><small data-social-auth-state>Не подключён</small></button>
-                  <button type="button" data-social-auth-link data-social-auth-provider="yandex" disabled><span>Яндекс ID</span><small data-social-auth-state>Не подключён</small></button>
-                </div>
-                <p class="form-error" id="providerSocialLinkError" role="alert" hidden></p>
-              </section>
+<section class="provider-social-link" aria-labelledby="providerSocialLinkTitle">
+<div><strong id="providerSocialLinkTitle">Внешние аккаунты</strong><p>Привяжите аккаунт для входа без пароля.</p></div>
+<div class="social-auth-link-list" id="providerSocialLinkList">
+<button type="button" data-social-auth-link data-social-auth-provider="telegram" disabled><span>Telegram</span><small data-social-auth-state></small></button>
+<button type="button" data-social-auth-link data-social-auth-provider="yandex" disabled><span>Яндекс ID</span><small data-social-auth-state></small></button>
+</div>
+<p class="form-error" id="providerSocialLinkError" role="alert" hidden></p>
+</section>
               <section class="provider-phone-link" aria-labelledby="providerPhoneLinkTitle">
                 <div><strong id="providerPhoneLinkTitle">Вход по телефону</strong><p id="providerLinkedPhone">Телефон не привязан</p></div>
                 <form id="providerPhoneLinkForm" novalidate>
