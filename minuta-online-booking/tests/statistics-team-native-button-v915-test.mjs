@@ -49,7 +49,9 @@ try {
     assert.equal(await page.locator('#reportPerformerFilter').inputValue(), 'master-1');
     assert.equal(await page.evaluate(() => window.teamSelectionCount), 3);
     await page.locator('[data-report-team-metric="payroll"]').click();
-    assert.match(await row.innerText(), /Схема начисления не задана/);
+    assert.match(await row.innerText(), /Нет данных за период/);
+    assert.match(await page.locator('#reportTeamMetricNote').innerText(), /Начислено за период.*Выплаты не вычитаются/);
+    assert.doesNotMatch(await page.locator('#reportPerformersList').innerText(), /Схема начисления не задана/);
     assert.doesNotMatch(await row.innerText(), /Настройте начисление/);
     await page.locator('#reportPerformerFilter').selectOption('all');
     await row.click();

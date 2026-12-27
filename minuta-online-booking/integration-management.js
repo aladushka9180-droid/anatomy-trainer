@@ -89,6 +89,13 @@
     let revision = 0;
     let contextRevision = 0;
     let bound = false;
+    let pendingRetry = null;
+    function releaseRetry() {
+      if (!pendingRetry) return;
+      pendingRetry.button.disabled = false;
+      pendingRetry.button.textContent = 'Повторить';
+      pendingRetry = null;
+    }
     const pendingSaves = new Map();
     const saving = new Map();
     let verification = Promise.resolve();
@@ -163,6 +170,16 @@
       const organizationId = organization.id;
       PROVIDERS.forEach(provider => {
         const testing = testingConnections(provider);
+        const account = draftValues[provider]?.trim();
+        const key = pendingKey(organizationId, provider, account);
+        const pending = pendingSaves.get(key);
+        if (pending && !saving.has(provider) && testing.some(item =>
+          item.connectionId === pending.connectionId && item.externalAccountId === account)) {
+          pendingSaves.delete(key);
+          selectConnection(provider, pending.connectionId, organizationId);
+          selectionReady[provider] = true;
+          return;
+        }
         const ids = testing.map(item => item.connectionId);
         if (!selectionReady[provider] || !ids.includes(selected[provider])) {
           const stored = selectionReady[provider] ? null : restoreSelection(organizationId, provider);
@@ -495,6 +512,7 @@
       if (!organizationChanged && saving.size) return;
       revision += 1;
       contextRevision += 1;
+      releaseRetry();
       organization = nextOrganization;
       payload = null;
       available = organization ? null : false;
@@ -518,6 +536,7 @@
     function reset() {
       revision += 1;
       contextRevision += 1;
+      releaseRetry();
       organization = null;
       payload = null;
       available = false;
@@ -779,6 +798,10 @@
           select.value = selected[provider] || '';
           return;
         }
+        if (draftValues[provider] !== null && !global.confirm?.('ID филиала не сохранён. Отменить правку и выбрать другое соединение?')) {
+          select.value = selected[provider] || '';
+          return;
+        }
         selectConnection(provider, select.value, organization?.id);
         renderProvider(provider);
       });
@@ -789,7 +812,17 @@
         const provider = card?.dataset.providerIntegration;
         if (PROVIDERS.includes(provider)) toggleContour(provider);
       });
-      $('#reloadProviderIntegrations')?.addEventListener('click', () => { void load(); });
+      const retry = $('#reloadProviderIntegrations');
+      retry?.addEventListener('click', async () => {
+        if (pendingRetry || retry.disabled || !organization || !manager()) return;
+        const attempt = { button:retry, context:contextRevision };
+        pendingRetry = attempt;
+        retry.disabled = true;
+        retry.textContent = 'Загружаем…';
+        try { await load(); } finally {
+          if (pendingRetry === attempt && attempt.context === contextRevision) releaseRetry();
+        }
+      });
     }
 
     return { bind, load, setOrganization, reset };

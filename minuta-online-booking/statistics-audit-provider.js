@@ -417,8 +417,9 @@ function renderReportUtmFunnel() {
 // S10 optional override: loadReportUtmFunnel
 async function loadReportUtmFunnel(range) {
   const organizationId = reportOrganizationId();
+  if (reportDataSource === 'demo' || !organizationId || !currentUser?.id
+      || (window.MinutaStatisticsBranchRuntime?.enabled && !reportOrganization()?.current_role)) return;
   const key = reportSessionKey(organizationId, range.start, range.end, 'utm');
-  if (reportDataSource === 'demo' || !organizationId || !currentUser) return;
   if (!navigator.onLine) { reportUtmFunnelState = { key, status:'offline', data:null }; renderReportUtmFunnel(); return; }
   if (reportUtmFunnelState.key === key && ['loading','ready','unavailable'].includes(reportUtmFunnelState.status)) { renderReportUtmFunnel(); return; }
   const userId = currentUser.id;
@@ -472,8 +473,13 @@ function reportHeatmapAvailability(range, bands) {
 
 // S10 optional override: loadReportEvents
 async function loadReportEvents(range) {
-  const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId(),key=reportSessionKey(organizationId,range.start,range.end);
-  if(!organizationId||!currentUser||!navigator.onLine){renderReportEvents(reportEventState.key===key?reportEventState.rows:[]);return;}if(reportEventState.key===key&&reportEventState.status==='ready'){renderReportEvents(reportEventState.rows);return;}
+  const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId();
+  if (!organizationId || !userId || (window.MinutaStatisticsBranchRuntime?.enabled && !reportOrganization()?.current_role)) {
+    renderReportEvents([]);
+    return;
+  }
+  const key=reportSessionKey(organizationId,range.start,range.end);
+  if(!navigator.onLine){renderReportEvents(reportEventState.key===key?reportEventState.rows:[]);return;}if(reportEventState.key===key&&reportEventState.status==='ready'){renderReportEvents(reportEventState.rows);return;}
   if (reportEventState.key===key && (reportEventState.status==='loading'||reportEventState.retryAfter>Date.now())) return;
   const request=reportEventState={key,rows:[],status:'loading'};
   const rows=[];let error=null;const pageSize=500,maxRows=100000;
@@ -846,7 +852,7 @@ async function loadReportEvents(range) {
     });
     const metricNotes = {
       revenue:'Фактически полученная оплата за состоявшиеся визиты.',
-      payroll:'Сумма к выплате по настроенной схеме начисления.',
+      payroll:'Начислено за период с учётом премий и удержаний. Выплаты не вычитаются.',
       visits:'Количество состоявшихся визитов.',
       hours:'Время состоявшихся визитов: фактическое, а если оно не указано — плановое.',
       efficiency:'Полученная оплата за час учтённого времени: фактического, а если оно не указано — планового.'
@@ -881,8 +887,8 @@ async function loadReportEvents(range) {
       const revenue = Math.max(0, Number(row.revenue_rub) || 0);
       const average = row.payment_known_visits ? revenue / row.payment_known_visits : null;
       const width = item.value === null ? 0 : Math.max(item.value > 0 ? 3 : 0, Math.round((item.value || 0) / maximum * 100));
-      if (personalSelected) return `<article class="report-personal-result"><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Сотрудник')}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Схема начисления не задана</small>' : ''}</span></article>`;
-      return `<button class="report-performer-row${showLeader && index === 0 && item.value !== null ? ' is-leader' : ''}" type="button" data-report-performer="${escapeHtml(String(row.performer_id || ''))}" aria-label="Открыть статистику сотрудника ${escapeHtml(row.performer_name || 'Мастер')}"><span class="report-team-rank">${index + 1}</span><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Мастер')}${showLeader && index === 0 && item.value !== null ? '<em>Лидер</em>' : ''}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-team-bar" aria-hidden="true"><i style="width:${width}%"></i></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Схема начисления не задана</small>' : ''}</span><span class="report-team-arrow" aria-hidden="true">→</span></button>`;
+      if (personalSelected) return `<article class="report-personal-result"><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Сотрудник')}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Нет данных за период</small>' : ''}</span></article>`;
+      return `<button class="report-performer-row${showLeader && index === 0 && item.value !== null ? ' is-leader' : ''}" type="button" data-report-performer="${escapeHtml(String(row.performer_id || ''))}" aria-label="Открыть статистику сотрудника ${escapeHtml(row.performer_name || 'Мастер')}"><span class="report-team-rank">${index + 1}</span><span class="report-team-person"><strong>${escapeHtml(row.performer_name || 'Мастер')}${showLeader && index === 0 && item.value !== null ? '<em>Лидер</em>' : ''}</strong><small>${visits} ${reportVisitWord(visits)} · ${clients} ${reportClientWord(clients)} · ${reportHours(minutes)} · ${average === null ? 'Нет данных об оплате' : `${money(Math.round(average))}/визит с данными`}</small></span><span class="report-team-bar" aria-hidden="true"><i style="width:${width}%"></i></span><span class="report-performer-value"><b>${escapeHtml(metricLabel(item.value, row))}</b>${reportTeamMetric === 'payroll' && item.value === null ? '<small>Нет данных за период</small>' : ''}</span><span class="report-team-arrow" aria-hidden="true">→</span></button>`;
     }).join('');
     holder.querySelectorAll('[data-report-performer]').forEach(row => {
       const select = () => { const control = $('#reportPerformerFilter'); if (!control) return; control.value = row.dataset.reportPerformer; control.dispatchEvent(new Event('change', { bubbles:true })); window.scrollTo({ top:$('#analyticsView')?.offsetTop || 0, behavior:'smooth' }); };
@@ -916,7 +922,7 @@ async function loadReportEvents(range) {
     const periods = scopeReady
       ? 'Учитываются перерыв после последнего завершённого визита и интервал после предыдущего обращения. Сроки задаются в настройках возврата клиентов. '
       : reportDataSource === 'demo' ? 'Для демо-данных сегмент возврата не рассчитывается. ' : 'Условия отбора станут доступны после загрузки сегмента. ';
-    setReportText('#reportRetentionConditions', `${branchRecord ? 'Визиты — в выбранном филиале; согласие, интервал после обращения и предстоящая запись — во всей организации. ' : ''}${periods}Нужны согласие на обращение и отсутствие предстоящей записи. Сообщения не отправляются автоматически.`);
+    setReportText('#reportRetentionConditions', `${branchRecord ? 'Визиты — в выбранном филиале; согласие, интервал после обращения и предстоящая запись — во всей организации. ' : ''}${periods}Нужны согласие на обращение и отсутствие предстоящей записи. Отметки об отправке ставят вручную. Они не подтверждают доставку. Сообщения не отправляются автоматически.`);
     if (!scopeReady) {
       ['#reportRetentionEligible','#reportRetentionRegular','#reportRetentionPrepared','#reportRetentionSent','#reportRetentionUnknownConsent'].forEach(selector => setReportText(selector, '—'));
       panel?.classList.remove('is-empty');
@@ -930,6 +936,9 @@ async function loadReportEvents(range) {
       return;
     }
     const deliveries = Array.isArray(payload?.deliveries) ? payload.deliveries : [];
+    if (note && !branchRecord && deliveries.length === 100) {
+      note.textContent = 'Вся организация · визиты за всё время, для всех сотрудников. Сообщения — последние 100 по дате подготовки.';
+    }
     const eligible = selection.segments.eligible.length;
     const regular = selection.segments.regular.length;
     const prepared = deliveries.filter(item => ['prepared', 'draft'].includes(String(item.status || '').toLowerCase())).length;
@@ -997,7 +1006,9 @@ async function loadReportEvents(range) {
     });
   }
   const audit = MinutaStatisticsAuditUI.create({ document,
-    getScope:() => ({ session:sessionGeneration, branchToken:window.MinutaStatisticsBranchRuntime?.enabled ? window.MinutaStatisticsBranchRuntime.token : '', organization:reportOrganizationId(),
+    getScope:() => window.MinutaStatisticsBranchRuntime?.enabled
+      && (!currentUser?.id || !reportOrganizationId() || !reportOrganization()?.current_role) ? null
+      : ({ session:sessionGeneration, branchToken:window.MinutaStatisticsBranchRuntime?.enabled ? window.MinutaStatisticsBranchRuntime.token : '', organization:reportOrganizationId(),
       organizationName:reportOrganization()?.display_name || reportOrganization()?.name || '',
       role:reportOrganization()?.current_role || '',
       locations:(reportOrganization()?.locations || []).map(item => ({ id:String(item.id || ''), name:String(item.name || '') })),

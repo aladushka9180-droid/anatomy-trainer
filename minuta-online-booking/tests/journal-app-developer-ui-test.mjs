@@ -5,8 +5,8 @@ const source = readFileSync(new URL('../journal-app-developer-ui.js', import.met
 const plain = v => JSON.parse(JSON.stringify(v));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flood = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
-function load() {
-  const context = vm.createContext({ window:{}, URL });
+function load(changes) {
+  const context = vm.createContext({ window:{MinutaJournalAppsUI:changes}, URL });
   vm.runInContext(source, context);
   return context.window.MinutaJournalAppsDeveloperUI;
 }
@@ -24,7 +24,7 @@ const DEV = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const APP = { id:'app-1', title:'Тестовый инструмент', url:'https://app.invalid/view', origin:'https://app.invalid', slots:['journal'], enabled:true };
 function fixture(opt = {}) {
   const options = { allowed:true, confirm:true, handler:null, ...opt };
-  const api = load(), doc = makeDoc(), calls = [], confirmations = [];
+  const api = load(options.changes), doc = makeDoc(), calls = [], confirmations = [];
   let scope = { organizationId:'A', userId:'owner', generation:1, role:'owner' };
   const db = { async rpc(name, params) { calls.push({ name, params }); if (options.handler) return options.handler(name, params); throw Error('Unexpected RPC ' + name); } };
   const aHost = doc.createElement('div'), rHost = doc.createElement('div');
@@ -241,3 +241,22 @@ function fixture(opt = {}) {
 }
 
 console.log('Developer screen: hidden without migration, owner assign/revoke with confirmation and origin drift, refusals, scoped report with local period check, cache refresh and scope invalidation PASS');
+
+{
+  let listener,finish,read=0;
+  const f=fixture({changes:{onChange(fn){listener=fn;return ()=>{listener=null;};}},handler(name,p){
+    if(name==='get_minuta_journal_app_developer_reports_v234')return {data:{apps:[]}};
+    if(name==='get_minuta_journal_apps_v209'){
+      if(++read===1)return new Promise(resolve=>{finish=resolve;});
+      return {data:{organization_id:'A',apps:[{...APP,title:'Новое название'}]}};
+    }
+    if(name==='list_minuta_journal_app_developers_v234')return {data:{organization_id:'A',app_id:p.p_app,origin:APP.origin,developers:[]}};
+    throw Error(name);
+  }});
+  f.assignments.setContext();await flood();
+  listener();listener();finish({data:{organization_id:'A',apps:[APP]}});await flood();
+  assert.equal(read,2);
+  assert.match(f.aSelect.children[0].textContent,/Новое название/);
+  assert.match(f.aList.children[0].textContent,/Новое название/);
+  f.assignments.destroy();assert.equal(listener,null);
+}

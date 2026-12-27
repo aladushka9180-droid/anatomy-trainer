@@ -12,6 +12,7 @@ for (const file of ['provider.js','statistics-audit-provider.js']) {
     const queue=[];
     const rpc = (name,args)=>new Promise((resolve,reject)=>queue.push({name,args,resolve,reject}));
     const box={
+      window:{},
       reportSessionKey:(...parts)=>parts.join(':'),reportOrganizationId:()=>'org',
       reportCanViewTeam:true,reportUsesScopedBookings:()=>true,currentUser:{id:'u'},sessionGeneration:1,
       navigator:{onLine:true},sessionIsCurrent:(user,g)=>user===box.currentUser.id&&g===box.sessionGeneration,

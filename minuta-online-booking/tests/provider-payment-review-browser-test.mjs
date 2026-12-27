@@ -253,6 +253,15 @@ try {
       await page.evaluate(id=>reviewController.setOrganization({id,current_role:'owner'}), organizationId);
       assert.equal(await fiscal.isChecked(), true);
       assert.match(await page.locator('#paymentSoftSaveHint').innerText(), /несохранённые/);
+      await page.evaluate(id=>{
+        window.holdReviewRead=true;
+        window.refreshing=reviewController.setOrganization({id,current_role:'owner'});
+      },organizationId);
+      await page.waitForFunction(()=>typeof window.finishReviewRead==='function');
+      assert.equal(await save.isDisabled(),true);
+      assert.match(await page.locator('#paymentSoftSaveHint').innerText(),/Обновляем/);
+      await page.evaluate(()=>{window.finishReviewRead();delete window.finishReviewRead;return window.refreshing;});
+      assert.equal(await save.isEnabled(),true);
       await page.evaluate(()=>{window.holdReviewRead=true});
       await save.click();
       await page.waitForFunction(()=>typeof window.finishReviewRead==='function');

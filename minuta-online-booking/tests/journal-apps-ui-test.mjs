@@ -8,7 +8,7 @@ context.window.removeEventListener=(type,fn)=>{if(type==='message'){const index=
 const fireWin=(data,source)=>{for(const fn of [...winListeners])fn({data,source});};
 for(const file of ['journal-app-frames.js','journal-apps-ui.js'])vm.runInContext(readFileSync(new URL('../'+file,import.meta.url),'utf8'),context);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(allowed=true){
+function fixture(allowed=true,read=null,confirm=async()=>true){
  let scope={organizationId:'A',userId:'owner',generation:1,role:'owner'},finish;
  const nodes=[],calls=[];
  const doc={createElement(tag){const n={tag,children:[],listeners:{},attributes:{},value:'',checked:false,open:false,
@@ -16,8 +16,8 @@ function fixture(allowed=true){
    setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.listeners[k]=v;},remove(){this.removed=true;}};
    nodes.push(n);return n;}};
  const container=doc.createElement('div');container.ownerDocument=doc;
- const db={async rpc(name,params){calls.push({name,params});if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:scope.organizationId,can_manage:true,apps:[]}};return new Promise(resolve=>finish=resolve);}};
- const manager=context.window.MinutaJournalAppsUI.createManager({db,container,getScope:()=>scope,requireWrites:()=>allowed,async requestConfirmation(){return true;}});
+ const db={async rpc(name,params){calls.push({name,params});if(name==='get_minuta_journal_apps_v209'&&read)return read();if(name==='get_minuta_journal_apps_v209')return{data:{organization_id:scope.organizationId,can_manage:true,apps:[]}};return new Promise(resolve=>finish=resolve);}};
+ const manager=context.window.MinutaJournalAppsUI.createManager({db,container,getScope:()=>scope,requireWrites:()=>allowed,requestConfirmation:confirm});
  manager.setContext();
  return{manager,nodes,calls,finish:v=>finish(v),scope:v=>scope=v,panel:nodes.find(n=>n.tag==='details'),form:nodes.find(n=>n.tag==='form'),button:text=>nodes.find(n=>n.tag==='button'&&n.textContent===text),async load(){this.panel.open=true;this.panel.listeners.toggle();await tick();}};
 }
@@ -179,3 +179,31 @@ console.log('Journal apps slot visibility (hidden without enabled apps, shown wi
  plain.controller.destroy();
 }
 console.log('Journal apps event relay (explicit use/error only, approved app id, dedupe, failure isolation, teardown) PASS');
+
+{
+ let revision=1,fail=false,accept=false;
+ const app={...appRow('app',['journal'],false),id:'10000000-0000-4000-8000-000000000001'};
+ const read=()=>fail?{error:{code:'42501'}}:{data:{organization_id:'A',can_manage:true,apps:[{...app,revision}]}};
+ const f=fixture(true,read,async()=>accept);await f.load();
+ const edit=()=>f.nodes.filter(n=>n.textContent==='Изменить').at(-1);
+ const title=f.nodes.find(n=>n.tag==='input'&&!n.attributes.type);
+ const reload=async()=>{f.button('Обновить список').listeners.click();await tick();};
+ const submit=()=>f.form.listeners.submit({preventDefault(){}});
+ edit().listeners.click();title.value='Local draft';
+ await submit();assert.equal(edit().disabled,true);
+ f.finish({error:{code:'40001'}});await tick();
+ assert.equal(title.disabled,true);
+ revision=2;await reload();assert.equal(title.value,'Local draft');
+ await submit();assert.equal(f.calls.length,3,'Conflict cancellation must not write');
+ accept=true;await submit();assert.equal(f.calls[3].params.p_revision,2);
+ assert.equal(f.calls[3].params.p_title,'Local draft');
+ fail=true;f.finish({data:{organization_id:'A',id:app.id,revision:3}});await tick();
+ assert.equal(edit().disabled,true);assert.equal(title.disabled,true);
+ assert.match(f.nodes.find(n=>n.attributes.role==='status').textContent,/сохранено.*устарел/);
+ await submit();assert.equal(f.calls.length,5);
+ fail=false;revision=3;await reload();assert.equal(edit().disabled,false);
+ edit().listeners.click();title.value='Keep me';fail=true;await reload();
+ assert.equal(edit().disabled,true);assert.equal(title.disabled,true);
+ fail=false;await reload();assert.equal(title.value,'Keep me');assert.equal(title.disabled,false);
+ f.manager.destroy();
+}

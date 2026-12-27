@@ -107,6 +107,13 @@
     let selectedClient = null;
     let cardAccessDenied = false;
     let accessRead = null;
+    let visitsChanged = false;
+    let suspendedOrganizationId = null;
+    let expiryTimer;
+    function captureVisitChange() {
+      const scope = scopeRevision;
+      return () => { if (scope === scopeRevision) visitsChanged = true; };
+    }
     let writing = false;
     let automaticRewardTitle = false;
     let softView = null, editing = null;
@@ -175,7 +182,10 @@
       accountsByClient = new Map((payload?.accounts || []).map(item => [item.client_account_id,item]));
       pendingByClient = new Map();
       for (const reward of payload?.rewards || []) {
-        if (reward.status === 'pending' && !pendingByClient.has(reward.client_account_id)) pendingByClient.set(reward.client_account_id,reward);
+        if (reward.status !== 'pending') continue;
+        const id = reward.client_account_id;
+        if (!pendingByClient.has(id)) pendingByClient.set(id, []);
+        pendingByClient.get(id).push(reward);
       }
     }
     function pageControls(holder, kind, total, offset) {
@@ -309,13 +319,16 @@
     }
 
     function renderCard() {
+      if (expiryTimer != null) clearTimeout(expiryTimer);
+      expiryTimer = null;
+      $('#clientMilestoneRewards')?.remove?.();
       const card = $('#clientMilestoneCard');
       const orbit = $('#clientProfileOrbit');
       if (!card || !orbit) return;
       const allowed = !cardAccessDenied && organization?.id && (!organization.current_role || ['owner','admin'].includes(organization.current_role));
       const activeRule = Boolean(payload?.enabled && payload?.rule?.id);
-      if (!selectedClient || !allowed || availability !== 'ready' || (activeRule && !selectedClient.clientAccountId)) {
-        card.hidden = !selectedClient || !allowed;
+      if (!selectedClient || !allowed || visitsChanged || availability !== 'ready' || (activeRule && !selectedClient.clientAccountId)) {
+        card.hidden = !selectedClient || !allowed || visitsChanged;
         orbit.classList.remove('has-loyalty-progress');
         orbit.style.setProperty('--client-level-progress', '0turn');
         if (!orbit.classList.contains('has-session-frame')) orbit.removeAttribute('aria-label');
@@ -337,7 +350,11 @@
       const bar = $('#clientMilestoneProgress');
       if (bar) bar.hidden = !enabled;
       const account = accountByClient(selectedClient.clientAccountId);
-      const pending = pendingByClient.get(selectedClient.clientAccountId);
+      const now = Date.now();
+      const expires = row => row.expires_at ? Date.parse(row.expires_at) : Infinity;
+      const rewards = (pendingByClient.get(selectedClient.clientAccountId) || [])
+        .filter(row => expires(row) > now).sort((a,b) => expires(a) - expires(b));
+      const pending = selectedClient.clientAccountId && rewards[0];
       const target = integer(account?.goal_visits || payload?.rule?.goal_visits || 0);
       const progress = Math.min(target, Math.max(0, integer(account?.progress)));
       card.hidden = false;
@@ -347,16 +364,41 @@
       $('#clientMilestoneProgress')?.setAttribute('aria-valuemax', String(target || 1));
       $('#clientMilestoneProgress')?.setAttribute('aria-valuenow', String(progress));
       card.style.setProperty('--client-level-width', `${target ? Math.round(progress / target * 100) : 0}%`);
-      if (!enabled) {
+      if (!enabled && !pending) {
         $('#clientMilestoneText').textContent = 'Программа не включена';
         $('#clientMilestoneHint').textContent = 'Настройте цель, награду и срок примерно за минуту.';
         if (!orbit.classList.contains('has-session-frame')) orbit.setAttribute('aria-label', 'Программа лояльности не включена');
         return;
       }
       if (pending) {
-        $('#clientMilestoneText').textContent = `Награда доступна: ${rewardText(pending)}`;
-        $('#clientMilestoneHint').textContent = pending.expires_at ? `Использовать до ${dateText(pending.expires_at)}` : 'Без срока. Использование подтверждает мастер.';
-        if (!orbit.classList.contains('has-session-frame')) orbit.setAttribute('aria-label', `Награда доступна. ${rewardText(pending)}`);
+        const notice = enabled ? '' : 'Начисления отключены. ';
+        $('#clientMilestoneText').textContent = notice + `Награда доступна: ${rewardText(pending)}`;
+        const deadline = row => row.expires_at ? 'Использовать до ' + dateText(row.expires_at) : 'Без срока';
+        const terms = row => [row.reward_title !== rewardText(row) && row.reward_title, row.reward_terms].filter(Boolean).join('. ');
+        const hint = $('#clientMilestoneHint');
+        const info = terms(pending);
+        const more = rewards.length > 1 || info.length > 100;
+        hint.textContent = [!more && info, deadline(pending) + (pending.expires_at ? '' : '. Использование подтверждает мастер.')].filter(Boolean).join('. ');
+        if (hint.style) hint.style.overflowWrap = 'anywhere';
+        if (more && hint.parentElement?.append) {
+          const details = document.createElement('details');
+          details.id = 'clientMilestoneRewards';
+          details.style.overflowWrap = 'anywhere';
+          const summary = document.createElement('summary');
+          summary.textContent = rewards.length > 1 ? 'Все награды (' + rewards.length + ')' : 'Условия награды';
+          details.append(summary);
+          for (const row of rewards) {
+            const line = document.createElement('p');
+            line.textContent = [rewardText(row), terms(row), deadline(row)].filter(Boolean).join(' · ');
+            details.append(line);
+          }
+          hint.parentElement.append(details);
+        }
+        if (pending.expires_at) {
+          expiryTimer = setTimeout(renderCard, Math.min(2147483647, expires(pending) - now + 1));
+          expiryTimer?.unref?.();
+        }
+        if (!orbit.classList.contains('has-session-frame')) orbit.setAttribute('aria-label', notice + `Награда доступна. ${rewardText(pending)}`);
         return;
       }
       const remaining = Math.max(0, target - progress);
@@ -452,6 +494,7 @@
     async function load({ preserveSettings = false } = {}) {
       if (!organization?.id || !getCurrentUser()?.id) return false;
       const userId = getCurrentUser().id, generation = getSessionGeneration(), current = ++revision, organizationId = organization.id;
+      visitsChanged = false;
       availability = 'loading';
       $('#loyaltyLoading').hidden = false; $('#loyaltyUnavailable').hidden = true;
       try {
@@ -602,27 +645,48 @@
       document.addEventListener('submit',submit); document.addEventListener('click',click);
       document.addEventListener('input',input); document.addEventListener('change',change);
     }
-    function reset() { referrals?.reset();scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;setClient(null);automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
+    function reset() {
+      accessRead = null;
+      suspendedOrganizationId = null;
+      visitsChanged = false;
+      referrals?.reset();scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;setClient(null);automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
     async function setOrganization(next) {
+      // Losing access also invalidates an in-flight refresh of the same organization.
+      if (next?.id && !['owner','admin'].includes(next.current_role)
+          && (next.current_role || organization?.current_role || suspendedOrganizationId)) {
+        reset();
+        suspendedOrganizationId = next.id;
+        for (const id of ['loyaltyLoading','loyaltyUnavailable','loyaltyWorkspace']) {
+          const node = $('#' + id);
+          if (node) node.hidden = true;
+        }
+        for (const id of ['loyaltyBalancesList','loyaltyRewardsList','loyaltyLedgerList','loyaltyAdjustmentClient']) {
+          const node = $('#' + id);
+          if (node) node.innerHTML = '';
+        }
+        return false;
+      }
       if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) {
         scopeRevision+=1;
         setClient(null);
       }
       // Never reuse a pre-demotion reward when the card becomes accessible again.
-      if (accessRead?.scope === scopeRevision) return accessRead.promise;
+      if (!visitsChanged && accessRead?.scope === scopeRevision) return accessRead.promise;
       const regainedAccess = next?.id && next.id === organization?.id && ['owner','admin'].includes(next?.current_role)
         && !['owner','admin'].includes(organization?.current_role);
-      if (next?.id && organization?.id === next.id && payload && !regainedAccess) { organization=next; render(); return true; }
+      const refresh = regainedAccess || visitsChanged || (next?.id && next.id === suspendedOrganizationId);
+      suspendedOrganizationId = null;
+      if (next?.id && organization?.id === next.id && payload && !refresh) { organization=next; render(); return true; }
       clearAdjustmentPreview();
       organization=next || null; payload=null; indexPayload(); clientsOffset=0; rewardsOffset=0; editing=null; if (!organization?.id) { reset(); return false; }
-      if (!regainedAccess) return load();
+      if (!refresh) return load();
       const read = { scope:scopeRevision, promise:load() };
       accessRead = read;
       try { return await read.promise; }
       finally { if (accessRead === read) accessRead = null; }
     }
     function setClient(client) { selectedClient=client || null; renderCard(); }
-    return { bind,load,reset,setOrganization,setClient,get availability(){return availability;},get payload(){return payload;} };
+    return { bind,load,reset,setOrganization,setClient,captureVisitChange,get availability(){return availability;},get payload(){return payload;} };
   }
 
   window.MinutaLoyalty = { createController };
