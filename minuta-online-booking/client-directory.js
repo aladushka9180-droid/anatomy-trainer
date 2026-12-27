@@ -87,6 +87,7 @@
       root.innerHTML = `<div class="client-directory-toolbar"><button type="button" class="secondary-button" data-client-filters>Фильтры</button><span data-client-found role="status" aria-live="polite" hidden></span></div><div class="client-directory-chips"></div><dialog class="client-directory-dialog"><form><header><h3>Фильтры клиентов</h3><button type="button" class="secondary-button" data-client-close aria-label="Закрыть фильтры">×</button></header><label class="client-directory-sort">Сортировка<select data-client-sort>${Object.entries(sorts).map(([key,label]) => `<option value="${key}">${label}</option>`).join('')}</select></label><div class="client-directory-fields"></div><footer><button type="button" class="secondary-button" data-client-reset>Сбросить</button><button type="submit" class="primary" data-client-apply>Показать клиентов</button></footer></form></dialog>`;
       const dialog = root.querySelector('dialog');
       const form = root.querySelector('form');
+      let missingServices = new Map();
       const filtered = draft => {
         const date = draft.absent === '' ? null : today();
         const accepts = searchPredicate(query);
@@ -107,9 +108,49 @@
         root.querySelector('[data-client-apply]').textContent = invalid ? 'Проверьте диапазон' : `Показать ${count} ${noun}`;
         root.querySelector('[data-service-count]').textContent = next.services.length ? `Выбрано: ${next.services.length}` : 'Любую';
       }
+      const checks = (name, values, selected) => [...values].map(([key,label]) => `<label class="client-directory-check"><input type="checkbox" name="${name}" value="${escape(key)}" ${selected.includes(key) ? 'checked' : ''}><span>${escape(label)}</span></label>`).join('');
+      const serviceLabel = key => serviceNames.get(key) || (missingServices.get(key) || 'Услуга') + ' · нет посещений';
+      function serviceChecks(selected) {
+        const options = [...serviceNames].sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+        for (const key of selected) {
+          if (!serviceNames.has(key)) options.push([key,serviceLabel(key)]);
+        }
+        return checks('services', options, selected) || '<p>Пока нет состоявшихся посещений</p>';
+      }
+      function searchServices() {
+        const search = nameKey(root.querySelector('[data-service-search]').value);
+        let visible = 0;
+        root.querySelectorAll('.client-directory-options label').forEach(label=>{
+          label.hidden = !nameKey(label.textContent).includes(search);
+          if (!label.hidden) visible++;
+        });
+        root.querySelector('[data-service-empty]').hidden = !search || visible > 0;
+      }
+      function updateServices(next) {
+        if (next.size === serviceNames.size && [...next].every(([key,label]) => serviceNames.get(key) === label)) return;
+        const selected = dialog.open ? draft().services : [];
+        // A missing selection must not silently broaden the applied filter.
+        const missing = new Map();
+        for (const key of [...state.services, ...selected]) {
+          if (!next.has(key)) missing.set(key, serviceNames.get(key) || missingServices.get(key));
+        }
+        missingServices = missing;
+        serviceNames = next;
+        if (!dialog.open) return;
+        const fields = root.querySelector('.client-directory-fields');
+        const list = fields.querySelector('.client-directory-options');
+        const top = fields.scrollTop;
+        const focused = list.querySelector('input:focus')?.value;
+        list.innerHTML = serviceChecks(selected);
+        searchServices();
+        if (focused) {
+          const input = [...list.querySelectorAll('input')].find(el => el.value === focused && !el.closest('label').hidden);
+          (input || fields.querySelector('[data-service-search]')).focus({preventScroll:true});
+        }
+        fields.scrollTop = top;
+      }
       function open() {
-        const checks = (name, values, selected) => [...values].map(([key,label]) => `<label class="client-directory-check"><input type="checkbox" name="${name}" value="${escape(key)}" ${selected.includes(key) ? 'checked' : ''}><span>${escape(label)}</span></label>`).join('');
-        root.querySelector('.client-directory-fields').innerHTML = `<details class="client-service-picker"><summary>Посещал услугу <span data-service-count>Любую</span></summary><label><span class="sr-only">Найти услугу</span><input type="search" data-service-search placeholder="Найти услугу" autocomplete="off"></label><small>Любая из выбранных услуг</small><div class="client-directory-options">${checks('services', [...serviceNames].sort((a,b)=>a[1].localeCompare(b[1],'ru')), state.services) || '<p>Пока нет состоявшихся посещений</p>'}</div><p data-service-empty hidden>Услуги не найдены</p></details><fieldset><legend>Метки <small>Все выбранные</small></legend><div class="client-label-options">${checks('labels',Object.entries(labels),state.labels)}</div></fieldset><fieldset><legend>Сеансы</legend><div class="client-directory-range"><label>От<input type="number" min="0" step="1" name="min" value="${escape(state.min)}"></label><label>До<input type="number" min="0" step="1" name="max" value="${escape(state.max)}"></label></div><small>Состоявшиеся, включая импорт.</small></fieldset><fieldset><legend>Дата посещения</legend><div class="client-directory-range"><label>С<input type="date" name="from" value="${escape(state.from)}"></label><label>По<input type="date" name="to" value="${escape(state.to)}"></label></div></fieldset><label>Не приходили, дней<input type="number" name="absent" min="1" step="1" placeholder="Например, 60" value="${escape(state.absent)}"><small>Только клиенты с известной датой посещения.</small></label><label>Будущая запись<select name="upcoming"><option value="">Любая</option><option value="yes" ${state.upcoming==='yes'?'selected':''}>Есть</option><option value="no" ${state.upcoming==='no'?'selected':''}>Нет</option></select></label>`;
+        root.querySelector('.client-directory-fields').innerHTML = `<details class="client-service-picker"><summary>Посещал услугу <span data-service-count>Любую</span></summary><label><span class="sr-only">Найти услугу</span><input type="search" data-service-search placeholder="Найти услугу" autocomplete="off"></label><small>Любая из выбранных услуг</small><div class="client-directory-options">${serviceChecks(state.services)}</div><p data-service-empty hidden>Услуги не найдены</p></details><fieldset><legend>Метки <small>Все выбранные</small></legend><div class="client-label-options">${checks('labels',Object.entries(labels),state.labels)}</div></fieldset><fieldset><legend>Сеансы</legend><div class="client-directory-range"><label>От<input type="number" min="0" step="1" name="min" value="${escape(state.min)}"></label><label>До<input type="number" min="0" step="1" name="max" value="${escape(state.max)}"></label></div><small>Состоявшиеся, включая импорт.</small></fieldset><fieldset><legend>Дата посещения</legend><div class="client-directory-range"><label>С<input type="date" name="from" value="${escape(state.from)}"></label><label>По<input type="date" name="to" value="${escape(state.to)}"></label></div></fieldset><label>Не приходили, дней<input type="number" name="absent" min="1" step="1" placeholder="Например, 60" value="${escape(state.absent)}"><small>Только клиенты с известной датой посещения.</small></label><label>Будущая запись<select name="upcoming"><option value="">Любая</option><option value="yes" ${state.upcoming==='yes'?'selected':''}>Есть</option><option value="no" ${state.upcoming==='no'?'selected':''}>Нет</option></select></label>`;
         preview();
         if (!dialog.open) dialog.showModal();
         root.querySelector('.client-directory-fields').scrollTop = 0;
@@ -119,15 +160,7 @@
       root.querySelector('[data-client-close]').addEventListener('click',()=>dialog.close());
       root.querySelector('[data-client-reset]').addEventListener('click',()=>{ state={...defaults(),sort:state.sort}; open(); refresh(); });
       form.addEventListener('input',event=>{
-        if (event.target.matches('[data-service-search]')) {
-          const search = nameKey(event.target.value);
-          let visible = 0;
-          root.querySelectorAll('.client-directory-options label').forEach(label=>{
-            label.hidden = !nameKey(label.textContent).includes(search);
-            if (!label.hidden) visible++;
-          });
-          root.querySelector('[data-service-empty]').hidden = visible > 0;
-        }
+        if (event.target.matches('[data-service-search]')) searchServices();
         preview();
       });
       form.addEventListener('change',preview);
@@ -145,6 +178,7 @@
           if (scope !== context) {
             scope=context;
             state=defaults();
+            missingServices.clear();
             dialog.close();
             root.querySelector('.client-directory-fields').innerHTML='';
             root.querySelector('[data-client-sort]').value=state.sort;
@@ -162,11 +196,11 @@
           });
           const found=root.querySelector('[data-client-found]');
           found.textContent=`Найдено: ${result.length}`;
-          serviceNames=serviceOptions(rows,index,nameKey);
+          updateServices(serviceOptions(rows,index,nameKey));
           if (dialog.open) preview();
           const chips=[];
           const chip=(key,value,label)=>chips.push(`<button type="button" data-clear-client-filter="${key}" data-value="${escape(value)}" aria-label="Убрать фильтр: ${escape(label)}">${escape(label)} ×</button>`);
-          state.services.forEach(key=>chip('services',key,serviceNames.get(key)||'Услуга'));
+          state.services.forEach(key=>chip('services',key,serviceLabel(key)));
           state.labels.forEach(key=>chip('labels',key,labels[key]));
           for(const [key,label] of Object.entries({min:'Сеансов от',max:'Сеансов до',from:'Были с',to:'Были по',absent:'Не приходили, дней'}))if(state[key]!=='')chip(key,'',`${label}: ${state[key]}`);
           if(state.upcoming)chip('upcoming','',state.upcoming==='yes'?'Есть будущая запись':'Нет будущей записи');

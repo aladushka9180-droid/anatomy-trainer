@@ -33,7 +33,7 @@ try {
       ];
       window.context='A'; window.search='';
       window.refresh=()=>{window.result=window.controller.apply(clients,search,context);};
-      window.controller=MinutaClientDirectory.create({root:filterRoot,refresh,outcome:b=>b,getLabels:p=>({vip:p==='2'}),services:()=>[{id:'massage',name:'Массаж'},{id:'other',name:'Массаж'}],nameKey:s=>s.toLowerCase(),today:()=> '2026-09-06'});
+      window.controller=MinutaClientDirectory.create({root:filterRoot,refresh,outcome:b=>b,getLabels:p=>({vip:p==='2'}),services:()=>[{id:'massage',name:'Массаж'},{id:'other',name:'Массаж'},{id:'added',name:'Массаж'}],nameKey:s=>s.toLowerCase(),today:()=> '2026-09-06'});
       refresh();
     });
     const toolsSummary=await page.$('#clientDirectoryTools>summary');
@@ -154,11 +154,46 @@ try {
     const names=await options.allTextContents();
     assert.equal(names.length,2);
     assert.equal(new Set(names).size,2,'Services with the same name must be distinguishable');
-    const selected=await page.locator('[value="id:other"]').evaluate(e=>e.parentNode.textContent);
-    await page.check('[value="id:other"]');
+    const selected=page.locator('[value="id:other"]');
+    const label=()=>selected.evaluate(e=>e.parentNode.textContent);
+    await page.fill('[name=min]','1');
+    await page.fill('[data-service-search]','масс');
+    await selected.check();
+    await selected.focus();
+    assert.match(await label(),/№2$/);
+    await page.evaluate(()=>{
+      clients[0].bookings.push({...clients[0].bookings[0],service_id:'added'});
+      refresh();
+    });
+    assert.equal(await options.count(),3);
+    assert.equal(await page.inputValue('[data-service-search]'),'масс');
+    assert.equal(await page.inputValue('[name=min]'),'1');
+    assert.ok(await selected.evaluate(e=>e.checked && e===document.activeElement));
+    const updated=await label();
+    assert.match(updated,/№3$/);
     await page.click('[data-client-apply]');
     assert.deepEqual(await page.evaluate(()=>result.map(c=>c.name)),['Вера']);
-    assert.equal(await page.textContent('[data-clear-client-filter=services]'),selected+' ×');
+    assert.equal(await page.textContent('[data-clear-client-filter=services]'),updated+' ×');
+
+    await page.click('[data-client-filters]');
+    await page.click('.client-service-picker summary');
+    await page.fill('[name=min]','-1');
+    await page.evaluate(()=>{clients[0].bookings.pop(); refresh()});
+    assert.ok(await page.locator('[name=min]').evaluate(el=>el===document.activeElement && el.value==='-1' && !el.validity.valid));
+    assert.match(await label(),/№2$/);
+    await page.fill('[name=min]','1');
+    await page.evaluate(()=>{window.removed=clients[2].bookings.pop();refresh()});
+    assert.ok(await selected.isChecked());
+    assert.match(await label(),/нет посещений/);
+    await page.click('[data-client-apply]');
+    assert.equal(await page.evaluate(()=>result.length),0,'Removed selection must not widen the result');
+    await page.click('[data-client-filters]');
+    await page.click('.client-service-picker summary');
+    assert.ok(await selected.isChecked());
+    await page.evaluate(()=>{clients[2].bookings.push(window.removed);refresh()});
+    assert.match(await label(),/№2$/);
+    await page.click('[data-client-apply]');
+    assert.deepEqual(await page.evaluate(()=>result.map(c=>c.name)),['Вера']);
     await page.click('[data-clear-client-filter=all]');
     assert.deepEqual(errors,[]);
     if(process.env.MINUTA_FILTER_SCREENSHOT){await page.click('[data-client-filters]');await page.screenshot({path:`${process.env.MINUTA_FILTER_SCREENSHOT}-${width}.png`});}
