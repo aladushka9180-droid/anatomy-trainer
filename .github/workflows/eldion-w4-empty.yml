@@ -1,0 +1,55 @@
+name: W4 synthetic stream and child handover
+on:
+  push:
+    branches: ['codex/w4-stream-4153ae-*']
+    paths: ['.github/workflows/eldion-w4-empty.yml']
+permissions:
+  contents: read
+concurrency:
+  group: eldion-w4-stream-4153ae-once
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'aladushka9180-droid/anatomy-trainer' &&
+      github.event_name == 'push' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/codex/w4-stream-4153ae-{0}', github.sha) &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.event.head_commit.id == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          show-progress: false
+      - name: Check only the isolated public fixtures
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_OS == Linux && $RUNNER_ARCH == X64 ]]
+          [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_REF == "refs/heads/codex/w4-stream-4153ae-$GITHUB_SHA" ]]
+          [[ $GITHUB_RUN_ATTEMPT == 1 && $GITHUB_EVENT_NAME == push && $GITHUB_WORKFLOW_SHA == "$GITHUB_SHA" ]]
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 GITHUB_SHA="$GITHUB_SHA" /bin/bash --noprofile --norc -euo pipefail <<'QUAL'
+          umask 077
+          [[ "$(git rev-list --parents -1 HEAD)" == "$GITHUB_SHA 4153ae0ec029469c2e6f68aaa1553b494102cf74" ]]
+          d=.github/scripts/w4-empty
+          w=.github/workflows/eldion-w4-empty.yml
+          files=("$d/gpg/capture_parts.py" "$d/gpg/handover.py" "$d/gpg/qualify.py" "$d/gpg/runtime_parts.py" "$d/supervise.py" "$w")
+          [[ "$(git diff-tree -r --no-commit-id --name-status --no-renames HEAD)" == "$(printf 'A\t%s\n' "${files[@]}")" ]]
+          git diff --quiet HEAD --
+          for p in "${files[@]}";do
+            [[ -f "$p" && ! -L "$p" && "$(git ls-files -s -- "$p"|cut -d' ' -f1)" == 100644 ]]
+            [[ "$(git rev-parse "HEAD:$p")" == "$(git hash-object --no-filters "$p")" ]]
+          done
+          echo "bb65b523078226de5113d9d67eac3c5eb2e6d57624413d635798018d8765e824  .github/scripts/w4-empty/gpg/capture_parts.py" | sha256sum --status -c
+          echo "e515a0176a5bfce82282881f0f06ff8fe6b5b6afe75117b95893a793cae9f066  .github/scripts/w4-empty/gpg/qualify.py" | sha256sum --status -c
+          echo "0ba285d77d07e17154affb4a43959c662247ef11353629d02b67451e73caabf8  .github/scripts/w4-empty/gpg/runtime_parts.py" | sha256sum --status -c
+          echo "68ba95e4f4188ff30e5e146d282518a82e1b92894e2c73d9a5b65436047e2e2b  .github/scripts/w4-empty/supervise.py" | sha256sum --status -c
+          echo "7b07c651e241dfca45cd5d8e27c466969bef52341e573fe218c87bc2e80e99ee  .github/scripts/w4-empty/gpg/handover.py" | sha256sum --status -c
+          exec env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 /usr/bin/python3 -I -S -B "$PWD/$d/supervise.py" --empty-only
+          QUAL
