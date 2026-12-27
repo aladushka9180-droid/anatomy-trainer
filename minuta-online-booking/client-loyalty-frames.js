@@ -89,13 +89,19 @@
     document.body.append(element);
     return element;
   }
+  function sessionCount(total) {
+    const last = total % 10, pair = total % 100;
+    const word = pair >= 11 && pair <= 14 ? 'сеансов'
+      : last === 1 ? 'сеанс' : last >= 2 && last <= 4 ? 'сеанса' : 'сеансов';
+    return `${total} ${word}`;
+  }
   function fillDialog() {
     const element = document.getElementById('clientLoyaltyLevelsDialog');
     if (!element || !current) return;
     const { facts, rank, incomplete } = current;
     const next = rank.next === null ? rank : level(rank.next);
     const preview = sprite(next.index, next.total);
-    element.querySelector('.loyalty-level-content').innerHTML = `<p class="loyalty-level-total">${facts.total} сеансов</p>
+    element.querySelector('.loyalty-level-content').innerHTML = `<p class="loyalty-level-total">${sessionCount(facts.total)}</p>
       <p>${incomplete ? 'По доступной истории. Итог уточнится после загрузки и синхронизации.' : 'Завершённые сеансы за всё время.'}</p>
       <div class="loyalty-next-preview" style="${photoStyle(next.index)}"><span class="loyalty-preview-initial" aria-hidden="true">${rank.next === null ? '✓' : '+'}</span>${preview}</div>
       <strong>${rank.next === null ? 'Максимальный ободок — 100 сеансов' : `Следующий ободок — на ${rank.next} сеансах`}</strong>
@@ -130,7 +136,7 @@
     const avatarInput = orbit.querySelector('[data-client-avatar-input]');
     orbit.querySelector('.client-profile-photo-open').disabled = !avatarInput || avatarInput.disabled || Boolean(avatarInput.closest('.client-avatar-picker')?.hidden);
     const row = document.getElementById('clientLoyaltyLevel');
-    if (row) row.innerHTML = `<span><strong>${facts.total} сеансов</strong><small>${incomplete ? 'По доступной истории · ожидает сверки' : rank.next === null ? 'Максимальный ободок' : `Ещё ${rank.remaining} до следующего ободка`}</small></span><span aria-hidden="true">›</span>`;
+    if (row) row.innerHTML = `<span><strong>${sessionCount(facts.total)}</strong><small>${incomplete ? 'По доступной истории · ожидает сверки' : rank.next === null ? 'Максимальный ободок' : `Ещё ${rank.remaining} до следующего ободка`}</small></span><span aria-hidden="true">›</span>`;
     if (complete && !facts.pending) {
       seen.set(key, Math.max(previous ?? rank.threshold, rank.threshold));
       if (previous !== undefined && rank.threshold > previous) {

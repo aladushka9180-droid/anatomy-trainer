@@ -26,6 +26,14 @@ try{
    if(process.env.MINUTA_LOYALTY_SCREENSHOTS){mkdirSync(process.env.MINUTA_LOYALTY_SCREENSHOTS,{recursive:true});await page.screenshot({path:`${process.env.MINUTA_LOYALTY_SCREENSHOTS}/${theme}-${width}.png`,fullPage:true});}
   }
  }
+ for(const [n,word] of [[0,'сеансов'],[1,'сеанс'],[2,'сеанса'],[4,'сеанса'],[5,'сеансов'],[11,'сеансов'],[12,'сеансов'],[14,'сеансов'],[21,'сеанс'],[23,'сеанса'],[101,'сеанс'],[114,'сеансов'],[122,'сеанса']]){
+  await page.evaluate(value=>renderCount(value),n);
+  const expected=`${n} ${word}`;
+  assert.equal(await page.locator('#clientLoyaltyLevel strong').innerText(),expected);
+  await page.locator('#clientLoyaltyLevel').click();
+  assert.equal(await page.locator('.loyalty-level-total').innerText(),expected);
+  await page.keyboard.press('Escape');
+ }
  await page.evaluate(()=>{PrimeTimeLoyaltyFrames.reset();renderCount(8);});
  await page.locator('#clientLoyaltyLevel').focus();await page.keyboard.press('Enter');
  assert.match(await page.getByRole('dialog').innerText(),/Следующий ободок — на 9 сеансах/);
