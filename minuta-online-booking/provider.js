@@ -16359,23 +16359,27 @@ const buttons = $$('#loginForm [data-social-auth-login]');
 buttons.forEach(b => b.hidden = b.disabled);
 $('#providerSocialOptions').hidden = buttons.every(b => b.hidden);
 $$('[data-social-auth-link]').forEach(button => {
-const linked = auth.isLinked(currentUser, button.dataset.socialAuthProvider);
+const key = button.dataset.socialAuthProvider;
+const linked = auth.isLinked(currentUser,key);
 button.classList.toggle('is-linked', linked);
-if (linked || clientProfileWriteOwners.has(button)) button.disabled = true;
-const state = button.querySelector('[data-social-auth-state]');
-if (state && linked) state.textContent = 'Привязан';
+if (linked && key!=='telegram' || clientProfileWriteOwners.has(button)) button.disabled = true;
+if (linked) button.querySelector('[data-social-auth-state]').textContent = key==='telegram' ? 'Привязан · Управлять' : 'Привязан';
   });
 }
 
+async function telegramAccess() {
+  await loadProviderFeatureScript('provider-telegram-access.js');
+  return window.MinutaTelegramAccess;
+}
 async function startProviderSocialLogin(button, chosen=false) {
   clearFormError('#loginError');
   const key = button.dataset.socialAuthProvider, auth = window.MinutaSocialAuth;
   button.disabled = true;
   try {
     if (key==='telegram' && !chosen) {
-      await loadProviderFeatureScript('provider-telegram-access.js');
+      const access = await telegramAccess();
       renderProviderSocialState();
-      return window.MinutaTelegramAccess.choose(()=>startProviderSocialLogin(button,true));
+      return access.choose(()=>startProviderSocialLogin(button,true));
     }
     await auth.start(db,key,'provider-login','provider.html');
   } catch (error) {
@@ -16390,7 +16394,13 @@ const userId = currentUser.id, generation = sessionGeneration;
 clearFormError('#providerSocialLinkError');
 const operation = beginClientProfileWrite(button);
 try {
-await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'provider-link', 'provider.html?view=settings',userId);
+const auth = window.MinutaSocialAuth, key = button.dataset.socialAuthProvider;
+if (key==='telegram' && auth.isLinked(currentUser,key)) {
+  const access = await telegramAccess();
+  if (releaseClientProfileWrite(button,operation)) access.manage(userId,generation);
+  return;
+}
+await auth.start(db,key,'provider-link','provider.html?view=settings',userId);
   } catch (error) {
 if (!releaseClientProfileWrite(button, operation) || !sessionIsCurrent(userId, generation)) return;
 showFormError('#providerSocialLinkError', window.MinutaSocialAuth?.message(error) || 'Не удалось привязать аккаунт.');
