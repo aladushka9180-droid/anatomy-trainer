@@ -589,6 +589,38 @@ function loadProviderGuidance() {
   ]));
 }
 function loadVoiceAssistant() { return loadProviderFeatureScript('voice-assistant.js'); }
+// Let the controller initialise before contextual help fills the question.
+document.addEventListener('minuta:contextual-help-assistant', event => {
+  const { host, question } = event.detail || {};
+  if (event.defaultPrevented || window.MinutaVoiceAssistant || host?.dataset?.helpSlug !== 'organization-structure') return;
+  const panel = host.querySelector('.contextual-help__panel');
+  if (!panel) return;
+  event.preventDefault();
+  if (panel.hasAttribute('aria-busy')) return;
+  const generation = sessionGeneration;
+  panel.setAttribute('aria-busy', 'true');
+  // Closing and reopening the same nodes must not revive an old request.
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    observer.disconnect();
+    panel.removeAttribute('aria-busy');
+  };
+  const observer = new MutationObserver(cancel);
+  observer.observe(panel, { attributes:true, attributeFilter:['hidden'] });
+  const details = panel.closest('details');
+  if (details) observer.observe(details, { attributes:true, attributeFilter:['open'] });
+  const current = () => !cancelled && !observer.takeRecords().length && generation === sessionGeneration
+    && !panel.closest('details:not([open]), [hidden]') && panel.getClientRects().length > 0;
+  void loadVoiceAssistant().then(() => {
+    if (current() && !document.querySelector('#voiceAssistantDialog')?.open) {
+      window.MinutaContextualHelp.openAssistant(question);
+    }
+  }, () => {
+    if (current()) notify('Помощник не загрузился. Проверьте интернет и повторите.');
+  }).finally(cancel);
+});
 function loadVoiceWake() { return loadProviderFeatureScript('voice-wake.js'); }
 window.addEventListener('minuta:provider-assistant-ready', () => { void loadVoiceWake().catch(() => {}); }, { once:true });
 document.addEventListener('pointerover', event => {
@@ -3346,6 +3378,19 @@ function persistPendingClientNotes(userId = currentUser?.id) {
 }
 // Personal notes and labels are keyed by performer and phone, including during a change of organization.
 const clientIdentityLocks = new Map();
+// A snapshot may finish after an edit has already left the pending queue.
+// Track only the phones touched during the latest read of each store.
+const clientMetadataReads = new WeakMap();
+function beginClientMetadataRead(pending) {
+  const changed = new Set(pending.keys());
+  clientMetadataReads.set(pending, changed);
+  return changed;
+}
+function finishClientMetadataRead(pending, changed) {
+  if (clientMetadataReads.get(pending) !== changed) return false;
+  clientMetadataReads.delete(pending);
+  return true;
+}
 function clientIdentityLock(phone, userId = currentUser?.id) {
   return clientIdentityLocks.get(JSON.stringify([userId, phone]));
 }
@@ -3370,6 +3415,7 @@ async function saveClientNoteValue(phone, note, { replay = false, isCurrent = ()
   if (!userId || !phone || !canApply() || clientIdentityLock(phone, userId)) return false;
   if (replay && clientIdentityHold(userId, phone, 'note')) return false;
   if (!replay) clientIdentityHold(userId, phone, 'note', 'clear');
+  clientMetadataReads.get(pending)?.add(phone);
   pendingClientNotes.set(phone, value);
   if (optimistic) clientNotes.set(phone, value);
   const locallySaved = persistPendingClientNotes(userId);
@@ -11923,7 +11969,7 @@ function newBookingClientCandidates(query) {
         phone:exactClient.phone,
         displayPhone:newBookingClientPhoneLabel(exactClient.phone, exactClient.displayPhone),
         name,
-        note:String(clientNotes.get(exactClient.phone) || exactClient.imported?.note || '').trim()
+        note:String(clientNotes.get(exactClient.phone) ?? exactClient.imported?.note ?? '').trim()
       });
     };
     addVariant(exactClient.name);
@@ -11956,7 +12002,7 @@ function newBookingClientCandidates(query) {
     phone:client.phone,
     displayPhone:newBookingClientPhoneLabel(client.phone, client.displayPhone),
     name:client.name,
-    note:String(clientNotes.get(client.phone) || client.imported?.note || '').trim()
+    note:String(clientNotes.get(client.phone) ?? client.imported?.note ?? '').trim()
   }));
 }
 
@@ -13934,6 +13980,9 @@ function clientIdentityMetadataBusy(phone, userId, generation) {
 function moveClientIdentityMetadata(oldPhone, newPhone) {
   if (oldPhone !== newPhone) {
     ++clientAvatarReadRevision;
+    for (const pending of [pendingClientNotes, pendingClientLabels]) {
+      clientMetadataReads.get(pending)?.add(oldPhone).add(newPhone);
+    }
     const moveLabels = clientLabels.has(oldPhone) || pendingClientLabels.has(oldPhone);
     const movePendingNote = pendingClientNotes.has(oldPhone);
     [clientNotes,clientLabels,clientAvatars,pendingClientNotes].forEach(map => moveClientMapEntry(map, oldPhone, newPhone));
@@ -14463,6 +14512,43 @@ function clientForLoyalty(client) {
   return { ...client, clientAccountId:accounts.size === 1 ? accounts.values().next().value : '' };
 }
 
+function renderClientPreferenceInputs(client, clientChanged) {
+  const phone = client.phone;
+  const reasonInput = $('#clientAttentionReason');
+  const reasonDraft = reasonInput.incompleteDraft;
+  const editingReason = !clientChanged && reasonDraft?.phone === phone
+    && reasonDraft.revision === organizationFeatureContextRevision && reasonDraft.isCurrent();
+  if (!editingReason) reasonInput.incompleteDraft = null;
+  const draft = clientLabelDraftTimers.get(phone);
+  const hasDraft = draft?.isCurrent();
+  const labels = hasDraft ? draft.value : clientLabel(client.phone);
+  $('#clientLabelsSaveStatus').textContent = editingReason ? 'Ожидает причину' : hasDraft ? 'Сохраняем…'
+    : pendingClientLabels.has(phone) ? 'Ожидает синхронизации' : 'Сохраняются автоматически';
+  applyClientHighlightClasses($('#clientProfileContent').closest('.client-profile'), client.phone, 'client-profile-');
+  if (!editingReason) {
+    $('#clientLabelFavorite').checked = labels.favorite;
+    $('#clientLabelVip').checked = labels.vip;
+    $('#clientLabelAttention').checked = labels.attention;
+    $('#clientFavoriteNote').value = labels.favorite_note;
+    $('#clientVipNote').value = labels.vip_note;
+    $('#clientAttentionReason').value = labels.attention_reason;
+    $('#clientFavoriteNoteField').hidden = !labels.favorite;
+    $('#clientVipNoteField').hidden = !labels.vip;
+    $('#clientAttentionReasonField').hidden = !labels.attention;
+    clearFormError('#clientLabelsError');
+  }
+  $('#clientAutomaticLabel').textContent = clientIsNew(client.phone) ? 'Новый клиент' : '';
+  const noteValue = clientNotes.get(phone) ?? client.imported?.note ?? '';
+  const noteInput = $('#clientNote');
+  const noteDraft = noteInput.unsavedDraft;
+  if (clientChanged || noteDraft?.phone !== phone
+    || noteDraft.revision !== organizationFeatureContextRevision || !noteDraft.isCurrent()) {
+    noteInput.unsavedDraft = null;
+    noteInput.value = noteValue;
+  }
+  updateClientPreferencesPreview(phone, noteInput.value);
+}
+
 function renderClientDetail(phone, { preserveReturn = false } = {}) {
   resetClientCertificates();
   const clients = buildClients(!globalThis.MinutaClientDirectory);
@@ -14492,29 +14578,11 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   $('#clientCommerceSale').dataset.commerceClientSale = client.clientAccountId || '';
   $('#clientCommerceSale').hidden = !client.clientAccountId || !['owner', 'admin'].includes(organizationController?.getActiveOrganization?.()?.current_role);
   $('#clientProfileBadges').innerHTML = clientBadgeMarkup(client.phone, { limit:4, showLabels:true });
-  const draft = clientLabelDraftTimers.get(phone);
-  const hasDraft = draft?.isCurrent();
-  const labels = hasDraft ? draft.value : clientLabel(client.phone);
-  $('#clientLabelsSaveStatus').textContent = hasDraft ? 'Сохраняем…'
-    : pendingClientLabels.has(phone) ? 'Ожидает синхронизации' : 'Сохраняются автоматически';
-  applyClientHighlightClasses($('#clientProfileContent').closest('.client-profile'), client.phone, 'client-profile-');
-  $('#clientLabelFavorite').checked = labels.favorite;
-  $('#clientLabelVip').checked = labels.vip;
-  $('#clientLabelAttention').checked = labels.attention;
-  $('#clientFavoriteNote').value = labels.favorite_note;
-  $('#clientVipNote').value = labels.vip_note;
-  $('#clientAttentionReason').value = labels.attention_reason;
-  $('#clientFavoriteNoteField').hidden = !labels.favorite;
-  $('#clientVipNoteField').hidden = !labels.vip;
-  $('#clientAttentionReasonField').hidden = !labels.attention;
-  $('#clientAutomaticLabel').textContent = clientIsNew(client.phone) ? 'Новый клиент' : '';
-  const noteValue = clientNotes.get(phone) || client.imported?.note || '';
-  updateClientPreferencesPreview(phone, noteValue);
+  renderClientPreferenceInputs(client, clientChanged);
   if (clientChanged) {
     $('#clientPreferencesDisclosure').open = false;
     activateClientProfileJump('history', { scroll:false });
   }
-  clearFormError('#clientLabelsError');
   const completedVisits = clientCompletedVisits(client);
   const facts = clientRelationshipFacts(client, completedVisits);
   const visits = facts.visits;
@@ -14570,7 +14638,6 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
   });
   batchBookingsController?.setClient(client);
   clientFieldsController?.setClient(client.phone);
-  $('#clientNote').value = noteValue;
   refreshClientIdentityControls();
   const history = [...client.bookings].sort((a,b) => `${b.booking_date}${b.booking_time}`.localeCompare(`${a.booking_date}${a.booking_time}`));
   const clientDebt = knownVisits
@@ -14612,11 +14679,19 @@ async function loadClientNotes() {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok: false };
+  const pending = pendingClientNotes;
+  const changed = beginClientMetadataRead(pending);
   const { data, error } = await db.from('client_notes').select('client_phone,note').eq('performer_id', userId);
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
+  if (!finishClientMetadataRead(pending, changed) || pending !== pendingClientNotes
+    || !sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
   if (error) return { ok: false };
-  clientNotes = new Map((data || []).map(item => [normalizePhone(item.client_phone), item.note]));
-  for (const [phone, note] of pendingClientNotes) clientNotes.set(phone, note);
+  const next = new Map((data || []).map(item => [normalizePhone(item.client_phone), item.note]));
+  for (const phone of changed) {
+    if (clientNotes.has(phone)) next.set(phone, clientNotes.get(phone));
+    else next.delete(phone);
+  }
+  for (const [phone, note] of pendingClientNotes) next.set(phone, note);
+  clientNotes = next;
   refreshBookingMetadataViews();
   return { ok: true };
 }
@@ -14909,13 +14984,16 @@ async function loadClientLabels() {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok:false, optional:true };
+  const pending = pendingClientLabels;
+  const changed = beginClientMetadataRead(pending);
   let { data, error } = await db.from('client_labels').select('client_phone,favorite,favorite_note,vip,vip_note,attention,attention_reason').eq('performer_id', userId);
   if (error) ({ data, error } = await db.from('client_labels').select('client_phone,favorite,vip,attention,attention_reason').eq('performer_id', userId));
-  if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, optional:true };
+  if (!finishClientMetadataRead(pending, changed) || pending !== pendingClientLabels
+    || !sessionIsCurrent(userId, generation)) return { ok:false, stale:true, optional:true };
   if (!error) {
     (data || []).forEach(item => {
       const phone = normalizePhone(item.client_phone);
-      if (!pendingClientLabels.has(phone)) clientLabels.set(phone, normalizeClientLabel(item));
+      if (!changed.has(phone) && !pendingClientLabels.has(phone)) clientLabels.set(phone, normalizeClientLabel(item));
     });
     persistClientLabels(userId);
   }
@@ -14952,6 +15030,7 @@ async function persistClientLabelValue(phone, value, statusElement, { replay = f
   if (replay && clientIdentityHold(userId, phone, 'label')) return false;
   if (!replay) clientIdentityHold(userId, phone, 'label', 'clear');
   value = normalizeClientLabel(value);
+  clientMetadataReads.get(pending)?.add(phone);
   clientLabels.set(phone, value);
   pendingClientLabels.add(phone);
   const locallySaved = persistClientLabels();
@@ -14987,6 +15066,7 @@ async function saveClientLabels({ defer = false } = {}) {
   const isCurrent = captureBookingMetadataContext();
   clearTimeout(clientLabelDraftTimers.get(phone)?.timer);
   clientLabelDraftTimers.delete(phone);
+  $('#clientAttentionReason').incompleteDraft = null;
   clearFormError('#clientLabelsError');
   const value = normalizeClientLabel({
     favorite:$('#clientLabelFavorite').checked,
@@ -14997,6 +15077,7 @@ async function saveClientLabels({ defer = false } = {}) {
     attention_reason:$('#clientAttentionReason').value
   });
   if (value.attention && value.attention_reason.length < 3) {
+    $('#clientAttentionReason').incompleteDraft = { phone, isCurrent, revision:organizationFeatureContextRevision };
     showFormError('#clientLabelsError', 'Добавьте короткую причину — метка сохранится автоматически.');
     $('#clientLabelsSaveStatus').textContent = 'Ожидает причину';
     return;
@@ -15460,16 +15541,19 @@ async function saveClientNote() {
   const contextIsCurrent = captureBookingMetadataContext();
   const clientPhone = selectedClientPhone;
   if (clientIdentityLock(clientPhone)) return;
-  const note = $('#clientNote').value.trim();
+  const noteInput = $('#clientNote');
+  const draft = noteInput.unsavedDraft;
+  const note = noteInput.value.trim();
   const isCurrent = () => contextIsCurrent() && selectedClientPhone === clientPhone;
   try {
     const saved = await saveClientNoteValue(clientPhone, note, { isCurrent });
-    if (isCurrent()) {
+    if (isCurrent() && noteInput.unsavedDraft === draft) {
+      noteInput.unsavedDraft = null;
       if (typeof updateClientPreferencesPreview === 'function') updateClientPreferencesPreview(clientPhone, note);
       notify(saved ? 'Заметка сохранена' : 'Заметка сохранена на этом устройстве · отправим после восстановления связи');
     }
   } catch {
-    if (isCurrent()) notify('Не удалось сохранить заметку. Не закрывайте страницу и повторите сохранение.');
+    if (isCurrent() && noteInput.unsavedDraft === draft) notify('Не удалось сохранить заметку. Не закрывайте страницу и повторите сохранение.');
   }
 }
 
@@ -19283,6 +19367,13 @@ function prepareOrganizationFeatures(organization) {
     organizationFeatureContextRevision += 1;
     resetHistoryViews();
     organizationFeatureRequests.clear();
+    // A role change can leave the same card open without another detail render.
+    if (($('#clientNote')?.unsavedDraft || $('#clientAttentionReason')?.incompleteDraft) && selectedClientPhone) {
+      const phone = selectedClientPhone;
+      const imported = clientNotes.has(phone) ? null
+        : importedClients.findLast(item => normalizePhone(item.phone || item.display_phone) === phone);
+      renderClientPreferenceInputs({ phone, imported }, false);
+    }
   }
   const allowedAdmin = ['owner', 'admin'].includes(organization?.current_role);
   organizationFeatureDefinitions.forEach((definition, sectionId) => {
@@ -20498,6 +20589,11 @@ window.addEventListener('minuta:provider-session-reset', resetClientProfileDialo
 $('#clientBirthdayForm').addEventListener('submit', saveClientBirthday);
 $('#clientIdentityForm').addEventListener('submit', saveClientIdentity);
 $('#clientIdentityPhone').addEventListener('input', updateClientIdentityNote);
+$('#clientNote').addEventListener('input', event => {
+  event.currentTarget.unsavedDraft = {
+    phone:selectedClientPhone, isCurrent:captureBookingMetadataContext(), revision:organizationFeatureContextRevision
+  };
+});
 $('#saveClientNote').addEventListener('click', saveClientNote);
 $('#clientLabelFavorite').addEventListener('change', event => {
   $('#clientFavoriteNoteField').hidden = !event.target.checked;
