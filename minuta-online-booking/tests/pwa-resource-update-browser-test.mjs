@@ -47,7 +47,7 @@ function snapshot(read, requiredModules = modules) {
 }
 const newModules = [...modules, 'report-reconciliation.js'];
 const oldRelease = snapshot(oldFile, ['group-bookings.js', 'provider.js']);
-const newCoreModules = ['group-bookings.js', 'provider.js', 'report-reconciliation.js'];
+const newCoreModules = ['group-bookings.js', 'provider.js', 'report-reconciliation.js', 'provider-service-actions.js', 'provider-service-actions.css'];
 const offlineModules = [...new Set([...newCoreModules, ...executableModules])];
 const newRelease = snapshot(newFile, newCoreModules);
 const organizationRequests = { ...providerOrganizationRequests(newRelease), ...providerStatusThemeRequests(newRelease) };
@@ -70,7 +70,7 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1167';
+    const url = file + '?v=1168';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
@@ -189,7 +189,7 @@ function providerStatusThemeRequests(release) {
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1167",
+      "request": "client-profile-card.js?v=1168",
       "bytes": 12236,
       "sha256": "54549e625a1ecd879be331d61049b951842a9d3a8f450f2175253be74f0dbadc"
     },
@@ -200,8 +200,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1167' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1167' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1168' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1168' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
