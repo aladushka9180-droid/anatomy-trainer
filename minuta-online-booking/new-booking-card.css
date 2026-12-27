@@ -104,3 +104,46 @@ body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBooki
 #bookingSheet.new-booking-card #compactRepeatDetails>summary em {position:absolute;right:0;top:50%;font-size:12px;font-weight:400;font-style:normal;color:var(--card-accent);}
 #bookingSheet.new-booking-card #compactRepeatDetails #repeatVisitPreview {margin:16px 0 0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;}
 body.provider-body[data-provider-theme="pink-porcelain"] #bookingSheet.new-booking-card #newBookingSubmit {border-radius:24px;background:var(--porcelain-action-bg,var(--card-soft))!important;color:var(--porcelain-action-ink,var(--card-ink))!important;background-image:none!important;}
+
+/* Preserve the original sheet for classic mode and all restored guest details. */
+#newBookingForm[data-booking-look="soft"]:not([data-guest-expected="true"]):not([data-guest-context-invalid="true"]) #newBookingGuest:not(:has(input:checked)) {
+  display:none;
+}
+#bookingSheet.new-booking-card:has(#newBookingForm[data-booking-look="soft"]) .booking-sheet-panel {
+  scroll-padding-bottom:calc(94px + env(safe-area-inset-bottom));
+  scrollbar-width:thin;
+  scrollbar-color:var(--card-line) transparent;
+}
+#bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] .new-booking-mode-toggle {margin-bottom:10px;}
+#bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] #newBookingClientEntry:not([hidden]) {padding-bottom:10px;}
+#bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] .new-booking-service-label {padding-top:14px;}
+#bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] .new-booking-date-field {padding:12px 0;}
+#bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] .booking-time-picker {padding-top:12px;}
+body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] :is(#newBookingPhone,#newBookingName):focus {
+  outline:2px solid var(--card-accent);
+  outline-offset:2px;
+  border-radius:12px!important;
+}
+body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingForm[data-booking-look="soft"] #newBookingSubmit {border-radius:24px;}
+
+#providerDisplayForm #bookingLookPicker {
+  grid-column:1/-1;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  gap:10px 16px;
+  padding:12px 0;
+  border-bottom:1px solid var(--theme-line);
+  color:var(--theme-ink);
+}
+#bookingLookPicker strong {font-size:15px;font-weight:600;}
+#bookingLookPicker small {display:block;margin-top:3px;color:var(--theme-muted);font-size:13px;line-height:1.4;}
+#bookingLookPicker [role="group"] {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:3px;background:var(--theme-surface-alt);border:1px solid var(--theme-line);border-radius:16px;}
+#providerDisplayForm #bookingLookPicker button {min-width:0;min-height:44px;padding:8px 16px;color:var(--theme-ink);font-size:14px;font-weight:500;line-height:1.3;background:transparent;border:1px solid transparent;border-radius:12px;box-shadow:none;}
+#providerDisplayForm #bookingLookPicker button[aria-pressed="true"] {background:var(--theme-accent-soft);border-color:var(--theme-accent);font-weight:600;}
+#providerDisplayForm #bookingLookPicker button:focus-visible {outline:2px solid var(--theme-accent);outline-offset:1px;}
+@media(max-width:540px) {
+  #bookingLookPicker [role="group"] {width:100%;}
+  #providerDisplayForm #bookingLookPicker button {padding-inline:6px;}
+}

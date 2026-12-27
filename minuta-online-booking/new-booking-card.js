@@ -3,9 +3,50 @@
   'use strict';
   const $ = selector => document.querySelector(selector);
   const text = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
+  // Device-only presentation. Do not send this preference with profile edits or drafts.
+  const lookKey = 'eldion-pro:booking-look:v1';
+  let look = 'soft';
+  try { if (localStorage.getItem(lookKey) === 'classic') look = 'classic'; }
+  catch { /* Storage may be disabled in a private window. */ }
+
+  const pickers = [];
+  function applyLook(saved = true) {
+    const dashboard = $('#dashboard');
+    if (dashboard) dashboard.dataset.scheduleLook = look;
+    for (const picker of pickers) {
+      picker.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bookingLook === look)));
+      text(picker.querySelector('small'), saved
+        ? 'Расписание и окно записи · на этом устройстве'
+        : 'Хранилище недоступно. Выбор действует до перезагрузки.');
+    }
+  }
+  function installLookPicker(form, id) {
+    if (!form || document.getElementById(id)) return;
+    const picker = document.createElement('div');
+    picker.id = id;
+    picker.innerHTML = `
+      <div><strong id="${id}Title">Вид расписания</strong><small role="status"></small></div>
+      <div role="group" aria-labelledby="${id}Title">
+        <button type="button" data-booking-look="soft">Б++</button>
+        <button type="button" data-booking-look="classic">Прежнее</button>
+      </div>`;
+    picker.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+      look = button.dataset.bookingLook;
+      try { localStorage.setItem(lookKey, look); }
+      catch { applyLook(false); return; }
+      applyLook();
+    }));
+    pickers.push(picker);
+    applyLook();
+    form.insertBefore(picker, form.querySelector(':scope > #providerThemeDisclosure'));
+  }
+  installLookPicker($('#providerDisplayForm'), 'bookingLookPicker');
+
   function render(options) {
     const form = $('#newBookingForm');
     if (!form) return;
+    // Keep an open draft stable, including a guest restored after workspace load.
+    if (!form.dataset.bookingLook) form.dataset.bookingLook = look;
     const clientMode = options.mode === 'client';
     $('#bookingSheet').classList.toggle('new-booking-card', clientMode);
     $('#bookingSheet').classList.toggle('compact-selected-booking', clientMode && Boolean(options.selected));
@@ -126,5 +167,5 @@
     const error = $('#newBookingError');
     if (phone && error?.textContent === 'Укажите полный номер телефона.') error.hidden = true;
   }
-  window.PrimeTimeNewBookingCard = Object.freeze({ render, clearPhoneError });
+  window.PrimeTimeNewBookingCard = Object.freeze({ render, clearPhoneError, installLookPicker });
 })();

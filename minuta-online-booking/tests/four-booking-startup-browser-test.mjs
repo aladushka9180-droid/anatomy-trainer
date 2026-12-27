@@ -7,8 +7,9 @@ const out=process.env.FOUR_STARTUP_OUTPUT||'four-startup';mkdirSync(out,{recursi
 const fixture=await serveNativeCaptureFixture(),browser=await launch();
 const evidence=[],errors=[];let page,releaseWorkspace;
 try {
-  for(const width of [390,760,1440]) {
+  for(const width of [390,760,1440]) for(const classic of [false,true]) {
     const context=await browser.newContext({viewport:{width,height:900},serviceWorkers:'block',locale:'ru-RU',timezoneId:'Europe/Samara'});
+    if(classic)await context.addInitScript(()=>localStorage.setItem('eldion-pro:booking-look:v1','classic'));
     const workspaceGate=new Promise(resolve=>{releaseWorkspace=resolve;});
     await context.routeWebSocket('**/*',ws=>ws.close());
     await context.route('**/*',async route=>{
@@ -27,6 +28,8 @@ try {
     await page.locator('#loginPassword').fill(fixture.credentials.password);
     await page.locator('#loginForm').getByRole('button',{name:'Войти',exact:true}).click();
     await page.locator('#dashboard').waitFor({state:'visible'});
+    // Services load independently of the held workspace. An empty list opens block mode.
+    await page.waitForFunction(()=>ownServices.some(service=>service.active));
     const button=page.locator('#newBookingButton:visible,#mobileNewBookingButton:visible').first();
     if(await button.count())await button.click();
     else {
@@ -36,7 +39,34 @@ try {
     assert.equal(await page.evaluate(()=>organizationController.getActiveOrganization()),null,'workspace must still be held when form opens');
     await page.locator('#newBookingPhone').fill('79000000001');
     releaseWorkspace();
-    const guest=page.locator('#newBookingGuest');await guest.locator('summary').click();
+    const guest=page.locator('#newBookingGuest');
+    await guest.waitFor({state:'attached'});
+    if(!classic){
+      assert.equal(await guest.isVisible(),false);
+      assert.equal(await page.locator('#newBookingPhone').inputValue(),'79000000001');
+      const submit=page.locator('#newBookingSubmit');
+      assert.ok(await submit.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight+1));
+      // The sticky footer spans both form gutters. The panel is the scroll container.
+      assert.ok(await page.locator('#bookingSheet .booking-sheet-panel').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await page.screenshot({path:out+'/new-'+width+'.png'});
+      await page.locator('#bookingSheet .booking-sheet-close').click();
+      await page.evaluate(()=>openProviderAppearanceSettings());
+      const picker=page.locator('#bookingLookPicker');
+      const previous=picker.getByRole('button',{name:'Прежнее'});
+      await previous.scrollIntoViewIfNeeded();
+      await page.screenshot({path:out+'/settings-'+width+'.png'});
+      await previous.click();
+      assert.equal(await previous.getAttribute('aria-pressed'),'true');
+      await page.reload();
+      await page.locator('#dashboard').waitFor({state:'visible'});
+      assert.equal(await previous.getAttribute('aria-pressed'),'true');
+      await page.evaluate(()=>openProviderAppearanceSettings());
+      await picker.getByRole('button',{name:'Б++'}).click();
+      assert.equal(await previous.getAttribute('aria-pressed'),'false');
+      evidence.push({width,defaultLook:true,reversible:true});
+      await context.close();page=null;continue;
+    }
+    await guest.locator('summary').click();
     await guest.getByLabel('Гость придёт вместо контактного клиента').check();
     await guest.getByLabel('Имя гостя',{exact:true}).fill('Гость после загрузки');
     await page.evaluate(async()=>{await Promise.all([providerFour('organization'),providerFour('organization')]);});
