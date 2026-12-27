@@ -19,7 +19,7 @@ jobs:
     if: github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/main'
     environment: minuta-production
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ github.event_name=='push'&&github.event.before=='d719ae9457a40c9cc810518941de8eeb24f45564'&&github.run_attempt==1&&github.ref=='refs/heads/main' && 30 || 25 }}
     defaults:
       run:
         shell: bash
@@ -68,25 +68,19 @@ jobs:
           bash "$script_path" --metadata-only
       - name: Addon210 source gate before checkpoint
         id: i210
-        if: github.event_name == 'push' && github.event.before == '8db440091677481b0938a4922648ed36b1cb5367' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name=='push'&&github.event.before=='d719ae9457a40c9cc810518941de8eeb24f45564'&&github.run_attempt==1&&github.ref=='refs/heads/main'
         env:
           M210: ${{ github.token }}
-        run: |
-          set +x
-          set -euo pipefail
-          m="$M210"; export -n m; unset M210
-          p=.github/scripts/eldion-addon210-metadata.py
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 3978699b3de41ab332e3ed7b39a2fa890289aa3c53a9082ce272c910a762b411
-          ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
+        run: set +x;set -euo pipefail;m="$M210"; export -n m; unset M210;p=.github/scripts/eldion-addon210-metadata.py;test "$(sha256sum "$p" | cut -d' ' -f1)" = 4e524f28e71fa6eecc5208d5683d2df4296a4ea4d2de247093f0b2e763edce8f;ADDON210_METADATA_TOKEN="$m" python3 -I -S -B "$p"
       - name: Prepare pinned verification and isolated restore tools
         env:
           REHEARSE_CERTIFICATES: ${{ github.event_name == 'push' && github.event.before == 'bf223adcbef3ad2fdfdcfeb39cfa92a73adc3ac7' }}
         run: |
           set -euo pipefail
           umask 077
-          source_path=.github/workflows/eldion-storage-backup-version-check.yml
-          test "$(git rev-parse "HEAD:$source_path")" = cec1321238ff0a2a7d468fcf3b56c962e6f848df
-          test "$(git hash-object --no-filters "$source_path")" = cec1321238ff0a2a7d468fcf3b56c962e6f848df
+          p=.github/workflows/eldion-storage-backup-version-check.yml h=cec1321238ff0a2a7d468fcf3b56c962e6f848df
+          test "$(git rev-parse "HEAD:$p")" = "$h"
+          test "$(git hash-object --no-filters "$p")" = "$h"
           python3 - <<'GENERATE'
           from pathlib import Path
           import os,textwrap
@@ -131,11 +125,13 @@ jobs:
           print("Isolated Auth and PostgREST healthy; no deliveries or payment operations.")
           PY
           '''
-          # Run only on the pre-release checkpoint, before the isolated services exit.
           if os.environ.get('REHEARSE_CERTIFICATES')=='true':
               s+='\nsource "$GITHUB_WORKSPACE/minuta-online-booking/tests/certificate-v203-restore.sh"\n'
           (t/'restore.sh').write_text(s)
           GENERATE
+          p=.github/scripts/eldion-full-proof.py
+          echo "1497463a0a4a3893c5d45f637e8962ae6cd7ddbd92a301bcc6502cee42e1510e  $p"|sha256sum --status -c
+          python3 -ISB "$p"
           bash -n "$RUNNER_TEMP/restore.sh"
           mkdir "$RUNNER_TEMP/source-config"
           cp supabase/config.toml "$RUNNER_TEMP/source-config/project.toml"
@@ -6042,16 +6038,8 @@ jobs:
           test "$(sha256sum "$script_path" | cut -d' ' -f1)" = d3d0ca575663c76060d81d50e71efcde9f9a762422377289f674b9789ac92bcf
           bash "$script_path"
       - name: Addon210 exact isolated copy public3
-        if: github.event_name == 'push' && github.event.before == '8db440091677481b0938a4922648ed36b1cb5367' && github.run_attempt == 1 && github.ref == 'refs/heads/main'
+        if: github.event_name=='push'&&github.event.before=='d719ae9457a40c9cc810518941de8eeb24f45564'&&github.run_attempt==1&&github.ref=='refs/heads/main'
         env:
           K210: ${{ secrets.BACKUP_ENCRYPTION_PASSWORD }}
           M210: ${{ github.token }}
-        run: |
-          set +x
-          set -euo pipefail
-          addon210_backup="$K210" addon210_metadata="$M210"
-          export -n addon210_backup addon210_metadata
-          unset K210 M210
-          p=.github/scripts/eldion-addon210-entry.sh
-          test "$(sha256sum "$p" | cut -d' ' -f1)" = 5f434eb266a4cc60b30863120180bd82444aad928e3812dbfd22f8cf35690b70
-          source "$p"
+        run: set +x;set -euo pipefail;addon210_backup="$K210" addon210_metadata="$M210";export -n addon210_backup addon210_metadata;unset K210 M210;p=.github/scripts/eldion-addon210-entry.sh;test "$(sha256sum "$p" | cut -d' ' -f1)" = 4e53ec23d6318500f2b0b9de8d1c17a26f7cde1ed78a02f138e3dde91768726e;source "$p"
