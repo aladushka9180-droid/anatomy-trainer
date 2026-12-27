@@ -453,6 +453,8 @@ const server = http.createServer((request, response) => {
           strip.dispatchEvent(end);
           strip.dispatchEvent(new Event('scrollend'));
           await new Promise(resolve => setTimeout(resolve, 180));
+          // A timer can fire before the mobile centering frame queued by scrollend.
+          await new Promise(resolve => requestAnimationFrame(resolve));
           return { frames, end:snapshot(), startCommitCount, commitCount };
         };
         const initial = snapshot();
