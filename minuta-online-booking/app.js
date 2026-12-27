@@ -1033,6 +1033,7 @@ function openWaitlistDialog() {
     teamMode:state.teamMode, slug:state.organization?.public_slug || '', locationId:state.locationId };
   $('#waitlistForm').hidden = false;
   $('#waitlistSuccess').hidden = true;
+  $('#waitlistManageLink').removeAttribute('href');
   $('#waitlistError').hidden = true;
   $('#waitlistService').textContent = [serviceName(service.name),service.performer_profiles?.display_name, state.teamMode ? locationItem?.name : ''].filter(Boolean).join(' · ');
   $('#waitlistDate').textContent = date.label;
@@ -1078,7 +1079,10 @@ async function submitWaitlist(event) {
     };
     if (context.teamMode) Object.assign(args,{p_slug:context.slug,p_location:context.locationId});
     const { data, error } = await db.rpc(context.teamMode ? 'join_minuta_waitlist_v111' : 'join_booking_waitlist',args);
-    if (error || !data?.[0]?.manage_token) {
+    const saved = data?.[0];
+    if (error || typeof saved?.manage_token !== 'string'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved.manage_token)
+        || typeof saved.request_code !== 'string' || !saved.request_code.trim()) {
       throw error || new Error('waitlist_response_missing');
     }
     const manageUrl = new URL('waitlist.html', location.href);
@@ -1093,12 +1097,18 @@ async function submitWaitlist(event) {
     $('#waitlistSuccessText').textContent = `Заявка ${data[0].request_code} на ${context.dateLabel} сохранена. Мастер увидит её в кабинете и свяжется с вами. Это ещё не запись на сеанс.`;
     $('#waitlistForm').hidden = true;
     $('#waitlistSuccess').hidden = false;
+    const dialog = $('#waitlistDialog');
+    if (!dialog.open && context === waitlistContext && context.serviceId === state.serviceId
+        && context.date === state.date && context.teamMode === state.teamMode
+        && context.locationId === state.locationId && context.slug === (state.organization?.public_slug || '')) {
+      dialog.showModal();
+    }
   } catch (error) {
     errorHolder.textContent = context.teamMode && /PGRST202|42883/.test(String(error?.code || ''))
       ? 'Лист ожидания этого филиала пока не подключён. Свяжитесь с мастером.'
       : error?.message === 'waitlist_request_already_exists'
       ? 'Заявка с этим телефоном на эту дату уже есть. Используйте сохранённую ссылку или свяжитесь с мастером.'
-      : 'Не удалось добавить заявку. Проверьте соединение и попробуйте ещё раз.';
+      : 'Не удалось подтвердить сохранение заявки. Проверьте соединение и уточните результат у мастера перед повторной отправкой.';
     errorHolder.hidden = false;
   } finally {
     waitlistSubmissionPending = false;

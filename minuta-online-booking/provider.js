@@ -18238,7 +18238,10 @@ function renderWaitlist() {
     return;
   }
   if (!waitlistRemoteAvailable) {
-    holder.innerHTML = '<div class="provider-empty"><strong>Лист ожидания недоступен</strong><small>Обновите страницу после установки серверного обновления.</small></div>';
+    count.hidden = badge.hidden = true;
+  }
+  if (!waitlistRemoteAvailable && !active.length) {
+    holder.innerHTML = '<div class="provider-empty"><strong>Лист ожидания недоступен</strong><small>Проверьте соединение и обновите страницу.</small></div>';
     return;
   }
   if (!active.length) {
@@ -18247,13 +18250,22 @@ function renderWaitlist() {
     return;
   }
   const statusLabels = { waiting: 'Ожидает', contacted: 'Связались' };
-  holder.innerHTML = active.map(item => {
-    const date = new Date(`${item.desired_date}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
-    const phone = String(item.client_phone || '');
+  const warning = waitlistRemoteAvailable ? '' : '<div role="status">Показана только часть заявок. Проверьте соединение и обновите страницу.</div>';
+  const dates = new Map(), year = String(new Date().getFullYear());
+  holder.innerHTML = warning + active.map(item => {
+    if (!dates.has(item.desired_date)) {
+      dates.set(item.desired_date, new Date(item.desired_date+'T12:00:00').toLocaleDateString('ru-RU', {
+        weekday:'short', day:'numeric', month:'long', year:item.desired_date.startsWith(year) ? undefined : 'numeric'
+      }));
+    }
+    const date = dates.get(item.desired_date);
+    const digits = String(item.client_phone || '').replace(/\D/g,'');
+    const phone = /^\d{10,15}$/.test(digits) ? digits : '';
     const whatsapp = phone.replace(/\D/g, '') ? `https://wa.me/${phone.replace(/\D/g, '')}` : '';
-    return `<article class="waitlist-provider-card" data-waitlist-scope="${item.organization_id ? 'organization' : 'personal'}"><div class="waitlist-provider-date"><strong>${escapeHtml(date)}</strong><span>${escapeHtml(waitlistPeriodLabel(item.time_period))}</span></div><div class="waitlist-provider-client"><small>${escapeHtml([item.services?.name || 'Услуга',item.locations?.name,item.performer_profiles?.display_name].filter(Boolean).join(' · '))}</small><strong>${escapeHtml(item.client_name)}</strong><a href="tel:+${escapeHtml(phone)}">+${escapeHtml(phone)}</a></div><span class="waitlist-status status-${escapeHtml(item.status)}">${statusLabels[item.status] || escapeHtml(item.status)}</span><div class="waitlist-provider-actions">${item.organization_id ? `<a class="secondary-button" href="waitlist-offer-provider.html#request=${encodeURIComponent(item.id)}" target="_blank" rel="noopener noreferrer">Предложить время</a>` : ''}${whatsapp ? `<a class="secondary-button" href="${whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}${item.status === 'waiting' ? `<button class="secondary-button" type="button" data-waitlist-status="contacted" data-waitlist-id="${item.id}">Связались</button>` : ''}<button class="primary compact-button" type="button" data-waitlist-status="booked" data-waitlist-id="${item.id}">Записан</button><button class="booking-cancel-action" type="button" data-waitlist-status="closed" data-waitlist-id="${item.id}">Закрыть</button></div></article>`;
+    return `<article class="waitlist-provider-card" data-waitlist-scope="${item.organization_id ? 'organization' : 'personal'}"><div class="waitlist-provider-date"><strong>${escapeHtml(date)}</strong><span>${escapeHtml(waitlistPeriodLabel(item.time_period))}</span></div><div class="waitlist-provider-client"><small>${escapeHtml([item.services?.name || 'Услуга',item.locations?.name,item.performer_profiles?.display_name].filter(Boolean).join(' · '))}</small><strong>${escapeHtml(item.client_name)}</strong>${phone ? `<a href="tel:+${phone}">+${phone}</a>` : '<span>Телефон не указан</span>'}</div><span class="waitlist-status status-${escapeHtml(item.status)}">${statusLabels[item.status] || escapeHtml(item.status)}</span><div class="waitlist-provider-actions">${item.organization_id ? `<a class="secondary-button" href="waitlist-offer-provider.html#request=${encodeURIComponent(item.id)}" target="_blank" rel="noopener noreferrer">Предложить время</a>` : ''}${whatsapp ? `<a class="secondary-button" href="${whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}${item.status === 'waiting' ? `<button class="secondary-button" type="button" data-waitlist-status="contacted" data-waitlist-id="${item.id}">Связались</button>` : ''}<button class="primary compact-button" type="button" data-waitlist-status="booked" data-waitlist-id="${item.id}">Записан</button><button class="booking-cancel-action" type="button" data-waitlist-status="closed" data-waitlist-id="${item.id}">Закрыть</button></div></article>`;
   }).join('');
   applyWriteAvailability();
+  lockWaitlistActions();
 }
 
 async function loadWaitlist() {
@@ -18262,28 +18274,72 @@ const userId = currentUser?.id;
 const generation = sessionGeneration;
 const organizationId = organizationController.getActiveOrganization()?.id || null;
 if (!userId) return { ok: false, optional: true };
-const personal = db.from('booking_waitlist_requests')
-    .select('id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name)')
-    .eq('performer_id', userId)
-    .in('status', ['waiting', 'contacted'])
-    .order('desired_date', { ascending: true })
-    .order('created_at', { ascending: true });
 const includeOrganization = Boolean(organizationId && !bookingUsesDemoData());
-const organization = includeOrganization
-  ? db.from('organization_waitlist_requests')
-      .select('id,organization_id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name),locations(name),performer_profiles(display_name)')
-      .eq('organization_id',organizationId).in('status',['waiting','contacted'])
-      .order('desired_date',{ascending:true}).order('created_at',{ascending:true})
-  : { data:[],error:null };
-const [{ data, error }, scoped] = await Promise.all([personal, organization]);
+const incomplete = new Set();
+async function readSource(query, team = false) {
+  const rows = new Map();
+  try {
+    let count;
+    do {
+      const start = rows.size;
+      let page = query().in('status',['waiting','contacted'])
+        .order('desired_date',{ascending:true}).order('created_at',{ascending:true}).order('id',{ascending:true});
+      if (page.range) page = page.range(start,start+999);
+      const response = await page;
+      if (loadRevision !== waitlistLoadRevision || response.error || !Array.isArray(response.data)) return null;
+      if (start && response.count !== count) return null;
+      count = response.count;
+      for (const row of response.data) {
+        if (!row?.id || !row.desired_date || !row.created_at || rows.has(row.id)) return null;
+        rows.set(row.id,row);
+      }
+      if (!Number.isSafeInteger(count) || count < rows.size || (start === rows.size && start !== count)) {
+        incomplete.add(team);
+        break;
+      }
+    } while (rows.size < count);
+    return [...rows.values()];
+  } catch { return null; }
+}
+const [personal, scoped] = await Promise.all([
+  readSource(() => db.from('booking_waitlist_requests')
+    .select('id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name)',{count:'exact'})
+    .eq('performer_id',userId)),
+  includeOrganization ? readSource(() => db.from('organization_waitlist_requests')
+    .select('id,organization_id,request_code,client_name,client_phone,desired_date,time_period,status,created_at,services(name),locations(name),performer_profiles(display_name)',{count:'exact'})
+    .eq('organization_id',organizationId), true) : []
+]);
 if (loadRevision !== waitlistLoadRevision || !sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId
     || includeOrganization !== Boolean(organizationId && !bookingUsesDemoData())) return { ok:false,optional:true,stale:true };
-waitlistRemoteAvailable = !error && !scoped.error;
+const ownReady = personal !== null && !incomplete.has(false);
+const teamReady = includeOrganization && scoped !== null && !incomplete.has(true);
+waitlistRemoteAvailable = ownReady && (!includeOrganization || teamReady);
+for (const [key, revision] of waitlistPending) {
+  if (revision > loadRevision) continue;
+  if ((ownReady && key.startsWith(waitlistScope(false))) ||
+      (teamReady && key.startsWith(waitlistScope(true)))) waitlistPending.delete(key);
+}
 waitlistLoaded = true;
-waitlistRequests = waitlistRemoteAvailable ? [...(data || []),...(scoped.data || [])]
-.sort((a,b)=>a.desired_date.localeCompare(b.desired_date) || a.created_at.localeCompare(b.created_at)) : [];
+waitlistRequests = [...(personal || []),...(scoped || [])]
+.sort((a,b)=>a.desired_date.localeCompare(b.desired_date) || a.created_at.localeCompare(b.created_at));
 renderWaitlist();
 return { ok:waitlistRemoteAvailable,optional:true };
+}
+
+const waitlistPending = new Map();
+function waitlistScope(team) {
+  const source = team ? 'org:' + organizationController.getActiveOrganization()?.id : 'own';
+  return [sessionGeneration,currentUser?.id,source].join('|')+'|';
+}
+function waitlistKey(button) {
+  const org = button.closest('[data-waitlist-scope]')?.dataset.waitlistScope === 'organization';
+  return waitlistScope(org) + button.dataset.waitlistId;
+}
+function lockWaitlistActions() {
+  if (!waitlistPending.size) return;
+  for (const button of document.querySelectorAll?.('#waitlistList [data-waitlist-status]') || []) {
+    if (waitlistPending.has(waitlistKey(button))) button.disabled = true;
+  }
 }
 
 document.addEventListener('pointerdown', event => {
@@ -19037,15 +19093,24 @@ document.addEventListener('click', async event => {
     await refreshAfterWrite();
   }
   if (waitlistStatus) {
-    const button = waitlistStatus;
+    const button = waitlistStatus, key = waitlistKey(button);
+    if (waitlistPending.has(key)) return;
     const userId = currentUser?.id, generation = sessionGeneration, organizationId = organizationController.getActiveOrganization()?.id || null;
-    button.disabled = true;
     const scoped = button.closest('[data-waitlist-scope]')?.dataset.waitlistScope === 'organization';
-    const { error } = await db.rpc(scoped ? 'set_minuta_waitlist_status_v111' : 'set_waitlist_request_status', { p_request: button.dataset.waitlistId, p_status: button.dataset.waitlistStatus });
-    button.disabled = false;
-    if (!sessionIsCurrent(userId, generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId) return;
-    if (error) { notify('Не удалось обновить заявку'); return; }
-    notify(button.dataset.waitlistStatus === 'booked' ? 'Клиент отмечен записанным' : button.dataset.waitlistStatus === 'contacted' ? 'Контакт отмечен' : 'Заявка закрыта');
+    const target = button.dataset.waitlistStatus;
+    waitlistPending.set(key,Infinity);
+    button.disabled = true;
+    lockWaitlistActions();
+    let confirmed = false;
+    try {
+      const { data,error } = await db.rpc(scoped ? 'set_minuta_waitlist_status_v111' : 'set_waitlist_request_status', { p_request:button.dataset.waitlistId, p_status:target });
+      confirmed = !error && data === target;
+    } catch { /* Reconcile before any further action. */ }
+    // A view change cannot confirm an operation. Wait for a later read of this source.
+    waitlistPending.set(key,waitlistLoadRevision + 1);
+    if (!sessionIsCurrent(userId,generation) || (organizationController.getActiveOrganization()?.id || null) !== organizationId) return;
+    notify(!confirmed ? 'Не удалось подтвердить изменение. Проверьте статус заявки.' :
+      target === 'booked' ? 'Клиент отмечен записанным' : target === 'contacted' ? 'Контакт отмечен' : 'Заявка закрыта');
     await loadWaitlist();
   }
 });

@@ -40,6 +40,11 @@
   display:grid;
   gap:12px;
 }
+/* Keep long queues in the DOM. Only calculate off-screen card layouts as they approach. */
+#waitlistList .waitlist-provider-card:nth-of-type(n+10) {
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto 220px;
+}
 .provider-body[data-provider-theme][data-provider-layout] #waitlistList .waitlist-provider-card {
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;
