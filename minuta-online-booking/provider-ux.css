@@ -1097,8 +1097,16 @@
 #retentionPanel .retention-toggle>input:checked{background-color:var(--theme-accent,var(--green))!important;border-color:var(--theme-accent,var(--green))!important}
 
 /* Account access */
-#dashboard .provider-brand { gap:6px; flex-wrap:wrap; }
+#dashboard .provider-brand { gap:6px; flex-wrap:nowrap; flex-shrink:0; }
 #dashboard .provider-brand-copy { width:auto; flex:1 0 max-content; }
+@media (min-width:981px) {
+  /* The compact schedule rail is only 180px wide before its scrollbar. */
+  #dashboard[data-active-view="bookings"][data-schedule-look="soft"]:has(.bpp-personal) {
+    & .provider-brand:has(#logoutButton) { padding-inline:0!important; gap:4px; }
+    & .provider-brand .provider-product-signature-link { margin-left:0!important; }
+    & #logoutButton { min-width:44px; padding-inline:5px; }
+  }
+}
 #dashboard #logoutButton, #dashboard #mobileLogoutButton {
   flex:none; margin:0; min-height:44px; padding:0 9px;
   color:var(--theme-ink); background:var(--theme-surface);
