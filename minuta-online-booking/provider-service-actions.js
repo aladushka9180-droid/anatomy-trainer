@@ -288,7 +288,131 @@ window.visualViewport?.addEventListener('scroll', () => position(), { passive: t
 return true;
 }
 
-window.MinutaServiceActions = { bind, close, open, position };
+// Reorder only the provider's presentation, never the booking or client catalog.
+function renderCards(list, userId, services, money, duration) {
+  const panel = list.closest(PANEL_SELECTOR);
+  const heading = panel?.querySelector('.view-title-actions');
+  if (!heading) return;
+  heading.querySelector('.service-sort')?.remove();
+  list.classList.remove('is-sorting');
+  const rows = [...list.querySelectorAll(':scope > .managed-service')];
+  const key = userId && 'eldion.serviceOrder.v1.' + userId;
+  const canSort = rows.length > 1 && key;
+  const ids = new Map(rows.map((row,i) => [row,String(services[i].id)]));
+  const sort = document.createElement('button');
+  sort.type = 'button';
+  sort.className = 'service-sort';
+  sort.setAttribute('aria-pressed','false');
+  sort.textContent = 'Порядок';
+  if (canSort) {
+    heading.append(sort);
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(saved) && saved.length) {
+        const rank = new Map(saved.map((id,i) => [id,i]));
+        const order = row => rank.get(ids.get(row)) ?? saved.length;
+        list.append(...rows.slice().sort((a,b) => order(a)-order(b)));
+      }
+    } catch { /* Keep server order when storage is unavailable. */ }
+  }
+  function setMode(active) {
+    list.classList.toggle('is-sorting',active);
+    sort.setAttribute('aria-pressed',String(active));
+    sort.textContent = active ? 'Готово' : 'Порядок';
+  }
+  sort.onclick = () => setMode(!list.classList.contains('is-sorting'));
+  function move(row,target,down) {
+    if (!target || !ids.has(target) || row.parentNode !== list || target.parentNode !== list) return;
+    if (down) target.after(row);
+    else target.before(row);
+    try {
+      localStorage.setItem(key,JSON.stringify([...list.children].map(el => ids.get(el))));
+    } catch {
+      if (typeof notify === 'function') notify('Порядок изменён только до обновления списка. Браузер не сохранил настройку.');
+    }
+  }
+  rows.forEach((row,i) => {
+    const item = services[i];
+    const meta = row.querySelector('.service-info small');
+    const toggle = row.querySelector('[data-toggle-service]');
+    const details = row.querySelector('.service-more');
+    const minute = Number(item.duration_minutes) === 1;
+    const price = document.createElement('b');
+    price.textContent = money(item.price_rub) + (minute ? '/мин' : '');
+    const time = document.createElement('span');
+    time.textContent = (minute ? 'Обычно ' + duration(item.id) : item.duration_minutes) + ' мин';
+    const ready = meta.textContent.endsWith('Карточка заполнена');
+    meta.replaceChildren(price,time);
+    if (ready) meta.append('Карточка заполнена');
+    row.classList.add('service-card');
+    toggle.setAttribute('role','switch');
+    toggle.setAttribute('aria-checked',String(Boolean(item.active)));
+    toggle.setAttribute('aria-label','Доступна для записи — ' + row.querySelector('strong').textContent);
+    if (!canSort) return;
+    const grip = document.createElement('button');
+    grip.type = 'button';
+    grip.className = 'service-grip';
+    grip.setAttribute('aria-label','Переместить — ' + row.querySelector('strong').textContent);
+    grip.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown');
+    row.append(grip);
+    const menu = menuFor(details);
+    for (const down of [false,true]) {
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.textContent = down ? 'Ниже' : 'Выше';
+      action.setAttribute('role','menuitem');
+      action.className = 'service-shift';
+      const neighbor = () => down ? row.nextElementSibling : row.previousElementSibling;
+      details.addEventListener('toggle',() => { action.disabled = !neighbor(); });
+      action.onclick = () => {
+        close(details,{returnFocus:true});
+        move(row,neighbor(),down);
+      };
+      menu.insertBefore(action,menu.querySelector('[data-delete-service]'));
+    }
+    grip.onkeydown = event => {
+      if (event.key === 'Escape') { setMode(false); sort.focus(); return; }
+      if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const down = event.key === 'ArrowDown';
+      move(row,down ? row.nextElementSibling : row.previousElementSibling,down);
+      grip.focus();
+    };
+    let drag;
+    grip.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      grip.setPointerCapture(event.pointerId);
+      drag = { id:event.pointerId, y:event.clientY };
+    };
+    grip.onpointermove = event => {
+      if (drag?.id !== event.pointerId) return;
+      const dy = event.clientY - drag.y;
+      row.classList.add('service-drag');
+      row.style.transform = 'translateY(' + dy + 'px)';
+      drag.target?.classList.remove('shift-up','shift-down');
+      drag.down = dy > 0;
+      drag.target = null;
+      const next = el => drag.down ? el.nextElementSibling : el.previousElementSibling;
+      for (let el = next(row); el; el = next(el)) {
+        const box = el.getBoundingClientRect();
+        if (drag.down ? event.clientY < box.top : event.clientY > box.bottom) break;
+        drag.target = el;
+      }
+      drag.target?.classList.add(drag.down ? 'shift-down' : 'shift-up');
+    };
+    grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = event => {
+      if (drag?.id !== event.pointerId) return;
+      const {target,down} = drag;
+      drag = null;
+      row.classList.remove('service-drag');
+      row.style.removeProperty('transform');
+      target?.classList.remove('shift-up','shift-down');
+      if (event.type === 'pointerup') move(row,target,down);
+    };
+  });
+}
+
+window.MinutaServiceActions = { bind, close, open, position, renderCards };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true });
 else bind();
 })();
