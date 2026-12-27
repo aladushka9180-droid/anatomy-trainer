@@ -84,6 +84,133 @@ const root = path.resolve(__dirname,'..');
     await page.evaluate(()=>{document.body.dataset.providerTheme='sage';});
     const preview=path.join(os.tmpdir(),'minuta-client-records-preview.png');
     await page.screenshot({path:preview,fullPage:true});
+    const cdp=await page.context().newCDPSession(page);
+    const localDates=[];
+    for(const timezoneId of ['UTC','Asia/Yekaterinburg','UTC']){
+      await cdp.send('Emulation.setTimezoneOverride',{timezoneId});
+      localDates.push(await page.evaluate(()=>{
+        controller.setClient({...client,bookings:[{...client.bookings[0],at:'2026-01-02T23:05:00Z'}]});
+        return ['note_booking','file_booking'].map(name=>document.querySelector('[name="'+name+'"]').options[1].text);
+      }));
+    }
+    await cdp.send('Emulation.setTimezoneOverride',{timezoneId:''});
+    await cdp.detach();
+    for(const [index,labels] of localDates.entries()){
+      for(const label of labels)assert.match(label,index===1?/3 янв.*04:05/:/2 янв.*23:05/);
+    }
+    const timeline=await page.evaluate(()=>{
+      const bookings=Array.from({length:21},(_,i)=>({...client.bookings[0],
+        id:'aaaaaaaa-aaaa-4aaa-8aaa-'+String(i).padStart(12,'0'),
+        at:new Date(Date.UTC(2025,0,i+1)).toISOString(),title:i===0?'<i>test</i>':'Visit '+i}));
+      controller.setClient({...client,bookings});controller.setView('history');
+      const events=()=>Array.from(document.querySelectorAll('.cr-view[data-cr-view="history"] .cr-event'));
+      const first=events()[0],upload=document.querySelector('[data-cr-upload] select');
+      const more=()=>document.querySelector('[data-cr-history-more]');
+      const counts=[events().length];
+      const before=calls.length;
+      more().click();counts.push(events().length);more().click();counts.push(events().length);
+      const result={counts,first:first===events()[0],select:upload===document.querySelector('[data-cr-upload] select'),
+        done:!more(),calls:calls.length-before,latest:events()[0].querySelector('strong').textContent,
+        last:events().at(-1).querySelector('strong').textContent,safe:!events().at(-1).querySelector('i')};
+      controller.setClient(client);controller.setView('files');
+      return result;
+    });
+    assert.deepEqual(timeline,{counts:[8,20,21],first:true,select:true,done:true,calls:0,
+      latest:'Visit 20',last:'<i>test</i>',safe:true});
+    const originalRpc=await page.evaluateHandle(()=>db.rpc);
+    const checks=await page.evaluate(async()=>{
+      const one=s=>document.querySelector(s);
+      const upload=()=>one('[data-cr-upload]');
+      const done=async()=>{
+        for(let i=0;i<50;i++) {
+          if(one('#clientRecords').getAttribute('aria-busy')!=='true')return;
+          await new Promise(ok=>setTimeout(ok,10));
+        }
+        throw new Error('stuck busy');
+      };
+      const selected=tag=>{
+        const files=new DataTransfer();
+        files.items.add(new File(['%PDF-'+tag],'same.pdf',{type:'application/pdf',lastModified:123}));
+        upload().elements.file.files=files.files;
+      };
+      const bodies=[];
+      db.storage.from=()=>({upload:async(path,blob)=>{
+        bodies.push(await blob.text());
+        return bodies.length===1?{error:{message:'offline'}}:{data:{}};
+      }});
+      selected('A');upload().requestSubmit();await done();
+      selected('B');upload().requestSubmit();await done();
+      selected('C');
+      const booking=client.bookings[0].id;
+      upload().elements.file_booking.value=booking;
+      one('[data-cr-note]').elements.note_booking.value=booking;
+      one('[data-cr-note]').elements.note.value='Draft';
+      controller.setClient({...client,bookings:[]});
+      const draft=one('[data-cr-note]').elements.note.value;
+      const invalid=!upload().checkValidity()&&!one('[data-cr-note]').checkValidity();
+      const retained=await upload().elements.file.files[0].text();
+      const before=calls.length;
+      upload().requestSubmit();one('[data-cr-note]').requestSubmit();await done();
+      const blocked=calls.length===before;
+      const field=upload().elements.file_booking;
+      field.value='';field.dispatchEvent(new Event('change',{bubbles:true}));
+      const unlinked=upload().checkValidity();
+      const cleared=[];
+      for(const response of [{data:{enabled:false,entries:[]}},{error:{code:'42501'}}]){
+        db.rpc=async(name,p)=>p.p_offset?response:{data:{enabled:true,entries:Array.from({length:31},(_,i)=>({
+          id:String(i),kind:i===1?'note':'file',file_name:'private.pdf',body:'private note',byte_size:10
+        }))}};
+        controller.setOrganization({id:'org-'+cleared.length});controller.setClient(client);
+        await new Promise(ok=>setTimeout(ok,0));
+        if(!one('.cr-file'))throw new Error('no initial page');
+        one('[data-cr-view="files"] [data-cr-more]').click();
+        await new Promise(ok=>setTimeout(ok,0));
+        cleared.push(!one('.cr-file')&&!one('[data-cr-upload]')&&!one('#clientRecords').textContent.includes('private note'));
+      }
+      const attempts=[], offsets=[], committed=new Set();
+      const org={id:'same',current_role:'admin'};
+      const tick=()=>new Promise(ok=>setTimeout(ok,0));
+      let release, completes=0, loseNote=false;
+      db.rpc=async(name,p)=>{
+        if(name==='get_minuta_client_records'){
+          offsets.push(p.p_offset);
+          const entries=org.current_role==='admin'?Array.from({length:31},(_,i)=>({
+            id:String(i+p.p_offset),kind:'file',file_name:'restricted.pdf',byte_size:10
+          })):[];
+          if(p.p_offset)await new Promise(ok=>{release=ok;});
+          return {data:{enabled:true,entries}};
+        }
+        if(name==='complete_minuta_client_file'){
+          completes++;committed.add(p.p_id);return {error:{message:'offline'}};
+        }
+        attempts.push(p.p_id);
+        const ready=committed.has(p.p_id);
+        if(p.p_kind==='note'){
+          committed.add(p.p_id);
+          if(loseNote){loseNote=false;return {error:{message:'offline'}};}
+        }
+        return {data:{id:p.p_id,ready,object_path:'synthetic'}};
+      };
+      controller.setOrganization(org);controller.setClient(client);await tick();
+      db.storage.from=()=>({upload:async()=>({data:{}})});
+      const note=async text=>{
+        const form=one('[data-cr-note]');form.elements.note.value=text;form.requestSubmit();await done();
+      };
+      selected('D');upload().elements.file_booking.value=booking;upload().requestSubmit();await done();
+      await note('one');upload().requestSubmit();await done();
+      loseNote=true;await note('two');selected('E');upload().requestSubmit();await done();await note('two');
+      const stable=attempts.length===6 && attempts[0]===attempts[2] && attempts[3]===attempts[5] && completes===2;
+      offsets.length=0;
+      one('[data-cr-view="files"] [data-cr-more]').click();
+      org.current_role='specialist';controller.setOrganization(org);
+      const immediate=!one('.cr-file')&&!one('[data-cr-upload]');
+      release();await tick();
+      const scoped=immediate&&!one('.cr-file')&&Boolean(upload())&&upload().elements.file.files.length===0;
+      return {bodies,draft,invalid,retained,blocked,unlinked,cleared,stable,scoped,offsets};
+    });
+    assert.deepEqual(checks,{bodies:['%PDF-A','%PDF-B'],draft:'Draft',invalid:true,retained:'%PDF-C',blocked:true,unlinked:true,cleared:[true,true],stable:true,scoped:true,offsets:[30,0]});
+    await page.evaluate(rpc=>{db.rpc=rpc;},originalRpc);
+    await originalRpc.dispose();
     // Delayed reads cannot repopulate a signed-out user's DOM.
     await page.evaluate(()=>{controller.setClient({...client,phone:'79999999992'});ctx.sessionGeneration++;controller.reset();});
     await page.waitForTimeout(180);

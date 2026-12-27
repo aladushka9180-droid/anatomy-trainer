@@ -63,8 +63,8 @@ assert.match(clientImport, /const importPreview = preview;[\s\S]*const organizat
 assert.match(clientImport, /import_minuta_booking_history', \{ p_organization:organizationId/);
 assert.match(clientImport, /import_minuta_clients', \{ p_organization:organizationId/);
 assert.ok((clientImport.match(/if \(!requestIsCurrent\(\)\) return;/g) || []).length >= 3, 'Смена организации должна останавливать многочастный импорт');
-assert.match(clientImport, /await load\(\);\s*if \(organization\?\.id !== organizationId\) return;\s*renderPreview\(retryPreview\)/, 'Остаток частичного импорта нельзя переносить в другую организацию');
-assert.match(clientImport, /if \(currentOrganizationId && currentOrganizationId === nextOrganizationId\) return;/, 'Повторная синхронизация той же организации не должна прерывать импорт');
+assert.match(clientImport, /await load\(\);\s*if \(organization\?\.id !== organizationId \|\| scope !== organizationRevision\) return;\s*restoreDraft\(\)/, 'Остаток частичного импорта нельзя переносить в другую организацию');
+assert.match(clientImport, /const sameAccess = sameOrganization && organization.current_role === next.current_role &&\s*organization.can_import === next.can_import;[\s\S]*?if \(sameAccess\) \{[\s\S]*?return;\s*\}\s*invalidateAccess\(sameOrganization\);/, 'Повторная синхронизация той же организации не должна прерывать импорт');
 assert.match(provider, /importedClients\.forEach/);
 const favoriteServices = provider.match(/function favoriteServiceNameKey\(value\)[\s\S]*?function renderClientDetail\(/)?.[0] || '';
 assert.match(favoriteServices, /replace\(\/\[\^a-zа-я0-9\]\+\/giu, ' '\)/, 'Названия услуг из импорта не нормализуются перед сопоставлением');

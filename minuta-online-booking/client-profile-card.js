@@ -5,8 +5,13 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const paths = {copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',message:'<path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4-.8L3 21l1.4-4.7A9 9 0 1 1 21 11.5Z"/>',phone:'<path d="m8 3 3 5-3 2a15 15 0 0 0 6 6l2-3 5 3c-1 5-4 6-9 3S3 11 3 7c0-3 2-4 5-4Z"/>',gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8C5 8 5 2 8 2c3 0 4 6 4 6Zm0 0s1-6 4-6c3 0 3 6-4 6Z"/>'};
   const icon = name => paths[name] ? `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>` : `<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
-  const date = (value, time = false) => new Date(value).toLocaleString('ru-RU', { day:'numeric',month:'long',year:'numeric',...(time ? {hour:'2-digit',minute:'2-digit',timeZone:'Europe/Samara'} : {}) });
-  let current = null, limit = 8, clientKey = '';
+  const visitTime = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Samara'});
+  const date = (value, time = false) => {
+    const day = new Date(value);
+    return time && !Number.isNaN(day.getTime()) ? visitTime.format(day)
+      : day.toLocaleString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+  };
+  let current = null, limit = 8, clientKey = '', previousPage = null;
   function mount() {
     const profile = $('#clientProfileContent')?.closest('.client-profile');
     if (!profile || profile.classList.contains('client-profile-card')) return;
@@ -47,7 +52,7 @@
     const level=$('#clientLoyaltyLevel');if(level)loyalty.after(level);
     const history=document.createElement('section');history.id='clientProfileVisitHistory';history.className='profile-card-history';
     $('#clientProfilePanelHistory').prepend(history);
-    history.addEventListener('click',event=>{if(event.target.closest('[data-profile-history-more]')){limit+=12;renderHistory();}});
+    history.addEventListener('click',event=>{if(event.target.closest('[data-profile-history-more]')){limit+=12;renderHistory(true);}});
   }
   function historyGroups(bookings, outcome, now = new Date()) {
     const unique=[...new Map((bookings||[]).map(item=>[item.id,item])).values()];
@@ -62,8 +67,10 @@
     const label=cancelled?status(item):imported?'Импортировано':result.visit_status==='completed'?'Состоялся':status(item);
     const tone=cancelled||result.visit_status==='no_show'?'muted':imported?'imported':result.visit_status==='completed'?'success':item.status==='confirmed'?'confirmed':'pending';
     const received=Math.max(0,Number(result.amount_rub)||0);
-    const payment=received ? `Получено ${money(received)}` : 'Оплата пока не получена';
-    const debt=!cancelled&&result.visit_status==='completed'&&current.value ? Math.max(0,current.value(item)-received) : 0;
+    const unknown = window.MinutaReportReconciliation?.paymentUnknown(item, result)
+      ?? (result.payment_method === 'imported' || (imported && !result.payment_method));
+    const payment=unknown ? 'Оплата неизвестна' : received ? `Получено ${money(received)}` : 'Оплата пока не получена';
+    const debt=!unknown&&!cancelled&&result.visit_status==='completed'&&current.value ? Math.max(0,current.value(item)-received) : 0;
     const duration=Number(item.duration_minutes || item.services?.duration_minutes || 0);
     const title=serviceName(item.services?.name || 'Услуга');
     const durationText=duration && !/\d+\s*мин/.test(title) ? `${duration} мин` : '';
@@ -72,15 +79,30 @@
       ${durationText?`<span class="profile-card-visit-details">${escape(durationText)}</span>`:''}<span class="profile-card-status is-${tone}">${escape(label)}</span>
       <p>${escape(payment)}${debt?` · Долг ${escape(money(debt))}`:''}</p>${imported?'<small>Из импортированной истории</small>':''}${result._sync_pending?'<small>Сохранено на устройстве · ожидает синхронизации</small>':''}</div></article>`;
   }
-  function renderHistory() {
+  function renderHistory(extend = false) {
     if(!current)return;
     const {upcoming,past}=historyGroups(current.client.bookings,current.outcome);
-    const shownPast=past.slice(0,limit);
+    const root=$('#clientProfileVisitHistory');
+    const head=upcoming.slice(0,limit).map(historyItem);
+    const tail=past.slice(0,limit).map(historyItem);
+    const more=upcoming.length>limit || past.length>limit;
     const pastTitle=past.every(item=>current.outcome(item).visit_status==='completed'&&item.status!=='cancelled')?'Прошлые визиты':'Прошлые записи';
-    $('#clientProfileVisitHistory').innerHTML=`${upcoming.length?`<h4>Предстоящие записи</h4>${upcoming.slice(0,limit).map(historyItem).join('')}`:''}
-      ${shownPast.length?`<h4>${pastTitle}</h4>${shownPast.map(historyItem).join('')}`:''}
-      ${!upcoming.length&&!past.length?'<p class="profile-card-empty">История появится после первой записи.</p>':''}
-      ${upcoming.length>limit||past.length>limit?'<button type="button" class="profile-card-history-more" data-profile-history-more>Показать ещё</button>':''}`;
+    const previous=previousPage;
+    previousPage={head,tail,pastTitle};
+    // Recompute both groups. Append only when every displayed row is still current.
+    const unchanged=(old,rows)=>Boolean(old.length)===Boolean(rows.length) && old.every((html,i)=>html===rows[i]);
+    const button=extend && root.querySelector('[data-profile-history-more]');
+    if(button && previous && previous.pastTitle===pastTitle && unchanged(previous.head,head) && unchanged(previous.tail,tail)){
+      const boundary=tail.length ? root.querySelector('h4:last-of-type') : button;
+      if(head.length>previous.head.length)boundary.insertAdjacentHTML('beforebegin',head.slice(previous.head.length).join(''));
+      if(tail.length>previous.tail.length)button.insertAdjacentHTML('beforebegin',tail.slice(previous.tail.length).join(''));
+      if(!more)button.remove();
+      return;
+    }
+    root.innerHTML=`${head.length?`<h4>Предстоящие записи</h4>${head.join('')}`:''}
+      ${tail.length?`<h4>${pastTitle}</h4>${tail.join('')}`:''}
+      ${!head.length&&!tail.length?'<p class="profile-card-empty">История появится после первой записи.</p>':''}
+      ${more?'<button type="button" class="profile-card-history-more" data-profile-history-more>Показать ещё</button>':''}`;
   }
   function render(options) {
     if (!$('#clientProfileContent') || !options?.client) return;
@@ -104,6 +126,6 @@
     $('#clientNextDetails').textContent=next?options.serviceName(next.services?.name||'Услуга'):'';
     renderHistory();
   }
-  window.addEventListener('minuta:provider-session-reset',()=>{current=null;clientKey='';limit=8;$('#clientProfileVisitHistory')?.replaceChildren();});
+  window.addEventListener('minuta:provider-session-reset',()=>{current=null;previousPage=null;clientKey='';limit=8;$('#clientProfileVisitHistory')?.replaceChildren();});
   window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups});
 })();

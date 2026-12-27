@@ -18,3 +18,12 @@ for(const[name,flow]of Object.entries(names)){
 }
 assert.throws(()=>api.fromRpc(guest,'unapproved_function',{}),/unsupported_guest_booking_flow/);
 console.log('Guest request routing preserves contact and existing writer inputs PASS');
+
+const createElement=()=>({children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
+const history={...createElement(),ownerDocument:{createElement}};
+const guests=['Ира','Ира','Анна'].map((name,i)=>({name,id:String(i),bookings:[{booking_date:'2026-03-04',booking_time:(10+i)+':00'}]}));
+api.history(history,guests);
+assert.deepEqual(history.children.map(section=>section.children[0].textContent),[
+ 'Ира · №1 · 04.03.2026 10:00','Ира · №2 · 04.03.2026 11:00','Анна'
+]);
+assert.deepEqual(guests.map(item=>item.name),['Ира','Ира','Анна']);

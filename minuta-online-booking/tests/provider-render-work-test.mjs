@@ -14,8 +14,8 @@ const fn = name => {
   const window = {};
   vm.runInNewContext(read('client-directory.js'),{window});
   const catalog = [{id:1,name:'Массаж'},{id:2,name:'МАССАЖ'},{id:3,name:'Уход'}];
-  let keys = 0;
-  const nameKey = x => { keys++; return x.toLowerCase(); };
+  const keys = [];
+  const nameKey = x => { keys.push(x); return x.toLowerCase(); };
   const outcome = b => ({visit_status:b.outcome || 'completed'});
   const row = (service_id,name) => ({service_id,services:{name},booking_date:'2026-01-01'});
   const client = {phone:'a',name:'А',bookings:[row('2','Другое'),row(null,'массаж'),row(null,'УХОД')]};
@@ -26,10 +26,11 @@ const fn = name => {
   const root = {querySelector(){return this},addEventListener(){},close(){}};
   const controller = window.MinutaClientDirectory.create({root,outcome,services:()=>catalog,nameKey,refresh(){},getLabels:()=>({}),today:()=>''});
   const clients = Array.from({length:350},(_,i)=>({...client,phone:String(i),bookings:[row(1,'Массаж')]}));
-  keys=0;
+  keys.length=0;
   const result = controller.apply(clients,'','org1');
   assert.equal(result.length,350);
-  assert.equal(keys,catalog.length);
+  // One key per catalog row, then one per distinct visited option, not per client.
+  assert.deepEqual(keys,[...catalog.map(service=>service.name),'Массаж']);
   assert.equal(result[0].directoryVisitCount,1);
   clients[0].bookings[0].outcome = 'no_show';
   assert.equal(controller.apply(clients,'','org2').find(c=>c.phone==='0').directoryVisitCount,0);

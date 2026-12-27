@@ -34,7 +34,8 @@
     return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' });
   };
   const rpcMissing = error => /PGRST202|schema cache|does not exist|undefined function/i.test(`${error?.code || ''} ${error?.message || ''}`);
-  const visibleText = value => String(value ?? '').trim().slice(0, MAX_TEXT);
+  // The server may hold longer notes. The 500-character limit applies to new input.
+  const visibleText = value => String(value ?? '').trim();
   const mediaPurpose = value => value === 'after' ? 'after' : 'before';
 
   function normalizeMedia(value) {
@@ -97,11 +98,16 @@
     return FIELD_DEFINITIONS.reduce((count, [key]) => count + (visibleText(result?.[key]) ? 1 : 0), 0);
   }
 
+  function mediaStorageLabel(item) {
+    if (item.keep_from_cleanup) return 'Сохранено без срока';
+    return item.retention_active ? 'Приватно · автоочистка через 12 месяцев' : 'Хранится приватно';
+  }
+
   function mediaMarkup(result, purpose) {
     const label = purpose === 'after' ? 'после' : 'до';
     const item = result?.media?.find(media => media.purpose === purpose);
     if (item) return `<article class="booking-result-media-item" data-result-media-slot="${purpose}">
-      <div><strong>Фото ${label}</strong><small>${item.retention_active ? 'Приватно · автоочистка через 12 месяцев' : 'Хранится приватно'}</small>${item.retention_managed ? `<label class="client-result-keep"><input type="checkbox" data-client-result-keep="${escapeHtml(item.id)}"${item.keep_from_cleanup ? ' checked' : ''}><span>Сохранить без срока</span></label>` : ''}</div>
+      <div><strong>Фото ${label}</strong><small>${mediaStorageLabel(item)}</small>${item.retention_managed ? `<label class="client-result-keep"><input type="checkbox" data-client-result-keep="${escapeHtml(item.id)}"${item.keep_from_cleanup ? ' checked' : ''}><span>Сохранить без срока</span></label>` : ''}</div>
       <button class="client-result-private-preview" type="button" data-client-result-preview="${escapeHtml(item.id)}">Открыть</button>
     </article>`;
     return `<label class="booking-result-media-item booking-result-file-picker" data-result-media-slot="${purpose}">
@@ -136,7 +142,7 @@
         <details class="booking-result-description">
           <summary><span>${filled ? 'Описание сеанса' : 'Добавить описание'}</span><small data-client-result-description-summary>${filled ? `${filled} из 4` : 'Необязательно'}</small></summary>
           <div class="booking-visit-result-grid">
-            ${FIELD_DEFINITIONS.map(([key, label, placeholder]) => `<label class="booking-visit-result-field"><span>${label}</span><textarea name="client_result_${key}" rows="2" maxlength="${MAX_TEXT}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(result[key])}</textarea></label>`).join('')}
+            ${FIELD_DEFINITIONS.map(([key, label, placeholder]) => `<label class="booking-visit-result-field"><span>${label}</span><textarea name="client_result_${key}" rows="2" maxlength="${Math.max(MAX_TEXT, result[key].length)}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(result[key])}</textarea></label>`).join('')}
           </div>
         </details>
         <label class="booking-result-private-consent"><input type="checkbox" name="client_result_private_consent" ${result.private_storage_consent ? 'checked' : ''} ${hasPrivatePayload ? 'required' : ''}><span><strong>Сохранить результат в карточке клиента</strong><small>Фото и описание доступны только сотрудникам организации.</small></span></label>
@@ -197,7 +203,13 @@
     let previewUrl = '';
     let editor = null;
     let pendingSubmit = null;
-    let preparingFiles = 0;
+    let previewRevision = 0;
+    let accessRevision = 0;
+    const savingBookings = new Set();
+    const preparingFiles = new Map();
+    const pendingKeep = new Map();
+    const restrictedBookings = new Set();
+    let previewMediaId = '';
     const pendingFiles = new Map();
     const mediaIndex = new Map();
 
@@ -205,6 +217,27 @@
       try { return isOnline() !== false; } catch { return false; }
     };
     const offlineRemote = () => ({ enabled: false, can_enable: false, unavailable: true, offline: true });
+
+    function accessDenied(error) {
+      return /access_denied|42501|permission|membership|suspended|client_records_disabled/i.test(
+        [error?.code, error?.message].join(' ')) || Number(error?.status || error?.statusCode) === 403;
+    }
+
+    function hideRestrictedResults() {
+      const form = editor?.form;
+      accessRevision += 1;
+      savingBookings.clear();
+      clearClient();
+      const message = 'Доступ к результатам изменился. Откройте карточку заново для проверки.';
+      const button = form?.querySelector('button[type="submit"]');
+      if (!button) { notify(message); return; }
+      const status = document.createElement('p');
+      status.id = 'bookingVisitResultFields';
+      status.setAttribute('data-client-results-disabled','');
+      status.setAttribute('role','status');
+      status.textContent = message;
+      button.before(status);
+    }
 
     function message(error) {
       const value = `${error?.code || ''} ${error?.message || error || ''}`;
@@ -277,11 +310,13 @@
         previewDialog.innerHTML = '<div class="client-result-preview-head"><div><small>Приватное фото</small><h3 id="clientResultPreviewTitle">Результат визита</h3></div><button type="button" data-client-result-preview-close aria-label="Закрыть">×</button></div><div class="client-result-preview-stage"><p role="status">Выберите фотографию</p></div>';
         document.body.append(previewDialog);
       }
-      previewDialog.addEventListener('close', revokePreview, { once: false });
+      previewDialog.addEventListener('close', () => { if (!previewDialog.open) revokePreview(); });
       return previewDialog;
     }
 
     function revokePreview() {
+      previewRevision += 1;
+      previewMediaId = '';
       if (previewUrl) global.URL.revokeObjectURL(previewUrl);
       previewUrl = '';
       const stage = previewDialog?.querySelector('.client-result-preview-stage');
@@ -290,7 +325,7 @@
 
     function closePreview() {
       if (previewDialog?.open) previewDialog.close();
-      else revokePreview();
+      revokePreview();
     }
 
     function resultCardMarkup(result) {
@@ -422,8 +457,10 @@
       const current = editor.form.querySelector('#bookingVisitResultFields');
       const wasOpen = current?.open === true;
       const wrapper = document.createElement('div');
-      wrapper.innerHTML = bookingFieldsMarkup({ result, enabled: remote?.enabled, can_enable: remote?.can_enable, unavailable: remote?.unavailable, offline: remote?.offline || !connectionAvailable() });
+      const access = editor.access;
+      wrapper.innerHTML = bookingFieldsMarkup({ result, enabled: access?.enabled, can_enable: access?.can_enable, unavailable: access?.unavailable, offline: access?.offline || !connectionAvailable() });
       const replacement = wrapper.firstElementChild;
+      if (replacement.hasAttribute('data-client-results-disabled')) editor.form.dataset.clientResultHasContent = 'false';
       if (current) current.replaceWith(replacement);
       else {
         const submit = editor.form.querySelector('button[type="submit"]');
@@ -431,6 +468,13 @@
         else editor.form.append(replacement);
       }
       replacement.open = wasOpen || editor.expandEditor === true;
+      for (const input of replacement.querySelectorAll('[data-client-result-keep]')) {
+        const pending = pendingKeep.get(input.dataset.clientResultKeep);
+        if (pending) {
+          input.checked = pending.next;
+          input.disabled = true;
+        }
+      }
       editor.result = normalizeResult(result) || normalizeResult({});
       indexMedia();
       refreshEditorSummary();
@@ -440,7 +484,17 @@
     function updateEditorSubmitAvailability() {
       const submit = editor?.form?.querySelector('button[type="submit"]');
       if (!submit) return;
-      const disabled = !connectionAvailable() || remote?.enabled !== true;
+      const saving = savingBookings.has(editor.bookingId);
+      if (saving && !submit.dataset.idleCaption) {
+        submit.dataset.idleCaption = submit.textContent;
+        submit.textContent = 'Сохраняем…';
+      } else if (!saving && submit.dataset.idleCaption) {
+        submit.textContent = submit.dataset.idleCaption;
+        delete submit.dataset.idleCaption;
+      }
+      const fields = editor.form.querySelector('#bookingVisitResultFields fieldset');
+      if (fields) fields.disabled = saving;
+      const disabled = saving || editor.result?.media?.some(item => pendingKeep.has(item.id)) || !connectionAvailable() || editor.access?.enabled !== true;
       submit.disabled = disabled;
       submit.setAttribute('aria-disabled', String(disabled));
       if (!connectionAvailable()) submit.title = 'Подключитесь к интернету, чтобы сохранить приватный результат';
@@ -474,12 +528,14 @@
         const normalized = mergeResultMedia(source, data?.media);
         more = data?.has_more === true || normalized.length > PAGE;
         const page = normalized.slice(0, PAGE);
-        rows = append ? [...new Map([...rows, ...page].map(item => [item.id || item.booking_id, item])).values()] : page;
+        const visible = page.filter(item => !restrictedBookings.has(item.booking_id));
+        rows = append ? [...new Map([...rows, ...visible].map(item => [item.id || item.booking_id, item])).values()] : visible;
         rows.sort((left, right) => `${right.visit_at}${right.updated_at}`.localeCompare(`${left.visit_at}${left.updated_at}`));
         offset = (append ? offset : 0) + page.length;
         indexMedia();
       } catch (error) {
         if (!isCurrent(token)) return;
+        if (accessDenied(error)) return hideRestrictedResults();
         remote = connectionAvailable()
           ? { enabled: false, can_enable: false, unavailable: true, error: message(error) }
           : offlineRemote();
@@ -487,57 +543,51 @@
         if (isCurrent(token)) {
           loading = false;
           renderProfile(profileHost?.open === true);
-          if (editor && !editor.dirty) {
-            const result = rows.find(item => item.booking_id === editor.bookingId) || editor.result;
-            renderEditor(result);
-          }
         }
       }
     }
 
     async function loadBookingResult() {
       if (!editor?.bookingId || !organization?.id) return;
-      if (!connectionAvailable()) {
-        remote = offlineRemote();
-        if (!editor.dirty) renderEditor(editor.result);
-        else updateEditorSubmitAvailability();
+      const owner = editor;
+      const token = contextToken();
+      owner.read = token;
+      const current = () => editor === owner && owner.read === token && isCurrent(token);
+      if (savingBookings.has(owner.bookingId)) return;
+      if (!connectionAvailable() || !UUID.test(owner.bookingId)) {
+        owner.access = connectionAvailable() ? { enabled:false, unavailable:true } : offlineRemote();
+        renderEditor(owner.result);
         return;
       }
-      if (!UUID.test(editor.bookingId)) {
-        remote = { enabled: false, can_enable: false, unavailable: true };
-        renderEditor(editor.result);
-        return;
-      }
-      const revision = editor.revision;
       try {
-        const data = await retentionRpc('get_minuta_client_result_v171', 'get_minuta_client_result_v120', { p_organization: organization.id, p_booking: editor.bookingId });
-        if (!editor || editor.revision !== revision) return;
-        remote = { enabled: data?.enabled === true, can_enable: data?.can_enable === true };
-        editor.result = mergeResultMedia([data?.result || data?.entry].filter(Boolean), data?.media)[0]
-          || normalizeResult({ booking_id: editor.bookingId });
-        if (!editor.dirty) renderEditor(editor.result);
+        const data = await retentionRpc('get_minuta_client_result_v171', 'get_minuta_client_result_v120',
+          { p_organization:token.organizationId, p_booking:owner.bookingId });
+        if (!current()) return;
+        owner.access = { enabled:data?.enabled === true, can_enable:data?.can_enable === true };
+        if (owner.access.enabled) restrictedBookings.delete(owner.bookingId);
+        owner.result = mergeResultMedia([data?.result || data?.entry].filter(Boolean), data?.media)[0]
+          || normalizeResult({ booking_id:owner.bookingId });
       } catch (error) {
-        if (!editor || editor.revision !== revision) return;
-        if (rpcMissing(error) && client?.phone) {
-          await loadResults(false);
-          return;
-        }
-        remote = connectionAvailable()
-          ? { enabled: false, can_enable: false, unavailable: true, error: message(error) }
-          : offlineRemote();
-        if (!editor.dirty) renderEditor(editor.result);
+        if (!current()) return;
+        if (accessDenied(error)) return hideRestrictedResults();
+        owner.access = connectionAvailable()
+          ? { enabled:false, unavailable:true, error:message(error) } : offlineRemote();
       }
+      if (!owner.dirty) renderEditor(owner.result);
     }
 
     async function enableResults() {
       if (!organization?.id || !requireWrites()) return;
+      const token = contextToken(), owner = editor;
       try {
         await rpc('set_minuta_client_records_enabled', { p_organization: organization.id, p_enabled: true });
+        if (!isCurrent(token)) return;
         remote = { enabled: true, can_enable: true };
         notify('Приватные результаты подключены');
+        if (editor && editor === owner && !owner.dirty) void loadBookingResult();
         if (client?.phone) await loadResults(false);
-        else renderEditor(editor?.result);
       } catch (error) {
+        if (!isCurrent(token) || editor !== owner) return;
         setEditorStatus(message(error), true);
         notify(message(error));
       }
@@ -549,63 +599,101 @@
       const dialog = ensurePreviewDialog();
       const stage = dialog.querySelector('.client-result-preview-stage');
       revokePreview();
+      previewMediaId = media.id;
+      const revision = previewRevision, token = contextToken();
+      const current = () => revision === previewRevision && dialog.open && isCurrent(token);
       stage.innerHTML = '<p role="status">Загружаем приватное фото…</p>';
       if (!dialog.open) dialog.showModal();
       try {
         const result = await db.storage.from(BUCKET).download(media.object_path);
         if (result?.error) throw result.error;
-        if (!dialog.open) return;
+        if (!current()) return;
         previewUrl = global.URL.createObjectURL(result.data);
         const image = document.createElement('img');
         image.src = previewUrl;
         image.alt = media.purpose === 'after' ? 'Фото после сеанса' : 'Фото до сеанса';
         stage.replaceChildren(image);
       } catch (error) {
+        if (!current()) return;
+        if (accessDenied(error)) return hideRestrictedResults();
         stage.innerHTML = `<p class="is-error" role="alert">${escapeHtml(message(error))}</p>`;
       }
     }
 
     async function setMediaKeep(input) {
       const id = String(input?.dataset?.clientResultKeep || '');
-      const media = mediaIndex.get(id);
-      if (!media?.retention_managed || !requireWrites()) {
-        if (input) input.checked = media?.keep_from_cleanup === true;
+      const owner = editor;
+      const media = owner?.result?.media?.find(item => item.id === id);
+      const pending = pendingKeep.get(id);
+      if (!media?.retention_managed || !owner.form?.contains(input) || !isCurrent(owner.token) ||
+          pending || savingBookings.has(owner.bookingId) || !requireWrites()) {
+        if (input) input.checked = pending?.next ?? (media?.keep_from_cleanup === true);
         return;
       }
-      const next = input.checked === true;
+      const token = contextToken(), next = input.checked === true;
+      const change = { next };
+      pendingKeep.set(id, change);
       input.disabled = true;
+      updateEditorSubmitAvailability();
+      const current = () => isCurrent(token) && pendingKeep.get(id) === change;
       try {
-        await rpc('set_minuta_client_result_media_keep_v171', { p_id: id, p_keep: next });
+        const receipt = await rpc('set_minuta_client_result_media_keep_v171', { p_id: id, p_keep: next });
+        if (!current()) return;
+        if (receipt?.id !== id || receipt.keep_from_cleanup !== next) throw new Error('keep_unconfirmed');
         const update = result => result?.media?.forEach(item => { if (item.id === id) item.keep_from_cleanup = next; });
         rows.forEach(update);
         update(editor?.result);
         indexMedia();
-        renderProfile(profileHost?.open === true);
-        if (editor && !editor.dirty) renderEditor(editor.result);
-        setEditorStatus(next ? 'Фото сохранено без срока.' : 'Для фото снова действует автоочистка через 12 месяцев.');
+        if (profileHost?.open) renderProfile(true);
+        if (owner === editor) {
+          setEditorStatus(next ? 'Фото сохранено без срока.' : media.retention_active
+            ? 'Для фото снова действует автоочистка через 12 месяцев.' : 'Отметка «Сохранить без срока» снята.');
+        }
       } catch (error) {
-        input.checked = media.keep_from_cleanup === true;
-        setEditorStatus(message(error), true);
-        notify(message(error));
+        if (!current()) return;
+        if (accessDenied(error)) {
+          // A remount of this visit is still affected. A different visit has its own access check.
+          if (!editor || editor.bookingId === owner.bookingId) return hideRestrictedResults();
+          restrictedBookings.add(owner.bookingId);
+          if (owner.result.media.some(item => item.id === previewMediaId)) closePreview();
+          rows = rows.filter(item => item.booking_id !== owner.bookingId);
+          indexMedia();
+          renderProfile();
+          return;
+        }
+        if (owner === editor) setEditorStatus('Не удалось подтвердить срок хранения. Проверьте фото при повторном открытии.', true);
       } finally {
-        if (input.isConnected) input.disabled = false;
+        if (current()) {
+          pendingKeep.delete(id);
+          // Updating one caption must not replace the other checkbox or a text draft.
+          const active = editor?.result?.media?.find(item => item.id === id);
+          const control = editor?.form?.querySelector('[data-client-result-keep="'+id+'"]');
+          if (control && active) {
+            control.checked = active.keep_from_cleanup;
+            control.disabled = false;
+            control.closest('article').querySelector('small').textContent = mediaStorageLabel(active);
+          }
+          updateEditorSubmitAvailability();
+        }
       }
     }
 
     async function selectMedia(input) {
+      if (!editor?.form?.contains(input) || savingBookings.has(editor.bookingId) || !editor.access?.enabled) return;
       const purpose = mediaPurpose(input.dataset.visitResultMediaInput);
       const file = input.files?.[0];
-      if (!file) {
-        pendingFiles.delete(purpose);
-        refreshEditorSummary();
-        return;
-      }
-      const revision = editor?.revision;
-      preparingFiles += 1;
+      const owner = editor, token = contextToken();
+      const current = () => editor === owner && isCurrent(token) && preparingFiles.get(purpose) === token;
+      pendingFiles.delete(purpose);
+      preparingFiles.delete(purpose);
+      refreshEditorSummary();
+      if (!file) return;
+      preparingFiles.set(purpose, token);
+      owner.dirty = true;
       setEditorStatus('Подготавливаем фото без EXIF…');
       try {
         const prepared = await prepareImage(file);
-        if (!editor || editor.revision !== revision) return;
+        if (!current()) return;
         pendingFiles.set(purpose, {
           id: uuid(), purpose, prepared,
           key: `${file.name}:${file.size}:${file.lastModified}`
@@ -613,29 +701,33 @@
         editor.dirty = true;
         setEditorStatus(`Фото ${purpose === 'after' ? 'после' : 'до'} подготовлено. Сохраните результат.`);
       } catch (error) {
-        if (editor?.revision === revision) {
+        if (current()) {
           input.value = '';
           setEditorStatus(message(error), true);
         }
       } finally {
-        preparingFiles = Math.max(0, preparingFiles - 1);
-        refreshEditorSummary();
+        if (current()) {
+          preparingFiles.delete(purpose);
+          refreshEditorSummary();
+        }
       }
     }
 
-    async function uploadPendingMedia(resultId) {
-      const uploaded = [];
-      for (const [purpose, pending] of pendingFiles) {
+    async function uploadPendingMedia(operation, result) {
+      const { token, phone, files, checkAccess, ownsEditor } = operation;
+      for (const [purpose, pending] of files) {
+        checkAccess();
         const prepared = pending.prepared;
         const record = await rpc('create_minuta_client_result_media_v120', {
-          p_organization: organization.id,
-          p_phone: editor.phone,
-          p_result: resultId,
+          p_organization: token.organizationId,
+          p_phone: phone,
+          p_result: result.id,
           p_id: pending.id,
           p_purpose: purpose,
           p_mime_type: prepared.mime_type,
           p_byte_size: prepared.byte_size
         });
+        checkAccess();
         if (!record?.ready) {
           const response = await db.storage.from(BUCKET).upload(record.object_path, prepared.blob, {
             contentType: prepared.mime_type,
@@ -643,12 +735,14 @@
             upsert: false
           });
           if (response?.error && !/already exists|duplicate/i.test(response.error.message || '')) throw response.error;
+          checkAccess();
           await rpc('complete_minuta_client_result_media_v120', { p_id: pending.id });
         }
-        uploaded.push(normalizeMedia({ ...record, id: pending.id, purpose, mime_type: prepared.mime_type, byte_size: prepared.byte_size }));
-        pendingFiles.delete(purpose);
+        checkAccess();
+        const media = normalizeMedia({ ...record, id: pending.id, purpose, mime_type: prepared.mime_type, byte_size: prepared.byte_size });
+        if (media) result.media.push(media);
+        if (ownsEditor() && pendingFiles.get(purpose) === pending) pendingFiles.delete(purpose);
       }
-      return uploaded.filter(Boolean);
     }
 
     function collectEditor() {
@@ -665,13 +759,16 @@
 
     async function save(input = {}) {
       if (!editor?.form || !organization?.id || !requireWrites()) return { ok: false, optional: true };
-      if (!connectionAvailable() || remote?.offline) {
+      if (!connectionAvailable() || editor.access?.offline) {
         setEditorStatus('Подключитесь к интернету, чтобы сохранить приватный результат.', true);
         updateEditorSubmitAvailability();
         return { ok: false, reason: 'offline' };
       }
-      if (remote?.enabled !== true) return { ok: false, reason: 'access_unavailable' };
-      if (preparingFiles > 0) {
+      if (!isCurrent(editor.token) || editor.access?.enabled !== true) return { ok: false, reason: 'access_unavailable' };
+      if (savingBookings.has(editor.bookingId) || editor.result?.media?.some(item => pendingKeep.has(item.id))) {
+        return { ok:false, reason:'saving' };
+      }
+      if (preparingFiles.size) {
         setEditorStatus('Дождитесь подготовки фотографии.', true);
         return { ok: false, reason: 'media_preparing' };
       }
@@ -690,10 +787,25 @@
       const bookingId = String(input.bookingId || editor.bookingId || editor.form.dataset.bookingId || '');
       const phone = normalizePhone(input.phone || editor.phone || client?.phone);
       if (!UUID.test(bookingId) || !phone) return { ok: true, skipped: true, reason: 'unsupported_booking' };
+      if (bookingId !== editor.bookingId || phone !== editor.phone) return { ok:false, reason:'context_changed' };
+      const owner = editor, token = contextToken(), access = accessRevision;
+      const ownsEditor = () => owner === editor && isCurrent(token);
+      // Switching cards cannot redirect a confirmed operation. Losing access stops every further write.
+      function checkAccess() {
+        const context = getContext() || {};
+        if (accessRevision !== access || organization?.id !== token.organizationId ||
+            context.userId !== token.userId || context.sessionGeneration !== token.sessionGeneration) {
+          throw new Error('client_context_changed');
+        }
+      }
+      const operation = { token, phone, files:[...pendingFiles], checkAccess, ownsEditor };
       const resultId = UUID.test(editor.result?.id) ? editor.result.id : UUID.test(pendingSubmit?.resultId) ? pendingSubmit.resultId : uuid();
       const submitKey = JSON.stringify([bookingId, phone, resultId, ...FIELD_DEFINITIONS.map(([key]) => values[key]), values.private_storage_consent, values.external_share_consent,
         [...pendingFiles].map(([purpose, pending]) => [purpose, pending.id, pending.key])]);
       if (!pendingSubmit || pendingSubmit.key !== submitKey) pendingSubmit = { key: submitKey, request: uuid(), resultId };
+      const request = pendingSubmit.request;
+      savingBookings.add(bookingId);
+      updateEditorSubmitAvailability();
       setEditorStatus('Сохраняем приватный результат…');
       try {
         const data = await rpc('save_minuta_client_result_v120', {
@@ -709,24 +821,49 @@
           p_private_storage_consent: true,
           p_external_share_consent: values.external_share_consent
         });
-        const request = pendingSubmit.request;
+        checkAccess();
         const metadata = data?.result || data || {};
         const returned = normalizeResult({
-          ...(editor.result || {}),
+          ...(owner.result || {}),
           ...values,
           id: String(metadata.id || resultId),
           booking_id: bookingId,
           private_storage_consent: metadata.private_storage_consent !== false,
           external_share_consent: metadata.external_share_consent === true,
-          media: editor.result?.media || []
+          media: owner.result?.media || []
         });
         if (!returned.id) returned.id = resultId;
         if (!returned.booking_id) returned.booking_id = bookingId;
-        pendingSubmit = null;
-        editor.result = returned;
-        const uploaded = await uploadPendingMedia(returned.id);
-        returned.media = [...(returned.media || []), ...uploaded];
-        editor.result = returned;
+        if (ownsEditor()) {
+          pendingSubmit = null;
+          editor.result = returned;
+        }
+        await uploadPendingMedia(operation, returned);
+        checkAccess();
+        if (!ownsEditor()) return { ok:true, request };
+        // v120 writes have no retention settings. Read those once, never replay a confirmed upload.
+        let settingsUnavailable = false;
+        if (operation.files.length) {
+          try {
+            const info = await rpc('get_minuta_client_result_v171', { p_organization:token.organizationId, p_booking:bookingId });
+            if (!ownsEditor()) return { ok:true, request };
+            if (info?.enabled === false) throw new Error('client_records_disabled');
+            const [fresh] = mergeResultMedia([info?.entry || info?.result].filter(Boolean), info?.media);
+            if (fresh?.id === returned.id) {
+              for (const item of returned.media) {
+                const match = fresh.media.find(row => row.id === item.id && row.purpose === item.purpose);
+                if (match) Object.assign(item, match);
+              }
+            }
+          } catch (error) {
+            if (!ownsEditor()) return { ok:true, request };
+            if (accessDenied(error)) {
+              hideRestrictedResults();
+              return { ok:true, request };
+            }
+            settingsUnavailable = !rpcMissing(error);
+          }
+        }
         editor.dirty = false;
         renderEditor(returned);
         if (client?.phone === phone) {
@@ -735,12 +872,21 @@
           rows.sort((left, right) => `${right.visit_at}${right.updated_at}`.localeCompare(`${left.visit_at}${left.updated_at}`));
           renderProfile(profileHost?.open === true);
         }
-        setEditorStatus('Результат сохранён приватно.');
+        setEditorStatus(settingsUnavailable
+          ? 'Результат сохранён. Откройте визит заново, чтобы проверить срок хранения.'
+          : 'Результат сохранён приватно.');
         notify('Результат сеанса сохранён');
         return { ok: true, result: returned, request };
       } catch (error) {
-        setEditorStatus(message(error), true);
+        if (ownsEditor() && accessDenied(error)) hideRestrictedResults();
+        else if (ownsEditor()) setEditorStatus(message(error), true);
         return { ok: false, error, pending: true };
+      } finally {
+        if (accessRevision === access) {
+          savingBookings.delete(bookingId);
+          if (ownsEditor()) updateEditorSubmitAvailability();
+          else if (editor?.bookingId === bookingId && isCurrent(editor.token)) void loadBookingResult();
+        }
       }
     }
 
@@ -753,10 +899,11 @@
       if (!form && !context.bookingId && !booking.id) return;
       const bookingId = String(context.bookingId || booking.id || form?.dataset.bookingId || '');
       const phone = normalizePhone(context.phone || booking.client_phone || booking.clientPhone || client?.phone);
-      if (editor?.bookingId !== bookingId) {
+      closePreview();
+      preparingFiles.clear();
+      if (editor?.bookingId !== bookingId || editor.phone !== phone || savingBookings.has(bookingId)) {
         pendingSubmit = null;
         pendingFiles.clear();
-        preparingFiles = 0;
       }
       editor = {
         form,
@@ -765,7 +912,7 @@
         result: normalizeResult(context.result) || normalizeResult({ booking_id: bookingId }),
         dirty: false,
         expandEditor: context.expandEditor === true,
-        revision: (editor?.revision || 0) + 1
+        token: contextToken(), access: null
       };
       renderEditor(editor.result);
       void loadBookingResult();
@@ -784,7 +931,7 @@
         if (event.target?.id === 'bookingVisitResultFields' && !event.target.open) closePreview();
       }, true);
       document.addEventListener('input', event => {
-        if (!event.target.closest?.('#bookingVisitResultFields')) return;
+        if (!editor?.form?.contains(event.target) || !event.target.closest?.('#bookingVisitResultFields')) return;
         if (event.target.matches?.('[data-client-result-keep]')) return;
         editor.dirty = true;
         refreshEditorSummary();
@@ -811,19 +958,23 @@
         if (bookingButton) openBooking(bookingButton.dataset.clientResultOpenBooking);
       });
       global.addEventListener?.('offline', () => {
+        closePreview();
         if (remote?.enabled === true && !remote?.offline) remoteBeforeOffline = remote;
         loading = false;
         remote = offlineRemote();
         renderProfile(profileHost?.open === true);
-        if (editor && !editor.dirty) renderEditor(editor.result);
-        else {
+        if (editor) editor.read = null;
+        if (editor && !editor.dirty) {
+          editor.access = offlineRemote();
+          renderEditor(editor.result);
+        } else {
           updateEditorSubmitAvailability();
           setEditorStatus('Подключитесь к интернету, чтобы сохранить приватный результат.', true);
         }
       });
       global.addEventListener?.('online', () => {
         if (!remote?.offline) return;
-        if (editor?.dirty && remoteBeforeOffline?.enabled === true) {
+        if (editor?.dirty && editor.access?.enabled === true) {
           remote = remoteBeforeOffline;
           remoteBeforeOffline = null;
           updateEditorSubmitAvailability();
@@ -833,6 +984,7 @@
         remoteBeforeOffline = null;
         remote = null;
         if (editor) {
+          editor.access = null;
           renderEditor(editor.result);
           void loadBookingResult();
         }
@@ -853,7 +1005,24 @@
       visibleLimit = INITIAL_VISIBLE;
       pendingSubmit = null;
       pendingFiles.clear();
-      preparingFiles = 0;
+      preparingFiles.clear();
+      pendingKeep.clear();
+      restrictedBookings.clear();
+      if (editor?.form) {
+        const button = editor.form.querySelector('button[type="submit"]');
+        if (button) {
+          button.disabled = true;
+          button.setAttribute('aria-disabled','true');
+          if (button.dataset.idleCaption) {
+            button.textContent = button.dataset.idleCaption;
+            delete button.dataset.idleCaption;
+          }
+        }
+        editor.form.dataset.clientResultHasContent = 'false';
+        editor.form.querySelector('#bookingVisitResultFields')?.remove();
+        const summary = editor.form.closest('.booking-client-result-disclosure')?.querySelector('[data-booking-result-summary]');
+        if (summary) summary.textContent = '';
+      }
       editor = null;
       mediaIndex.clear();
       closePreview();
@@ -886,15 +1055,21 @@
     function setOrganization(value) {
       bind();
       ensureProfileHost();
-      if (organization?.id === value?.id) {
-        organization = value || null;
-        return;
-      }
+      if (organization?.id === value?.id && organization?.current_role === value?.current_role) return;
+      const sameOrganization = value?.id && value.id === organization?.id;
+      const previous = sameOrganization ? client : null;
+      const active = sameOrganization && editor?.form?.isConnected ? editor : null;
+      accessRevision += 1;
+      savingBookings.clear();
       clearClient();
-      organization = value || null;
+      organization = value && { id:value.id, current_role:value.current_role };
+      if (previous) setClient(previous);
+      if (active) mount({ form:active.form, bookingId:active.bookingId, phone:active.phone, expandEditor:active.expandEditor });
     }
 
     function reset() {
+      accessRevision += 1;
+      savingBookings.clear();
       clearClient();
       organization = null;
     }

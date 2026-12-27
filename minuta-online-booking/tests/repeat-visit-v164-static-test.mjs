@@ -71,7 +71,7 @@ test('provider opens only a fresh online preview and submits its immutable signa
   assert.match(create, /repeatSourceSignature:repeatVisit\?\.source_signature/);
   assert.match(create, /repeatTotalPrice/);
   assert.match(create, /repeatComment/);
-  assert.match(create, /!repeatVisit && Number\(serviceModel\?\.duration_minutes\)/);
+  assert.match(create, /!repeatVisit && !visitTerms && !dayException && !dayContext && Number\(serviceModel\?\.duration_minutes\)/);
 });
 
 test('repeat preview exposes services, materials, price, comment, and mobile-safe layout', () => {

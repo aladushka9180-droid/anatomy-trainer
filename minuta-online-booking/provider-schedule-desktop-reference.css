@@ -481,7 +481,7 @@
     background-image:none!important;
     color:#fff!important;
   }
-  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"] .booking-filters {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-active-view="bookings"] .booking-filters[hidden] {
     display:none!important;
   }
 

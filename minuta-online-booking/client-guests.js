@@ -13,6 +13,23 @@
     return request(guest,p_request_id,rest,flow);
   }
 
+  // Use the same list order and visible booking data in history and the picker.
+  // The label must never become the guest's name in a booking request.
+  function guestLabels(guests) {
+    const counts=new Map(),seen=new Map();
+    const key=guest=>guest.name.trim().toLocaleLowerCase('ru');
+    for(const guest of guests)counts.set(key(guest),(counts.get(key(guest))||0)+1);
+    return guests.map(guest=>{
+      const name=key(guest);
+      if(counts.get(name)===1)return guest.name;
+      const index=(seen.get(name)||0)+1;
+      seen.set(name,index);
+      const booking=guest.bookings?.[0];
+      const when=booking?.booking_date?' · '+booking.booking_date.split('-').reverse().join('.')+' '+String(booking.booking_time||'').slice(0,5):'';
+      return guest.name+' · №'+index+when;
+    });
+  }
+
   function createController({db,container,getScope,normalizePhone,notify,onChange=()=>{}}) {
     const doc=container.ownerDocument;
     const node=(tag,text,attrs={})=>{const el=doc.createElement(tag);if(text)el.textContent=text;for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
@@ -37,8 +54,9 @@
           const result=await db.rpc('get_minuta_client_guests_v207',{p_organization:getScope().organizationId,p_phone:phone});
           if(disposed||current!==epoch||key()!==snapshot)return;
           if(result.error||result.data?.organization_id!==getScope().organizationId)throw Error('guest_read_failed');
-          for(const guest of result.data.guests||[]) {
-            const o=option(guest.id,guest.name);o.dataset.guestName=guest.name;select.append(o);
+          const guests=result.data.guests||[], labels=guestLabels(guests);
+          for(const [index,guest] of guests.entries()) {
+            const o=option(guest.id,labels[index]);o.dataset.guestName=guest.name;select.append(o);
           }
         } catch {if(current===epoch&&key()===snapshot)status.textContent='Гости не загрузились. Выключите и снова включите выбор гостя, чтобы повторить.';return;}
       }
@@ -76,8 +94,9 @@
 
   function history(container,groups) {
     const doc=container.ownerDocument;container.replaceChildren();
-    for(const guest of groups||[]) {
-      const section=doc.createElement('details'),heading=doc.createElement('summary');heading.textContent=guest.name;section.append(heading);
+    const labels=guestLabels(groups||[]);
+    for(const [index,guest] of (groups||[]).entries()) {
+      const section=doc.createElement('details'),heading=doc.createElement('summary');heading.textContent=labels[index];section.append(heading);
       const list=doc.createElement('ul');for(const booking of guest.bookings||[]){const item=doc.createElement('li');item.textContent=`${booking.booking_date} · ${String(booking.booking_time).slice(0,5)} · ${booking.status==='cancelled'?'Отменена':'Запись'}`;list.append(item);}
       section.append(list);container.append(section);
     }

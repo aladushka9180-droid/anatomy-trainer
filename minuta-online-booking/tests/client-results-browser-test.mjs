@@ -19,7 +19,6 @@ assert.match(source, /save_minuta_client_result_v120/);
 assert.match(source, /p_request:\s*pendingSubmit\.request/);
 assert.match(source, /create_minuta_client_result_media_v120/);
 assert.match(source, /complete_minuta_client_result_media_v120/);
-assert.match(source, /maxlength="\$\{MAX_TEXT\}"/);
 assert.match(source, /storage\.from\(BUCKET\)\.download/);
 assert.match(source, /URL\.revokeObjectURL/);
 assert.doesNotMatch(source, /create_minuta_client_record/);
@@ -61,6 +60,17 @@ try {
     .client-profile{width:min(720px,100%);margin:0 auto;padding:16px;min-width:0}.client-disclosure{border-top:1px solid var(--theme-line)}.client-disclosure>summary{min-height:56px;padding:12px 0;cursor:pointer}.booking-sheet-disclosure,.booking-outcome-form{width:min(680px,100%);margin:20px auto;padding:16px;min-width:0}.booking-outcome-form>.primary{width:100%;min-height:44px;margin-top:14px}
   ${css}` });
   await page.addScriptTag({ content: source });
+  const limits = await page.evaluate(() => [0, 499, 500, 501, 2000].map(length => {
+    const root = document.createElement('div');
+    const text = 'я'.repeat(length);
+    root.innerHTML = window.MinutaClientResults.bookingFieldsMarkup({
+      enabled:true, result:{ id:'existing', before_session:text }
+    });
+    const field = root.querySelector('[name="client_result_before_session"]');
+    return [field.maxLength, field.value === text];
+  }));
+  assert.deepEqual(limits, [[500,true], [500,true], [500,true], [501,true], [2000,true]],
+    'Keep the default limit but never truncate an existing server result when reopening it');
   await page.evaluate(({ resultId, bookingId, mediaId, organizationId }) => {
     const privateResult = {
       id: resultId,
@@ -119,6 +129,7 @@ try {
         };
       } }
     };
+    window.__testDb = db;
     window.__controller = window.MinutaClientResults.createController({
       db,
       getContext: () => ({ userId: 'user-1', sessionGeneration: 1 }),
@@ -157,6 +168,7 @@ try {
   assert.equal(await page.locator('.booking-result-more').evaluate(element => element.open), false, 'Rare external-use consent stays in Additional');
   assert.equal(await page.locator('[name="client_result_external_consent"]').isVisible(), false, 'External-use consent is hidden until requested');
   assert.equal(await page.locator('[data-booking-result-summary]').innerText(), 'Готово', 'Outer status reflects saved content');
+  assert.equal(await page.locator('[data-result-media-slot="before"] small').innerText(), 'Сохранено без срока');
   const compactHeight = await page.locator('#bookingVisitResultForm').evaluate(element => element.getBoundingClientRect().height);
   assert.ok(compactHeight < 430, `Collapsed typical flow stays compact (${compactHeight}px)`);
   const mediaBeforeDescription = await page.evaluate(() => {
@@ -369,6 +381,153 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await page.waitForFunction(() => document.querySelector('#offlineBookingVisitResultForm #bookingVisitResultFields [name="client_result_before_session"]'));
   assert.equal(await page.locator('#offlineBookingVisitResultForm>button[type="submit"]').isEnabled(), true, 'Saving is restored after online access verification');
+
+  const isolated = await page.evaluate(async ({ organizationId, bookingId }) => {
+    const controller = window.__controller, db = window.__testDb, original = db.rpc;
+    const form = document.querySelector('#offlineBookingVisitResultForm');
+    const field = name => form.querySelector('[name="client_result_'+name+'"]');
+    const text = () => field('before_session');
+    const phoneA = '79991112233', phoneB = '79990000000';
+    const bookingB = bookingId.slice(0,-2)+'72';
+    const tick = () => new Promise(ok => setTimeout(ok,0));
+    const open = (phone,id) => {
+      controller.setClient({phone});
+      form.dataset.bookingId = id;
+      controller.mount({form,bookingId:id,phone});
+    };
+    let releaseRead, releaseSave, saves=0;
+    db.rpc = async (name,payload) => {
+      if(name==='get_minuta_client_result_v171'){
+        if(payload.p_booking===bookingId) await new Promise(ok=>{releaseRead=ok;});
+        return {data:{enabled:true,result:{booking_id:payload.p_booking,
+          before_session:payload.p_booking===bookingId?'A':'B',private_storage_consent:true}}};
+      }
+      if(name==='save_minuta_client_result_v120'){
+        saves++;
+        await new Promise(ok=>{releaseSave=ok;});
+        return {data:{id:payload.p_id,private_storage_consent:true}};
+      }
+      return original(name,payload);
+    };
+    open(phoneA,bookingId);
+    const early=!!text();
+    open(phoneB,bookingB);
+    await tick();
+    releaseRead();await tick();
+    const after=text().value;
+    text().value='draft B';field('private_consent').checked=true;
+    const first=controller.save();
+    const locked=text().matches(':disabled');
+    const repeated=await controller.save();
+    open(phoneA,bookingId);
+    releaseRead();await tick();
+    text().value='draft A';
+    releaseSave();await first;
+    const draft=text().value;
+    const role={id:organizationId,current_role:'specialist'};
+    controller.setOrganization(role);
+    const cleared=!text();
+    releaseRead();await tick();
+    db.rpc=original;
+    return {early,after,locked,saves,repeated:repeated.ok,draft,cleared};
+  },{organizationId:ORGANIZATION_ID,bookingId:BOOKING_ID});
+  assert.deepEqual(isolated,{early:false,after:'B',locked:true,saves:1,repeated:false,draft:'draft A',cleared:true});
+
+  const retention = await page.evaluate(async ({bookingId,mediaId,resultId}) => {
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const slot=purpose=>form.querySelector('[data-result-media-slot="'+purpose+'"]');
+    const keep=purpose=>slot(purpose).querySelector('[data-client-result-keep]');
+    const read=purpose=>slot(purpose).querySelector('small').textContent;
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    const db=window.__testDb, original=db.rpc, operations=[];
+    const after=mediaId.slice(0,-2)+'44';
+    let release, deny=false;
+    db.rpc=async (name,payload)=>{
+      if(name==='get_minuta_client_result_v171')return {data:{enabled:true,
+        entry:{id:resultId,booking_id:bookingId,private_storage_consent:true},
+        media:[mediaId,after].map((id,i)=>({result_id:resultId,id,object_path:'private/'+id,
+          purpose:i?'after':'before',retention_managed:true,retention_active:i===1}))}};
+      if(name==='set_minuta_client_result_media_keep_v171'){
+        operations.push(payload.p_id);
+        if(deny)return {error:{code:'42501'}};
+        if(payload.p_id===after)await new Promise(ok=>{release=ok;});
+        return {data:{id:payload.p_id,keep_from_cleanup:payload.p_keep}};
+      }
+      return original(name,payload);
+    };
+    window.__controller.mount({form,bookingId,phone:'79991112233',expandEditor:true});await tick();
+    keep('after').click();keep('before').click();await tick();
+    const pending=keep('after').checked && keep('after').disabled;
+    const save=await window.__controller.save();
+    release();await tick();
+    const labels=[read('before'),read('after')];
+    keep('before').click();await tick();
+    const status=form.querySelector('[data-client-result-save-status]').textContent;
+    deny=true;keep('after').click();await tick();
+    const removed=!form.querySelector('[data-client-result-keep]') && !form.querySelector('textarea');
+    db.rpc=original;
+    return {pending,blocked:!save.ok,labels,status,commands:operations.length,removed};
+  },{bookingId:BOOKING_ID,mediaId:MEDIA_ID,resultId:RESULT_ID});
+  assert.deepEqual(retention,{pending:true,blocked:true,labels:['Сохранено без срока','Сохранено без срока'],
+    status:'Отметка «Сохранить без срока» снята.',commands:4,removed:true});
+
+  const lateKeep = await page.evaluate(async ({bookingId,mediaId,resultId}) => {
+    const db=window.__testDb, original=db.rpc, controller=window.__controller;
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const other=bookingId.slice(0,-2)+'71';
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    const mount=async id=>{controller.mount({form,bookingId:id,phone:'79991112233',expandEditor:true});await tick()};
+    const input=()=>form.querySelector('textarea');
+    const state=()=>[input()?.value || '',form.querySelector('button[type="submit"]').disabled];
+    let release, writes=0;
+    db.rpc=async (name,v)=>{
+      if(name==='get_minuta_client_result_v171')return {data:{enabled:true,
+        entry:{id:resultId,booking_id:v.p_booking,private_storage_consent:true,before_session:'read'},
+        media:v.p_booking===bookingId?[{id:mediaId,result_id:resultId,purpose:'before',object_path:'private/test',retention_managed:true}]:[]}};
+      if(name==='set_minuta_client_result_media_keep_v171'){
+        writes++;await new Promise(ok=>{release=ok});return {error:{code:'42501'}};
+      }
+      return original(name,v);
+    };
+    const results=[];
+    for(const back of [false,true]){
+      await mount(bookingId);
+      form.querySelector('[data-client-result-keep]').click();
+      await mount(other);
+      if(back)await mount(bookingId);
+      input().value='draft';input().dispatchEvent(new Event('input',{bubbles:true}));
+      release();await tick();results.push(state());
+    }
+    await mount(bookingId);results.push(state());
+    db.rpc=original;
+    return {results,writes};
+  },{bookingId:BOOKING_ID,mediaId:MEDIA_ID,resultId:RESULT_ID});
+  assert.deepEqual(lateKeep,{results:[['draft',false],['',true],['read',false]],writes:2});
+
+  const revoke = await page.evaluate(async bookingId => {
+    const db=window.__testDb, original=db.rpc, controller=window.__controller;
+    const form=document.querySelector('#offlineBookingVisitResultForm');
+    const button=form.querySelector('button[type="submit"]');
+    const open=()=>controller.mount({form,bookingId,phone:'79991112233',expandEditor:true});
+    const tick=()=>new Promise(ok=>setTimeout(ok,0));
+    let count=0;
+    db.rpc=async(name,payload)=>{
+      if(name!=='save_minuta_client_result_v120')return original(name,payload);
+      count++;
+      return {error:{code:'42501',message:'client_result_access_denied'}};
+    };
+    open();await tick();
+    form.querySelector('[name="client_result_private_consent"]').checked=true;
+    await controller.save();
+    await controller.save();
+    const blocked=button.disabled && !form.querySelector('textarea, [data-client-result-preview]');
+    open();
+    const checking=button.disabled;
+    await tick();
+    db.rpc=original;
+    return {count,blocked,checking,restored:!button.disabled};
+  },BOOKING_ID);
+  assert.deepEqual(revoke,{count:1,blocked:true,checking:true,restored:true});
 
   console.log('Client results: private profile/editor/media 390/760/1440 PASS (browser fixture)');
 } finally {

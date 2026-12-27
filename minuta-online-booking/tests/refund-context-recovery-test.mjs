@@ -70,6 +70,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
       let markup = '', value = '', optionIds = [];
       const element = {
         id: selector.slice(1), hidden: false, disabled: false, checked: false, textContent: '', dataset: {}, max: '',
+        classList: { contains: token => selector === '#clientsLayout' && token === 'clients-layout' },
         get value() { return value; },
         set value(next) { value = selector === '#paymentRefundAttempt' && !optionIds.includes(String(next)) ? '' : String(next); },
         get innerHTML() { return markup; },

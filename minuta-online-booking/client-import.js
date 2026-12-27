@@ -5,7 +5,7 @@
     name:['имя','фио','клиент','имя клиента','client','client name','name','full name'],
     surname:['фамилия','фамилия клиента','surname','last name','family name'],
     phone:['телефон','номер телефона','мобильный телефон','мобильный номер','phone','phone number','mobile','mobile number','client phone'],
-    email:['email','e-mail','электронная почта','почта'],
+    email:['email','e mail','электронная почта','почта'],
     note:['комментарий','заметка','примечание','комментарий о клиенте','comment','note','notes'],
     birthday:['дата рождения','день рождения','birthday','birth date','date of birth'],
     visit_count:['визиты','количество визитов','количество записей','число визитов','посещения','visits','visit count','booking count'],
@@ -66,6 +66,7 @@
       p_request_id:input.requestId,
       p_source_file:input.kind === 'history' ? input.sourceFile || 'journal.xls' : null
     });
+    if (input.isCurrent && !input.isCurrent()) return null;
     if (previewResponse.error) {
       if (missingRpc(previewResponse.error, 'preview_minuta_provider_transfer_v144')) return { supported:false };
       throw previewResponse.error;
@@ -143,7 +144,7 @@
     };
   }
 
-  async function fetchProviderTransferExport(db, organizationId, kind) {
+  async function fetchProviderTransferExport(db, organizationId, kind, isCurrent = () => true) {
     const pageSize = 1000;
     const maxRows = 100000;
     const rows = [];
@@ -151,6 +152,7 @@
     let exportedAt = '';
     let datasetRevision = '';
     while (offset < maxRows) {
+      if (!isCurrent()) return null;
       const response = await db.rpc('export_minuta_provider_transfer_data_v144', {
         p_organization:organizationId,p_kind:kind,p_limit:pageSize,p_offset:offset
       });
@@ -301,15 +303,28 @@
     if (!global.XLSX?.read || !global.XLSX?.utils?.sheet_to_json) {
       throw new Error('Модуль чтения Excel не загрузился. Обновите страницу и попробуйте снова.');
     }
-    try { return global.XLSX.read(bytes, { type:'array', dense:false, cellDates:false }); }
+    try { return global.XLSX.read(bytes, { type:'array', dense:false, cellDates:false, cellNF:true }); }
     catch { throw new Error('Не удалось прочитать файл Excel. Возможно, файл повреждён или защищён паролем.'); }
   }
 
   function parseSpreadsheet(bytes) {
-    const workbook = readWorkbook(bytes);
+    return spreadsheetRows(readWorkbook(bytes));
+  }
+
+  function spreadsheetRows(workbook) {
     const sheetName = workbook.SheetNames?.[0];
     if (!sheetName || !workbook.Sheets?.[sheetName]) throw new Error('В файле Excel нет доступных листов.');
-    const rows = global.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+    const sheet = workbook.Sheets[sheetName];
+    const { SSF } = global.XLSX;
+    const date1904 = Boolean(workbook.Workbook?.WBProps?.date1904);
+    // Read calendar cells by serial, independent of the display locale and timezone.
+    for (const address in sheet) {
+      const cell = sheet[address];
+      if (cell?.t !== 'n' || !cell.z || !SSF.is_date(cell.z) || !/[yd]/i.test(cell.z)) continue;
+      const date = SSF.parse_date_code(cell.v, { date1904 });
+      if (date?.d) cell.w = [date.y, String(date.m).padStart(2,'0'), String(date.d).padStart(2,'0')].join('-');
+    }
+    const rows = global.XLSX.utils.sheet_to_json(sheet, {
       header:1, raw:false, defval:'', blankrows:false
     });
     return rows.map(row => row.map(value => String(value ?? '').trim()));
@@ -367,7 +382,13 @@
         if (!serviceParts.service) { invalidCount += 1; return; }
         if (provider) providers.add(provider);
         const price = Math.max(0, Math.min(10000000, Number(String(timeMatch[3] || '0').replace(/\s/g, '')) || 0));
-        const key = [date,timeMatch[1],endMinutes - startMinutes,phone,serviceParts.service.toLowerCase(),provider.toLowerCase()].join('|');
+        const key = [date,startMinutes,endMinutes - startMinutes,phone,serviceParts.service.toLowerCase(),provider.toLowerCase()].join('|');
+        // v144 also joins these fields with "|". Distinct pairs must not reach its duplicate filter.
+        const previous = records.get(key);
+        if (previous && (previous.service_name.toLowerCase() !== serviceParts.service.toLowerCase()
+          || previous.source_provider_name.toLowerCase() !== provider.toLowerCase())) {
+          throw new Error('Перенос остановлен. Из-за символа «|» нельзя различить услуги или мастеров. Проверьте лист ' + sheetName + ', ячейку ' + address + '.');
+        }
         records.set(key, {
           booking_date:date,booking_time:`${timeMatch[1].padStart(5, '0')}:00`,duration_minutes:endMinutes - startMinutes,
           client_name:name,phone,display_phone:lines[2].slice(0, 24),service_name:serviceParts.service,
@@ -392,10 +413,7 @@
       const workbook = readWorkbook(new Uint8Array(bytes));
       const history = parseBookingJournalWorkbook(workbook);
       if (history) return { ...history, fileName:file.name };
-      const sheetName = workbook.SheetNames?.[0];
-      if (!sheetName || !workbook.Sheets?.[sheetName]) throw new Error('В файле Excel нет доступных листов.');
-      const table = global.XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header:1,raw:false,defval:'',blankrows:false })
-        .map(row => row.map(value => String(value ?? '').trim()));
+      const table = spreadsheetRows(workbook);
       return { kind:'clients',table,fileName:file.name };
     }
     let text = new TextDecoder('utf-8', { fatal:false }).decode(bytes);
@@ -412,8 +430,97 @@
     let bound = false;
     let revision = 0;
     let transferBusy = false;
+    let organizationRevision = 0;
+    let selection = null;
+    let writeBusy = false;
+    let paused = null;
+    let confirmedRows = 0;
 
-    function supported() { return Boolean(workspace && workspace.can_import); }
+    // Only the same organization may recover a draft. Never resume a write on role return.
+    function invalidateAccess(keepDraft) {
+      const file = $('#clientImportFile');
+      if (!keepDraft) paused = null;
+      else if (!paused && (preview || pendingTable || file?.files?.[0])) {
+        paused = {
+          file:file?.files?.[0], table:pendingTable, name:$('#clientImportNameColumn')?.value,
+          phone:$('#clientImportPhoneColumn')?.value, interrupted:writeBusy,
+          preview:confirmedRows && preview ? {
+            ...preview, rows:preview.rows.slice(confirmedRows),
+            transferBaseOffset:preview.transferBaseOffset + confirmedRows
+          } : preview
+        };
+      }
+      revision++;
+      organizationRevision++;
+      selection = null;
+      transferBusy = false;
+      confirmedRows = 0;
+      setTransferWriteBusy(false);
+      clearPreview();
+      if (file) file.value = '';
+      for (const id of ['#clientImportPreviewSummary','#clientImportPreviewList','#clientImportNameColumn',
+        '#clientImportPhoneColumn','#clientImportHistory','#clientTransferState','#clientTransferRollbackTitle']) {
+        const element = $(id);
+        if (element) element.textContent = '';
+      }
+      const rollback = $('#clientTransferRollbackButton');
+      if (rollback) rollback.dataset.batchId = '';
+    }
+
+    function restoreDraft() {
+      if (!supported() || !paused) return;
+      const draft = paused;
+      paused = null;
+      if (draft.file && global.DataTransfer) {
+        const transfer = new global.DataTransfer();
+        transfer.items.add(draft.file);
+        $('#clientImportFile').files = transfer.files;
+      }
+      pendingTable = draft.table;
+      if (draft.preview) renderPreview(draft.preview);
+      else if (pendingTable) {
+        showMapping(pendingTable);
+        $('#clientImportNameColumn').value = draft.name;
+        $('#clientImportPhoneColumn').value = draft.phone;
+      } else notify('Чтение прервано из-за смены прав. Для проверки выберите файл ещё раз.');
+      if (draft.interrupted) notify('Права изменились. Перед повторной отправкой проверьте историю переноса.');
+    }
+
+    function syncRollbackButton() {
+      const button = $('#clientTransferRollbackButton');
+      if (button) button.disabled = transferBusy || writeBusy || Boolean(selection);
+    }
+
+    function setTransferWriteBusy(active) {
+      writeBusy = active;
+      for (const id of ['#clientImportSubmit','#clientImportFile','#clientContactsImport','#clientImportApplyMapping']) {
+        const control = $(id);
+        if (control) control.disabled = active;
+      }
+      syncRollbackButton();
+    }
+
+    function clearPreview() {
+      preview = null;
+      pendingTable = null;
+      $('#clientImportPreview')?.setAttribute('hidden','');
+      $('#clientImportMapping')?.setAttribute('hidden','');
+    }
+
+    function startSelection(contacts = false) {
+      // A cancelled contact picker must not discard a mapped file.
+      if (!contacts) clearPreview();
+      const button = $('#clientContactsImport');
+      if (button) button.disabled = contacts;
+      selection = {};
+      syncRollbackButton();
+      return selection;
+    }
+
+    function supported() {
+      return Boolean(workspace?.can_import && organization?.can_import !== false &&
+        (!organization?.current_role || ['owner','admin'].includes(organization.current_role)));
+    }
     function contactsSupported() { return Boolean(navigator.contacts?.select && navigator.contacts?.getProperties); }
     function render() {
       const panel = $('#clientImportPanel');
@@ -445,13 +552,13 @@
         if ($('#clientTransferRollback')) $('#clientTransferRollback').hidden = !latestApplied;
         if ($('#clientTransferRollbackButton')) {
           $('#clientTransferRollbackButton').dataset.batchId = latestApplied?.id || latestApplied?.batch_id || '';
-          $('#clientTransferRollbackButton').disabled = transferBusy;
         }
         if ($('#clientTransferRollbackTitle') && latestApplied) {
           const kind = latestApplied.transfer_kind === 'history' ? 'истории визитов' : 'клиентов';
           $('#clientTransferRollbackTitle').textContent = `Отменить перенос ${kind} · ${Number(latestApplied.input_count || 0)} строк`;
         }
         tools?.querySelectorAll('button,select').forEach(control => { control.disabled = transferBusy; });
+        syncRollbackButton();
       }
     }
 
@@ -471,6 +578,7 @@
         const phone = normalizePhone(rawPhone);
         if (!name || !phone) { invalidCount += 1; continue; }
         if (existing.has(phone)) { existingCount += 1; continue; }
+        if (rows.has(phone)) invalidCount += 1;
         rows.set(phone, { phone, display_phone:String(rawPhone).slice(0,24), name, email:'', note:'', birthday:'', visit_count:0,
           total_spent_rub:0, last_visit_on:'', external_id:'', marketing_consent:null, personal_data_consent:null });
       }
@@ -479,24 +587,28 @@
     }
 
     async function choosePhoneContacts() {
-      if (!supported() || !contactsSupported()) return;
-      const currentRevision = revision;
-      const organizationId = organization?.id || '';
-      const button = $('#clientContactsImport');
-      button.disabled = true;
+      if (!supported() || !contactsSupported() || writeBusy) return;
+      const request = startSelection(true);
       try {
         const contacts = await navigator.contacts.select(['name','tel'], { multiple:true });
-        if (currentRevision !== revision || organization?.id !== organizationId || !contacts?.length) return;
+        if (selection !== request || !contacts?.length) return;
+        const next = contactsPreview(contacts);
+        const file = $('#clientImportFile');
+        if (file) file.value = '';
         pendingTable = null;
-        renderPreview(contactsPreview(contacts));
+        renderPreview(next);
       } catch (error) {
-        if (currentRevision === revision && organization?.id === organizationId && error?.name !== 'AbortError') notify(error?.message || 'Не удалось открыть телефонную книгу');
+        if (selection === request && error?.name !== 'AbortError') notify(error?.message || 'Не удалось открыть телефонную книгу');
       } finally {
-        button.disabled = false;
+        if (selection === request) {
+          selection = null;
+          syncRollbackButton();
+          $('#clientContactsImport').disabled = false;
+        }
       }
     }
 
-    const importing = () => preview || pendingTable || transferBusy;
+    const importing = () => preview || pendingTable || transferBusy || selection || writeBusy;
     const transient = error => !['42501','PGRST301'].includes(error.code);
     let refreshing = null;
     let refreshedAt = null;
@@ -513,10 +625,9 @@
       const organizationId = organization?.id || '';
       const requestIsCurrent = () => currentRevision === revision && organization?.id === organizationId;
       if (!background) {
-        preview = null;
-        pendingTable = null;
-        $('#clientImportPreview')?.setAttribute('hidden','');
-        $('#clientImportMapping')?.setAttribute('hidden','');
+        if (selection && $('#clientContactsImport')) $('#clientContactsImport').disabled = false;
+        selection = null;
+        clearPreview();
       }
       if (!organizationId || !navigator.onLine) { workspace = null; onLoaded?.([], []); render(); return { ok:true,optional:true,skipped:true }; }
       const clients = [];
@@ -537,7 +648,14 @@
         if (clients.length >= maxClients) { error = new Error('Слишком большой объём клиентской базы'); break; }
       }
       if (error && background && transient(error)) return { ok:false,optional:true };
-      if (error) { workspace = null; onLoaded?.([], []); render(); return { ok:false,optional:true }; }
+      if (error) { if (!transient(error)) invalidateAccess(true); workspace = null; onLoaded?.([], []); render(); return { ok:false,optional:true }; }
+      if (workspace?.can_import && !payload?.can_import) {
+        invalidateAccess(true);
+        workspace = null;
+        onLoaded?.([], []);
+        render();
+        return load();
+      }
       let historyPayload = null;
       const historyRows = [];
       let historyComplete = true;
@@ -566,6 +684,7 @@
       workspace = { ...(payload || {}), clients,history_rows:historyRows,history_summary:historyPayload?.summary || null,transfer_batches:transferBatches };
       onLoaded?.(clients, historyRows, workspace.history_summary, { complete:historyComplete });
       render();
+      restoreDraft();
       return { ok:true,optional:true };
     }
 
@@ -586,12 +705,12 @@
         const first = preview.rows[0]?.booking_date;
         const last = preview.rows.at(-1)?.booking_date;
         $('#clientImportPreviewList').innerHTML = sample.map(item => `<li><strong>${escapeHtml(item.client_name)} · ${escapeHtml(item.service_name)}</strong><span>${escapeHtml(new Date(`${item.booking_date}T12:00:00`).toLocaleDateString('ru-RU'))} · ${escapeHtml(String(item.booking_time).slice(0,5))}</span></li>`).join('');
-        $('#clientImportPreviewSummary').textContent = `${preview.rows.length} записей готово · ${price.toLocaleString('ru-RU')} ₽ по журналу${first && last ? ` · ${new Date(`${first}T12:00:00`).toLocaleDateString('ru-RU')}–${new Date(`${last}T12:00:00`).toLocaleDateString('ru-RU')}` : ''}${preview.duplicateCount ? ` · дублей пропущено: ${preview.duplicateCount}` : ''}${preview.futureCount ? ` · будущих записей не перенесено: ${preview.futureCount}` : ''}`;
+        $('#clientImportPreviewSummary').textContent = `Записей к импорту — ${preview.rows.length} · ${price.toLocaleString('ru-RU')} ₽ по журналу${first && last ? ` · ${new Date(`${first}T12:00:00`).toLocaleDateString('ru-RU')}–${new Date(`${last}T12:00:00`).toLocaleDateString('ru-RU')}` : ''}${preview.duplicateCount ? ` · дублей пропущено: ${preview.duplicateCount}` : ''}${preview.invalidCount ? ` · пропущено строк: ${preview.invalidCount}` : ''}${preview.futureCount ? ` · будущих записей не перенесено: ${preview.futureCount}` : ''}`;
         $('#clientImportSubmit').textContent = 'Импортировать историю';
       } else {
         $('#clientImportPreviewList').innerHTML = sample.map(item => `<li><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(item.display_phone)}</span></li>`).join('');
         const skipped = preview.fileName === 'phone-contacts' ? 'пропущено контактов' : 'дублей в файле';
-        $('#clientImportPreviewSummary').textContent = `${preview.rows.length} клиентов готово${preview.duplicateCount ? ` · ${skipped}: ${preview.duplicateCount}` : ''}${preview.invalid.length ? ` · пропущено строк: ${preview.invalid.length}` : ''}`;
+        $('#clientImportPreviewSummary').textContent = `Клиентов к импорту — ${preview.rows.length}${preview.duplicateCount ? ` · ${skipped}: ${preview.duplicateCount}` : ''}${preview.invalid.length ? ` · пропущено строк: ${preview.invalid.length}` : ''}`;
         $('#clientImportSubmit').textContent = 'Импортировать клиентов';
       }
       $('#clientImportPreview').hidden = false;
@@ -612,7 +731,7 @@
     }
 
     function applyManualMapping() {
-      if (!pendingTable) return;
+      if (!pendingTable || writeBusy) return;
       const name = $('#clientImportNameColumn').value;
       const phone = $('#clientImportPhoneColumn').value;
       if (name === '' || phone === '') { notify('Выберите столбцы с именем и телефоном'); return; }
@@ -622,13 +741,11 @@
     }
 
     async function chooseFile(file) {
-      const currentRevision = revision;
-      const organizationId = organization?.id || '';
+      if (!supported() || writeBusy) return;
+      const request = startSelection();
       try {
         const decoded = await decodeFile(file);
-        if (currentRevision !== revision || organization?.id !== organizationId) return;
-        preview = null;
-        $('#clientImportPreview').hidden = true;
+        if (selection !== request) return;
         if (decoded.kind === 'history') { pendingTable = null; renderPreview(decoded); return; }
         pendingTable = decoded.table;
         const { indexes } = detectedIndexes(pendingTable);
@@ -636,18 +753,21 @@
         if (indexes.name < 0 || indexes.phone < 0) { showMapping(pendingTable); return; }
         renderPreview(mapRows(pendingTable));
       } catch (error) {
-        if (currentRevision !== revision || organization?.id !== organizationId) return;
-        pendingTable = null;
-        preview = null;
-        $('#clientImportPreview').hidden = true;
-        hideMapping();
+        if (selection !== request) return;
+        clearPreview();
         notify(error?.message || 'Не удалось прочитать файл');
+      } finally {
+        if (selection === request) {
+          selection = null;
+          syncRollbackButton();
+        }
       }
     }
 
     async function submit(event) {
       event.preventDefault();
-      if (!preview?.rows?.length || !organization?.id || !requireWrites()) return;
+      if (writeBusy || selection || !supported() || !preview?.rows?.length || !organization?.id || !requireWrites()) return;
+      const scope = organizationRevision;
       const importPreview = preview;
       const organizationId = organization.id;
       const currentRevision = ++revision;
@@ -655,7 +775,7 @@
       const button = $('#clientImportSubmit');
       const originalCaption = button.textContent;
       const totalCount = importPreview.rows.length;
-      button.disabled = true;
+      setTransferWriteBusy(true);
       let processedCount = 0;
       let createdCount = 0;
       let updatedCount = 0;
@@ -670,8 +790,9 @@
           button.textContent = `Импортируем ${Math.min(offset + batch.length, totalCount)} из ${totalCount}`;
           const transfer = await executeProviderTransferBatch(db, {
             organizationId,kind:importPreview.kind,sourceSystem:'other',rows:batch,
-            requestId,sourceFile:importPreview.fileName || 'journal.xls'
+            requestId,isCurrent:requestIsCurrent,sourceFile:importPreview.fileName || 'journal.xls'
           });
+          if (!requestIsCurrent()) return;
           let data;
           let error;
           if (transfer.supported) data = transfer.data;
@@ -681,6 +802,7 @@
           if (!requestIsCurrent()) return;
           if (error) throw error;
           processedCount += batch.length;
+          confirmedRows = processedCount;
           createdCount += Number(data?.created_count || 0);
           updatedCount += Number(data?.updated_count || data?.duplicate_count || 0);
           unchangedCount += Number(data?.unchanged_count || 0);
@@ -703,57 +825,74 @@
         const prefix = processedCount ? `Успешно перенесено ${processedCount} из ${totalCount}. ` : '';
         notify(`${prefix}${error?.message || 'Импорт не выполнен'}`);
         if (retryPreview?.rows.length) {
+          paused = { preview:retryPreview,file:$('#clientImportFile')?.files?.[0] };
+          confirmedRows = 0;
           await load();
-          if (organization?.id !== organizationId) return;
-          renderPreview(retryPreview);
+          if (organization?.id !== organizationId || scope !== organizationRevision) return;
+          restoreDraft();
         }
       }
-      finally { button.disabled = false; button.textContent = originalCaption; }
+      finally {
+        if (scope === organizationRevision) {
+          confirmedRows = 0;
+          setTransferWriteBusy(false);
+          button.textContent = originalCaption;
+        }
+      }
     }
 
     async function exportTransfer(format, kind = 'clients') {
-      if (!organization?.id || workspace?.current_role !== 'owner' || transferBusy) return null;
+      if (!supported() || !organization?.id || (organization.current_role && organization.current_role !== 'owner') || workspace?.current_role !== 'owner' || transferBusy) return null;
       const organizationId = organization.id;
+      const scope = organizationRevision;
+      const isCurrent = () => scope === organizationRevision;
       transferBusy = true;
       render();
       try {
-        const payload = await fetchProviderTransferExport(db, organizationId, kind);
-        if (organization?.id !== organizationId) return null;
+        const payload = await fetchProviderTransferExport(db, organizationId, kind, isCurrent);
+        if (!isCurrent()) return null;
         const artifact = buildProviderTransferExport(payload, format);
         if (!downloadProviderTransferExport(artifact)) throw new Error('download_unavailable');
         notify(`Скачана защищаемая копия: ${artifact.rowCount} строк`);
         return artifact;
       } catch (error) {
-        if (organization?.id === organizationId) notify(error?.message === 'download_unavailable'
+        if (isCurrent()) notify(error?.message === 'download_unavailable'
           ? 'Браузер не разрешил скачать файл' : 'Не удалось подготовить выгрузку');
         throw error;
       } finally {
-        if (organization?.id === organizationId) { transferBusy = false; render(); }
+        if (isCurrent()) { transferBusy = false; render(); }
       }
     }
 
     async function rollbackTransfer(batchId) {
-      if (!organization?.id || !batchId || transferBusy || !requireWrites()) return null;
+      if (!supported() || !organization?.id || !batchId || transferBusy || writeBusy || selection || !requireWrites()) return null;
       if (typeof global.confirm === 'function'
         && !global.confirm('Отменить этот перенос? Более поздние изменения клиентов или истории не будут затронуты.')) return null;
       const organizationId = organization.id;
+      const scope = organizationRevision;
+      const isCurrent = () => scope === organizationRevision;
       transferBusy = true;
+      setTransferWriteBusy(true);
       render();
       try {
         const { data,error } = await db.rpc('rollback_minuta_provider_transfer_v144', {
           p_organization:organizationId,p_batch:batchId
         });
-        if (organization?.id !== organizationId) return null;
+        if (!isCurrent()) return null;
         if (error || data?.status !== 'rolled_back') throw error || new Error('rollback_not_confirmed');
         notify('Перенос отменён и проверен');
         await load();
         return data;
       } catch (error) {
-        if (organization?.id === organizationId) notify(/modified|blocked|conflict|измен/i.test(`${error?.message || ''} ${error?.details || ''}`)
+        if (isCurrent()) notify(/modified|blocked|conflict|измен/i.test(`${error?.message || ''} ${error?.details || ''}`)
           ? 'Перенос уже нельзя отменить: связанные данные изменились позже' : 'Не удалось подтвердить отмену переноса');
         throw error;
       } finally {
-        if (organization?.id === organizationId) { transferBusy = false; render(); }
+        if (isCurrent()) {
+          transferBusy = false;
+          setTransferWriteBusy(false);
+          render();
+        }
       }
     }
 
@@ -785,21 +924,19 @@
         return Array.isArray(workspace?.transfer_batches) ? [...workspace.transfer_batches] : [];
       },
       setOrganization(next) {
-        const normalized = next || null;
-        const currentOrganizationId = organization?.id || '';
-        const nextOrganizationId = normalized?.id || '';
-        organization = normalized;
-        if (currentOrganizationId && currentOrganizationId === nextOrganizationId &&
-            navigator.onLine && !refreshing && !importing() &&
-            (refreshedAt === null || Date.now() - refreshedAt >= 60000)) {
-          void load(true);
+        const sameOrganization = Boolean(next?.id && organization?.id === next.id);
+        const sameAccess = sameOrganization && organization.current_role === next.current_role &&
+          organization.can_import === next.can_import;
+        organization = next && { id:next.id,current_role:next.current_role,can_import:next.can_import };
+        if (sameAccess) {
+          if (navigator.onLine && !refreshing && !importing() &&
+              (refreshedAt === null || Date.now() - refreshedAt >= 60000)) void load(true);
+          return;
         }
-        if (currentOrganizationId && currentOrganizationId === nextOrganizationId) return;
+        invalidateAccess(sameOrganization);
         refreshedAt = null;
         workspace = null;
         onLoaded?.([], []);
-        const contactsButton = $('#clientContactsImport');
-        if (contactsButton) contactsButton.disabled = false;
         render();
         void load();
       }

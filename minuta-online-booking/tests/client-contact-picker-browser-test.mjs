@@ -64,7 +64,7 @@ try {
   assert.equal(await page.evaluate(() => contactState.pickerCalls), 1);
   assert.deepEqual(await page.evaluate(() => contactState.properties), ['name','tel']);
   assert.equal(await page.evaluate(() => contactState.options.multiple), true);
-  assert.match(await page.locator('#clientImportPreviewSummary').innerText(), /1 клиентов готово · пропущено контактов: 3/);
+  assert.match(await page.locator('#clientImportPreviewSummary').innerText(), /Клиентов к импорту — 1 · пропущено контактов: 3/);
   assert.match(await page.locator('#clientImportPreviewList').innerText(), /Новый клиент/);
   assert.match(await page.locator('#clientImportPreviewList').innerText(), /\+7 900 000-00-03/);
   assert.equal(await page.evaluate(() => contactState.rpcCalls.filter(call => call.name === 'import_minuta_clients').length), 0, 'Preview must require a separate confirmation');

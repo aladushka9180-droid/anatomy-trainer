@@ -40,6 +40,7 @@ function between(start, end) {
 const clientSource = [
   between('function normalizePhone(value)', 'function clientAvatar(phone)'),
   between('function normalizedClientProfileDetails(', 'async function loadClientProfileDetails('),
+  between('const clientIdentityLocks = new Map();', 'const clientNoteSaveQueues = new Map();'),
   between('function moveClientMapEntry(', 'async function saveClientIdentity('),
   between('async function saveClientIdentity(', 'function openClientBlockConfirmation('),
   between('async function confirmClientOnlineBlock(', 'function resetClientProfileReturnContext(')
@@ -53,6 +54,14 @@ assert.ok(clientSource.includes(ownerBootstrap), 'execute the exact WeakMap and 
 
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
+function expectMovedSource(view, target) {
+  const [booking] = view.bookings, [client] = view.imported;
+  booking.client_phone = target;
+  booking.client_name = 'Synthetic changed A';
+  client.phone = client.display_phone = target;
+  client.name = 'Synthetic changed A';
+}
+
 function clientFixture() {
   const nodes = new Map(), calls = [], notices = [], outcome = deferred();
   const node = id => {
@@ -65,6 +74,8 @@ function clientFixture() {
   const state = phone => ({ phone, birthday:'1990-02-03', onlineBookingBlocked:false, onlineBookingBlockReason:'', supportsBlockReason:true, canEdit:true, canManageBlock:true, available:true });
   const box = { Map, Set, Date, String, Boolean, JSON, currentUser:{ id:'synthetic-user-A' }, sessionGeneration:1,
     activeClientOrganizationId:'synthetic-organization-A', selectedClientPhone:phoneA, clientProfileDetailsState:state(phoneA), clientProfileDetailsLoadRevision:1,
+    bookingMetadataRevision:0, localStorage:{ setItem() {}, removeItem() {}, getItem() { return null; } },
+    clientLabelDraftTimers:new Map(), clientLabelSaveQueues:new Map(), clientNoteSaveQueues:new Map(),
     allBookings:[], importedBookingHistory:[], importedClients:[], clientNotes:new Map(), clientLabels:new Map(), clientAvatars:new Map(), pendingClientNotes:new Map(), pendingClientLabels:new Set(), providerBookingViewRevisions:new Map(),
     $:node, requireWrites:() => true, businessTodayIso:() => '2026-10-17', newBookingClientPhoneLabel:phone => phone,
     clearFormError:id => { node(id).textContent = ''; }, showFormError:(id, message) => { node(id).textContent = message; },
@@ -160,6 +171,7 @@ function run(action, scenario, evaluate) {
       c.f.choose(); const currentBefore = c.f.view();
       assert.equal(c.button.disabled, true); c.gates[0].resolve(c.reply(0)); await old;
       const afterStale = c.f.view(), released = !c.button.disabled, callsBeforeExplicitReuse = c.f.calls.length;
+      if (action === 'identity') expectMovedSource(currentBefore, c.f.newPhone);
       assert.deepEqual(afterStale, currentBefore); assert(released); assert.equal(callsBeforeExplicitReuse, 1);
       const current = c.f.invoke(action); assert.equal(c.button.disabled, true);
       c.gates[1].resolve(c.reply(1)); await current;
@@ -167,7 +179,11 @@ function run(action, scenario, evaluate) {
       assert.equal(c.f.calls.length, 2); assert.equal(c.button.disabled, false); assertCurrentApplied(action, c.f);
     });
     run(action, 'late-old-ack-cannot-release-new-owner', async observe => {
-      const c = setup(action), f = c.f, old = f.invoke(action);
+      const c = setup(action), f = c.f;
+      // Overlap independent phones. A second operation on a reserved number is now blocked.
+      if (action === 'identity') f.node('#clientIdentityPhone').value = '79990000008';
+      const old = f.invoke(action);
+      if (action === 'identity') f.node('#clientIdentityPhone').value = f.newPhone;
       f.node(controls[action].dialog).close(); f.choose();
       let current;
       if (action === 'birthday') {
@@ -180,6 +196,7 @@ function run(action, scenario, evaluate) {
       } else current = f.invoke(action); // Explicit synthetic public-handler overlap; native reachability is not claimed.
       assert.equal(f.calls.length, 2); assert.equal(f.calls[1].parameters.p_client_phone, f.phoneB);
       const pendingSnapshot = f.view(); c.gates[0].resolve(c.reply(0)); await old;
+      if (action === 'identity') expectMovedSource(pendingSnapshot, '79990000008');
       const disabledAfterOldAck = c.button.disabled, preserved = JSON.stringify(f.view()) === JSON.stringify(pendingSnapshot);
       let explicitEnabledReentry = null;
       if (!c.button.disabled) explicitEnabledReentry = f.invoke(action);
