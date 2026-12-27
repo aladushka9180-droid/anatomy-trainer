@@ -92,7 +92,7 @@ function clientFixture() {
     bookings:box.allBookings, imported:box.importedClients, notices, dialogs:['#clientIdentityDialog','#clientBirthdayDialog','#clientBlockDialog'].map(id => node(id).open) }));
   return { box, node, calls, notices, outcome, phoneA, phoneB, newPhone, choose, view,
     invoke(action) { return action === 'identity' ? box.saveClientIdentity({ preventDefault() {} }) : action === 'birthday' ? box.saveClientBirthday({ preventDefault() {} }) : box.confirmClientOnlineBlock(); },
-    response(action, error = false) { return error ? { data:null, error:{ code:'42501', message:'Synthetic refusal' } } : { data:{ client_phone:action === 'identity' ? newPhone : phoneA, client_name:'Synthetic changed A', birthday:'1980-01-02', online_booking_blocked:action === 'block', can_edit:true, can_manage_block:true }, error:null }; }
+    response(action, error = false) { return error ? { data:null, error:{ code:'22023', message:'Synthetic validation refusal' } } : { data:{ client_phone:action === 'identity' ? newPhone : phoneA, client_name:'Synthetic changed A', birthday:'1980-01-02', online_booking_blocked:action === 'block', can_edit:true, can_manage_block:true }, error:null }; }
   };
 }
 
@@ -111,6 +111,25 @@ for (const action of ['identity','birthday','block']) {
     if (action === 'identity') assert.equal(f.box.selectedClientPhone, f.newPhone);
     if (action === 'birthday') assert.equal(f.box.clientProfileDetailsState.birthday, '1980-01-02');
     if (action === 'block') assert.equal(f.box.clientProfileDetailsState.onlineBookingBlocked, true);
+  });
+  test('clients ' + action + ': denied write revokes the active profile and preserves pending data', async () => {
+    const f = clientFixture(), b = f.box;
+    b.pendingClientNotes.set(f.phoneA, 'Pending');
+    b.pendingClientLabels.add(f.phoneA);
+    b.clientProfileDetailsState.onlineBookingBlockReason = 'Private';
+    f.node('#clientBlockReasonSummary').textContent = 'Private';
+    const sent = f.invoke(action);
+    f.outcome.resolve({ data:null, error:{ code:'42501', message:'organization_write_denied' } });
+    await sent;
+    assert.equal(b.clientProfileDetailsState.canManageBlock, false);
+    assert.equal(b.clientProfileDetailsState.canEdit, false);
+    assert.equal(b.clientProfileDetailsState.onlineBookingBlockReason, '');
+    assert.equal(f.node('#clientBlockDialog').open, false);
+    assert.equal(f.node('#clientBlockReasonSummary').textContent, '');
+    assert.equal(b.selectedClientPhone, f.phoneA);
+    assert.deepEqual([...b.pendingClientNotes], [[f.phoneA, 'Pending']]);
+    assert.deepEqual([...b.pendingClientLabels], [f.phoneA]);
+    assert.equal(f.calls.length, 1);
   });
   test('clients ' + action + ': ordinary server refusal preserves the draft', async () => {
     const f = clientFixture(), initial = f.box.clientProfileDetailsState, pending = f.invoke(action); f.outcome.resolve(f.response(action, true)); await pending;

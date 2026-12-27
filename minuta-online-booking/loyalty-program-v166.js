@@ -105,6 +105,8 @@
     let revision = 0;
     let scopeRevision = 0;
     let selectedClient = null;
+    let cardAccessDenied = false;
+    let accessRead = null;
     let writing = false;
     let automaticRewardTitle = false;
     let softView = null, editing = null;
@@ -309,8 +311,31 @@
     function renderCard() {
       const card = $('#clientMilestoneCard');
       const orbit = $('#clientProfileOrbit');
-      if (!card || !orbit || !selectedClient) return;
-      const enabled = Boolean(payload?.enabled && payload?.rule?.id && selectedClient.clientAccountId);
+      if (!card || !orbit) return;
+      const allowed = !cardAccessDenied && organization?.id && (!organization.current_role || ['owner','admin'].includes(organization.current_role));
+      const activeRule = Boolean(payload?.enabled && payload?.rule?.id);
+      if (!selectedClient || !allowed || availability !== 'ready' || (activeRule && !selectedClient.clientAccountId)) {
+        card.hidden = !selectedClient || !allowed;
+        orbit.classList.remove('has-loyalty-progress');
+        orbit.style.setProperty('--client-level-progress', '0turn');
+        if (!orbit.classList.contains('has-session-frame')) orbit.removeAttribute('aria-label');
+        card.style.setProperty('--client-level-width', '0%');
+        const bar = $('#clientMilestoneProgress');
+        if (bar) {
+          bar.hidden = true;
+          bar.removeAttribute('aria-valuenow');
+          bar.removeAttribute('aria-valuemax');
+        }
+        const unavailable = availability !== 'ready';
+        $('#clientMilestoneText').textContent = card.hidden ? '' : unavailable
+          ? 'Программа временно недоступна' : 'Прогресс и награды недоступны';
+        $('#clientMilestoneHint').textContent = card.hidden ? '' : unavailable
+          ? 'Не удалось проверить прогресс и награды.' : 'К карточке не привязан аккаунт клиента.';
+        return;
+      }
+      const enabled = activeRule;
+      const bar = $('#clientMilestoneProgress');
+      if (bar) bar.hidden = !enabled;
       const account = accountByClient(selectedClient.clientAccountId);
       const pending = pendingByClient.get(selectedClient.clientAccountId);
       const target = integer(account?.goal_visits || payload?.rule?.goal_visits || 0);
@@ -433,11 +458,15 @@
         const { data, error } = await db.rpc('get_minuta_loyalty_program_workspace_v166', { p_organization:organizationId });
         if (error) throw error;
         if (!sessionIsCurrent(userId,generation) || current !== revision || organization?.id !== organizationId) return false;
+        cardAccessDenied = false;
         payload = data || {}; indexPayload(); availability = 'ready';
         $('#loyaltyWorkspace').hidden = false; render(); return true;
       } catch (error) {
         if (!sessionIsCurrent(userId,generation) || current !== revision) return false;
-        availability = 'failed'; $('#loyaltyWorkspace').hidden = !preserveSettings; $('#loyaltyUnavailable').hidden = false;
+        if (error?.code === '42501' || [401, 403].includes(error?.status)) cardAccessDenied = true;
+        availability = 'failed';
+        renderCard();
+        $('#loyaltyWorkspace').hidden = !preserveSettings; $('#loyaltyUnavailable').hidden = false;
         $('#loyaltyUnavailableText').textContent = preserveSettings
           ? 'Свежие данные не загрузились. Черновик сохранён; повторите загрузку или исходное сохранение.'
           : navigator.onLine === false ? 'Нет сети. Данные не изменены; повторите после подключения.' : 'Данные не изменены. Повторите загрузку.';
@@ -573,12 +602,24 @@
       document.addEventListener('submit',submit); document.addEventListener('click',click);
       document.addEventListener('input',input); document.addEventListener('change',change);
     }
-    function reset() { referrals?.reset();scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;selectedClient=null;automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
+    function reset() { referrals?.reset();scopeRevision+=1;organization=null;payload=null;indexPayload();pendingIntents.clear();clientsOffset=0;rewardsOffset=0;availability='idle';revision+=1;setClient(null);automaticRewardTitle=false;editing=null;clearAdjustmentPreview();$('#loyaltyWorkspace')?.setAttribute('hidden',''); }
     async function setOrganization(next) {
-      if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) scopeRevision+=1;
-      if (next?.id && organization?.id === next.id && payload) { organization=next; render(); return true; }
+      if (next?.id !== organization?.id || next?.current_role !== organization?.current_role) {
+        scopeRevision+=1;
+        setClient(null);
+      }
+      // Never reuse a pre-demotion reward when the card becomes accessible again.
+      if (accessRead?.scope === scopeRevision) return accessRead.promise;
+      const regainedAccess = next?.id && next.id === organization?.id && ['owner','admin'].includes(next?.current_role)
+        && !['owner','admin'].includes(organization?.current_role);
+      if (next?.id && organization?.id === next.id && payload && !regainedAccess) { organization=next; render(); return true; }
       clearAdjustmentPreview();
-      organization=next || null; payload=null; indexPayload(); clientsOffset=0; rewardsOffset=0; editing=null; if (!organization?.id) { reset(); return false; } return load();
+      organization=next || null; payload=null; indexPayload(); clientsOffset=0; rewardsOffset=0; editing=null; if (!organization?.id) { reset(); return false; }
+      if (!regainedAccess) return load();
+      const read = { scope:scopeRevision, promise:load() };
+      accessRead = read;
+      try { return await read.promise; }
+      finally { if (accessRead === read) accessRead = null; }
     }
     function setClient(client) { selectedClient=client || null; renderCard(); }
     return { bind,load,reset,setOrganization,setClient,get availability(){return availability;},get payload(){return payload;} };

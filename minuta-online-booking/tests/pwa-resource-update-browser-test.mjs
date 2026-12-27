@@ -58,6 +58,23 @@ for (const name of ['adapter','data','draft','import','view','style']) {
   assert.ok(!newRelease.assets.some(asset => asset.split('?')[0] === './'+file));
   organizationRequests[file] = `./${file}?v=${salesVersion}`;
 }
+// Pin real consumers independently of the warmup list. Keep the navigation shells inert.
+const messageShells = ['messages.html', 'support.html'];
+const messageCommon = ['messages-center.css', 'messages-core.js', 'provider-messages-center.js'];
+const messageFiles = [...messageCommon, 'client-messages.js', 'support-console.js'];
+for (const [html, files] of [
+  ['provider.html', messageCommon],
+  ['messages.html', [...messageCommon, 'client-messages.js']],
+  ['support.html', [...messageCommon, 'support-console.js']]
+]) {
+  const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
+    .map(match => match[1].replace(/^\.\//, ''));
+  for (const file of files) {
+    const url = file + '?v=1163';
+    assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
+    organizationRequests[file] = './' + url;
+  }
+}
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -65,6 +82,11 @@ const providerOptionalBlock = newRelease.files.get('sw.js').toString('utf8')
   .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
 assert.ok(providerOptionalBlock, 'Provider optional warmup list must be present');
 const providerOptionalAssets = [...providerOptionalBlock.matchAll(/'([^']+)'/g)].map(match => match[1]);
+for (const file of [...messageFiles, ...messageShells]) {
+  const matches = asset => asset.split('?')[0] === './' + file;
+  assert.ok(!newRelease.assets.some(matches), file + ' must stay out of the core precache');
+  assert.deepEqual(providerOptionalAssets.filter(matches), [organizationRequests[file] ?? './' + file]);
+}
 for (const asset of providerOptionalAssets) {
   const file = asset.split('?')[0].replace(/^\.\//, '');
   assert.ok(!file.split('/').includes('..') && !file.includes('\\'), 'Unexpected optional manifest traversal');
@@ -167,9 +189,9 @@ function providerStatusThemeRequests(release) {
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1162",
-      "bytes": 11947,
-      "sha256": "be4f2b98d85feba6ebf09b82c5bf3634d5c3c04b2ee2c51482572b58a001802a"
+      "request": "client-profile-card.js?v=1163",
+      "bytes": 12236,
+      "sha256": "54549e625a1ecd879be331d61049b951842a9d3a8f450f2175253be74f0dbadc"
     },
     {
       "file": "provider-status-theme.css",
@@ -178,8 +200,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1162' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1162' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1163' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1163' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
@@ -487,6 +509,13 @@ try {
     const expected = offlineRequests[module].replace(/^\.\//, '');
     assert.ok(resourceResponses.some(response => response.url.endsWith(`/${expected}`) && response.serviceWorker),
       `${module} must be served by the real worker offline`);
+  }
+  // Both routes must select their own warmed shell, not the default, neutral or provider fallback.
+  for (const route of messageShells) {
+    const response = await page.goto(origin + prefix + route + '?audit=warm');
+    assert.ok(response?.ok() && response.fromServiceWorker(), route + ' must navigate offline via the worker');
+    assert.equal(await page.locator('body').getAttribute('data-route'), route);
+    assert.equal(await page.locator('body').getAttribute('data-release'), newRelease.version);
   }
   assert.deepEqual(externalRequests, []);
   assert.deepEqual(pageErrors, []);
