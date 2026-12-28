@@ -98,8 +98,9 @@ try{
       await open(f.page);
       assert.deepEqual(await f.page.evaluate(()=>scripts),['certificate-renderer.js','certificate-designer.js']);
       assert.equal(await f.page.locator('#organizationSectionNav').getAttribute('data-active-organization-group'),'sales');
-      assert.equal(await f.page.locator('[data-number]').inputValue(),'267');
-      assert.equal(await f.page.locator('[data-number-mode]').inputValue(),'auto');
+      for(const field of ['service','date','expiry','number'])assert.equal(await f.page.locator(`[data-${field}]`).inputValue(),'');
+      assert.equal(await f.page.locator('[data-number-mode]').inputValue(),'manual');
+      assert.equal(await f.page.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
       assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);checks+=5;
       for(const name of['Черновики','История','Создать'])await f.page.getByRole('tab',{name,exact:true}).click();
       await f.page.locator('[data-canvas]').waitFor({state:'visible'});checks++;
@@ -107,12 +108,53 @@ try{
       await f.page.waitForFunction(()=>scrollY===0);
       assert.equal(await f.page.locator('[data-tab="create"]').isVisible(),true);checks++;
       if(output)await f.page.screenshot({path:resolve(output,'provider-certificate-'+width+'.png'),fullPage:true});
+      const cert=f.page.locator('#certificateDesignerPanel');
+      assert.equal(await cert.locator('[data-certificate-empty]').isVisible(),false);
+      assert.equal(await cert.locator('[data-options]').evaluate(n=>n.open),false);
+      assert.equal(await cert.locator('[data-issue]').textContent(),'Выдать сертификат');
+      const action=await cert.locator('[data-issue]').evaluate(btn=>{
+        const css=getComputedStyle(btn);
+        return [css.backgroundColor,css.color,btn.getBoundingClientRect().height];
+      });
+      assert.deepEqual(action.slice(0,2),['rgb(163, 62, 100)','rgb(255, 255, 255)']);
+      assert.ok(action[2]>=44);
+      await cert.locator('[data-step="1"]').click();
+      assert.equal(await cert.locator('[data-sessions]').inputValue(),'2');
+      await cert.locator('[data-step="-1"]').click();
+      assert.equal(await cert.locator('[data-sessions]').inputValue(),'1');
+      await cert.locator('[data-zoom]').click();
+      await cert.locator('dialog[open] canvas').waitFor();
+      await cert.locator('dialog button').click();
+      assert.equal(await cert.locator('dialog').isVisible(),false);
+      await cert.locator('[data-options]>summary').click();
+      assert.equal(await cert.locator('[data-number-mode]').isVisible(),true);
+      await cert.locator('[data-options]>summary').click();
+      checks+=9;
+      // A full-page screenshot repeats the fixed navigation at the viewport edge.
+      // Check the actual tap point after scrolling, without dispatching a real issue.
+      await cert.locator('[data-service]').selectOption('service-b');
+      await cert.locator('[data-date]').fill('2026-12-28');
+      await cert.locator('[data-number]').fill('T-18');
+      assert.match(await cert.locator('[data-canvas]').getAttribute('aria-label'), /Уход за лицом.*28.12.2026.*T-18/);
+      const issue = cert.locator('[data-issue]');
+      await issue.evaluate(b=>b.scrollIntoView({block:'center',behavior:'instant'}));
+      await issue.click({trial:true,timeout:5000});
+      assert.ok(await issue.evaluate(b=>{
+        const r=b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+      }));
+      if(output)await f.page.screenshot({path:resolve(output,'provider-filled-'+width+'.png')});
+      await cert.locator('[data-service]').selectOption('');
+      await cert.locator('[data-date]').fill('');
+      await cert.locator('[data-number]').fill('');
+      assert.equal(await cert.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
+      checks+=3;
       // The studio must work inside the actual provider shell without persisting an edit.
       await f.page.locator('[data-studio]').click();
       const studio=f.page.locator('[data-certificate-studio]');
       await studio.locator('#apply').waitFor({state:'visible', timeout:7000});
-      assert.equal(await studio.locator('#download').isVisible(),false);
-      assert.equal(await studio.locator('#number').evaluate(input=>input.readOnly),true);
+      assert.equal(await studio.locator('#download').isDisabled(),true);
+      for(const field of ['service','date','number'])assert.equal(await studio.locator('#'+field).inputValue(),'');
       if(output)await f.page.screenshot({path:resolve(output,'provider-studio-'+width+'.png')});
       await studio.locator('#fields button').nth(1).click();
       await studio.locator('#bold').click();

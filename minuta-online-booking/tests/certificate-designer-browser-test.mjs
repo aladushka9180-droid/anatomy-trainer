@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {writeFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {startServer} from './certificate-designer-fixture-server.mjs';
+import {startServer,showOptions} from './certificate-designer-fixture-server.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.MINUTA_PLAYWRIGHT_MODULE || 'playwright');
 const R=require('../certificate-renderer.js');
@@ -14,9 +14,40 @@ const {server,url}=await startServer();const browser=await chromium.launch({head
 const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const output=process.env.MINUTA_CERTIFICATE_OUTPUT || fileURLToPath(new URL('../../outputs/certificate-designer/',import.meta.url));mkdirSync(output,{recursive:true});
 let checks=6;
+async function fillCertificate(target) {
+  await target.locator('[data-service]').selectOption({index:1});
+  await target.locator('[data-date]').fill('2026-10-03');
+  await target.locator('[data-number]').fill('267');
+}
+async function assertBlank(target) {
+  for (const key of ['service','date','expiry','number']) assert.equal(await target.locator(`[data-${key}]`).inputValue(),'');
+  assert.equal(await target.locator('[data-number-mode]').inputValue(),'manual');
+  assert.equal(await target.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
+  for(const key of ['download','share','print']) assert.equal(await target.locator(`[data-${key}]`).isDisabled(),true);
+  checks++;
+}
 try{
   const store='check-'+Date.now();await page.goto(url+'/fixture.html?store='+store);await page.locator('[data-canvas]').waitFor({state:'visible'});
   assert.equal(await page.locator('[data-open-library], [data-library], [data-preset]').count(),0);assert.equal((await page.request.get(url+'/certificate-template-library.js')).status(),404);checks++;
+  await assertBlank(page);
+  const blank = await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL());
+  assert.equal(blank,await page.evaluate(()=>window.certificateFixture.getState().templates[0].image_data));
+  await page.locator('[data-issue]').click();
+  assert.equal(await page.evaluate(()=>window.certificateFixture.getState().records.length),0);
+  await page.locator('[data-service]').selectOption({index:1});
+  const label=await page.locator('[data-canvas]').getAttribute('aria-label');
+  assert.match(label,/Массаж спины/);assert.doesNotMatch(label,/Дата|Номер/);
+  assert.notEqual(await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL()),blank);
+  await page.locator('[data-service]').selectOption('');
+  await page.locator('[data-date]').fill('2026-10-03');
+  assert.equal(await page.locator('[data-canvas]').getAttribute('aria-label'),'Дата 03.10.2026.');
+  await page.locator('[data-date]').fill('');
+  await page.locator('[data-number]').fill('A-45');
+  assert.equal(await page.locator('[data-canvas]').getAttribute('aria-label'),'Номер A-45.');
+  await page.locator('[data-number]').fill('');
+  await assertBlank(page);
+  assert.equal(await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL()),blank);
+  await fillCertificate(page);
   assert.equal(await page.locator('[data-number]').inputValue(),'267');assert.equal(await page.locator('[data-date]').inputValue(),'2026-10-03');checks++;
   for(const width of [390,760,1440]){
     await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -26,8 +57,8 @@ try{
   const png=readFileSync(output+'/certificate-267.png');assert.equal(png.subarray(1,4).toString(),'PNG');assert.equal(downloaded.suggestedFilename(),'certificate-267.png');checks++;
   const original=await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL());
   await page.locator('[data-sessions]').fill('3');await page.waitForFunction(old=>document.querySelector('[data-canvas]').toDataURL()!==old,original);checks++;
-  await page.locator('[data-font]').selectOption('History Pro 02');await page.locator('[data-font-upload]').waitFor({state:'visible'});assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
-  await page.locator('[data-font]').selectOption('Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
+  await showOptions(page);await page.locator('[data-font]').selectOption('History Pro 02');await page.locator('[data-font-upload]').waitFor({state:'visible'});assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
+  await showOptions(page);await page.locator('[data-font]').selectOption('Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
   await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'267'}).waitFor();assert.equal(await page.locator('[data-new]').isVisible(),true);checks++;
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   await page.getByRole('searchbox').fill('спины+швз');assert.equal(await page.locator('.certificate-row').count(),1);
@@ -36,22 +67,22 @@ try{
   await page.locator('[data-status]').selectOption('all');await page.locator('.certificate-row').waitFor();await page.getByRole('button',{name:'Открыть',exact:true}).click();
   assert.equal(await page.locator('[data-number]').inputValue(),'267');assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
   await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
-  await page.getByRole('button',{name:'Открыть',exact:true}).click();await page.locator('[data-new]').click();await page.locator('[data-number]').fill('267');await page.locator('[data-issue]').click();await page.getByRole('alert').filter({hasText:'уже есть'}).waitFor();assert.equal(await page.locator('[data-number]').isDisabled(),false);checks++;
-  await page.locator('[data-number]').fill('268');await page.locator('[data-date]').fill('2025-10-03');await page.locator('[data-expiry]').fill('2026-04-03');await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'268'}).waitFor();
+  await page.getByRole('button',{name:'Открыть',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('267');await page.locator('[data-issue]').click();await page.getByRole('alert').filter({hasText:'уже есть'}).waitFor();assert.equal(await page.locator('[data-number]').isDisabled(),false);checks++;
+  await page.locator('[data-number]').fill('268');await page.locator('[data-date]').fill('2025-10-03');await showOptions(page);await page.locator('[data-expiry]').fill('2026-04-03');await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'268'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('[data-status]').selectOption('expired');await page.locator('.certificate-status-expired').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   for(const width of [390,760,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:output+`/history-${width}.png`,fullPage:true});checks++;}
-  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await page.locator('[data-number]').fill('269');
+  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('269');
   const today=await page.evaluate(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Samara'}).format(new Date()));
-  await page.locator('[data-date]').fill(today);await page.locator('[data-expiry]').fill(today);await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'269'}).waitFor();
+  await page.locator('[data-date]').fill(today);await showOptions(page);await page.locator('[data-expiry]').fill(today);await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'269'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.getByRole('searchbox').fill('');await page.locator('[data-status]').selectOption('expiring');await page.locator('.certificate-status-expiring').waitFor();
   assert.equal(await page.locator('[data-reminders]').isVisible(),true);assert.equal(await page.locator('.certificate-row').count(),1);checks++;
-  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await page.locator('[data-number]').fill('270');
-  await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');await page.locator('[data-x]').fill('22');
+  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('270');
+  await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');await page.locator('[data-x]').fill('22');
   assert.equal(await page.locator('[data-issue]').isDisabled(),true);await page.locator('[data-save-template]').click();await page.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();checks++;
   await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'270'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('[data-status]').selectOption('all');await page.getByRole('searchbox').fill('267');await page.locator('.certificate-row').filter({hasText:'267'}).getByRole('button',{name:'Открыть'}).click();
   assert.equal(await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL()),original);checks++;
-  await page.locator('[data-new]').click();await page.locator('[data-number]').fill('271');
+  await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('271');
   await page.evaluate(()=>{const repo=window.certificateFixture.repository,old=repo.issue;let once=true;repo.issue=async(...args)=>{const result=await old(...args);if(once){once=false;throw new Error('network timeout after accepted issue')}return result}});
   await page.locator('[data-issue]').click();await page.getByRole('alert').waitFor();assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
   await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});assert.equal(await page.locator('[data-number]').inputValue(),'271');
@@ -61,8 +92,8 @@ try{
   assert.equal(await page.evaluate(()=>window.certificateFixture.getState().records.filter(r=>r.number==='271').length),1);checks++;
   // Real, existing test font binaries exercise version switching; they are not the named commercial fonts.
   const fontPage=await context.newPage();fontPage.on('pageerror',e=>errors.push(e.message));
-  await fontPage.goto(url+'/fixture.html?store='+store+'-fonts');await fontPage.locator('[data-canvas]').waitFor({state:'visible'});
-  await fontPage.locator('[data-font]').selectOption('History Pro 02');
+  await fontPage.goto(url+'/fixture.html?store='+store+'-fonts');await fontPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(fontPage);
+  await showOptions(fontPage);await fontPage.locator('[data-font]').selectOption('History Pro 02');
   await fontPage.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
   await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
   await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
@@ -72,10 +103,12 @@ try{
   await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
   await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
   assert.equal(await fontPage.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL())===fontSnapshot,true,'the same binary registers under the selected family, without system fallback');checks++;
-  await fontPage.locator('[data-font]').selectOption('History Pro 02');await fontPage.locator('[data-download]').waitFor({state:'visible'});
+  await showOptions(fontPage);await fontPage.locator('[data-font]').selectOption('History Pro 02');await fontPage.locator('[data-download]').waitFor({state:'visible'});
   await fontPage.locator('[data-issue]').click();await fontPage.getByRole('status').filter({hasText:'267'}).waitFor();
-  await fontPage.locator('[data-new]').click();await fontPage.locator('[data-number]').fill('font-version-B');
+  await fontPage.locator('[data-new]').click();await assertBlank(fontPage);await fillCertificate(fontPage);await fontPage.locator('[data-number]').fill('font-version-B');
   const imageData=await fontPage.evaluate(()=>window.certificateFixture.getState().templates[0].image_data),mime=imageData.slice(5,imageData.indexOf(';'));
+  await showOptions(fontPage);
+  await fontPage.locator('[data-template-settings] > summary').click();
   await fontPage.locator('[data-image]').setInputFiles({name:'font-version-B.'+mime.split('/')[1],mimeType:mime,buffer:Buffer.from(imageData.split(',')[1],'base64')});
   await fontPage.getByRole('status').filter({hasText:'Макет загружен'}).waitFor();
   await fontPage.locator('[data-cancel-detect]').waitFor({state:'visible'});await fontPage.locator('[data-cancel-detect]').click();
@@ -86,13 +119,13 @@ try{
   await fontPage.getByRole('tab',{name:'История',exact:true}).click();await fontPage.getByRole('searchbox').fill('267');
   await fontPage.locator('.certificate-row').filter({hasText:'267'}).getByRole('button',{name:'Открыть'}).click();
   assert.equal(await fontPage.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL())===fontSnapshot,true,'old issue keeps its exact font file after another version was loaded');checks++;
-  await fontPage.locator('[data-similar]').click();assert.equal(await fontPage.locator('[data-font]').inputValue(),'History Pro 02');
+  await fontPage.locator('[data-similar]').click();await fontPage.locator('[data-date]').fill('2026-10-03');assert.equal(await fontPage.locator('[data-font]').inputValue(),'History Pro 02');
   await fontPage.locator('[data-number]').fill('font-copy');await fontPage.locator('[data-issue]').click();await fontPage.getByRole('status').filter({hasText:'font-copy'}).waitFor();checks++;
   await fontPage.evaluate(async()=>{await window.certificateFixture.controller.setOrganization(null)});
   assert.equal(await fontPage.evaluate(()=>[...document.fonts].filter(face=>['History Pro 02','Gabriola'].includes(face.family)).length),0);checks++;await fontPage.close();
   const linkedPage=await context.newPage();linkedPage.on('pageerror',e=>errors.push(e.message));
-  await linkedPage.goto(url+'/fixture.html?store='+store+'-clients');await linkedPage.locator('[data-canvas]').waitFor({state:'visible'});
-  await linkedPage.locator('[data-sessions]').fill('3');await linkedPage.locator('[data-client-settings] summary').click();
+  await linkedPage.goto(url+'/fixture.html?store='+store+'-clients');await linkedPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(linkedPage);
+  await linkedPage.locator('[data-sessions]').fill('3');await showOptions(linkedPage);await linkedPage.locator('[data-client-settings] summary').click();
   await linkedPage.locator('[data-client-query]').fill('Анна');await linkedPage.locator('[data-client] option[value="79990000001"]').waitFor({state:'attached'});
   await linkedPage.locator('[data-client]').selectOption('79990000001');await linkedPage.locator('[data-benefit-wrapper]').waitFor({state:'visible'});
   await linkedPage.locator('[data-benefit]').selectOption('00000000-0000-4000-8000-000000000023');await linkedPage.locator('[data-number]').fill('CL-1');
@@ -105,7 +138,8 @@ try{
   await linkedPage.locator('[data-similar]').click();await linkedPage.locator('[data-canvas]').waitFor({state:'visible'});
   assert.equal(await linkedPage.locator('[data-sessions]').inputValue(),'3');assert.equal(await linkedPage.locator('[data-template]').inputValue(),savedTemplate);
   assert.equal(await linkedPage.locator('[data-number]').inputValue(),'');assert.equal(await linkedPage.locator('[data-client]').inputValue(),'');assert.equal(await linkedPage.locator('[data-benefit]').inputValue(),'');
-  assert.equal(await linkedPage.locator('[data-date]').inputValue(),today);assert.equal(await linkedPage.locator('[data-expiry]').inputValue(),R.addMonths(today,6));
+  assert.equal(await linkedPage.locator('[data-date]').inputValue(),'');assert.equal(await linkedPage.locator('[data-expiry]').inputValue(),'');
+  await linkedPage.locator('[data-date]').fill(today);assert.equal(await linkedPage.locator('[data-date]').inputValue(),today);assert.equal(await linkedPage.locator('[data-expiry]').inputValue(),R.addMonths(today,6));
   assert.equal(await linkedPage.locator('[data-download]').isDisabled(),true);assert.equal(await linkedPage.locator('[data-share]').isDisabled(),true);
   assert.equal(await linkedPage.evaluate(()=>window.certificateFixture.getState().records.length),1);checks++;
   await linkedPage.locator('[data-client-query]').fill('Борис');await linkedPage.locator('[data-client] option[value="79990000002"]').waitFor({state:'attached'});
@@ -125,8 +159,8 @@ try{
   for(const width of [390,760,1440]){await linkedPage.setViewportSize({width,height:1000});assert.equal(await linkedPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await linkedPage.screenshot({path:output+`/client-card-${width}.png`,fullPage:true});checks++;}
   await linkedPage.evaluate(()=>window.certificateFixture.card.reset());assert.equal(await card.isVisible(),false);checks++;await linkedPage.close();
   const customPage=await context.newPage();customPage.on('pageerror',e=>errors.push(e.message));
-  await customPage.goto(url+'/fixture.html?store=custom-'+Date.now());await customPage.locator('[data-canvas]').waitFor({state:'visible'});
-  const serviceCount=await customPage.locator('[data-service] option').count();
+  await customPage.goto(url+'/fixture.html?store=custom-'+Date.now());await customPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(customPage);
+  const serviceCount=await customPage.locator('[data-service] option:not([value=""])').count();
   assert.ok(serviceCount>100);assert.equal(serviceCount,await customPage.evaluate(()=>window.certificateFixture.repository.workspace().then(w=>w.services.length)));checks++;
   await customPage.locator('[data-service]').selectOption({label:'Генеральная уборка'});
   await customPage.waitForFunction(()=>document.querySelector('[data-canvas]').getAttribute('aria-label').includes('Генеральная уборка (4 часа/1 сеанс)'));checks++;
@@ -145,7 +179,7 @@ try{
   const popupPromise=customPage.waitForEvent('popup');await customPage.locator('[data-print]').click();const printPopup=await popupPromise;await printPopup.waitForLoadState();
   await printPopup.locator('img').waitFor();assert.deepEqual(await printPopup.locator('img').evaluate(image=>[image.naturalWidth,image.naturalHeight]),[lines.width,lines.height]);
   assert.equal(await printPopup.locator('style').textContent().then(text=>text.includes('size:148mm 210mm')),true);await printPopup.close();checks++;
-  await customPage.locator('[data-paper]').selectOption('a4');assert.ok((await customPage.locator('[data-print-quality]').textContent()).includes('A4'));await customPage.locator('[data-paper]').selectOption('a5');checks++;
+  await showOptions(customPage);await customPage.locator('[data-paper]').selectOption('a4');assert.ok((await customPage.locator('[data-print-quality]').textContent()).includes('A4'));await customPage.locator('[data-paper]').selectOption('a5');checks++;
   for(const format of ['png','jpg','webp','pdf']){
     await customPage.locator('[data-format]').selectOption(format);const promise=customPage.waitForEvent('download');await customPage.locator('[data-download]').click();
     const download=await promise;assert.equal(download.suggestedFilename(),`certificate-CUSTOM-1.${format}`);const file=output+`/certificate-custom.${format}`;await download.saveAs(file);const bytes=readFileSync(file);
@@ -178,11 +212,11 @@ try{
   assert.equal(await customPage.evaluate(()=>window.certificateFixture.getState().records.length),1);checks++;
   await customPage.locator('[data-fixture-client]').selectOption('79990000001');const customCard=customPage.locator('#clientCertificateDesigns');await customCard.getByText(/CUSTOM-1/).waitFor();assert.equal(await customCard.getByText(/сеанс|Остаток/).count(),0);checks++;
   await customCard.getByRole('button',{name:'Открыть сертификат'}).click();assert.equal(await customPage.locator('[data-custom-text]').isDisabled(),true);assert.equal(await customPage.locator('[data-format]').isDisabled(),false);
-  await customPage.locator('[data-similar]').click();assert.equal(await customPage.locator('[data-custom-text]').inputValue(),customText);assert.equal(await customPage.locator('[data-client]').inputValue(),'');assert.equal(await customPage.locator('[data-number]').inputValue(),'');
+  await customPage.locator('[data-similar]').click();await customPage.locator('[data-date]').fill('2026-10-03');assert.equal(await customPage.locator('[data-custom-text]').inputValue(),customText);assert.equal(await customPage.locator('[data-client]').inputValue(),'');assert.equal(await customPage.locator('[data-number]').inputValue(),'');
   await customPage.locator('[data-number]').fill('CUSTOM-2');await customPage.locator('[data-issue]').click();await customPage.getByRole('status').filter({hasText:'CUSTOM-2'}).waitFor();
   assert.equal(await customPage.evaluate(()=>window.certificateFixture.getState().records.find(r=>r.number==='CUSTOM-1').procedure),customText);checks++;await customPage.close();
   for(const scenario of [{mode:'catalog',error:'authentication_required'},{mode:'custom',error:'authentication_required'},{mode:'catalog',error:'certificate_access_denied'},{mode:'custom',error:'certificate_access_denied',legacy:true}]){
-    const recovery=await context.newPage();recovery.on('pageerror',e=>errors.push(e.message));await recovery.goto(url+'/fixture.html?store=recovery-'+crypto.randomUUID());await recovery.locator('[data-canvas]').waitFor({state:'visible'});
+    const recovery=await context.newPage();recovery.on('pageerror',e=>errors.push(e.message));await recovery.goto(url+'/fixture.html?store=recovery-'+crypto.randomUUID());await recovery.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(recovery);
     if(scenario.mode==='custom'){await recovery.locator('[data-content-mode]').selectOption('custom');await recovery.locator('[data-custom-text]').fill('Подарок — любая услуга');}
     await recovery.evaluate(error=>{const repo=window.certificateFixture.repository,original=repo.issue;let count=0;repo.issue=async(...args)=>{count++;if(count===2)throw new Error(error);const result=await original(...args);if(count===1)throw new Error('unknown acknowledgement after commit');return result}},scenario.error);
     await recovery.locator('[data-issue]').click();await recovery.getByRole('alert').waitFor();
@@ -200,7 +234,7 @@ try{
     assert.equal(await recovery.evaluate(()=>window.certificateFixture.getState().records.length),1);assert.equal(await recovery.evaluate(()=>Object.keys(localStorage).some(key=>key.startsWith('minuta_certificate_intent:'))),false);checks++;await recovery.close();
   }
   for(const failure of ['write','read','mismatch']){
-    const storagePage=await context.newPage();storagePage.on('pageerror',e=>errors.push(e.message));await storagePage.goto(url+'/fixture.html?store=storage-'+crypto.randomUUID());await storagePage.locator('[data-canvas]').waitFor({state:'visible'});
+    const storagePage=await context.newPage();storagePage.on('pageerror',e=>errors.push(e.message));await storagePage.goto(url+'/fixture.html?store=storage-'+crypto.randomUUID());await storagePage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(storagePage);
     await storagePage.evaluate(failure=>{const set=Storage.prototype.setItem,get=Storage.prototype.getItem;window.restoreCertificateStorage=()=>{Storage.prototype.setItem=set;Storage.prototype.getItem=get};
       Storage.prototype.setItem=function(key,value){if(failure==='write'&&key.startsWith('minuta_certificate_intent:'))throw new Error('blocked storage');return set.call(this,key,value)};
       Storage.prototype.getItem=function(key){if(key.startsWith('minuta_certificate_intent:')){if(failure==='read')throw new Error('unreadable storage');if(failure==='mismatch')return null}return get.call(this,key)};
@@ -210,7 +244,7 @@ try{
     await storagePage.evaluate(()=>window.restoreCertificateStorage());await storagePage.locator('[data-issue]').click();await storagePage.getByRole('status').filter({hasText:'267'}).waitFor();
     const dispatches=await storagePage.evaluate(()=>window.certificateDispatches);assert.equal(dispatches.length,1);assert.equal(dispatches[0].marker.may_have_dispatched,true);assert.equal(dispatches[0].marker.id,dispatches[0].id);checks++;await storagePage.close();
   }
-  const queued=await context.newPage();queued.on('pageerror',e=>errors.push(e.message));await queued.goto(url+'/fixture.html?store=queued-'+crypto.randomUUID());await queued.locator('[data-canvas]').waitFor({state:'visible'});
+  const queued=await context.newPage();queued.on('pageerror',e=>errors.push(e.message));await queued.goto(url+'/fixture.html?store=queued-'+crypto.randomUUID());await queued.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(queued);
   await queued.evaluate(()=>{
     const repo=window.certificateFixture.repository,original=repo.issue;window.queuedDispatches=[];
     repo.issue=(...args)=>{window.queuedDispatches.push({id:args[2],snapshot:JSON.stringify(args[1])});if(window.queuedDispatches.length===1)return new Promise((resolve,reject)=>{window.rejectQueuedIssue=()=>reject(new Error('unknown response'))});return original(...args)};
