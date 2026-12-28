@@ -1,20 +1,23 @@
-/* Decorative status uses lifetime visits; reward progress remains in its own card. */
+/* Session totals use lifetime visits; reward progress remains in its own card. */
 .client-profile-head:has(.has-session-frame) { grid-template-columns:184px minmax(0,1fr); }
 .client-profile-orbit.has-session-frame,
-.client-profile-orbit.has-session-frame.has-photo { position:relative; width:184px; height:184px; padding:0; border:0; border-radius:0; background:none!important; box-shadow:none; isolation:isolate; }
+.client-profile-orbit.has-session-frame.has-photo { position:relative; --frame-photo-left:33px; --frame-photo-top:33px; --frame-photo-size:118px; width:184px; height:184px; padding:0; border:0; border-radius:0; background:none!important; box-shadow:none; isolation:isolate; }
 .client-profile-orbit.has-session-frame::before,.client-profile-orbit.has-session-frame::after { content:none; }
 .client-profile-orbit.has-session-frame .client-profile-avatar-control,
 .client-profile-orbit.has-session-frame.has-photo .client-profile-avatar-control { position:absolute; left:48px; top:44px; width:88px; height:88px; margin:0; padding:0; border:0; background:none; box-shadow:none; z-index:auto; }
-/* Keep photo geometry atomic with the sprite; global theme transitions must not lag behind it. */
 .client-profile-orbit.has-session-frame .client-avatar,
 .client-profile-orbit.has-session-frame.has-photo .client-avatar { position:absolute; left:calc(var(--frame-photo-left,38px) - 48px); top:calc(var(--frame-photo-top,34px) - 44px); display:grid; place-items:center; width:var(--frame-photo-size,108px); height:var(--frame-photo-size,108px); z-index:1; border-radius:50%; overflow:hidden; margin:0; border:0; background:var(--theme-accent-soft,var(--theme-surface)); color:var(--theme-accent); box-shadow:none; font-size:36px; transition:none!important; transform-origin:calc(92px - var(--frame-photo-left,38px)) calc(92px - var(--frame-photo-top,34px)); }
 .client-profile-orbit.has-session-frame .client-avatar img { position:absolute; inset:0; display:block; width:100%; height:100%; min-width:0; min-height:0; border-radius:50%; object-fit:cover; object-position:center; }
 .client-profile-orbit.has-session-frame .client-profile-avatar-picker { top:104px; left:4px; right:auto; bottom:auto; z-index:5; }
 .client-profile-orbit.has-session-frame .client-avatar-remove { top:104px; right:0; left:auto; z-index:5; }
 .loyalty-frame-decoration { position:absolute; inset:0; pointer-events:none; z-index:2; }
-.loyalty-frame-art { position:absolute; display:block; width:var(--frame-size); height:var(--frame-height); left:calc(50% - var(--frame-size)/2); top:var(--frame-top); background-image:url('assets/loyalty/frames-v1.png'); background-size:var(--frame-sheet) var(--frame-sheet); background-position:var(--frame-x) var(--frame-y); background-repeat:no-repeat; }
-.loyalty-frame-art.loyalty-frame-crown { background-image:url('assets/loyalty/frame-100-v1.png'); background-size:100%; background-position:center; }
-.loyalty-frame-count { position:absolute; z-index:3; left:50%; transform:translateX(-50%); display:grid; place-items:center; min-width:36px; height:20px; padding:0 2px; font:700 15px/20px system-ui,sans-serif; font-variant-numeric:tabular-nums; color:#fff; text-shadow:0 1px 2px #57102b; }
+.loyalty-frame-count,.provider-body .client-framed-count {
+  position:absolute; display:grid; place-items:center; box-sizing:border-box; pointer-events:none;
+  min-width:22px; height:20px; padding:0 6px; border-radius:12px;
+  color:var(--theme-accent-contrast,#fff); background:var(--theme-accent,#12664f);
+  font:700 12px/1 system-ui,sans-serif; font-variant-numeric:tabular-nums; z-index:3;
+}
+.loyalty-frame-count { bottom:26px; left:50%; transform:translateX(-50%); height:24px; min-width:30px; font-size:14px; }
 .client-profile-orbit.has-session-frame .client-profile-photo-open { position:absolute; z-index:3; left:var(--frame-photo-left,38px); top:var(--frame-photo-top,34px); width:var(--frame-photo-size,108px); height:var(--frame-photo-size,108px); padding:0; border:0; border-radius:50%; background:transparent; box-shadow:none; cursor:pointer; }
 .client-profile-photo-open:focus-visible { outline:3px solid var(--theme-accent); outline-offset:3px; }
 .loyalty-level-row { display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:60px; margin:6px 0 14px; padding:10px 0; border:0; border-bottom:1px solid var(--theme-line); border-radius:0; background:transparent; color:var(--theme-ink); text-align:left; cursor:pointer; }
@@ -30,26 +33,18 @@
 .loyalty-level-content { text-align:center; }
 .loyalty-level-content p { font-size:14px; line-height:1.5; color:var(--theme-muted); margin:10px 0; }
 .loyalty-level-content .loyalty-level-total { font-size:24px; font-weight:700; color:var(--theme-ink); margin-bottom:0; }
-.loyalty-next-preview { position:relative; width:184px; height:174px; margin:auto; isolation:isolate; }
-.loyalty-preview-initial { position:absolute; left:var(--frame-photo-left,38px); top:var(--frame-photo-top,34px); display:grid; place-items:center; width:var(--frame-photo-size,108px); height:var(--frame-photo-size,108px); border-radius:50%; background:var(--theme-accent-soft,#fbeaf1); color:var(--theme-accent); font-size:32px; z-index:1; }
-.loyalty-next-preview .loyalty-frame-art { z-index:2; }
-.loyalty-thresholds { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; padding:0; list-style:none; margin:18px 0; }
-.loyalty-thresholds li { display:grid; place-items:center; min-width:34px; height:32px; border:1px solid var(--theme-line); border-radius:9px; font-size:13px; color:var(--theme-muted); }
-.loyalty-thresholds [aria-current] { background:var(--theme-accent); color:var(--theme-accent-contrast,#fff); border-color:var(--theme-accent); font-weight:700; }
 .loyalty-level-content .loyalty-level-rules { text-align:left; font-size:13px; }
-@keyframes loyalty-level-arrival { 0%,100% { transform:scale(1); } 45% { transform:scale(1.045); } }
-.loyalty-level-up .loyalty-frame-decoration,.loyalty-level-up .client-avatar { animation:loyalty-level-arrival 700ms ease-out 1; }
-@media(prefers-reduced-motion:reduce) { .loyalty-level-up .loyalty-frame-decoration,.loyalty-level-up .client-avatar { animation:none; } }
 @media(max-width:760px) { .client-profile-head:has(.has-session-frame) { grid-template-columns:1fr; } }
 
-/* The same artwork/photo aperture at compact sizes; the count stays readable. */
+/* Keep the existing slot and hit area in bookings, search and conversations. */
 .provider-body .client-framed-avatar {position:relative;display:inline-block;flex:none;width:var(--compact-size);height:var(--compact-size);vertical-align:middle;isolation:isolate;overflow:visible;background:none;border:0;border-radius:0;box-shadow:none;}
-.client-framed-stage {position:absolute;display:block;width:184px;height:184px;left:0;top:0;transform:scale(var(--compact-scale));transform-origin:0 0;pointer-events:none;}
-.client-framed-stage .loyalty-frame-art {z-index:2;}
-.client-framed-stage .loyalty-frame-count {display:none;}
-.provider-body .client-framed-photo {position:absolute;display:grid;place-items:center;left:var(--frame-photo-left);top:var(--frame-photo-top);width:var(--frame-photo-size);height:var(--frame-photo-size);border-radius:50%;overflow:hidden;background:var(--theme-accent-soft);color:var(--theme-accent);font:600 40px/1 system-ui,sans-serif;z-index:1;}
+.client-framed-stage {position:absolute;inset:0;pointer-events:none;}
+.provider-body .client-framed-photo {
+  position:absolute;display:grid;place-items:center;inset:12%;border-radius:50%;overflow:hidden;
+  background:var(--theme-accent-soft);color:var(--theme-accent);font:650 calc(var(--compact-size)*.28)/1 system-ui,sans-serif;
+}
 .provider-body .client-framed-photo img {position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;object-position:center;}
-.provider-body .client-framed-count {position:absolute;display:grid;place-items:center;left:50%;transform:translateX(-50%);height:10px;min-width:20px;padding:0;font:700 10px/10px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #57102b;z-index:3;}
+.provider-body .client-framed-count {bottom:4%;right:6%;}
 .provider-body .client-list-item:has(>.client-framed-avatar) {grid-template-columns:76px minmax(0,1fr) auto;column-gap:10px;}
 .provider-body .client-list-item:has(>.client-framed-avatar) .client-list-main {min-width:0;}
 .provider-body .client-list-item:has(>.client-framed-avatar) .client-list-name-row strong {white-space:normal;overflow-wrap:anywhere;}

@@ -116,7 +116,8 @@ try {
   if(width<390){assert.deepEqual(errors,[]);await page.close();continue;}
   await page.locator('#newBookingName').fill('Ан');
   await page.evaluate(()=>{const e=document.querySelector('#newBookingError');e.textContent='Укажите полный номер телефона.';e.hidden=false;});
-  assert.equal(await page.locator('[data-new-booking-client] .client-framed-avatar').getAttribute('data-session-tier'),'50');
+  assert.equal(await page.locator('[data-new-booking-client] .client-framed-count').textContent(),'50');
+  assert.equal(await page.locator('[data-new-booking-client] :is([data-session-tier],.loyalty-frame-art)').count(),0);
   await page.locator('[data-new-booking-client]').click();
   assert.equal(await page.locator('#newBookingSelectedClient').isVisible(),true);
   assert.equal(await page.locator('#newBookingClientEntry').isVisible(),false);
@@ -259,5 +260,5 @@ try {
  assert.ok(preserved.cleared.every(Boolean),'accepted full Russian phone formats clear the stale error');
  assert.equal(preserved.refused,false);assert.equal(preserved.hidden,false,'refused automatic selection keeps validation');
  await phonePage.close();
- console.log('PASS: new booking real renderer, client search/framed selection/edit, service/time/summary, mode roundtrip and synthetic submit; 4 themes × 3 widths.');
+ console.log('PASS: new booking real renderer, client search/avatar selection/edit, service/time/summary, mode roundtrip and synthetic submit; 4 themes × 3 widths.');
 }finally{await browser.close();server.close();}
