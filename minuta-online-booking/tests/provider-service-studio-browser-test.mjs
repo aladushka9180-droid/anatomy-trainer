@@ -32,7 +32,7 @@ try {
         document.body.dataset.providerLayout = 'soft';
         document.querySelectorAll('#providerBoot,#siteUpdateNotice').forEach(el => {el.hidden = true;});
       });
-      if (!pageHtml.includes('provider-service-studio.css')) await page.addStyleTag({url:'/provider-service-studio.css'});
+      assert.ok(pageHtml.includes('provider-service-studio.css'));
       for (const src of ['provider-selects','service-presets-catalog','provider-service-studio','service-presets']) {
         await page.addScriptTag({url:'/'+src+'.js'});
       }
@@ -48,17 +48,7 @@ try {
         window.MinutaServicePresets.open({prepareCustom:()=>form.reset()});
       });
       const start = page.locator('[data-start-custom-service]');
-      const mount = async () => {
-        await start.click();
-        if (!read('service-presets.js').includes('MinutaServiceStudio')) {
-          // Standalone candidate, before the release owner connects the shell.
-          await page.evaluate(() => {
-            const dialog = document.querySelector('#servicePresetsDialog');
-            dialog.classList.add('service-studio');
-            window.MinutaServiceStudio.mount(dialog, window.testForm, dialog.querySelector('[form=serviceForm]'));
-          });
-        }
-      };
+      const mount = () => start.click();
       await mount();
       const save = page.locator('.service-studio .ss-save');
       await save.click();
@@ -96,6 +86,24 @@ try {
       await save.click();
       assert.deepEqual(await page.evaluate(()=>window.submissions), [true]);
       assert.equal(await page.evaluate(()=>document.querySelector('#serviceForm') === window.testForm),true);
+      if (width > 760) {
+        for (const [duration, price, minutes] of [['40','1900','40'], ['1','35','90']]) {
+          // Mirror duplicateService, which assigns the final fields without input events.
+          await page.evaluate(([duration, price, minutes]) => {
+            window.MinutaServicePresets.open({prepareCustom:()=>window.testForm.reset()});
+            document.querySelector('[data-start-custom-service]').click();
+            const select = document.querySelector('#serviceDuration');
+            if (![...select.options].some(o=>o.value===duration)) select.add(new Option(duration,duration));
+            select.value = duration;
+            select.dispatchEvent(new Event('change',{bubbles:true}));
+            document.querySelector('#servicePrice').value = price;
+            if (duration === '1') document.querySelector('#serviceDefaultDuration').value = minutes;
+          }, [duration, price, minutes]);
+          const meta = page.locator('.ss-side .ss-meta');
+          assert.equal(await meta.locator('span span').innerText(), minutes+' мин');
+          assert.equal((await meta.locator('strong').innerText()).replace(/\s/g,''),price+'₽'+(duration==='1'?'/мин':''));
+        }
+      }
       assert.deepEqual(faults, []);
       console.log('Service Studio OK',width);
     } finally { await page.close(); }

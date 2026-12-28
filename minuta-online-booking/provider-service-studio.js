@@ -261,6 +261,10 @@
     form.append(submit);
     dialog.replaceChildren(container);
     dialog.scrollTop = 0;
+    // Duplicate fills price and default minutes synchronously after opening the form.
+    queueMicrotask(() => {
+      if (dialog.open && dialog.contains(form)) update();
+    });
     update();
   }
 

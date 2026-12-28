@@ -2086,27 +2086,27 @@
     <p class="client-message-status" id="clientMessagingStatus" role="status" aria-live="polite"></p>
   </dialog>
   <div id="serviceCreatorContent" hidden>
-    <form id="serviceForm" class="service-form">
-      <label>Название услуги<input id="serviceName" placeholder="Например, Спортивный массаж" maxlength="120" required></label>
-      <section class="service-schedule-name-setting" data-service-schedule-name-setting>
-        <label class="service-schedule-name-toggle"><input id="createServiceScheduleNameEnabled" type="checkbox"><span><span class="service-schedule-name-title"><strong>Короткое название в расписании</strong><em data-service-schedule-name-recommended hidden>Рекомендуется</em></span><small>Полное название сохранится в услуге и карточке записи.</small></span></label>
-        <div class="service-schedule-name-details" data-service-schedule-name-details hidden>
-          <label>Название в расписании<input id="createServiceScheduleName" maxlength="64" placeholder="Например, Спина + ШВЗ"></label>
-          <div class="service-schedule-name-preview" aria-live="polite"><small>Предпросмотр</small><span><time>12:00</time><strong data-service-schedule-name-preview>Название услуги</strong></span></div>
-        </div>
-      </section>
-      <div class="form-row"><label>Длительность<select id="serviceDuration"><option value="1">1 мин (цена за минуту)</option><option value="5">5 мин</option><option value="10">10 мин</option><option value="20">20 мин</option><option value="30">30 мин</option><option value="40">40 мин</option><option value="60" selected>60 мин</option><option value="90">90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label><label>Цена, ₽<input id="servicePrice" type="number" min="0" max="1000000" step="1" placeholder="2500" required></label></div>
-      <div class="service-default-duration" id="serviceDefaultDurationField" hidden><div><label for="serviceDefaultDuration">Обычная длительность, минут</label><small>Подставим её при записи, но время можно будет изменить.</small></div><input id="serviceDefaultDuration" type="number" inputmode="numeric" min="1" max="480" step="1" value="60"><div class="service-default-duration-presets" aria-label="Быстрый выбор обычной длительности"><button type="button" data-service-default-duration="30">30</button><button type="button" data-service-default-duration="45">45</button><button type="button" data-service-default-duration="60">60</button><button type="button" data-service-default-duration="90">90</button></div></div>
-      <section class="service-public-card-editor" aria-labelledby="createServicePublicCardTitle">
-        <div><strong id="createServicePublicCardTitle">Карточка для клиента</strong><small>Покажем «Подробнее» только если вы заполните карточку.</small></div>
-        <figure class="service-photo-preview" id="createServicePhotoPreview" hidden><img id="createServicePhotoPreviewImage" alt="Предпросмотр фото услуги"></figure>
-        <label>Фото услуги<input id="createServicePhoto" type="file" accept="image/jpeg,image/png,image/webp"><small>Одно фото до 12 МБ. Перед загрузкой уменьшим и сохраним в WebP.</small></label>
-        <label>Короткое описание<textarea id="createServiceShortDescription" rows="3" maxlength="360" placeholder="Что входит в услугу и для кого она"></textarea></label>
-        <div class="service-highlight-fields"><span>До трёх особенностей</span><input data-create-service-highlight maxlength="120" placeholder="Первая особенность"><input data-create-service-highlight maxlength="120" placeholder="Вторая особенность"><input data-create-service-highlight maxlength="120" placeholder="Третья особенность"></div>
-        <details><summary>Важно — только если есть ограничения</summary><label>Что клиенту нужно знать<textarea id="createServiceImportantNote" rows="3" maxlength="500"></textarea></label></details>
-      </section>
-      <p class="form-error" id="serviceError" hidden></p><button class="primary" type="submit">Добавить услугу</button>
-    </form>
+<form id="serviceForm" class="service-form">
+<label>Название услуги<input id="serviceName" placeholder="Например, Спортивный массаж" maxlength="120" required></label>
+<section class="service-schedule-name-setting" data-service-schedule-name-setting>
+<label class="service-schedule-name-toggle"><input id="createServiceScheduleNameEnabled" type="checkbox"><span><span class="service-schedule-name-title"><strong>Короткое название в расписании</strong><em data-service-schedule-name-recommended hidden>Рекомендуется</em></span><small>Полное название сохранится в услуге и карточке записи.</small></span></label>
+<div class="service-schedule-name-details" data-service-schedule-name-details hidden>
+<label>Название в расписании<input id="createServiceScheduleName" maxlength="64" placeholder="Например, Спина + ШВЗ"></label>
+<div class="service-schedule-name-preview" aria-live="polite"><small>Предпросмотр</small><span><time>12:00</time><strong data-service-schedule-name-preview>Название услуги</strong></span></div>
+</div>
+</section>
+<div class="form-row"><label>Длительность<select id="serviceDuration"><option value="1">1 мин (цена за минуту)</option><option value="5">5 мин</option><option value="10">10 мин</option><option value="20">20 мин</option><option value="30">30 мин</option><option value="40">40 мин</option><option value="60" selected>60 мин</option><option value="90">90 мин</option><option value="120">120 мин</option><option value="180">180 мин</option></select></label><label>Цена, ₽<input id="servicePrice" type="number" min="0" max="1000000" step="1" placeholder="2500" required></label></div>
+<div class="service-default-duration" id="serviceDefaultDurationField" hidden><div><label for="serviceDefaultDuration">Обычная длительность, минут</label><small>Подставим её при записи, но время можно будет изменить.</small></div><input id="serviceDefaultDuration" type="number" inputmode="numeric" min="1" max="480" step="1" value="60"><div class="service-default-duration-presets" aria-label="Быстрый выбор обычной длительности"><button type="button" data-service-default-duration="30">30</button><button type="button" data-service-default-duration="45">45</button><button type="button" data-service-default-duration="60">60</button><button type="button" data-service-default-duration="90">90</button></div></div>
+<section class="service-public-card-editor" aria-labelledby="createServicePublicCardTitle">
+<div><strong id="createServicePublicCardTitle">Карточка для клиента</strong><small>Покажем «Подробнее» только если вы заполните карточку.</small></div>
+<figure class="service-photo-preview" id="createServicePhotoPreview" hidden><img id="createServicePhotoPreviewImage" alt="Предпросмотр фото услуги"></figure>
+<label>Фото услуги<input id="createServicePhoto" type="file" accept="image/jpeg,image/png,image/webp"><small>Одно фото до 12 МБ. Перед загрузкой уменьшим и сохраним в WebP.</small></label>
+<label>Короткое описание<textarea id="createServiceShortDescription" rows="3" maxlength="360" placeholder="Что входит в услугу и для кого она"></textarea></label>
+<div class="service-highlight-fields"><span>До трёх особенностей</span><input data-create-service-highlight maxlength="120" placeholder="Первая особенность"><input data-create-service-highlight maxlength="120" placeholder="Вторая особенность"><input data-create-service-highlight maxlength="120" placeholder="Третья особенность"></div>
+<details><summary>Важно — только если есть ограничения</summary><label>Что клиенту нужно знать<textarea id="createServiceImportantNote" rows="3" maxlength="500"></textarea></label></details>
+</section>
+<p class="form-error" id="serviceError" hidden></p><button class="primary" type="submit">Добавить услугу</button>
+</form>
   </div>
   <dialog class="service-creator-dialog group-event-dialog" id="groupEventDialog" aria-labelledby="groupEventDialogTitle">
     <div class="notification-template-dialog-head"><div><small>Групповая запись</small><h2 id="groupEventDialogTitle">Новое событие</h2></div><button id="closeGroupEventDialog" type="button" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-close"></use></svg></button></div>
@@ -2360,6 +2360,8 @@
   <script src="payroll-soft-minimalism.js?v=1183" defer></script>
   <script src="provider-porcelain-detail.js?v=946" defer></script>
   <script src="provider-help-workspace.js?v=1183" defer></script>
+  <link rel="stylesheet" href="provider-service-studio.css?v=1">
+  <script src="provider-service-studio.js?v=1" defer></script>
   <script src="service-presets.js?v=1183" defer></script>
   <script src="primetime-handoff.js?v=1183" defer></script>
   <template data-provider-feature="scanner"><script src="code-scanner.js?v=1004"></script></template>
