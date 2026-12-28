@@ -8,8 +8,12 @@ const {JSDOM}=createRequire(process.env.MINUTA_JSDOM_PACKAGE || import.meta.url)
 const renderer=createRequire(import.meta.url)('../certificate-renderer.js');
 const source=readFileSync(new URL('../certificate-designer.js',import.meta.url),'utf8');
 const studio=await import('data:text/javascript,'+encodeURIComponent(`
-  export function openStudio({layout,initial,apply}) {
-    apply({layout,text:[initial.text[0],'01.01.2027',initial.text[2]]});
+  export function openStudio({host,layout,apply}) {
+    const edit=host.ownerDocument.createElement('button');
+    edit.type='button';
+    edit.onclick=()=>apply({...layout(),date:{...layout().date,bold:true}});
+    host.replaceChildren(edit);
+    return {sync(){}};
   }
 `));
 const dom=new JSDOM('<section id="certificateDesignerPanel"></section>',{url:'https://example.invalid/',runScripts:'outside-only'});
@@ -95,8 +99,10 @@ try {
     assert.equal(value('expiry'),'2027-12-31');
     input('date','');
     assert.equal(value('expiry'),'2027-12-31');
-    field('studio').click();
+    input('date','2027-01-01');
+    field('design').querySelector('button').click();
     await settle();
+    assert.equal(field('studio-save').hidden,false);
     assert.equal(value('date'),'2027-01-01');
     assert.equal(value('expiry'),'2027-12-31');
   }

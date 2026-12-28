@@ -149,23 +149,24 @@ try{
       await cert.locator('[data-number]').fill('');
       assert.equal(await cert.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
       checks+=3;
-      // The studio must work inside the actual provider shell without persisting an edit.
-      await f.page.locator('[data-studio]').click();
-      const studio=f.page.locator('[data-certificate-studio]');
-      await studio.locator('#apply').waitFor({state:'visible', timeout:7000});
-      assert.equal(await studio.locator('#download').isDisabled(),true);
-      for(const field of ['service','date','number'])assert.equal(await studio.locator('#'+field).inputValue(),'');
-      if(output)await f.page.screenshot({path:resolve(output,'provider-studio-'+width+'.png')});
+      // No separate editor, duplicate fields or intermediate apply step.
+      const studio=cert.locator('[data-certificate-studio]');
+      await studio.locator('#fields').waitFor({state:'visible', timeout:7000});
+      assert.equal(await cert.locator('dialog[open]').count(),0);
+      assert.equal(await cert.locator('[data-marks] button').count(),3);
+      assert.equal(await cert.locator('[data-download]').isDisabled(),true);
+      for(const field of ['service','date','number'])assert.equal(await cert.locator('[data-'+field+']').inputValue(),'');
       await studio.locator('#fields button').nth(1).click();
       await studio.locator('#bold').click();
-      await studio.locator('#apply').click();
-      assert.equal(await f.page.locator('[data-studio-save]').isVisible(),true);
-      assert.equal(await f.page.locator('[data-issue]').isDisabled(),true);
-      await f.page.locator('[data-studio]').click();
-      await studio.locator('#fields button').nth(1).click();
+      assert.equal(await cert.locator('[data-studio-save]').isVisible(),true);
+      assert.equal(await cert.locator('[data-issue]').isDisabled(),true);
       assert.equal(await studio.locator('#bold').getAttribute('aria-pressed'),'true');
-      await studio.locator('#cancel').click();
-      checks+=5;
+      assert.equal(await cert.locator('[data-marks] button').nth(1).getAttribute('aria-pressed'),'true');
+      if(output)await f.page.screenshot({path:resolve(output,'provider-studio-'+width+'.png')});
+      await studio.locator('#undo').click();
+      assert.equal(await cert.locator('[data-studio-save]').isVisible(),false);
+      assert.equal(await cert.locator('[data-issue]').isDisabled(),false);
+      checks+=9;
       // The same organization's sync keeps edits. A role change must discard them.
       await f.page.locator('[data-sessions]').fill('7');
       await f.page.evaluate(()=>certificateController.setOrganization({...activeOrg}));

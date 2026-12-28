@@ -39,8 +39,9 @@ try {
     };
     const studio = '[data-certificate-studio]';
     const open = async () => {
-      await press('[data-studio]');
-      await page.locator(studio + ' #apply').waitFor({ state: 'visible' });
+      await page.locator(studio + ' #fields').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('dialog[open]').count(),0);
+      assert.equal(page.context().pages().length,1);
     };
     const settle = () =>
       page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -64,39 +65,26 @@ try {
       await open();
       await settle();
       await shot('');
-      assert.ok(await page.locator('#download').isHidden());
-      assert.ok(await page.locator('#number').evaluate((i) => i.readOnly));
-      assert.ok(
-        (await page.locator(studio + ' canvas').evaluate((c) => c.toDataURL())) === before,
-        'opening must not change existing artwork',
-      );
-      assert.ok(
-        await page
-          .locator(studio)
-          .evaluate(
-            (el) =>
-              el.clientWidth === innerWidth &&
-              el.firstChild.shadowRoot.querySelector('.panel').scrollWidth <=
-                el.firstChild.shadowRoot.querySelector('.panel').clientWidth + 1,
-          ),
-      );
+      assert.ok(await page.locator('[data-download]').isDisabled());
+      assert.ok(await page.locator('[data-number]').evaluate((i) => i.readOnly));
+      const artwork = () => page.locator('[data-canvas]').evaluate(c => c.toDataURL());
+      assert.ok(await artwork() === before, 'opening must not change existing artwork');
+      assert.ok(await page.locator(studio).evaluate(el =>
+        document.documentElement.scrollWidth <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1));
       await press('#fields button:nth-child(2)');
-      await settle();
-      if (width <= 740) {
-        await press('#positionTab');
-        await press('#yMore');
-        await settle();
-        await shot('-position');
-        await press('#undo');
-        await press('#typeTab');
-      }
+      await press(studio+' summary');
+      await page.locator('#y').fill('72');
+      await page.locator('#y').press('Enter');
+      await shot('-position');
+      await press('#undo');
       await press('#fields button:first-child');
       await settle();
+      const hit = page.locator('[data-marks] button[aria-pressed=true]');
+      await hit.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      await settle();
       await shot('-field');
-      const y = await page.inputValue('#y'),
-        r = await page.locator('.hit.sel').boundingBox();
-      const x0 = r.x + r.width / 2,
-        y0 = r.y + r.height / 2;
+      const y = await page.inputValue('#y'), r = await hit.boundingBox();
+      const x0 = r.x + r.width / 2, y0 = r.y + r.height / 2;
       if (mobile) {
         const c = await page.context().newCDPSession(page);
         const touch = (type, n) =>
@@ -125,15 +113,16 @@ try {
       await page.selectOption('#font', 'Georgia');
       await press('#larger');
       await page.locator('#color').fill('#543111');
-      await press('#fill');
-      await page.fill('#service', 'Массаж спины · 60 минут');
-      await page.locator('#service').blur();
-      await press('#preview');
+      await page.selectOption('[data-content-mode]', 'custom');
+      await page.fill('[data-custom-text]', 'Массаж спины · 60 минут');
+      await press('#frames');
       await settle();
+      assert.ok(await page.locator('[data-marks] button').first().isHidden());
       await shot('-preview');
-      const result = await page.locator(studio + ' canvas').evaluate((c) => c.toDataURL());
-      await press('#apply');
-      await page.locator(studio).waitFor({ state: 'detached' });
+      const result = await artwork();
+      assert.ok(result !== before);
+      await press('#frames');
+      assert.ok(await artwork() === result, 'overlay never affects export');
       assert.equal(await page.inputValue('[data-content-mode]'), 'custom');
       assert.equal(await page.inputValue('[data-custom-text]'), 'Массаж спины · 60 минут');
       assert.ok(await page.locator('[data-issue]').isDisabled());
@@ -147,8 +136,8 @@ try {
       await same();
       await open();
       await press('#italic');
-      await press('#cancel');
-      await press('#drop');
+      assert.ok(await artwork() !== result);
+      await press('#undo');
       await same();
       await press('[data-save-draft]');
       await page.locator('[data-message]').filter({ hasText: 'Черновик сохранён' }).waitFor();
@@ -166,9 +155,11 @@ try {
         await page.goto(url + '/fixture.html?store=manual-' + width);
         await page.locator('[data-canvas]').waitFor({ state: 'visible' });
         await open();
-        await page.fill('#value', 'Подарочная процедура');
+        await page.selectOption('[data-content-mode]','custom');
+        await page.fill('[data-custom-text]','Подарочная процедура');
+        await press(studio+' summary');
         const beforeArrow = await page.inputValue('#x');
-        await page.locator('#value').press('ArrowLeft');
+        await page.locator('[data-custom-text]').press('ArrowLeft');
         assert.equal(await page.inputValue('#x'), beforeArrow);
         await press('#bold');
         const cache = await page.evaluate(() =>
@@ -183,15 +174,16 @@ try {
         await page.locator('[data-date]').fill('2026-10-03');
         await page.locator('[data-number]').fill('267');
         await open();
+        await press('#recover');
         assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'true');
         await press('#undo');
         assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'false');
-        await page.fill('#value', 'Подарочная процедура');
-        await page.locator('#value').blur();
+        await page.selectOption('[data-content-mode]','custom');
+        await page.fill('[data-custom-text]','Подарочная процедура');
         const pending = page.waitForEvent('download');
-        await press('#download');
+        await press('[data-download]');
         assert.match((await pending).suggestedFilename(), /\.png$/);
-        await press('#apply');
+        assert.equal(await page.locator('[data-studio-save]').isVisible(),false);
         await press('[data-issue]');
         await page.locator('[data-new]').waitFor({ state: 'visible' });
         assert.equal(await page.locator('[data-studio]').isVisible(), false);
