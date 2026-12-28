@@ -194,7 +194,7 @@ function providerStatusThemeRequests(release) {
     {"file": "client-records.css", "request": "client-records.css?v=1186", "bytes": 30602, "sha256": "2a081c300a65d562bab9619806e19d12197a7838cc141ac72aa1572bddf58fb7"},
     {"file": "client-records.js", "request": "client-records.js?v=1186", "bytes": 24231, "sha256": "ccfbdf9b1a89421996280be4f3bf1f3fb0ce5f5888c428a60e8790c52c6f1850"},
     {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1186", "bytes": 15744, "sha256": "ff10b18653c6cb362a6729f562f626805108e7cc169ffb182f735f26bc2e6400"},
-    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1186", "bytes": 22734, "sha256": "0b4e6bc26a6d60c951f470ec315482cfea8149c40eab34afa071e949722ee4b9"},
+    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1186", "bytes": 22774, "sha256": "59b5dfe8d6e4389d2462aa2093936f2796257fcc95e049cb560a38a76b7ff12d"},
     {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1186", "bytes": 21848, "sha256": "882f07fd359cf9587d746967196efeb341cddbd40cbf1c2646737c6bab58d393"},
     {"file": "service-presets.js", "request": "service-presets.js?v=1186", "bytes": 25452, "sha256": "94cea6f44daee63fe662d56bca95695bbce1ce766112c9b51ef5b4e524b28178"},
     {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1186", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
