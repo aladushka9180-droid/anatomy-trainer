@@ -3,6 +3,10 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
+export async function showOptions(target) {
+  const options = target.locator('[data-options]');
+  if (!await options.evaluate(n => n.open)) await options.locator(':scope > summary').click();
+}
 export function startServer(port=0){
   const server=createServer((request,response)=>{
     const route=new URL(request.url,'http://localhost').pathname;

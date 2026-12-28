@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {startServer} from './certificate-designer-fixture-server.mjs';
+import {startServer,showOptions} from './certificate-designer-fixture-server.mjs';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.MINUTA_PLAYWRIGHT_MODULE||'playwright');
 const output=process.env.MINUTA_CERTIFICATE_OUTPUT||fileURLToPath(new URL('../../outputs/certificate-designer/',import.meta.url));mkdirSync(output,{recursive:true});
 const vendor=fileURLToPath(new URL('../vendor/certificate-ocr/',import.meta.url)),manifest=JSON.parse(readFileSync(vendor+'manifest.json','utf8'));
@@ -47,13 +47,13 @@ try{
     writeFileSync(output+'/user-template-detection.json',JSON.stringify(original,null,2));
     assert.deepEqual(Object.keys(original).sort(),['date','number','procedure']);assert.ok(Math.abs(original.date.x-.213)<.025&&Math.abs(original.number.x-.783)<.025);checks++;
   }
-  await page.getByText('Загрузить и настроить макет',{exact:true}).click();
+  await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();
   await page.locator('[data-image]').setInputFiles({name:'Мой сертификат.png',mimeType:'image/png',buffer:Buffer.from(landscape.split(',')[1],'base64')});
   await page.locator('[data-detection]').filter({hasText:'Найдены все 3 поля'}).waitFor({timeout:60000});
   await page.locator('[data-field]').selectOption('date');assert.ok(Number(await page.locator('[data-x]').inputValue())>70);assert.equal(await page.locator('[data-issue]').isDisabled(),true);checks++;
   for(const width of [390,760,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:output+`/recognition-${width}.png`,fullPage:true});checks++;}
   await page.locator('[data-x]').fill('80');await page.locator('[data-save-template]').click();await page.locator('[data-message]').filter({hasText:'Макет сохранён'}).waitFor();
-  const saved=await page.locator('[data-template]').inputValue();await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});await page.locator('[data-template]').selectOption(saved);await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');assert.equal(await page.locator('[data-x]').inputValue(),'80');checks++;
+  const saved=await page.locator('[data-template]').inputValue();await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});await page.locator('[data-template]').selectOption(saved);await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');assert.equal(await page.locator('[data-x]').inputValue(),'80');checks++;
   const empty=await template(false,false,true);await page.locator('[data-image]').setInputFiles({name:'Без подписей.png',mimeType:'image/png',buffer:Buffer.from(empty.split(',')[1],'base64')});
   await page.locator('[data-detection]').filter({hasText:'Найдено полей: 0 из 3'}).waitFor({timeout:60000});
   assert.equal(await page.locator('[data-save-template]').isEnabled(),true);await page.locator('[data-x]').fill('32');assert.equal(await page.locator('[data-x]').inputValue(),'32');checks++;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { startServer } from './certificate-designer-fixture-server.mjs';
+import { startServer, showOptions } from './certificate-designer-fixture-server.mjs';
 const { chromium } = await import(
   process.env.MINUTA_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href : 'playwright'
 );
@@ -59,7 +59,7 @@ try {
       await page.locator('[data-canvas]').waitFor({ state: 'visible' });
       await page.locator('[data-service]').selectOption({index:1});
       await page.locator('[data-date]').fill('2026-10-03');
-      await page.locator('[data-number-mode]').selectOption('auto');
+      await showOptions(page);await page.locator('[data-number-mode]').selectOption('auto');
       const before = await page.locator('[data-canvas]').evaluate((c) => c.toDataURL());
       await open();
       await settle();

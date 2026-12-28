@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {writeFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {startServer} from './certificate-designer-fixture-server.mjs';
+import {startServer,showOptions} from './certificate-designer-fixture-server.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.MINUTA_PLAYWRIGHT_MODULE || 'playwright');
 const R=require('../certificate-renderer.js');
@@ -57,8 +57,8 @@ try{
   const png=readFileSync(output+'/certificate-267.png');assert.equal(png.subarray(1,4).toString(),'PNG');assert.equal(downloaded.suggestedFilename(),'certificate-267.png');checks++;
   const original=await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL());
   await page.locator('[data-sessions]').fill('3');await page.waitForFunction(old=>document.querySelector('[data-canvas]').toDataURL()!==old,original);checks++;
-  await page.locator('[data-font]').selectOption('History Pro 02');await page.locator('[data-font-upload]').waitFor({state:'visible'});assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
-  await page.locator('[data-font]').selectOption('Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
+  await showOptions(page);await page.locator('[data-font]').selectOption('History Pro 02');await page.locator('[data-font-upload]').waitFor({state:'visible'});assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
+  await showOptions(page);await page.locator('[data-font]').selectOption('Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
   await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'267'}).waitFor();assert.equal(await page.locator('[data-new]').isVisible(),true);checks++;
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   await page.getByRole('searchbox').fill('спины+швз');assert.equal(await page.locator('.certificate-row').count(),1);
@@ -68,16 +68,16 @@ try{
   assert.equal(await page.locator('[data-number]').inputValue(),'267');assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
   await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   await page.getByRole('button',{name:'Открыть',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('267');await page.locator('[data-issue]').click();await page.getByRole('alert').filter({hasText:'уже есть'}).waitFor();assert.equal(await page.locator('[data-number]').isDisabled(),false);checks++;
-  await page.locator('[data-number]').fill('268');await page.locator('[data-date]').fill('2025-10-03');await page.locator('[data-expiry]').fill('2026-04-03');await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'268'}).waitFor();
+  await page.locator('[data-number]').fill('268');await page.locator('[data-date]').fill('2025-10-03');await showOptions(page);await page.locator('[data-expiry]').fill('2026-04-03');await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'268'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('[data-status]').selectOption('expired');await page.locator('.certificate-status-expired').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   for(const width of [390,760,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:output+`/history-${width}.png`,fullPage:true});checks++;}
   await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('269');
   const today=await page.evaluate(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Samara'}).format(new Date()));
-  await page.locator('[data-date]').fill(today);await page.locator('[data-expiry]').fill(today);await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'269'}).waitFor();
+  await page.locator('[data-date]').fill(today);await showOptions(page);await page.locator('[data-expiry]').fill(today);await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'269'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.getByRole('searchbox').fill('');await page.locator('[data-status]').selectOption('expiring');await page.locator('.certificate-status-expiring').waitFor();
   assert.equal(await page.locator('[data-reminders]').isVisible(),true);assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();await assertBlank(page);await fillCertificate(page);await page.locator('[data-number]').fill('270');
-  await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');await page.locator('[data-x]').fill('22');
+  await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-field]').selectOption('date');await page.locator('[data-x]').fill('22');
   assert.equal(await page.locator('[data-issue]').isDisabled(),true);await page.locator('[data-save-template]').click();await page.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();checks++;
   await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'270'}).waitFor();
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('[data-status]').selectOption('all');await page.getByRole('searchbox').fill('267');await page.locator('.certificate-row').filter({hasText:'267'}).getByRole('button',{name:'Открыть'}).click();
@@ -93,7 +93,7 @@ try{
   // Real, existing test font binaries exercise version switching; they are not the named commercial fonts.
   const fontPage=await context.newPage();fontPage.on('pageerror',e=>errors.push(e.message));
   await fontPage.goto(url+'/fixture.html?store='+store+'-fonts');await fontPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(fontPage);
-  await fontPage.locator('[data-font]').selectOption('History Pro 02');
+  await showOptions(fontPage);await fontPage.locator('[data-font]').selectOption('History Pro 02');
   await fontPage.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
   await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
   await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
@@ -103,10 +103,12 @@ try{
   await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
   await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
   assert.equal(await fontPage.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL())===fontSnapshot,true,'the same binary registers under the selected family, without system fallback');checks++;
-  await fontPage.locator('[data-font]').selectOption('History Pro 02');await fontPage.locator('[data-download]').waitFor({state:'visible'});
+  await showOptions(fontPage);await fontPage.locator('[data-font]').selectOption('History Pro 02');await fontPage.locator('[data-download]').waitFor({state:'visible'});
   await fontPage.locator('[data-issue]').click();await fontPage.getByRole('status').filter({hasText:'267'}).waitFor();
   await fontPage.locator('[data-new]').click();await assertBlank(fontPage);await fillCertificate(fontPage);await fontPage.locator('[data-number]').fill('font-version-B');
   const imageData=await fontPage.evaluate(()=>window.certificateFixture.getState().templates[0].image_data),mime=imageData.slice(5,imageData.indexOf(';'));
+  await showOptions(fontPage);
+  await fontPage.locator('[data-template-settings] > summary').click();
   await fontPage.locator('[data-image]').setInputFiles({name:'font-version-B.'+mime.split('/')[1],mimeType:mime,buffer:Buffer.from(imageData.split(',')[1],'base64')});
   await fontPage.getByRole('status').filter({hasText:'Макет загружен'}).waitFor();
   await fontPage.locator('[data-cancel-detect]').waitFor({state:'visible'});await fontPage.locator('[data-cancel-detect]').click();
@@ -123,7 +125,7 @@ try{
   assert.equal(await fontPage.evaluate(()=>[...document.fonts].filter(face=>['History Pro 02','Gabriola'].includes(face.family)).length),0);checks++;await fontPage.close();
   const linkedPage=await context.newPage();linkedPage.on('pageerror',e=>errors.push(e.message));
   await linkedPage.goto(url+'/fixture.html?store='+store+'-clients');await linkedPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(linkedPage);
-  await linkedPage.locator('[data-sessions]').fill('3');await linkedPage.locator('[data-client-settings] summary').click();
+  await linkedPage.locator('[data-sessions]').fill('3');await showOptions(linkedPage);await linkedPage.locator('[data-client-settings] summary').click();
   await linkedPage.locator('[data-client-query]').fill('Анна');await linkedPage.locator('[data-client] option[value="79990000001"]').waitFor({state:'attached'});
   await linkedPage.locator('[data-client]').selectOption('79990000001');await linkedPage.locator('[data-benefit-wrapper]').waitFor({state:'visible'});
   await linkedPage.locator('[data-benefit]').selectOption('00000000-0000-4000-8000-000000000023');await linkedPage.locator('[data-number]').fill('CL-1');
@@ -177,7 +179,7 @@ try{
   const popupPromise=customPage.waitForEvent('popup');await customPage.locator('[data-print]').click();const printPopup=await popupPromise;await printPopup.waitForLoadState();
   await printPopup.locator('img').waitFor();assert.deepEqual(await printPopup.locator('img').evaluate(image=>[image.naturalWidth,image.naturalHeight]),[lines.width,lines.height]);
   assert.equal(await printPopup.locator('style').textContent().then(text=>text.includes('size:148mm 210mm')),true);await printPopup.close();checks++;
-  await customPage.locator('[data-paper]').selectOption('a4');assert.ok((await customPage.locator('[data-print-quality]').textContent()).includes('A4'));await customPage.locator('[data-paper]').selectOption('a5');checks++;
+  await showOptions(customPage);await customPage.locator('[data-paper]').selectOption('a4');assert.ok((await customPage.locator('[data-print-quality]').textContent()).includes('A4'));await customPage.locator('[data-paper]').selectOption('a5');checks++;
   for(const format of ['png','jpg','webp','pdf']){
     await customPage.locator('[data-format]').selectOption(format);const promise=customPage.waitForEvent('download');await customPage.locator('[data-download]').click();
     const download=await promise;assert.equal(download.suggestedFilename(),`certificate-CUSTOM-1.${format}`);const file=output+`/certificate-custom.${format}`;await download.saveAs(file);const bytes=readFileSync(file);
