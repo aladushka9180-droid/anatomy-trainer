@@ -5,6 +5,7 @@
     send:'<path d="M21 3 3 10.5l7.5 3L13.5 21 21 3Zm0 0L10.5 13.5"/>',
     down:'<path d="m5 9 7 7 7-7"/>',
     pump:'<path d="M8.5 2.5h8l3 1.8M12 2.5v3.2M9.3 9V5.8h5.4V9M9 9h6a3 3 0 0 1 3 3v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20v-8a3 3 0 0 1 3-3Z"/><path d="M12 12.2s-2.1 2.6-2.1 3.9a2.1 2.1 0 0 0 4.2 0c0-1.3-2.1-3.9-2.1-3.9Z"/>',
+    fields:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h.1M11 8h5M8 12h.1M11 12h5M8 16h.1M11 16h5"/>',
     history:'<path d="M3 4v5h5M3.3 8.6A9 9 0 1 1 3.4 15M12 7v5l3.5 2"/>',
     link:'<path d="M10 13.8a4.6 4.6 0 0 0 6.7.15l3-3a4.65 4.65 0 0 0-6.57-6.57l-1.6 1.6M14 10.2a4.6 4.6 0 0 0-6.7-.15l-3 3a4.65 4.65 0 0 0 6.57 6.57l1.6-1.6"/>',
     chevron:'<path d="m9 5 7 7-7 7"/>',
@@ -299,7 +300,8 @@
     function dispose() {
       observer.disconnect();
       for (const [panel,row] of rows) {
-        panel.removeEventListener('toggle',row.refresh);
+        if (row.cleanup) row.cleanup();
+        else panel.removeEventListener('toggle',row.refresh);
         row.value.textContent = row.fallback;
         row.value.classList.remove('detail-unread');
       }
@@ -338,6 +340,60 @@
     if (manager) bind('.visit-materials-panel','Материалы визита','pump','Посмотреть расход',materialSummary);
     bind('.visit-history-panel','История визита','history','Посмотреть изменения',historySummary);
     if (manager) bind('.visit-links-panel','Связанные записи','link','Проверить связи',linksSummary);
+    const fields = root.querySelector('.visit-fields-panel');
+    if (fields && ['owner','admin','specialist'].includes(org.current_role)) {
+      const fallback = 'Открыть сведения';
+      const value = textElement('span','detail-card-row-value',fallback);
+      detailRow(fields,'Дополнительные сведения','fields',value);
+      const read = fields.readVisit;
+      if (!read) return;
+      const valid = () => current() && value.isConnected;
+      let inFlight;
+      // The editor and the visible summary can request the same visit together.
+      // Share only the pending read. Opening the editor later gets a fresh revision.
+      fields.readVisit = () => {
+        if (inFlight) return inFlight;
+        if (valid()) {
+          pending.delete(fields);
+          observer.unobserve(fields);
+        }
+        inFlight = Promise.resolve(read()).then(info => {
+          if (!info || !valid()) return info;
+          const {definitions,values} = info;
+          fields.hidden = definitions.length === 0;
+          const update = answers => {
+            if (!valid()) return;
+            const count = definitions.filter(({id}) => {
+              const answer = answers?.[id];
+              return answer != null && String(answer).trim() !== '';
+            }).length;
+            value.textContent = `Заполнено ${count} из ${definitions.length}`;
+          };
+          if (!fields.hidden) {
+            update(values);
+            fields.onSaved = update;
+          }
+          return info;
+        }).catch(error => {
+          if (valid()) value.textContent = fallback;
+          throw error;
+        }).finally(() => {
+          inFlight = null;
+          if (clearVisit === dispose && value.isConnected && !current()) pending.add(fields);
+        });
+        return inFlight;
+      };
+      const load = () => {
+        if (valid()) fields.readVisit().catch(() => {});
+      };
+      const cleanup = () => {
+        fields.readVisit = read;
+        delete fields.onSaved;
+      };
+      rows.set(fields,{value,fallback,load,cleanup});
+      pending.add(fields);
+      observer.observe(fields);
+    }
   }
   window.PrimeTimeBookingDetailCard = Object.freeze({ render, refreshSync, visit, reset });
 })();
