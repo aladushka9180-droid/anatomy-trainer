@@ -10,26 +10,37 @@
 
 /* Limit the reset to the Custom step. Keep native dialog modality and the global select controller. */
 :is(#servicePresetsDialog.service-studio, dialog.ss-popup) {
-  --ss-paper:#fff;
-  --ss-ink:#251e29;
-  --ss-sub:#695f6d;
-  --ss-line:#e6dfe5;
-  --ss-edge:#dcd4dd;
-  --ss-soft:#f6f3f6;
-  --ss-accent:#aa1a52;
-  --ss-cta:#b41e56;
-  --ss-wash:#fff1f6;
-  --ss-tint:#fff6f9;
-  --ss-tint2:#f5e7f0;
-  --ss-cast:#4c16351e;
+  /* Use the cabinet palette on both top-layer dialogs, including live theme changes. */
+  --ss-paper:var(--theme-surface,Canvas);
+  --ss-ink:var(--theme-ink,CanvasText);
+  --ss-base:var(--theme-accent,Highlight);
+  --ss-sub:color-mix(in srgb,var(--theme-muted,var(--ss-ink)) 55%,var(--ss-ink));
+  --ss-line:var(--theme-line,color-mix(in srgb,var(--ss-ink) 18%,var(--ss-paper)));
+  --ss-edge:color-mix(in srgb,var(--ss-line) 84%,var(--ss-ink));
+  --ss-soft:color-mix(in srgb,var(--theme-surface-alt,var(--ss-line)) 68%,var(--ss-paper));
+  --ss-accent:color-mix(in srgb,var(--ss-base) 65%,var(--ss-ink));
+  --ss-cta:var(--porcelain-action-bg,var(--ash-flame-action,var(--ss-base)));
+  --ss-on:var(--porcelain-action-ink,var(--ash-flame-action-contrast,var(--theme-accent-contrast,HighlightText)));
+  --ss-wash:color-mix(in srgb,var(--ss-base) 10%,var(--ss-paper));
+  --ss-tint:color-mix(in srgb,var(--theme-bg,var(--ss-paper)) 60%,var(--ss-paper));
+  --ss-tint2:color-mix(in srgb,var(--ss-base) 13%,var(--ss-tint));
+  --ss-cast:color-mix(in srgb,var(--ss-ink) 12%,transparent);
+  --ss-off:color-mix(in srgb,var(--ss-ink) 44%,var(--ss-paper));
+  --ss-focus:color-mix(in srgb,var(--ss-base) 18%,transparent);
+  --ss-shadow:0 6px 14px color-mix(in srgb,var(--ss-base) 15%,transparent);
+  body[data-provider-theme="sage"] & {
+    --ss-cta:linear-gradient(115deg,#f6e6c2,#e6cb90);
+    --ss-on:#14392f;
+    --ss-accent:#124837;
+  }
   --ss-r:14px;
-  color-scheme:light; color:var(--ss-ink); background:#fff; font:550 calc(16px + var(--provider-text-step,0px))/1.42 "Eldion Studio","Segoe UI",sans-serif;
+  color-scheme:inherit; color:var(--ss-ink); background:var(--ss-paper); font:550 calc(16px + var(--provider-text-step,0px))/1.42 "Eldion Studio","Segoe UI",sans-serif;
   box-sizing:border-box; position:fixed; inset:0; margin:auto; padding:0; border:0; border-radius:26px;
   max-width:none; max-height:calc(100dvh - 32px); height:fit-content; width:min(1080px,100% - 80px);
-  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; box-shadow:0 30px 70px -24px #41193330,0 5px 16px -6px #4119330c;
+  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; box-shadow:0 30px 70px -24px var(--ss-cast),0 5px 16px -6px var(--ss-cast);
   text-align:left; letter-spacing:-.2px;
   &::backdrop {
-    background:radial-gradient(ellipse at 12% 0%,#faeff4,transparent 58%),linear-gradient(130deg,#efe8ed,#e1d7e2);
+    background:radial-gradient(ellipse at 12% 0%,var(--ss-tint),transparent 58%),linear-gradient(130deg,var(--ss-tint2),color-mix(in srgb,var(--ss-sub) 19%,var(--ss-tint)));
   }
   & :where(form,div,label,section,span,article,h2,h3,p,strong,ul,li,small,em,b,time,button,input,textarea,select,img,details,summary) {
     all:revert; box-sizing:border-box; font:inherit; color:inherit; margin:0; padding:0; min-width:0;
@@ -38,7 +49,7 @@
   & [hidden] {display:none!important}
   & button, & summary {cursor:pointer}
   & button:disabled {opacity:.55;cursor:not-allowed}
-  & :focus-visible {outline:2px solid #d05888;outline-offset:3px}
+  & :focus-visible {outline:2px solid var(--ss-accent);outline-offset:3px}
   & .ss-heading .ss-eye {display:none}
   & :where(button,.ss-brand,.ss-between,.service-schedule-name-toggle,.ss-caption,.ss-hint,.ss-meta,.ss-meta>span,
         .ss-book,.ss-line,.ss-heading,.ss-actions,.ss-upload,.ss-other) {display:flex;align-items:center;gap:9px}
@@ -46,6 +57,9 @@
   & .ss-bar {grid-column:1/-1}
   & .ss-layout {grid-template-rows:auto 1fr}
   & .ss-edit img, & .ss-client img {display:block;width:100%;object-fit:cover}
+  & .ss-brand path {fill:var(--ss-base)}
+  & .ss-brand path:nth-child(2) {fill:color-mix(in srgb,var(--ss-base) 58%,var(--ss-paper))}
+  & .ss-brand path:last-child {fill:var(--ss-accent)}
   & .ss-brand b {font-weight:800}
   & .ss-client h3, & .ss-line div {overflow-wrap:anywhere}
   & .ss-link {justify-self:start}
@@ -75,9 +89,9 @@
   & :is(input,textarea):focus {border-color:var(--ss-accent);box-shadow:0 0 0 3px var(--ss-wash)}
   & .ss-edit textarea {resize:vertical;min-height:100px;padding:11px 14px;font-size:calc(16px + var(--provider-text-step,0px));font-weight:500;line-height:1.5}
   & .service-schedule-name-toggle {font-size:calc(15px + var(--provider-text-step,0px));font-weight:550;margin:5px 0 12px;min-height:44px}
-  & .service-schedule-name-toggle input {flex:none;appearance:none;width:44px;height:26px;background:#aba2b0;border-radius:24px;padding:3px}
-  & .service-schedule-name-toggle input:checked {background:var(--ss-cta)}
-  & .service-schedule-name-toggle input:before {display:block;content:"";width:20px;height:20px;background:#fff;box-shadow:0 1px 4px #280a1e40;border-radius:50%}
+  & .service-schedule-name-toggle input {flex:none;appearance:none;width:44px;height:26px;background:var(--ss-off);border-radius:24px;padding:3px}
+  & .service-schedule-name-toggle input:checked {background:var(--ss-base)}
+  & .service-schedule-name-toggle input:before {display:block;content:"";width:20px;height:20px;background:var(--ss-paper);box-shadow:0 1px 4px var(--ss-cast);border-radius:50%}
   & .service-schedule-name-toggle input:checked:before {transform:translateX(18px)}
   & .service-schedule-name-details {margin-bottom:16px}
   & .ss-segment {display:grid;grid-template-columns:1fr 1fr;background:var(--ss-soft);padding:4px;border-radius:var(--ss-r);gap:4px}
@@ -100,8 +114,8 @@
   & .ss-card-text small {margin-top:3px}
   & .ss-actions {padding-top:23px;margin-top:auto;gap:12px}
   & .ss-save,& .ss-cancel {min-height:54px;padding:10px 17px;font-size:calc(17px + var(--provider-text-step,0px));font-weight:750;border-radius:calc(var(--ss-r) + 1px)}
-  & .ss-save {flex:1;background:linear-gradient(110deg,var(--ss-cta),#a41950);color:#fff;box-shadow:0 6px 15px #b1205520}
-  & .ss-save:not(:disabled):hover {color:white}
+  & .ss-save {flex:1;background:var(--ss-cta);color:var(--ss-on);box-shadow:var(--ss-shadow)}
+  & .ss-save:not(:disabled):hover {color:var(--ss-on)}
   & .ss-cancel {background:var(--ss-soft);color:var(--ss-ink);min-width:31%}
   & .ss-link {color:var(--ss-accent);min-height:38px;justify-self:start;font-size:calc(15px + var(--provider-text-step,0px));gap:7px}
   & .ss-editor .ss-upload {gap:20px;align-items:center}
@@ -176,14 +190,13 @@
   & .ss-amount {display:none;left:16px;color:var(--ss-ink);font-size:calc(17px + var(--provider-text-step,0px));font-weight:600;letter-spacing:-.25px;white-space:nowrap}
   & #servicePrice {padding-right:78px;appearance:textfield}
   & #servicePrice::-webkit-inner-spin-button {appearance:none}
-  & .ss-formatted #servicePrice:not(:focus) {color:transparent}
   & .ss-formatted #servicePrice:not(:focus) ~ .ss-amount {display:block}
   & .ss-estimate {margin-top:-11px}
   & #serviceDefaultDurationField {position:relative}
   & #serviceDefaultDurationField:not(.ss-custom), & #serviceDefaultDurationField > div {display:none}
   & #serviceDefaultDurationField > span {position:absolute;right:14px;top:50%;transform:translateY(-50%);color:var(--ss-sub)}
   & #serviceDefaultDuration {padding-right:55px;appearance:textfield}
-  & #serviceError, & .ss-err {margin-top:10px;font-size:14px;color:#a31943}
+  & #serviceError, & .ss-err {margin-top:10px;font-size:14px;color:var(--ss-accent)}
   & .ss-row button {width:36px;min-height:44px;margin:-8px -10px -8px -6px;color:var(--ss-accent);flex:none}
   & .ss-line strong {font-weight:680}
   & .ss-line b {font-weight:750}
@@ -197,7 +210,7 @@
 }
 #serviceStudioPopup.ss-popup {
   width:min(440px,96vw);border-radius:23px;background:linear-gradient(135deg,var(--ss-tint),var(--ss-tint2));padding:16px 16px max(22px,env(safe-area-inset-bottom));max-height:94dvh;
-  &::backdrop {background:#27132455;backdrop-filter:blur(6px)}
+  &::backdrop {background:color-mix(in srgb,var(--ss-ink) 29%,transparent);backdrop-filter:blur(6px)}
   & .ss-preview {margin:auto;gap:14px}
   & .ss-caption {justify-content:flex-start;font-size:19px}
   & .ss-caption button {display:flex;margin-left:auto}
@@ -276,18 +289,23 @@
 
 /* The global theme uses !important for porcelain actions and checkboxes. Keep those rules outside Studio. */
 @layer studio-controls {
+  #servicePresetsDialog.service-studio #serviceForm {background:transparent!important}
+  /* Only the grouped amount should be visible while the native input is blurred. */
+  #servicePresetsDialog.service-studio .ss-formatted #servicePrice:not(:focus) {
+    color:transparent!important;-webkit-text-fill-color:transparent!important
+  }
   html:has(#servicePresetsDialog.service-studio[open]) {overflow:hidden!important;scrollbar-gutter:auto!important}
   :is(#servicePresetsDialog.service-studio, #serviceStudioPopup) .ss-save {
-    background:linear-gradient(110deg,#b41e56,#a41950)!important;color:#fff!important;box-shadow:0 6px 14px #b11c5320!important;border:none!important
+    background:var(--ss-cta)!important;color:var(--ss-on)!important;box-shadow:var(--ss-shadow)!important;border:none!important
   }
   #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled {
-    background:#aba2b0!important;appearance:none!important;border:none!important;box-shadow:none!important;
+    background:var(--ss-off)!important;appearance:none!important;border:none!important;box-shadow:none!important;
     width:44px!important;height:26px!important;min-height:26px!important;border-radius:12px!important;padding:3px!important
   }
-  #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled:checked {background:#b41e56!important}
+  #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled:checked {background:var(--ss-base)!important}
   #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled::after {content:none!important}
   :is(#servicePresetsDialog.service-studio, #serviceStudioPopup) :is(input:not([type=checkbox],[type=file]),textarea):focus {
-    border-color:#d05888!important;box-shadow:0 0 0 3px #dd63901e!important;outline:none!important
+    border-color:var(--ss-accent)!important;box-shadow:0 0 0 3px var(--ss-focus)!important;outline:none!important
   }
-  #servicePresetsDialog.service-studio input::placeholder {color:#695f6d!important;font-weight:500!important}
+  #servicePresetsDialog.service-studio input::placeholder {color:var(--ss-sub)!important;font-weight:500!important}
 }

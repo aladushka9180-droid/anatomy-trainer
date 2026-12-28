@@ -63,6 +63,26 @@ try {
       const mount = () => start.click();
       await mount();
       const save = page.locator('.service-studio .ss-save');
+      // Switch while the dialog is open, including the separate mobile preview.
+      async function checkPalette(locator) {
+        if (width !== 390 && width !== 1440) return;
+        const samples = await locator.evaluate(el => {
+          const { dataset } = document.body;
+          const initial = dataset.providerTheme;
+          try {
+            return ['midnight','sage'].map(theme => {
+              dataset.providerTheme = theme;
+              const style = getComputedStyle(el);
+              return [style.backgroundColor,style.backgroundImage,style.color];
+            });
+          } finally {
+            dataset.providerTheme = initial;
+          }
+        });
+        assert.notDeepEqual(samples[0], samples[1], 'Expected live palette change for '+locator);
+      }
+      await checkPalette(save);
+      await checkPalette(page.locator('#serviceName'));
       await save.click();
       assert.equal(await page.evaluate(()=>window.submissions.length), 0);
       assert.equal(await page.locator('.ss-side').isVisible(), width > 840);
@@ -82,6 +102,12 @@ try {
       }
       await page.fill('#serviceName', 'Спортивный массаж <b>тест</b>');
       await page.fill('#servicePrice', '2500');
+      await page.locator('#servicePrice').blur();
+      assert.ok(await page.locator('.ss-amount').isVisible());
+      await page.evaluate(() => { document.body.dataset.providerTheme = 'midnight'; });
+      assert.equal(await page.locator('#servicePrice').evaluate(el => getComputedStyle(el).webkitTextFillColor),
+        'rgba(0, 0, 0, 0)', 'Dark themes must not paint the native price under the grouped amount');
+      await page.evaluate(() => { document.body.dataset.providerTheme = 'pink-porcelain'; });
       await page.locator('[data-rate=minute]').click();
       assert.equal(await page.inputValue('#serviceDuration'),'1');
       assert.equal(await page.inputValue('#servicePrice'),'');
@@ -97,6 +123,7 @@ try {
       await page.locator('[data-rate=fixed]').click();
       await page.locator('.ss-card').click();
       const copy = page.locator('.ss-editor .ss-desc textarea');
+      await checkPalette(copy);
       await copy.fill('Черновик');
       if (width <= 840) await page.locator('.ss-eye').click();
       assert.equal(await page.innerText('.ss-copy > p'),'Черновик');
@@ -133,6 +160,7 @@ try {
       assert.equal(await page.locator('[data-create-service-highlight]').first().inputValue(), 'Особенность');
       if (width <= 840) await page.locator('.ss-eye').click();
       const preview = page.locator('.ss-client:visible');
+      await checkPalette(preview);
       assert.equal(await preview.locator('h3').innerText(), 'Спортивный массаж <b>тест</b>');
       assert.equal(await preview.locator('h3 b').count(), 0);
       assert.equal(await preview.locator('li').innerText(),'Особенность');
