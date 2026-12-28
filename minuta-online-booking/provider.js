@@ -2199,14 +2199,14 @@ function restoreServiceDurationDefaults(user = currentUser) {
 function serviceDefaultDuration(serviceId) {
   return normalizePerMinuteDuration(serviceDurationDefaults[String(serviceId)] || 60, 60);
 }
-async function saveServiceDefaultDuration(serviceId, duration) {
+async function saveServiceDefaultDuration(serviceId,duration,ok=()=>true) {
   if (!currentUser?.id || !serviceId) return false;
   serviceDurationDefaults[String(serviceId)] = normalizePerMinuteDuration(duration, 60);
   try { localStorage.setItem(serviceDurationDefaultsStorageKey(), JSON.stringify(serviceDurationDefaults)); } catch {}
   if (!navigator.onLine) return false;
   const snapshot = { version:1, values:serviceDurationDefaults, updated_at:Date.now() };
   const { data, error } = await db.auth.updateUser({ data:{ provider_service_duration_defaults:snapshot } });
-  if (data?.user) currentUser = data.user;
+  if (ok() && data?.user) currentUser = data.user;
   return !error;
 }
 function normalizeServiceScheduleNames(value = {}) {
@@ -2278,12 +2278,12 @@ function suggestServiceScheduleName(value) {
   if (suggestion.length < 2 || suggestion.length > 64) return '';
   return suggestion;
 }
-async function syncServiceScheduleNames() {
+async function syncServiceScheduleNames(ok=()=>true) {
   if (!currentUser?.id || !serviceScheduleNamesPending || !navigator.onLine) return false;
   const userId = currentUser.id;
   const snapshot = { version:1, values:serviceScheduleNames, updated_at:serviceScheduleNamesUpdatedAt };
   const { data, error } = await db.auth.updateUser({ data:{ provider_service_schedule_names:snapshot } });
-  if (currentUser?.id !== userId) return false;
+  if (!ok() || currentUser?.id !== userId) return false;
   if (data?.user) currentUser = data.user;
   if (error) return false;
   if (serviceScheduleNamesUpdatedAt === snapshot.updated_at && JSON.stringify(serviceScheduleNames) === JSON.stringify(snapshot.values)) {
@@ -2292,7 +2292,7 @@ async function syncServiceScheduleNames() {
   }
   return true;
 }
-async function saveServiceScheduleName(serviceId, enabled, value) {
+async function saveServiceScheduleName(serviceId,enabled,value,ok) {
   if (!currentUser?.id || !serviceId) return false;
   const normalized = String(value || '').replace(/\s+/g, ' ').trim().slice(0, 64);
   if (enabled && normalized.length >= 2) serviceScheduleNames[String(serviceId)] = normalized;
@@ -2300,7 +2300,7 @@ async function saveServiceScheduleName(serviceId, enabled, value) {
   serviceScheduleNamesUpdatedAt = Math.max(Date.now(), serviceScheduleNamesUpdatedAt + 1);
   serviceScheduleNamesPending = true;
   persistLocalServiceScheduleNames();
-  return syncServiceScheduleNames();
+  return syncServiceScheduleNames(ok);
 }
 function serviceScheduleNameSettingMarkup({ prefix, fullName = '', serviceId = '' }) {
   const savedName = serviceScheduleNames[String(serviceId)] || '';
@@ -10621,7 +10621,7 @@ async function prepareServiceImage(file) {
   return { blob,width,height };
 }
 
-async function persistServiceWithPublicCard({ serviceId,name,duration,price,active,prefix,existing = {} }) {
+async function persistServiceWithPublicCard({ serviceId,name,duration,price,active,prefix,existing={},ok=()=>true }) {
   const fields = readServicePublicCardFields(prefix);
   if (fields.highlights.length > 3) throw new Error('service_details_invalid');
   let photoPath = fields.removePhoto ? '' : (existing.photo_storage_path || '');
@@ -10630,8 +10630,10 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
   let uploadedPath = '';
   if (fields.file) {
     const prepared = await prepareServiceImage(fields.file);
+    if(!ok())return;
     uploadedPath = `${currentUser.id}/services/${serviceId}/${createPortfolioPhotoId()}.webp`;
     const { error } = await db.storage.from(SERVICE_IMAGE_BUCKET).upload(uploadedPath, prepared.blob, { contentType:'image/webp',cacheControl:'31536000',upsert:false });
+    if(!ok())return;
     if (error) throw error;
     photoPath = uploadedPath; photoWidth = prepared.width; photoHeight = prepared.height;
   }
@@ -10640,11 +10642,13 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
     p_short_description:fields.shortDescription,p_highlights:fields.highlights,p_important_note:fields.importantNote,
     p_photo_storage_path:photoPath,p_photo_alt:photoPath ? `Фото услуги «${name}»` : '',p_photo_width:photoWidth,p_photo_height:photoHeight
   });
+  if(!ok())return;
   if (result.error) {
     const [detailsCheck,serviceCheck] = await Promise.all([
       db.rpc('get_minuta_service_public_details_v159', { p_service:serviceId }),
       db.from('services').select('name,duration_minutes,price_rub,active').eq('id',serviceId).eq('performer_id',currentUser.id).maybeSingle()
     ]);
+    if(!ok())return;
     const reconciled = detailsCheck.data?.[0] || {};
     const detailSaved = (reconciled.short_description || '') === fields.shortDescription
       && JSON.stringify(reconciled.highlights || []) === JSON.stringify(fields.highlights)
@@ -10654,7 +10658,7 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
       && Number(serviceCheck.data?.duration_minutes) === duration && Number(serviceCheck.data?.price_rub) === Math.round(price)
       && serviceCheck.data?.active === active;
     if (!detailSaved || !serviceSaved) {
-      // Delete a rejected upload only after the server has confirmed that it was not linked.
+      // Require confirmed unlink before deletion.
       if (uploadedPath && !detailsCheck.error && (reconciled.photo_storage_path || '') !== uploadedPath) await db.storage.from(SERVICE_IMAGE_BUCKET).remove([uploadedPath]);
       throw result.error;
     }
@@ -16794,7 +16798,8 @@ function prepareServiceCreator() {
 
 async function addService(event) {
   event.preventDefault();
-  if (!requireWrites() || window.MinutaServicePresets?.isCustomSaving()) return;
+  const presets=window.MinutaServicePresets;
+  if (!requireWrites() || !presets || presets.isCustomSaving()) return;
   clearFormError('#serviceError');
   if ($('#serviceForm').dataset.ownerId !== currentUser?.id) {
     showFormError('#serviceError', 'Аккаунт изменился. Закройте окно и откройте добавление заново.');
@@ -16804,42 +16809,45 @@ async function addService(event) {
   const price = Number($('#servicePrice').value);
   const duration = Number($('#serviceDuration').value);
   const defaultDuration = normalizePerMinuteDuration($('#serviceDefaultDuration')?.value, 60);
-  const scheduleNameEnabled = $('#createServiceScheduleNameEnabled')?.checked === true;
+  const useShortName = $('#createServiceScheduleNameEnabled')?.checked === true;
   const scheduleName = $('#createServiceScheduleName')?.value.trim() || '';
   if (name.length < 2 || !Number.isFinite(duration) || duration < 1 || duration > 480 || !Number.isFinite(price) || price < 0) {
     showFormError('#serviceError', 'Укажите название, длительность и корректную цену.');
     return;
   }
-  if (scheduleNameEnabled && scheduleName.length < 2) {
+  if (useShortName && scheduleName.length < 2) {
     showFormError('#serviceError', 'Укажите короткое название для расписания.');
     return;
   }
   const button = event.submitter;
   button.disabled = true;
-  window.MinutaServicePresets?.setCustomSaving(true);
+  const ok=presets.setCustomSaving(true);
   try {
-    const { data:createdService, error } = await db.from('services').insert({ performer_id: currentUser.id, name, price_rub: Math.round(price), duration_minutes: duration, active: true }).select('id').single();
-    if (error) { button.disabled = false; showFormError('#serviceError', serviceCreateErrorMessage(error)); return; }
+    const {data:createdService,error}=await db.from('services').insert({ performer_id: currentUser.id, name, price_rub: Math.round(price), duration_minutes: duration, active: true }).select('id').single();
+    if(!ok())return;
+    if (error) return showFormError('#serviceError', serviceCreateErrorMessage(error));
     try {
-      await persistServiceWithPublicCard({ serviceId:createdService.id,name,duration,price,active:true,prefix:'create',existing:{} });
+      await persistServiceWithPublicCard({ serviceId:createdService.id,name,duration,price,active:true,prefix:'create',ok });
     } catch {
+      if(!ok())return;
       await db.from('services').delete().eq('id', createdService.id).eq('performer_id', currentUser.id);
-      button.disabled = false;
-      showFormError('#serviceError', 'Не удалось сохранить карточку услуги. Проверьте фото и попробуйте ещё раз.');
+      if(ok())showFormError('#serviceError', 'Не удалось сохранить карточку услуги. Проверьте фото и попробуйте ещё раз.');
       return;
     }
-    button.disabled = false;
-    if (duration === 1 && createdService?.id) await saveServiceDefaultDuration(createdService.id, defaultDuration);
-    const scheduleNameSynced = createdService?.id && scheduleNameEnabled ? await saveServiceScheduleName(createdService.id, true, scheduleName) : true;
+    if(!ok())return;
+    if (duration === 1 && createdService?.id) await saveServiceDefaultDuration(createdService.id,defaultDuration,ok);
+    if(!ok())return;
+    const synced = createdService?.id && useShortName ? await saveServiceScheduleName(createdService.id,true,scheduleName,ok) : true;
+    if(!ok())return;
     event.target.reset();
     $('#serviceDuration').value = '60';
     $('#serviceDefaultDuration').value = '60';
     updateServiceDefaultDurationField('#serviceDuration', '#serviceDefaultDurationField', '#serviceDefaultDuration');
-    window.MinutaServicePresets?.close();
-    notify(scheduleNameSynced ? 'Услуга добавлена' : 'Услуга добавлена · короткое название синхронизируется');
+    presets.close();
+    notify(synced ? 'Услуга добавлена' : 'Услуга добавлена · короткое название синхронизируется');
     await refreshAfterWrite();
   } finally {
-    window.MinutaServicePresets?.setCustomSaving(false);
+    if(ok()){button.disabled=false;presets.setCustomSaving(false);}
   }
 }
 
