@@ -45,10 +45,9 @@
         <div class="certificate-template">
           <span class="certificate-thumb">${icon('M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2 M3 17l5-5 4 4 5-6 4 5 M10 8a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0')}</span>
           <label>Макет<select data-template aria-label="Макет"></select></label>
-          <button type="button" data-studio disabled aria-label="Открыть редактор">${icon('M4 16L17 3q1-1 2 0l2 2q1 1 0 2L8 20l-5 1z M14.5 5.5l4 4')}<span>Загрузить бланк</span></button>
+          <button type="button" data-studio disabled aria-label="Загрузить бланк">${icon('M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5')}<span>Загрузить бланк</span></button>
           <input type="file" data-studio-image accept="image/png,image/jpeg,image/webp" hidden>
         </div>
-        <div class="certificate-buttons certificate-save"><button type="button" data-studio-save data-save-template hidden>Сохранить макет</button></div>
         <div class="certificate-service">
           <label class="certificate-mode"><select data-content-mode aria-label="Содержание сертификата"><option value="catalog">Услуга</option><option value="custom">Свой текст</option></select>${chevron}</label>
           <label data-service-wrapper><select data-service aria-label="Услуга" required></select></label>
@@ -62,6 +61,8 @@
         </div>
         <div class="certificate-pair certificate-dates"><label>Дата выдачи<input type="date" data-date required></label><label>Номер<input type="text" data-number aria-label="Номер сертификата" placeholder="Введите номер" maxlength="40" required></label></div>
         <p class="certificate-help" data-number-help></p>
+        <div data-design hidden></div>
+        <div class="certificate-buttons certificate-save"><button type="button" data-studio-save data-save-template hidden>Сохранить макет</button></div>
         <details data-options><summary>${icon('M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0')}Дополнительно<small data-client-linked hidden>Клиент привязан</small>${chevron}</summary>
           <div class="certificate-form">
         <details data-client-settings><summary data-client-summary>Связать с клиентом (необязательно)</summary><div class="certificate-form">
@@ -103,7 +104,7 @@
         <figure class="certificate-preview">
           <figcaption>Предпросмотр<button type="button" data-zoom aria-label="Увеличить сертификат">${icon('M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6')}</button></figcaption>
           <div class="certificate-preview-empty" data-certificate-empty>Загрузи макет, чтобы увидеть сертификат</div>
-          <canvas data-canvas hidden role="img" aria-label="Предпросмотр подарочного сертификата"></canvas>
+          <div data-paper-view><div data-paper-wrap><canvas data-canvas hidden role="img" aria-label="Предпросмотр подарочного сертификата"></canvas><div data-marks></div></div></div>
           <small data-paper-caption></small>
         </figure>
       </div></div>
@@ -160,101 +161,87 @@
       }
       contentMode();
     }
-    // The full-screen editor never owns a repository or a client binding.
-    let studioSession = null;
+    // The form owns all certificate data. The studio only edits the current template's layout.
+    let studioSession = null, metrics = {};
     function closeStudio() {
       studioSession?.abort();
       studioSession = null;
+      metrics = {};
+      $('[data-design]').hidden = true;
+      $('[data-marks]').replaceChildren();
+      $('[data-paper-view]').style.removeProperty('--zoom');
     }
     function studioControls() {
       const writable = !busy && !viewing && !intent && !draftIntent && !!workspace;
-      $('[data-studio]').disabled = !writable;
-      $('[data-studio]').hidden = viewing;
-      const action = image ? 'Открыть редактор' : 'Загрузить бланк и открыть редактор';
-      $('[data-studio]').setAttribute('aria-label',action);
-      $('[data-studio]').title = action;
-      $('[data-studio] span').hidden = !!image;
+      const button = $('[data-studio]');
+      button.disabled = !writable;
+      button.hidden = viewing;
+      const action = image ? 'Заменить бланк' : 'Загрузить бланк';
+      button.setAttribute('aria-label',action);
+      button.title = action;
+      button.querySelector('span').hidden = !!image;
       $('[data-template]').parentElement.hidden = !image && !workspace?.templates.length;
       $('[data-template]').title = $('[data-template]').selectedOptions[0]?.textContent || '';
       $('[data-studio-save]').hidden = !image || !template || template.saved || viewing;
       $('[data-studio-save]').disabled = !writable;
+      if (studioSession && (studioSession.image !== image || viewing || !workspace)) closeStudio();
+      if (image) $('[data-paper-view]').style.setProperty('--ratio',image.width/image.height);
+      if (!image || !workspace || viewing) return;
+      if (!studioSession && !intent && !draftIntent) void mountStudio();
+      $('[data-design]').inert = !writable;
+      $('[data-marks]').inert = !writable;
     }
-    async function openStudio() {
-      if (busy || viewing || intent || draftIntent || !workspace) return;
-      if (!image) {
-        $('[data-studio-image]').value = '';
-        $('[data-studio-image]').click();
-        return;
-      }
-      closeStudio();
-      const session = new AbortController(), scope = capture(), original = template, background = image;
+    async function mountStudio() {
+      const session = new AbortController(), scope = capture(), original = template;
+      session.image = image;
       studioSession = session;
-      const valid = () => !session.signal.aborted && current(scope) && workspace && original === template &&
-        background === image && !busy && !viewing && !intent && !draftIntent && !root.hidden && !$('[data-panel="create"]').hidden;
+      const currentImage = () => !session.signal.aborted && current(scope) && session.image === image && !viewing;
+      const editable = () => currentImage() && !busy && !intent && !draftIntent && workspace &&
+        !root.hidden && !$('[data-panel="create"]').hidden;
       try {
-        clearError();
         const file = new URL('certificate-studio.js', sourceURL);
         file.search = new URL(sourceURL).search;
         const studio = await import(file.href);
-        if (!valid()) return;
-        const family = $('[data-font]').value;
-        if (!await ensureFont(family)) throw new Error('font_missing');
-        if (!valid()) return;
-        const date = $('[data-date]').value;
-        const number = $('[data-number]').value;
-        let label = '';
-        const catalog = $('[data-content-mode]').value === 'catalog';
-        if (catalog) {
-          const service = workspace.services.find(item => String(item.id) === $('[data-service]').value);
-          if (service) label = R.procedureLabel(service.name, Number($('[data-sessions]').value), Number(service.duration_minutes));
-        } else label = $('[data-custom-text]').value;
-        const initial = { text:[label,date ? R.dateLabel(date) : '',number], catalog };
-        if(original.saved && scope.user && scope.org && original.id && !activeDraft){
-          initial.recoveryKey = 'eldion:certificate:layout:' + JSON.stringify([scope.user, scope.org, workspace.current_role, original.id]);
+        if (!currentImage()) return;
+        let recoveryKey;
+        if (original.saved && scope.user && scope.org && original.id && !activeDraft) {
+          recoveryKey = 'eldion:certificate:layout:' + JSON.stringify([scope.user, scope.org, workspace.current_role, original.id]);
         }
-        await studio.openStudio({
-          img:background, layout:original.layout, initial, family, automatic:automaticNumber(),
-          signal:session.signal, valid,
-          exportPng(blob) {
-            if (valid() && !automaticNumber()) saveFile(blob,'Сертификат.png');
-          },
-          apply({layout,text}) {
-            if (!valid()) return;
-            if (JSON.stringify(original.layout) !== JSON.stringify(layout)) {
+        const host = $('[data-design]');
+        const editor = await studio.openStudio({
+          host, view:$('[data-paper-view]'), marks:$('[data-marks]'), height:image.height,
+          signal:session.signal, editable, recoveryKey,
+          layout:() => template.layout, family:() => $('[data-font]').value,
+          apply(layout) {
+            if (!editable()) return;
+            if (original.saved && canonical(original.layout) === canonical(layout) && canonical(template.font_files) === canonical(original.font_files)) {
+              template = original;
+            } else {
               draftTemplate();
               template.layout = layout;
               template.saved = false;
-              fieldInputs();
             }
-            if (text[0] !== label.trim()) {
-              $('[data-content-mode]').value = 'custom';
-              $('[data-custom-text]').value = text[0];
-              contentMode();
-              benefitOptions();
-            }
-            if (!automaticNumber()) $('[data-number]').value = text[2];
-            const changedDate = text[1].split('.').reverse().join('-');
-            if ($('[data-date]').value !== changedDate) {
-              $('[data-date]').value = changedDate;
-              updateExpiry();
-            }
-            lock(false);
-            message(template.saved ? 'Данные перенесены в форму.' : 'Правки перенесены в форму. Сохрани макет перед выдачей.');
+            fieldInputs();
+            $('[data-issue]').disabled = !template.saved;
             void preview();
           }
         });
-      } catch (reason) {
-        if (valid()) fail(reason?.message === 'font_missing' ? reason : new Error('studio_unavailable'));
-        session.abort();
+        if (!currentImage()) return;
+        session.editor = editor;
+        host.hidden = false;
+        editor.sync(metrics);
+      } catch {
+        if (currentImage()) fail(new Error('studio_unavailable'));
       }
     }
-    $('[data-studio]').addEventListener('click', openStudio);
+    $('[data-studio]').addEventListener('click', () => {
+      $('[data-studio-image]').value = '';
+      $('[data-studio-image]').click();
+    });
     $('[data-studio-image]').addEventListener('change', async event => {
-      const before = image, scope = capture();
       if (!event.target.files?.length || busy || viewing || intent || draftIntent || !workspace) return;
       message('Загружаем бланк и определяем поля…');
       await uploadImage(event.target.files[0]);
-      if (current(scope) && image && image !== before && !$('[data-panel="create"]').hidden) await openStudio();
     });
     const enlarged = $('[data-enlarged]');
     function zoom() {
@@ -410,7 +397,8 @@
         const incomplete = !value.procedure || !value.issued_on || !value.expires_on || !value.number;
         clearError();
         const render = incomplete ? R.renderPreview : R.render;
-        render($('[data-canvas]'), image, value, value.layout, value.font_family);
+        metrics = render($('[data-canvas]'), image, value, value.layout, value.font_family);
+        studioSession?.editor?.sync(metrics);
         $('[data-canvas]').hidden = false; $('[data-certificate-empty]').hidden = true; record = incomplete ? null : value;
         const description = [value.procedure, value.issued_on && 'Дата ' + R.dateLabel(value.issued_on), value.number && 'Номер ' + value.number].filter(Boolean);
         $('[data-canvas]').setAttribute('aria-label', description.length ? description.join('. ') + '.' : 'Пустой бланк сертификата');
@@ -426,7 +414,7 @@
       if (template?.saved) template={...structuredClone(template),id:crypto.randomUUID(),saved:false};
     }
     async function selectTemplate(id) {
-      cancelDetection(); $('[data-detection]').textContent='';
+      closeStudio(); cancelDetection(); $('[data-detection]').textContent='';
       const ticket = ++renderRevision, scope = capture();
       const selected = workspace.templates.find(item => String(item.id) === id);
       template = selected ? structuredClone(selected) : null; image = null; record = null;
@@ -523,7 +511,12 @@
         if (data.organization_id !== scope.org) throw new Error('stale_session');
         if (!workspace.templates.some(t=>t.id===next.id)) workspace.templates.push({ ...next, saved:true });
         selectOptions($('[data-template]'), workspace.templates, t => t.name);
-        $('[data-template]').value = next.id; template = { ...next, saved:true }; message('Макет сохранён.');
+        $('[data-template]').value = next.id; template = { ...next, saved:true };
+        studioSession?.editor?.forget();
+        const previousMetrics = metrics;
+        closeStudio();
+        metrics = previousMetrics;
+        message('Макет сохранён.');
       } catch (reason) { if (current(scope)) fail(reason); }
       finally { if (current(scope)) lock(false); }
     }
@@ -735,7 +728,7 @@
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
-      if (name !== 'create') { closeStudio(); enlarged.close(); }
+      if (name !== 'create') enlarged.close();
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
       root.querySelectorAll('[data-tab]').forEach(node => node.setAttribute('aria-selected', String(node.dataset.tab === name)));
       if (name === 'history') history(false);
@@ -789,7 +782,10 @@
       } catch (reason) { fail(reason); }
     });
     $('[data-canvas]').addEventListener('click', event => {
-      if (!$('[data-options]').open || !$('[data-template-settings]').open || viewing) return zoom();
+      if (viewing || !$('[data-options]').open || !$('[data-template-settings]').open) {
+        if (viewing || $('[data-design]').hidden) zoom();
+        return;
+      }
       if (!template || busy || intent || draftIntent) return;
       const rect = event.currentTarget.getBoundingClientRect(), key = $('[data-field]').value;
       const x = Math.min(.97, Math.max(.03, (event.clientX - rect.left)/rect.width));
