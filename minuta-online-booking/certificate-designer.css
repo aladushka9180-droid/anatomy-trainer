@@ -162,7 +162,18 @@
 #dashboard #certificateDesignerPanel.certificate-designer [data-form] [data-content-mode] {
   min-height:44px!important; padding:0 22px 0 0!important; appearance:none!important;
 }
-#dashboard #certificateDesignerPanel.certificate-designer [data-form] .certificate-mode svg { top:50%; transform:translateY(-50%); }
+#dashboard #certificateDesignerPanel.certificate-designer [data-form] .certificate-mode > svg { top:50%; transform:translateY(-50%); }
+#certificateDesignerPanel .certificate-mode:has(.pro-select-trigger) > svg { display:none; }
+#dashboard #certificateDesignerPanel [data-form] button.pro-select-trigger {
+  justify-content:space-between; margin:0; text-align:left; font-weight:450;
+}
+#dashboard #certificateDesignerPanel [data-form] :is(.certificate-template,.certificate-mode) button.pro-select-trigger {
+  background:transparent; border:0; padding:0; min-height:32px; gap:8px; font-weight:600;
+}
+#dashboard #certificateDesignerPanel [data-form] .certificate-mode button.pro-select-trigger {
+  width:auto; min-height:44px;
+}
+#certificateDesignerPanel .certificate-mode button.pro-select-trigger svg { position:static; }
 #dashboard #certificateDesignerPanel.certificate-designer [data-form] [data-sessions] { padding:0!important; }
 #dashboard #certificateDesignerPanel.certificate-designer [data-form] .certificate-actions button.primary[data-issue] {
   color:var(--theme-accent-contrast,#fff)!important; background:var(--cert-accent)!important;

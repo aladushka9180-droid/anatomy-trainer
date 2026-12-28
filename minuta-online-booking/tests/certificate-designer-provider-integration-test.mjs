@@ -109,7 +109,7 @@ try{
       assert.equal(await f.page.locator('[data-tab="create"]').isVisible(),true);checks++;
       if(output)await f.page.screenshot({path:resolve(output,'provider-certificate-'+width+'.png'),fullPage:true});
       const cert=f.page.locator('#certificateDesignerPanel');
-      assert.equal(await cert.locator('[data-empty]').isVisible(),false);
+      assert.equal(await cert.locator('[data-certificate-empty]').isVisible(),false);
       assert.equal(await cert.locator('[data-options]').evaluate(n=>n.open),false);
       assert.equal(await cert.locator('[data-issue]').textContent(),'Выдать сертификат');
       const action=await cert.locator('[data-issue]').evaluate(btn=>{

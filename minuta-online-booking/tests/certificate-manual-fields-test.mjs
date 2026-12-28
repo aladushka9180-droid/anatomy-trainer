@@ -40,11 +40,21 @@ const repository={
   draft:async()=>draft
 };
 const ctl=w.MinutaCertificateDesigner.createController({root,repository,getCurrentUser:()=>({id:'demo'})});
+// The provider shell inserts a separate empty-state trigger before the preview.
+const trigger=w.document.createElement('button');
+trigger.type='button';
+trigger.className='pro-select-trigger';
+trigger.dataset.empty='true';
+trigger.textContent='Выберите услугу';
+field('service').after(trigger);
 const reset=async(org='org')=>{
   repository.workspace=workspace;
   await ctl.setOrganization(null);
   await ctl.setOrganization({id:org});
   assert.equal(field('canvas').hidden,false);
+  assert.equal(field('certificate-empty').hidden,true);
+  assert.equal(trigger.hidden,false);
+  assert.equal(trigger.textContent,'Выберите услугу');
 };
 const resume=async()=>{
   await reset();

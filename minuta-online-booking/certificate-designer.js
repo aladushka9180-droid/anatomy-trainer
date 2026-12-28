@@ -102,7 +102,7 @@
         </form>
         <figure class="certificate-preview">
           <figcaption>Предпросмотр<button type="button" data-zoom aria-label="Увеличить сертификат">${icon('M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6')}</button></figcaption>
-          <div class="certificate-preview-empty" data-empty>Загрузи макет, чтобы увидеть сертификат</div>
+          <div class="certificate-preview-empty" data-certificate-empty>Загрузи макет, чтобы увидеть сертификат</div>
           <canvas data-canvas hidden role="img" aria-label="Предпросмотр подарочного сертификата"></canvas>
           <small data-paper-caption></small>
         </figure>
@@ -399,7 +399,7 @@
     async function preview() {
       studioControls();
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
-      $('[data-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
+      $('[data-certificate-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
       if (!image || !workspace) return;
       try {
         const value = readRecord();
@@ -411,12 +411,12 @@
         clearError();
         const render = incomplete ? R.renderPreview : R.render;
         render($('[data-canvas]'), image, value, value.layout, value.font_family);
-        $('[data-canvas]').hidden = false; $('[data-empty]').hidden = true; record = incomplete ? null : value;
+        $('[data-canvas]').hidden = false; $('[data-certificate-empty]').hidden = true; record = incomplete ? null : value;
         const description = [value.procedure, value.issued_on && 'Дата ' + R.dateLabel(value.issued_on), value.number && 'Номер ' + value.number].filter(Boolean);
         $('[data-canvas]').setAttribute('aria-label', description.length ? description.join('. ') + '.' : 'Пустой бланк сертификата');
         $('[data-download]').disabled = busy||incomplete||!canExport(); $('[data-share]').disabled = busy||incomplete||!canExport();
         $('[data-print]').disabled = busy||incomplete||!canExport(); printQuality();
-      } catch (reason) { if (ticket === renderRevision) { fail(reason); $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; } }
+      } catch (reason) { if (ticket === renderRevision) { fail(reason); $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; } }
     }
     function fieldInputs() {
       const field = template?.layout?.[$('[data-field]').value]; if (!field) return;
@@ -430,7 +430,7 @@
       const ticket = ++renderRevision, scope = capture();
       const selected = workspace.templates.find(item => String(item.id) === id);
       template = selected ? structuredClone(selected) : null; image = null; record = null;
-      if (!template) { $('[data-empty]').textContent='Загрузи макет, чтобы увидеть сертификат'; $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; lock(false); return; }
+      if (!template) { $('[data-certificate-empty]').textContent='Загрузи макет, чтобы увидеть сертификат'; $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; lock(false); return; }
       try {
         const source = selected.image_data ? selected : (await repository.template(scope.org, id)).template;
         if (ticket !== renderRevision || !current(scope)) return;
@@ -635,7 +635,7 @@
         clientSelection(item.client_phone?{phone:item.client_phone,name:item.client_name,account_id:item.client_account_id}:null);
         if(item.benefit_instrument_id){$('[data-benefit]').add(new Option('Привязанный учёт сеансов',item.benefit_instrument_id));$('[data-benefit]').value=item.benefit_instrument_id;$('[data-benefit-wrapper]').hidden=false;}
         fieldInputs(); lock(false);
-        tab('create'); $('[data-canvas]').hidden = false; $('[data-empty]').hidden = true;
+        tab('create'); $('[data-canvas]').hidden = false; $('[data-certificate-empty]').hidden = true;
         $('[data-download]').disabled = false; $('[data-share]').disabled = false; $('[data-print]').disabled=false; printQuality(); message(`Просмотр выданного сертификата № ${item.number}.`);
         // An issued snapshot stays immutable. The explicit new action starts a separate issue.
       } catch (reason) { if (valid()) fail(reason); }
@@ -731,7 +731,7 @@
         tab('create');contentMode();numbering();await preview();
         if(!current(scope))return;
         message(unavailableClient?'Черновик открыт. Клиент недоступен: выбери клиента заново.':'Черновик открыт. Изменения сохраняются кнопкой «Сохранить черновик».');
-        if(!image){$('[data-canvas]').hidden=true;$('[data-empty]').hidden=false;}
+        if(!image){$('[data-canvas]').hidden=true;$('[data-certificate-empty]').hidden=false;}
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
@@ -878,7 +878,7 @@
       ++revision; ++renderRevision; ++historyRevision; ++draftsRevision; activeDraft=null;draftIntent=null;draftsCursor=null;$('[data-drafts]').replaceChildren();organization = value || null; workspace = null; template = null; image = null; record = null; intent = null;
       viewing=false; for (const face of loadedFonts.values()) document.fonts.delete(face); loadedFonts.clear(); loadingFonts.clear();
       ++clientRevision;clientChoices=[];clientSelection(null);copyValidity=null;clearTimeout(clientTimer);$('[data-client-settings]').open=false;
-      $('[data-history]').replaceChildren(); $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
+      $('[data-history]').replaceChildren(); $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
       $('[data-form]').reset(); $('[data-download]').textContent='Скачать PNG'; root.hidden = !organization;
       clearIssueFields();
       editorScope = organization ? { ...capture(), role:organization.current_role } : null;
