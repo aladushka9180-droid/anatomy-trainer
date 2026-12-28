@@ -10,16 +10,16 @@
 
 /* Limit the reset to the Custom step. Keep native dialog modality and the global select controller. */
 :is(#servicePresetsDialog.service-studio, dialog.ss-popup) {
-  --ss-ink:#271e29; --ss-soft:#766c79; --ss-rose:#ad275d; --ss-line:#e6dfe5;
+  --ss-ink:#29202d; --ss-soft:#746777; --ss-rose:#af2058; --ss-line:#e8e1e7;
   color-scheme:light; color:var(--ss-ink); background:#fff; font:500 calc(15px + var(--provider-text-step,0px))/1.48 "Eldion Studio","Segoe UI",sans-serif;
-  box-sizing:border-box; position:fixed; inset:0; margin:auto; padding:0; border:0; border-radius:29px;
-  max-width:none; max-height:calc(100dvh - 32px); height:fit-content; width:min(1010px,100% - 80px);
+  box-sizing:border-box; position:fixed; inset:0; margin:auto; padding:0; border:0; border-radius:30px;
+  max-width:none; max-height:calc(100dvh - 32px); height:fit-content; width:min(1060px,100% - 80px);
   overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; box-shadow:0 30px 70px -24px #41193330,0 5px 16px -6px #4119330c;
   text-align:left; letter-spacing:normal;
   &::backdrop {
     background:radial-gradient(ellipse at 12% 0%,#faeff4,transparent 58%),linear-gradient(130deg,#efe8ed,#e1d7e2);
   }
-  & :where(form,div,label,section,span,article,h2,h3,p,strong,ul,li,small,em,b,time,button,input,textarea,select,img) {
+  & :where(form,div,label,section,span,article,h2,h3,p,strong,ul,li,small,em,b,time,button,input,textarea,select,img,details,summary) {
     all:revert; box-sizing:border-box; font:inherit; color:inherit; margin:0; padding:0; min-width:0;
     letter-spacing:inherit; text-align:inherit; overflow-wrap:anywhere;
   }
@@ -33,13 +33,12 @@
   & button:disabled {opacity:.53;cursor:not-allowed}
   & :focus-visible {outline:2px solid #d05888;outline-offset:3px}
   & :is(.ss-x,.ss-pophead button) {
-    width:36px;height:36px;border-radius:50%;background:#ffffffc7;color:#614f60;flex:none;border:1px solid #40203412;
+    width:36px;height:36px;border-radius:50%;background:#faf7f9;color:#554859;flex:none;border:0;
   }
   & :is(.ss-x,.ss-pophead button):hover {opacity:1;background:#fae3ed}
-  & .ss-x {position:absolute;right:20px;top:20px}
-  & label {display:grid;gap:8px;font-size:.86667em;font-weight:700;position:relative}
+  & label, & .ss-time {display:grid;gap:8px;font-size:.93333em;font-weight:700;position:relative}
   & :is(input:not([type=checkbox],[type=file]),textarea,select:not(.pro-select-native),button.pro-select-trigger) {
-    width:100%; min-height:50px; padding:0 15px; border:1px solid #dfd7df; border-radius:12px;
+    width:100%; min-height:50px; padding:0 15px; border:1px solid #dfd7df; border-radius:13px;
     background:#fff; font:600 calc(16px + var(--provider-text-step,0px))/1.48 "Eldion Studio","Segoe UI",sans-serif;
     letter-spacing:-.3px; appearance:none; color:var(--ss-ink);
   }
@@ -47,69 +46,98 @@
   & :is(input:not([type=checkbox],[type=file]),select,textarea):focus {
     border-color:#d05888; outline:0; box-shadow:0 0 0 3px #dd63901e;
   }
-  & .ss-save {
-    width:100%;border-radius:14px;background:#b3235b;color:white;min-height:51px;font-size:1em;letter-spacing:-.15px;
-    padding:0 22px;gap:10px;font-weight:750;margin-top:28px;
-  }
+  & .ss-save {background:linear-gradient(112deg,#bc245c,#ab1b55);box-shadow:0 6px 14px #b11c5320;color:white;font-size:calc(16px + var(--provider-text-step,0px));min-height:54px;letter-spacing:-.25px;border-radius:15px;width:100%;font-weight:750;gap:10px}
   & .ss-save:hover:not(:disabled) {box-shadow:0 6px 16px #b1376729;opacity:.94}
   & .ss-save svg {stroke-width:2}
   & :is(#serviceError,.ss-err) {font-size:13px;color:#ae1447;margin-top:12px}
-  & .ss-client {
-    width:100%;max-width:340px;overflow:hidden;position:relative;border-radius:21px;background:white;
-    box-shadow:0 18px 38px -12px #64304630,0 2px 6px #7237520b;color:#2c2230;text-align:left;
-  }
-  & .ss-client > img {display:block;width:100%;height:183px;object-fit:cover;object-position:center 47%}
-  & .ss-copy {padding:22px}
-  & .ss-copy h3 {line-height:1.22;font-size:1.4em;font-weight:700;letter-spacing:-.85px}
-  & .ss-copy p {font-size:.9em;line-height:1.62;color:#685d69;margin-top:11px;white-space:pre-line}
-  & .ss-copy ul,& .ss-note {margin-top:11px;font-size:.86667em;color:#6b5262;padding-left:17px}
-  & .ss-copy li {margin:5px 0}
-  & .ss-note {border-left:2px solid #e499ac;padding-left:9px;white-space:pre-line}
-  & .ss-meta, & .ss-meta > span, & .ss-book {display:flex;align-items:center;gap:10px}
-  & .ss-meta {justify-content:space-between;margin-top:18px;font-size:.93333em;font-weight:650;flex-wrap:wrap}
-  & .ss-meta svg {width:17px}
-  & .ss-meta strong {font-size:1.35714em;font-weight:800;letter-spacing:-.5px}
-  & .ss-book {justify-content:center;gap:11px;padding:13px;border-radius:12px;background:#ffd8e7;color:#5a1937;font-size:.93333em;font-weight:750;margin-top:19px}
+  & :is(.ss-caption,.ss-meta,.ss-book,.ss-lock) {display:flex;align-items:center;gap:9px}
+  & .ss-preview {display:flex;flex-direction:column;align-items:center;width:100%;max-width:374px;gap:18px;flex:1}
+  & .ss-caption {font-size:calc(16px + var(--provider-text-step,0px));letter-spacing:-.5px;font-weight:750;justify-content:center;color:#492e40;gap:8px}
+  & .ss-caption svg {color:#a93766}
+  & .ss-tabs {padding:4px;background:#ffffff9e;border-radius:14px;display:grid;grid-template-columns:1fr 1fr;gap:4px;width:100%}
+  & .ss-tabs button {font-size:calc(13px + var(--provider-text-step,0px));gap:7px;min-height:36px;border-radius:10px;color:#756477}
+  & .ss-tabs svg {width:16px;height:16px}
+  & .ss-tabs button[aria-pressed=true] {background:white;color:#a61e51;box-shadow:0 2px 7px #55253b14}
+  & .ss-client, & .ss-list {width:100%;position:relative;overflow:hidden;border-radius:21px;background:white;box-shadow:0 16px 36px -11px #68284328,0 2px 4px #68284309;color:#422f37;text-align:left;flex:none}
+  & .ss-client, & .ss-list {font-family:Inter,ui-sans-serif,-apple-system,"Segoe UI",sans-serif;line-height:normal;font-weight:400;overflow-wrap:anywhere}
+  & .ss-client > img {width:100%;object-fit:cover;aspect-ratio:2/1;display:block}
+  & .ss-copy {padding:18px 21px 15px}
+  & .ss-copy > small {font-size:calc(10px + var(--provider-text-step,0px));text-transform:uppercase;letter-spacing:1.4px;font-weight:800;color:#816776}
+  & .ss-copy h3 {font-size:calc(25px + var(--provider-text-step,0px));letter-spacing:-1px;line-height:1.18;margin:6px 0 0;font-weight:700}
+  & .ss-meta {margin-top:14px;padding:13px 0;gap:10px;border-block:1px solid #ebe1e6;flex-wrap:wrap;justify-content:space-between}
+  & .ss-meta span {font-size:calc(13px + var(--provider-text-step,0px));color:#765d6a}
+  & .ss-meta strong {font-size:calc(17px + var(--provider-text-step,0px));white-space:nowrap;font-weight:700}
+  & .ss-copy p {font-size:calc(14px + var(--provider-text-step,0px));line-height:1.5;white-space:pre-line;color:#574752;margin-top:13px}
+  & .ss-copy ul {margin:12px 0 0;padding:0;font-size:calc(13px + var(--provider-text-step,0px));line-height:1.5;list-style:none}
+  & .ss-copy li {padding-left:18px;position:relative}
+  & .ss-copy li::before {position:absolute;left:0;content:'✓';font-weight:800;color:#946477}
+  & .ss-note {font-size:calc(13px + var(--provider-text-step,0px));border-top:1px solid #eee2e6;padding:12px 0 0;margin-top:12px}
+  & .ss-note summary {cursor:pointer;font-weight:700}
+  & .ss-note p {font-size:calc(13px + var(--provider-text-step,0px));margin-top:7px}
+  & .ss-foot {padding:12px 20px 15px;border-top:1px solid #eee6ea}
+  & .ss-book {font-size:calc(14px + var(--provider-text-step,0px));color:#785668;font-weight:650;border-radius:40px;background:#f1e8ed;min-height:44px;justify-content:center;cursor:default;user-select:none}
+  & .ss-book svg, & .ss-lock svg {width:16px;height:16px}
+  & .ss-lock {color:#6b5364;font-size:calc(12px + var(--provider-text-step,0px));letter-spacing:-.04px;font-weight:600;text-align:center;justify-content:center;gap:6px;margin:auto 0 0}
+  & .ss-list {padding:20px}
+  & .ss-list > small {font-size:calc(12px + var(--provider-text-step,0px));text-transform:uppercase;letter-spacing:1.5px;font-weight:800;color:#806173}
+  & .ss-row {margin-top:14px;padding:15px 0;gap:12px;border-block:1px solid #eee4ea;display:flex;align-items:center}
+  & .ss-row > div {min-width:0;flex:1}
+  & .ss-row strong {display:block;font-size:calc(15px + var(--provider-text-step,0px));line-height:1.35;font-weight:700}
+  & .ss-row small {display:block;font-size:calc(13px + var(--provider-text-step,0px));color:#73636d;margin-top:5px}
+  & .ss-row b {white-space:nowrap;font-size:calc(14px + var(--provider-text-step,0px));font-weight:700}
+  & .ss-row button {color:#894467;display:grid;min-height:40px;width:30px}
+  & .ss-list p {font:500 13px/1.5 "Eldion Studio",sans-serif;color:#705968;margin:14px 0 0}
+  & .ss-art {background:linear-gradient(135deg,#fde4ef,#eccfe3);position:relative;overflow:hidden;isolation:isolate}
+  & .ss-empty {display:grid;justify-items:center;text-align:center;gap:8px;width:100%;border:1px solid #ffffffb5;border-radius:21px;background:#ffffff78;padding:0 0 20px;overflow:hidden}
+  & .ss-empty .ss-art {width:100%;min-height:135px;margin-bottom:5px}
+  & .ss-empty p {font-size:calc(13px + var(--provider-text-step,0px));color:#665467;padding-inline:20px}
+  & .ss-empty button {color:var(--ss-rose);min-height:36px;font-size:calc(14px + var(--provider-text-step,0px));font-weight:700;margin-top:5px}
+  & .ss-no-photo {display:flex;text-align:left;width:100%;gap:11px;color:#60364a;border-radius:16px;background:#fff9fcc9;padding:11px 15px 11px 11px;border:1px dashed #dfa2bd;justify-content:flex-start;font-size:calc(14px + var(--provider-text-step,0px))}
+  & .ss-no-photo .ss-art {width:70px;height:56px;border-radius:10px;flex:none}
+  & .ss-no-photo small {display:block;font-weight:500;font-size:calc(12px + var(--provider-text-step,0px));color:#776372;margin-top:1px}
+  & .ss-no-photo > svg {margin-left:auto;color:#a41f51}
+  & .ss-art > svg {display:block;position:absolute;inset:0;width:100%;height:100%;stroke:none}
+  & .ss-empty strong {font-weight:750}
 }
 
 #servicePresetsDialog.service-studio {
-  & .ss-layout {position:relative;display:grid;grid-template-columns:54% 46%}
-  & .ss-edit {padding:32px 38px 36px}
-  & .ss-brand {font-size:1.06667em;letter-spacing:-.6px;font-weight:800;gap:7px;display:flex}
+  & .ss-layout {position:relative;display:grid;grid-template-columns:53% 47%}
+  & .ss-bar {display:grid;grid-template-columns:1fr auto 1fr;align-items:center;border-bottom:1px solid var(--ss-line);padding:0 26px 0 32px;min-height:70px;grid-column:1/-1}
+  & .ss-back {justify-self:start;min-height:42px;color:#6b5869;font-size:calc(14px + var(--provider-text-step,0px))}
+  & .ss-brand {gap:7px;font-weight:800;letter-spacing:-.7px;font-size:calc(17px + var(--provider-text-step,0px));display:flex;align-items:center}
+  & .ss-brand svg {width:27px;height:27px;stroke:none}
   & .ss-brand b {color:var(--ss-rose)}
-  & .ss-brand svg {width:26px;height:26px;stroke:none}
-  & #servicePresetsTitle {font-size:2em;font-weight:800;line-height:1.2;letter-spacing:-1.25px;margin:21px 0 25px}
-  & :is(.ss-eye,.ss-mobile-back) {display:none}
-  & .service-schedule-name-toggle {
-    display:flex;align-items:center;gap:10px;cursor:pointer;width:fit-content;min-height:30px;font-weight:600;
-    color:var(--ss-soft);margin-top:9px;
-  }
+  & .ss-x {justify-self:end}
+  & .ss-edit {min-width:0;padding:30px 38px 34px}
+  & #servicePresetsTitle {font-size:calc(31px + var(--provider-text-step,0px));letter-spacing:-1.3px;line-height:1.2;font-weight:800;margin-bottom:24px}
+  & .service-schedule-name-toggle {display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:calc(13.5px + var(--provider-text-step,0px));letter-spacing:-.1px;font-weight:600;color:#504256;min-height:38px;margin:9px 0 15px;cursor:pointer}
+  & .service-schedule-name-toggle input {flex:none;position:relative;display:block;appearance:none;margin:0;width:44px;height:26px;padding:3px;border-radius:24px;background:#b8b0be;cursor:pointer;transition:background .2s;order:1}
+  & .service-schedule-name-toggle input::before {content:'';display:block;width:20px;height:20px;border-radius:50%;background:white;box-shadow:0 1px 3px #20132229;transition:.2s}
+  & .service-schedule-name-toggle input:checked::before {transform:translateX(18px)}
   & .service-schedule-name-toggle small {display:none}
   & .service-schedule-name-toggle em {color:var(--ss-rose);margin-left:7px}
-  & .service-schedule-name-toggle input {
-    flex:none;appearance:none;cursor:pointer;width:33px;height:20px;padding:3px;border-radius:12px;background:#d9d4db;border:0;
-  }
-  & .service-schedule-name-toggle input::before {
-    content:"";background:white;width:14px;height:14px;border-radius:50%;display:block;box-shadow:0 1px 3px #16121c34;transition:transform .18s;
-  }
-  & .service-schedule-name-toggle input:checked {background:#cd477e}
-  & .service-schedule-name-toggle input:checked::before {transform:translateX(13px)}
-  & .service-schedule-name-details {margin-top:12px}
+  & .service-schedule-name-details {margin-bottom:16px}
   & .service-schedule-name-preview {display:grid;gap:4px;padding:10px 12px;background:#fff2f7;border-radius:11px;margin-top:8px;font-size:.86667em}
   & .service-schedule-name-preview time {margin-right:12px;font-weight:750}
-  & .form-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:18px 0 24px}
-  & .ss-time :is(select:not(.pro-select-native),button.pro-select-trigger) {
-    padding:0 33px 0 42px;cursor:pointer;justify-content:flex-start;line-height:1.3;
+  & .ss-hero {display:none}
+  & .form-row {display:grid;gap:19px;margin-bottom:23px}
+  & .ss-picks {display:grid;grid-template-columns:repeat(3,1fr) 1.12fr;gap:9px}
+  & .ss-picks > button, & .ss-other {border:1px solid #dfd6df;border-radius:12px;position:relative;min-height:48px;min-width:0;font-size:calc(14px + var(--provider-text-step,0px));font-weight:650;display:flex;align-items:center;justify-content:center;gap:6px}
+  & .ss-picks > button:hover, & .ss-other:hover {background:#fff7fa;border-color:#de85ac}
+  & .ss-picks > button[aria-pressed=true], & .ss-other.ss-picked {color:#a21d53;background:#fff0f5;border:1.5px solid #c53c74;box-shadow:inset 0 0 0 .3px #c53c74;font-weight:800}
+  & .ss-picks svg {width:16px;height:16px}
+  & .ss-picks > button svg {display:none;stroke-width:2.4}
+  & .ss-picks > button[aria-pressed=true] svg {display:block}
+  & .ss-other:focus-within {outline:3px solid #ed96ba;outline-offset:2px}
+  & .ss-edit .ss-other :is(select:not(.pro-select-native),button.pro-select-trigger) {
+    position:absolute;inset:0;width:100%;height:100%;min-height:0;opacity:0;cursor:pointer;padding:0;
   }
-  & .ss-time .pro-select-chevron {display:none}
-  & .ss-time .pro-select-value {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block}
-  & .ss-time > svg, & .ss-price b, & .ss-amount {
+  & .ss-price b, & .ss-amount {
     position:absolute;bottom:25px;transform:translateY(50%);right:13px;color:var(--ss-soft);pointer-events:none;
   }
   & .ss-price b {font-size:18px}
-  & .ss-time > svg:first-of-type {left:14px}
-  & .ss-amount {display:none;left:16px;right:33px;color:var(--ss-ink);font-size:calc(16px + var(--provider-text-step,0px));font-weight:600;letter-spacing:-.3px;white-space:nowrap}
-  & #servicePrice {padding-right:33px;appearance:textfield}
+  & .ss-amount {display:none;left:16px;right:33px;color:var(--ss-ink);font-size:calc(17px + var(--provider-text-step,0px));font-weight:600;letter-spacing:-.3px;white-space:nowrap}
+  & #servicePrice {font-size:calc(17px + var(--provider-text-step,0px));padding-right:47px;appearance:textfield}
   & #servicePrice::-webkit-inner-spin-button {appearance:none}
   & .ss-formatted #servicePrice:not(:focus) {color:transparent}
   & .ss-formatted #servicePrice:not(:focus) ~ .ss-amount {display:block}
@@ -118,85 +146,120 @@
   & #serviceDefaultDurationField small {display:block;font-size:.8em;color:var(--ss-soft)}
   & .service-default-duration-presets {display:flex;gap:7px;flex-wrap:wrap}
   & .service-default-duration-presets button {padding:8px 14px;border-radius:10px;background:#fff1f6;color:var(--ss-rose);font-size:.86667em}
-  & .ss-card {
-    display:flex;gap:13px;align-items:center;width:100%;padding:17px 0;text-align:left;justify-content:flex-start;
-    font-size:.93333em;border-top:1px solid var(--ss-line);border-bottom:1px solid var(--ss-line);
-  }
-  & .ss-card > svg {margin-left:auto;color:var(--ss-soft)}
-  & .ss-card small {font-size:.85714em;display:block;font-weight:500;color:var(--ss-soft);margin-top:3px;letter-spacing:0}
-  & .ss-card img, & .ss-pic {width:52px;height:46px;object-fit:cover;border-radius:11px;flex:none}
-  & .ss-pic {background:#fff1f6;color:var(--ss-rose);display:grid;place-items:center}
-  & .ss-side {
-    position:relative;background:radial-gradient(ellipse at 22% 95%,#f8cbdb,transparent 59%),linear-gradient(145deg,#fff1f6,#f5ddeb);
-    display:flex;align-items:center;justify-content:center;flex-direction:column;gap:20px;padding:41px 38px;isolation:isolate;overflow:hidden;
-  }
-  & .ss-caption {display:flex;align-items:center;font-size:.86667em;gap:8px;font-weight:700;color:#795165}
-  & .ss-caption svg {width:17px}
-  & .ss-wave {position:absolute;width:115%;height:100%;inset:0;stroke:#ffffff9e;stroke-width:1;z-index:-1}
+  & .ss-card {width:100%;padding:16px 0;border-block:1px solid var(--ss-line);text-align:left;gap:14px;margin-bottom:24px;justify-content:flex-start;font-size:calc(15px + var(--provider-text-step,0px))}
+  & .ss-card small {display:block;font-weight:500;font-size:calc(13px + var(--provider-text-step,0px));color:var(--ss-soft);margin-top:3px;letter-spacing:0}
+  & .ss-card > svg {color:#715c72;width:18px;margin-left:auto}
+  & .ss-pic, & .ss-card img {display:grid;place-items:center;position:relative;overflow:hidden;background:#ffebf3;border-radius:12px;color:var(--ss-rose);width:59px;height:51px;flex:none;object-fit:cover}
+  & .ss-pic svg {width:24px;height:24px}
+  & .ss-side {background:radial-gradient(ellipse at 90% 7%,#fff7fa,transparent 65%),radial-gradient(ellipse at 0 86%,#ffdae3,transparent 69%),linear-gradient(140deg,#fce4ef,#ebdceb);position:relative;padding:32px 36px 30px;overflow:hidden;isolation:isolate;display:flex;align-items:center;flex-direction:column;min-width:0}
+  & .ss-wave {position:absolute;inset:0;z-index:-1;stroke:#fff;stroke-width:.85;opacity:.75;width:100%;height:100%;pointer-events:none}
 }
 #serviceStudioPopup.ss-popup {
-  width:min(470px,94vw);max-height:92dvh;border-radius:22px;padding:24px;box-shadow:0 20px 70px #240e2355;
+  width:min(455px,94vw);max-height:92dvh;border-radius:24px;padding:24px;box-shadow:0 20px 70px #240e2355;
   &::backdrop {background:#28162870;backdrop-filter:blur(6px)}
-  & .ss-pophead {display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:17px}
-  & .ss-pophead h2 {font-size:1.33333em;font-weight:700;letter-spacing:-.85px}
-  & .ss-client {margin:0 auto;border:1px solid #eee6eb;box-shadow:none}
-  & .ss-save {margin-top:19px}
+  & .ss-pophead {display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:19px}
+  & .ss-pophead h2 {font-size:1.4em;font-weight:700;letter-spacing:-.8px}
+  & .ss-save {margin-top:22px}
   & .ss-upload {
-    cursor:pointer;padding:16px 10px;display:flex;gap:13px;align-items:center;justify-content:center;text-align:left;
+    cursor:pointer;padding:14px;display:flex;gap:14px;align-items:center;text-align:left;min-height:88px;
     background:#fff6fa;border:1px dashed #d990ac;border-radius:14px;font-weight:700;color:var(--ss-rose);font-size:.93333em;
   }
-  & .ss-upload img {width:80px;height:60px;border-radius:8px;object-fit:cover}
+  & .ss-upload img, & .ss-upload svg {width:82px;height:64px;border-radius:10px;object-fit:cover;flex:none}
+  & .ss-upload svg {box-sizing:border-box;background:#ffe2ee;padding:20px 29px}
   & .ss-upload strong {display:block}
   & small {display:block;color:var(--ss-soft);font-weight:500;font-size:12px}
   & .ss-upload input {position:absolute;inset:0;height:100%;width:100%;opacity:0;cursor:pointer}
   & .ss-upload:focus-within {outline:2px solid #c24c80}
-  & .ss-link {font-size:.86667em;min-height:32px;gap:8px;color:var(--ss-rose)}
+  & .ss-link {font-size:.93333em;min-height:36px;gap:8px;color:var(--ss-rose)}
   & .ss-link svg {width:16px}
-  & .ss-options {display:flex;gap:8px 20px;flex-wrap:wrap;margin-top:12px}
+  & .ss-options {display:flex;gap:8px 20px;flex-wrap:wrap;margin:8px 0}
   & .ss-extras {display:grid;gap:12px;margin:10px 0}
-  & .ss-desc, & .ss-caution {margin-top:13px}
-  & :is(.ss-desc,.ss-caution) textarea {resize:vertical;padding:12px;line-height:1.5;font-size:14px;min-height:92px}
+  & .ss-desc, & .ss-caution {margin-top:17px}
+  & :is(.ss-desc,.ss-caution) textarea {resize:vertical;padding:12px;line-height:1.5;font-size:15px;min-height:100px}
+  & .ss-desc {grid-template-columns:1fr auto;align-items:center}
+  & .ss-desc textarea {grid-column:1/-1}
+  & .ss-options button[aria-expanded=true] svg {transform:rotate(45deg)}
+  &.ss-viewer {
+    width:min(440px,96vw);background:linear-gradient(145deg,#ffeff6,#f2e2ee);padding:20px;
+    & .ss-pophead {margin-bottom:12px}
+    & .ss-caption {display:none}
+    & .ss-preview {margin:auto;gap:13px}
+  }
 }
-@media (max-width:980px) {
+@media (max-width:1045px) {
   #servicePresetsDialog.service-studio {
     width:calc(100% - 44px);
-    & .ss-edit {padding:26px}
-    & .ss-side {padding:48px 23px 34px}
+    & .ss-edit {padding:25px 26px}
+    & .ss-side {padding:26px 20px}
+    & .ss-picks {gap:6px}
+    & .ss-picks > button, & .ss-other {font-size:13px}
   }
 }
-@media (max-width:760px) {
+@media (max-width:840px) {
   #servicePresetsDialog.service-studio {
-    width:min(505px,100% - 24px);border-radius:22px;
+    width:min(505px,100% - 24px);border-radius:23px;
+    & .ss-bar {padding:0 18px;min-height:58px}
+    & .ss-back {font-size:calc(13px + var(--provider-text-step,0px));gap:5px}
+    & .ss-back span {display:none}
+    & .ss-back::after {content:"Назад"}
+    & .ss-brand {font-size:calc(16px + var(--provider-text-step,0px));gap:5px}
+    & .ss-brand svg {width:23px;height:23px}
     & .ss-layout {display:block}
-    & .ss-edit {padding:20px}
-    & .ss-brand, & .ss-side, & #servicePresetsTitle > span {display:none}
-    & .ss-mobile-back {display:inline-flex;font:inherit;letter-spacing:inherit}
-    & .ss-bar {display:flex;align-items:center;justify-content:space-between;margin:0 46px 24px 0;min-height:36px}
-    & #servicePresetsTitle {font-size:1.6em;margin:0}
-    & .ss-eye {display:flex;width:34px;height:34px;color:var(--ss-rose)}
-    & .ss-eye svg {width:16px}
-    & .ss-save {margin-top:22px;min-height:48px}
-    & label {gap:7px}
-    & .service-schedule-name-toggle {font-size:.83333em;gap:10px}
-    & .form-row {gap:12px}
-    & .ss-card {gap:11px}
-    & .ss-card small {font-size:.82143em}
-    & .ss-time :is(select:not(.pro-select-native),button.pro-select-trigger) {padding:0 22px 0 33px}
-    & .ss-time > svg {right:8px;width:16px}
-    & .ss-time > svg:first-of-type {left:10px;width:17px}
+    & .ss-side {display:none}
+    & .ss-edit {padding:18px 19px 20px}
+    & #servicePresetsTitle {font-size:calc(26px + var(--provider-text-step,0px));letter-spacing:-1px;margin-bottom:15px}
+    & .ss-hero {display:flex;position:relative;overflow:hidden;border-radius:16px;height:103px;margin:0 0 17px;align-items:center;justify-content:space-between;isolation:isolate;padding:14px}
+    & .ss-with-photo::before {content:'';position:absolute;inset:0;background:linear-gradient(100deg,#29132179,transparent 85%);z-index:-1}
+    & .ss-hero img, & .ss-hero .ss-art {position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:cover;object-position:center 46%}
+    & .ss-eye {color:#3d2333;background:#fffffffa;box-shadow:0 4px 15px #43112917;padding:12px 15px;border-radius:30px;font-size:calc(13px + var(--provider-text-step,0px));gap:7px}
+    & .ss-eye svg {color:var(--ss-rose);width:18px}
+    & .ss-camera {border-radius:24px;background:#35152aba;border:1px solid #ffffff7a;backdrop-filter:blur(9px);color:white;width:41px;height:41px}
+    & .ss-hero:not(.ss-with-photo) .ss-camera {background:#fff9fcdd;color:var(--ss-rose);border-color:white}
+    & label, & .ss-time {font-size:calc(13.5px + var(--provider-text-step,0px));gap:7px}
+    & .service-schedule-name-toggle {font-size:calc(13px + var(--provider-text-step,0px));min-height:39px;margin:6px 0 10px}
+    & .ss-picks {gap:6px;grid-template-columns:repeat(3,1fr) 1.14fr}
+    & .ss-picks > button, & .ss-other {min-height:45px;gap:3px;font-size:calc(12.5px + var(--provider-text-step,0px));border-radius:11px}
+    & .ss-picks svg {width:13px;height:13px}
+    & .ss-card {margin-bottom:16px;padding:13px 0;font-size:calc(14px + var(--provider-text-step,0px));gap:11px}
+    & .ss-pic {width:42px;height:42px;background:#ffecf3;display:grid!important}
+    & .ss-pic svg {width:21px;height:21px}
+    & .ss-card small {font-size:calc(12px + var(--provider-text-step,0px));margin-top:2px}
+    & .ss-save {min-height:50px;font-size:calc(15px + var(--provider-text-step,0px));border-radius:14px}
+    & .ss-card img {display:none}
+    & .ss-edit :is(#serviceName,#servicePrice) {min-height:47px}
+    & .ss-price b, & .ss-amount {bottom:23.5px}
+    & .form-row {gap:15px;margin-bottom:19px}
   }
-  #serviceStudioPopup.ss-popup {padding:18px}
 }
-@media (max-width:370px) {
+@media (max-width:620px) {
   #servicePresetsDialog.service-studio {
-    width:calc(100% - 12px);
-    & .ss-edit {padding:15px}
-    & .ss-x {top:15px;right:15px}
-    & #servicePresetsTitle {font-size:1.4em}
-    & .ss-time > svg:first-of-type {display:none}
-    & .ss-time :is(select:not(.pro-select-native),button.pro-select-trigger) {padding-left:12px}
-    & #servicePrice, & .ss-amount {font-size:14px;padding-left:7px}
-    & .ss-amount {left:1px}
+    width:100%;border-radius:0;max-height:100dvh;min-height:100dvh;box-shadow:none;
+    & .ss-edit {padding-bottom:max(20px,env(safe-area-inset-bottom))}
+  }
+  #serviceStudioPopup.ss-popup {
+    padding:18px;max-height:94dvh;max-width:calc(100% - 36px);
+    &.ss-viewer {
+      width:100%;max-width:100%;border-radius:24px 24px 0 0;margin:auto 0 0;
+      padding:16px 16px max(16px,env(safe-area-inset-bottom));
+    }
+    & .ss-copy h3 {font-size:calc(23px + var(--provider-text-step,0px))}
+    & .ss-copy {padding:16px 18px}
+    & .ss-meta {gap:6px}
+    & .ss-lock {font-size:calc(11.5px + var(--provider-text-step,0px))}
+  }
+}
+@media (max-width:365px) {
+  #servicePresetsDialog.service-studio {
+    & .ss-bar {padding:0 13px}
+    & .ss-edit {padding:16px 14px max(16px,env(safe-area-inset-bottom))}
+    & .ss-hero {height:87px}
+    & .ss-picks {gap:4px}
+    & .ss-picks > button, & .ss-other {font-size:calc(12px + var(--provider-text-step,0px))}
+    & .ss-picks > button[aria-pressed=true] svg {display:none}
+    & .service-schedule-name-toggle {font-size:calc(12px + var(--provider-text-step,0px))}
+    & .ss-card {gap:7px}
+    & .ss-card small {font-size:calc(11px + var(--provider-text-step,0px))}
+    & .ss-back {font-size:calc(12px + var(--provider-text-step,0px))}
   }
 }
 
@@ -204,13 +267,13 @@
 @layer studio-controls {
   html:has(#servicePresetsDialog.service-studio[open]) {overflow:hidden!important;scrollbar-gutter:auto!important}
   :is(#servicePresetsDialog.service-studio, #serviceStudioPopup) .ss-save {
-    background:#b3235b!important;color:#fff!important;box-shadow:none!important;border:none!important
+    background:linear-gradient(112deg,#bc245c,#ab1b55)!important;color:#fff!important;box-shadow:0 6px 14px #b11c5320!important;border:none!important
   }
   #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled {
-    background:#d9d4db!important;appearance:none!important;border:none!important;box-shadow:none!important;
-    width:33px!important;height:20px!important;min-height:20px!important;border-radius:12px!important;padding:3px!important
+    background:#b8b0be!important;appearance:none!important;border:none!important;box-shadow:none!important;
+    width:44px!important;height:26px!important;min-height:26px!important;border-radius:12px!important;padding:3px!important
   }
-  #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled:checked {background:#cd477e!important}
+  #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled:checked {background:#af2058!important}
   #servicePresetsDialog.service-studio #createServiceScheduleNameEnabled::after {content:none!important}
   :is(#servicePresetsDialog.service-studio, #serviceStudioPopup) :is(input:not([type=checkbox],[type=file]),textarea):focus {
     border-color:#d05888!important;box-shadow:0 0 0 3px #dd63901e!important;outline:none!important

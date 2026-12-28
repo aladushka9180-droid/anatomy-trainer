@@ -15554,7 +15554,7 @@ async function saveClientNote() {
   const clientPhone = selectedClientPhone;
   if (clientIdentityLock(clientPhone)) return;
   const noteInput = $('#clientNote');
-  const draft = noteInput.unsavedDraft;
+  const draft = noteInput.unsavedDraft, done=noteInput.beginNoteSave?.();
   const note = noteInput.value.trim();
   const isCurrent = () => contextIsCurrent() && selectedClientPhone === clientPhone;
   try {
@@ -15566,7 +15566,7 @@ async function saveClientNote() {
     }
   } catch {
     if (isCurrent() && noteInput.unsavedDraft === draft) notify('Не удалось сохранить заметку. Не закрывайте страницу и повторите сохранение.');
-  }
+  } finally { done?.(); }
 }
 
 function stopLiveUpdates() {

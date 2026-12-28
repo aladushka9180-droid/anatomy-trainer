@@ -72,13 +72,13 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1185';
+    const url = file + '?v=1186';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
 }
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('provider-telegram-access.js')"));
-organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1185';
+organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1186';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -191,29 +191,31 @@ function providerStatusThemeRequests(release) {
   // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
-    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1185", "bytes": 15744, "sha256": "ff10b18653c6cb362a6729f562f626805108e7cc169ffb182f735f26bc2e6400"},
-    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1185", "bytes": 14233, "sha256": "45d69f4f9e12cdaf2dff89661066028f5c4aba4d21db92348e10d4cd7ce83122"},
-    {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1185", "bytes": 13644, "sha256": "951f3fef80d772e346346cf2e9eaa50a5a203fc5cf41f2bf2038eded1e3acf0e"},
-    {"file": "service-presets.js", "request": "service-presets.js?v=1185", "bytes": 25452, "sha256": "94cea6f44daee63fe662d56bca95695bbce1ce766112c9b51ef5b4e524b28178"},
-    {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1185", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
-    {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1185", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
-    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1185',
+    {"file": "client-records.css", "request": "client-records.css?v=1186", "bytes": 30602, "sha256": "2a081c300a65d562bab9619806e19d12197a7838cc141ac72aa1572bddf58fb7"},
+    {"file": "client-records.js", "request": "client-records.js?v=1186", "bytes": 24231, "sha256": "ccfbdf9b1a89421996280be4f3bf1f3fb0ce5f5888c428a60e8790c52c6f1850"},
+    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1186", "bytes": 15744, "sha256": "ff10b18653c6cb362a6729f562f626805108e7cc169ffb182f735f26bc2e6400"},
+    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1186", "bytes": 22774, "sha256": "59b5dfe8d6e4389d2462aa2093936f2796257fcc95e049cb560a38a76b7ff12d"},
+    {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1186", "bytes": 21848, "sha256": "882f07fd359cf9587d746967196efeb341cddbd40cbf1c2646737c6bab58d393"},
+    {"file": "service-presets.js", "request": "service-presets.js?v=1186", "bytes": 25452, "sha256": "94cea6f44daee63fe662d56bca95695bbce1ce766112c9b51ef5b4e524b28178"},
+    {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1186", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
+    {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1186", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
+    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1186',
       bytes:28712, sha256:'dc27404429308fa843e3e8ec387df558c19d4dd1507db19218dd8b7e101af7c9', core:true },
       {
         "file": "client-profile-card.js",
-        "request": "client-profile-card.js?v=1185",
-        "bytes": 17864,
-        "sha256": "9eff433caf4c73fcd4a4cbd34d18e2518efe56b09e4365ebacfd33e0b0194438"
+        "request": "client-profile-card.js?v=1186",
+        "bytes": 21249,
+        "sha256": "a8a29a2b45ece2889d2b4c490f742c2bbb7bd9f435649bd2251376c1e70e8e0e"
       },
       {
         "file": "client-profile-card.css",
-        "request": "client-profile-card.css?v=1185",
+        "request": "client-profile-card.css?v=1186",
         "bytes": 48826,
         "sha256": "587a1c8f46dd2c0a6156f8a50cf1c858502f6831d74384b5f4c9ea5d2cb35f90"
       },
       {
         "file": "client-directory-soft.js",
-        "request": "client-directory-soft.js?v=1185",
+        "request": "client-directory-soft.js?v=1186",
         "bytes": 3798,
         "sha256": "aee06aa3d8a520f1793c4bbe79f084d6550e73aba1f7a4aea1ec94928ff817ae"
       },
@@ -224,8 +226,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1185' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1185' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1186' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1186' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];

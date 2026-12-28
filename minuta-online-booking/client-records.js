@@ -46,6 +46,7 @@
     const {db,getContext,requireWrites} = options;
     let organization = null, client = null, rows = [], remote = null;
     let generation = 0, loading = false, busy = false, more = false, offset = 0, historyLimit = 8;
+    let expanded=false;
     let currentView = 'history';
     let host = null, errorText = '', pendingNote = null, pendingFile = null, interrupted = false;
     const $ = selector => host?.querySelector(selector);
@@ -60,7 +61,7 @@
         [error?.code,error?.message].join(' ')) || Number(error?.statusCode || error?.status) === 403;
     }
     function clearMaterials() {
-      rows=[]; offset=0; more=false; pendingNote=null; pendingFile=null; remote=null;
+      expanded=false; rows=[]; offset=0; more=false; pendingNote=null; pendingFile=null; remote=null;
     }
     function message(error) {
       const code = String(error?.message || '');
@@ -95,7 +96,23 @@
       return entries.sort((a,b)=>String(b.at).localeCompare(String(a.at)) || String(b.id).localeCompare(String(a.id)));
     }
     function entryMarkup(e, date) {
-      return `<article class="cr-event"><span class="cr-event-dot" aria-hidden="true"></span><div class="cr-event-content"><time>${escape(date(e.at))}</time><strong>${escape(e.title)}</strong>${e.subtitle?`<span class="cr-meta">${escape(e.subtitle)}</span>`:''}${e.body?`<p>${escape(e.body)}</p>`:''}${e.kind==='file'?`<button type="button" class="cr-link" data-cr-download="${escape(e.id)}">Скачать · ${escape(size(e.byte_size))}</button>`:''}${e.kind==='note' && e.can_delete?`<button type="button" class="cr-link" data-cr-archive="${escape(e.id)}">Убрать заметку</button>`:''}</div></article>`;
+      return `<article class="cr-event"><span class="cr-event-dot" aria-hidden="true"></span><div class="cr-event-content"><time>${escape(date(e.at))}</time><strong>${escape(e.title)}</strong>${e.subtitle?`<span class="cr-meta">${escape(e.subtitle)}</span>`:''}${e.body?`<p>${escape(e.body)}</p>`:''}${e.kind==='file'?`<button type="button" class="cr-link" data-cr-download="${escape(e.id)}">Скачать · ${escape(size(e.byte_size))}</button>`:''}</div></article>`;
+    }
+    function journalMarkup(notes) {
+      const day=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+      const clock=new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'});
+      return notes.map((note,index)=>{
+        const at=new Date(note.at), valid=Number.isFinite(at.getTime());
+        return `<article class="cr-journal-entry" ${index>=2&&!expanded?'hidden':''}>
+          <time>${valid?day.format(at):'Дата неизвестна'} <small>${valid?clock.format(at):''}</small></time>
+          <div><div class="cr-visit">${note.subtitle?'<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-calendar"></use></svg>':'<span class="cr-event-dot" aria-hidden="true"></span>'}${escape(note.subtitle||'Без привязки к визиту')}</div>
+          <p>${escape(note.body)}</p></div>
+          ${note.can_delete?`<details class="cr-note-menu" data-cr-panel="menu-${escape(note.id)}">
+            <summary aria-label="Действия с заметкой">•••</summary><div>
+            <button type="button" data-cr-archive="${escape(note.id)}">Убрать заметку</button>
+            <button type="button" data-cr-dismiss>Отмена</button></div></details>`:''}
+        </article>`;
+      }).join('');
     }
     function restoreComposer(selector, form) {
       const replacement = $(selector);
@@ -129,8 +146,15 @@
         <div class="cr-timeline">${history.slice(0,historyLimit).map(entry => entryMarkup(entry, date)).join('') || '<p class="cr-empty">История появится после первой записи.</p>'}</div>
         ${history.length>historyLimit?'<button type="button" class="cr-link" data-cr-history-more>Показать ещё</button>':''}<p class="cr-meta cr-history-note">Оплаты показаны по текущему итогу каждого визита.</p></section>
         <section class="cr-view" data-cr-view="notes" hidden>${status}${gate}
-        ${enabled?`<details class="cr-composer" data-cr-panel="note"><summary><span>Добавить заметку</span><small>При необходимости привяжите её к визиту</small></summary><form data-cr-note><label>К какому визиту<select name="note_booking">${options}</select></label><label>Заметка<textarea name="note" rows="3" maxlength="2000" placeholder="Что важно помнить к следующему посещению" required></textarea></label><button class="cr-button" type="submit">Сохранить</button></form></details>`:''}
-        <div class="cr-timeline cr-notes-timeline">${notes.map(entry => entryMarkup(entry, date)).join('') || '<p class="cr-empty">Заметок по визитам пока нет.</p>'}</div>
+        <div class="cr-journal-title"><h3>Журнал заметок</h3>${enabled?`<span>${notes.length}${more?'+':''}</span>`:''}</div>
+        ${enabled?`<details class="cr-composer" data-cr-panel="note">
+          <summary aria-label="Добавить заметку"><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-plus"></use></svg><span>Добавить<span class="cr-long"> заметку</span></span></summary>
+          <form data-cr-note><label>Заметка<textarea name="note" rows="3" maxlength="2000" placeholder="Что важно помнить к следующему посещению" required></textarea></label>
+            <label>Визит · по желанию<select name="note_booking">${options}</select></label>
+            <div class="cr-note-actions"><small>${noteDraft?.elements.note.value.length||0} / 2000</small><input type="reset" data-cr-cancel value="Отмена"><button class="cr-button" type="submit">Сохранить</button></div>
+          </form></details>`:''}
+        <div class="cr-timeline cr-notes-timeline">${journalMarkup(notes) || (enabled?'<p class="cr-empty">Заметок по визитам пока нет.</p>':'')}</div>
+        ${notes.length>2?'<button type="button" class="cr-link" data-cr-expand aria-expanded="'+expanded+'">'+(expanded?'Свернуть':'Показать более ранние заметки')+'</button>':''}
         ${more?'<button type="button" class="cr-link" data-cr-more>Загрузить более ранние заметки</button>':''}</section>
         <section class="cr-view" data-cr-view="files" hidden>${status}${gate}
         ${enabled?`<details class="cr-composer" data-cr-panel="upload"><summary><span>Добавить файл</span><small>PDF или фото до 10 МБ</small></summary><form data-cr-upload><label class="cr-file-picker">Выбрать файл<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required></label><span class="cr-meta">Фотографии сохраняются без EXIF.</span><label>К какому визиту<select name="file_booking">${options}</select></label><button class="cr-button" type="submit">Загрузить</button></form></details>`:''}
@@ -229,12 +253,44 @@
     function bind() {
       host=document.querySelector('#clientRecords');
       if(!host)return;
+      host.addEventListener('input',event=>{
+        if(event.target.matches('[data-cr-note] textarea'))event.target.form.querySelector('small').textContent=event.target.value.length+' / 2000';
+      });
+      host.addEventListener('reset',event=>{
+        if(!event.target.matches('[data-cr-note]'))return;
+        const form=event.target;
+        form.querySelector('small').textContent='0 / 2000';
+        form.elements.note_booking.setCustomValidity('');
+        const panel=form.closest('details');
+        panel.open=false;
+        if(!busy)panel.querySelector('summary').focus();
+      });
+      function dismiss(menu) {
+        menu.open=false;
+        menu.querySelector('summary').focus();
+      }
+      host.addEventListener('keydown',event=>{
+        const menu=event.target.closest('.cr-note-menu[open]');
+        if(menu && event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss(menu);}
+      });
+      host.addEventListener('focusout',event=>{
+        const menu=event.target.closest('.cr-note-menu[open]');
+        if(menu && event.relatedTarget && !menu.contains(event.relatedTarget))menu.open=false;
+      });
       host.addEventListener('submit',event=>{
         if(event.target.matches('[data-cr-note]')){event.preventDefault();void saveNote(event.target);}
         if(event.target.matches('[data-cr-upload]')){event.preventDefault();void upload(event.target);}
       });
       host.addEventListener('click',event=>{
         const button=event.target.closest('button'); if(!button || busy)return;
+        if(button.hasAttribute('data-cr-dismiss'))dismiss(button.closest('details'));
+        if(button.hasAttribute('data-cr-expand')){
+          expanded=!expanded;
+          host.querySelectorAll('.cr-journal-entry').forEach((row,i)=>{row.hidden=i>=2&&!expanded;});
+          button.textContent=expanded?'Свернуть':'Показать более ранние заметки';
+          button.setAttribute('aria-expanded',String(expanded));
+        }
+        if(button.hasAttribute('data-cr-more') && currentView==='notes')expanded=true;
         if(button.hasAttribute('data-cr-reload'))void load();
         if(button.hasAttribute('data-cr-more'))void load(true);
         if(button.hasAttribute('data-cr-history-more')){
