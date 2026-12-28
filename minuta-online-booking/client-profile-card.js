@@ -124,17 +124,36 @@
     label?.remove();
     actions.append(save);
     const count=()=>{actions.querySelector('small').textContent=input.value.length+' / '+input.maxLength;};
+    // Only the matching operation may release this editor. Identity and network
+    // locks still belong to the provider, so never re-enable its controls here.
+    let saving;
+    function release() {
+      saving=null;
+      actions.inert=false;
+      paper.removeAttribute('aria-busy');
+      save.textContent='Сохранить заметку';
+      input.readOnly=actions.hidden;
+    }
+    input.beginNoteSave=()=>{
+      const operation=saving={draft:input.unsavedDraft};
+      input.readOnly=true;
+      actions.inert=true;
+      paper.setAttribute('aria-busy','true');
+      save.textContent='Сохраняем…';
+      return ()=>{if(saving===operation)release();};
+    };
     function editing(on) {
-      input.readOnly=!on;
+      input.readOnly=!on || Boolean(saving);
       input.rows=on?4:1;
       edit.hidden=on;
       actions.hidden=!on;
       count();
     }
-    edit.onclick=()=>{if(!input.disabled){editing(true);input.focus();}};
+    edit.onclick=()=>{if(!saving && !input.disabled){editing(true);input.focus();}};
     input.addEventListener('click',()=>{if(input.readOnly)edit.click();});
     input.addEventListener('input',count);
     paper.querySelector('.cr-cancel-pin').onclick=()=>{
+      if(saving)return;
       input.value=input.defaultValue;
       input.unsavedDraft=null;
       setNote(input.value);
@@ -142,7 +161,8 @@
       edit.focus();
     };
     syncPaper=value=>{
-      if(input.unsavedDraft){editing(true);return;}
+      if(saving && (!input.unsavedDraft || saving.draft!==input.unsavedDraft))release();
+      if(input.unsavedDraft){editing(true);return false;}
       const changed=input.defaultValue!==value;
       if(changed)input.defaultValue=value;
       if(input.value!==value)input.value=value;
@@ -152,7 +172,7 @@
   }
   let syncPaper;
   function setNote(value) {
-    syncPaper?.(String(value??""));
+    if(syncPaper?.(String(value??''))===false)return;
     const pin=$('.client-note-pin');
     if(!pin)return;
     const text=String(value||'').trim();
@@ -272,6 +292,6 @@
     $('#clientNextDetails').textContent=next?options.serviceName(next.services?.name||'Услуга'):'';
     renderHistory();
   }
-  window.addEventListener('minuta:provider-session-reset',()=>{current=null;previousPage=null;clientKey='';limit=8;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
+  window.addEventListener('minuta:provider-session-reset',()=>{current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
   window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote});
 })();
