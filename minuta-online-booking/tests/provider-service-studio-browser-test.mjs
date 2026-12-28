@@ -207,6 +207,75 @@ try {
           assert.equal((await meta.locator('b').innerText()).replace(/\s/g,''),price+'₽'+(duration==='1'?'/мин':''));
         }
       }
+      if (width === 390 || width === 1440) {
+        await page.evaluate(() => {
+          window.ownServices = ['Услуга A1','Услуга A2'].map(name=>({
+            name,active:true,performer_id:'A',duration_minutes:30,price_rub:4400
+          }));
+          window.startFor = owner => {
+            window.MinutaServicePresets.open({
+              prepareCustom:() => {
+                window.testForm.reset();
+                window.testForm.dataset.ownerId = owner;
+              },
+              onCustomClose:() => { window.closedOwner = owner; }
+            });
+            document.querySelector('[data-start-custom-service]').click();
+          };
+          window.startFor('A');
+        });
+        assert.equal(await page.locator('.ss-neighbor').count(),2);
+        await page.fill('#serviceName','Черновик A');
+        await page.fill('#servicePrice','4400');
+        await page.locator('[data-rate=minute]').click();
+        await page.fill('#servicePrice','77');
+        await page.locator('.ss-card').click();
+        await copy.fill('Описание A');
+        const photo = { name:'A.png',mimeType:'image/png',buffer:Buffer.from(valid.split(',')[1],'base64') };
+        await page.locator('.ss-upload input').setInputFiles(photo);
+        await page.locator('.ss-editor .ss-save').click();
+        assert.equal(await page.locator('#createServicePhoto').evaluate(el=>el.files.length),1);
+        await page.locator('.ss-card').click();
+        await copy.fill('Новый текст A');
+        await page.locator('.ss-upload img').evaluate(el=>{
+          window.savedURL = document.querySelector('#createServicePhotoPreviewImage').dataset.objectUrl;
+          window.revoked = [];
+          const revoke = URL.revokeObjectURL.bind(URL);
+          URL.revokeObjectURL = url => { window.revoked.push(url); revoke(url); };
+          el.decode = () => new Promise(resolve=>{ window.finishPhoto = resolve; });
+        });
+        await page.locator('.ss-upload input').setInputFiles(photo);
+        if (width === 390) await page.locator('.ss-eye').click();
+        const cleared = await page.evaluate(() => {
+          const oldDone = document.querySelector('.ss-editor .ss-save');
+          const pending = document.querySelector('.ss-upload img').src;
+          window.dispatchEvent(new CustomEvent('minuta:provider-session-reset'));
+          const clean = !document.querySelector('#servicePresetsDialog[open],#serviceStudioPopup,.ss-neighbor') &&
+            !document.querySelector('#serviceName').value && !document.querySelector('#servicePrice').value &&
+            !document.querySelector('#createServicePhoto').files.length && !window.testForm.dataset.ownerId &&
+            window.revoked.includes(window.savedURL) && window.revoked.includes(pending);
+          // Reopen before A's queued close and decode callbacks finish.
+          window.startFor('B');
+          document.querySelector('.ss-card').click();
+          window.finishPhoto();
+          oldDone.click();
+          return clean;
+        });
+        assert.ok(cleared);
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.equal(await page.evaluate(()=>window.closedOwner),undefined);
+        assert.equal(await copy.inputValue(),'');
+        assert.equal(await page.locator('.ss-neighbor').count(),0);
+        assert.equal(await page.locator('.ss-upload img').isVisible(),false);
+        await copy.fill('Карточка B');
+        await page.locator('.ss-editor .ss-save').click();
+        assert.equal(await page.inputValue('#createServiceShortDescription'),'Карточка B');
+        for (const rate of ['minute','fixed']) {
+          await page.locator('[data-rate="'+rate+'"]').click();
+          assert.equal(await page.inputValue('#servicePrice'),'');
+        }
+        assert.equal(await page.inputValue('#serviceDuration'),'60');
+      }
       assert.deepEqual(faults, []);
       console.log('Service Studio OK',width);
     } finally { await page.close(); }

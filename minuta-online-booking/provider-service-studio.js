@@ -201,6 +201,7 @@
       if (!caution.hidden) caution.focus();
     };
     function refresh() {
+      if (disposed) return;
       text(find('.ss-desc small'), copy.value.length+' / '+copy.maxLength);
       text(find('.ss-count'), extras.children.length+' из '+fields.length);
       add.hidden = extras.children.length >= fields.length;
@@ -256,6 +257,7 @@
       picker.dispatchEvent(new Event('change'));
     };
     picker.onchange = async () => {
+      if (disposed) return;
       const file = picker.files[0];
       paint();
       if (!file) { refresh(); return; }
@@ -278,15 +280,18 @@
       description:copy.value, items:[...extras.querySelectorAll('input')].map(e=>e.value.trim()).filter(Boolean),
       note:caution.value, photo:apply.disabled ? '' : url
     });
-    find('.ss-cancel').onclick = finish;
+    find('.ss-cancel').onclick = () => { if (!disposed) finish(); };
     apply.onclick = () => {
-      if (saving() || apply.disabled) return;
+      if (disposed || saving() || apply.disabled) return;
       const result = values();
       description.value = result.description;
       note.value = result.note;
       fields.forEach((field,i) => { field.value = result.items[i] || ''; });
       if (picker.files[0] !== original.files[0]) {
-        original.files = picker.files;
+        // The draft's FileList is cleared on disposal, so give the form its own list.
+        const saved = new DataTransfer();
+        if (picker.files.length) saved.items.add(picker.files[0]);
+        original.files = saved.files;
         if (original.files.length) original.dispatchEvent(new Event('change', { bubbles:true }));
         else resetServicePublicCardPhotoPreview('create');
       }
@@ -295,6 +300,12 @@
     return { values, refresh, dispose() {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
+      url = '';
+      picker.value = '';
+      picture.removeAttribute('src');
+      drop.ondrop = picker.onchange = null;
+      area.querySelectorAll('input,textarea').forEach(field => { field.value = ''; });
+      area.querySelectorAll('button').forEach(button => { button.onclick = null; });
       area.oninput = null;
       area.replaceChildren();
     }};
@@ -408,7 +419,7 @@
     submit.classList.add('ss-save');
     submit.insertAdjacentHTML('afterbegin',icon('add'));
     actions.append(submit);
-    let draft, popup, scroll = 0, list = false, hasCard = false;
+    let draft, popup, scroll = 0, list = false, hasCard = false, revision = 0;
     function switchView(next) {
       list = next;
       for (const tab of tabs) tab.setAttribute('aria-pressed', String(list === (tab.dataset.ssTab === 'list')));
@@ -532,13 +543,44 @@
       finish();
     });
     dialog.addEventListener('close', () => {
+      if (dialog.open) return;
       closePreview();
       if (draft) { draft.dispose(); draft = null; setEditor(false); }
       if (dialog.contains(form)) update();
     });
     form.addEventListener('input', e => { if (!e.target.matches('.ss-usual-menu')) update(); });
     form.addEventListener('change',update);
+    function reset() {
+      revision++;
+      closePreview();
+      if (draft) { draft.dispose(); draft = null; }
+      if (form.querySelector('.ss-other [aria-expanded="true"]')) {
+        document.querySelector('.pro-select-dialog[open] .pro-select-close')?.click();
+      }
+      setEditor(false);
+      scroll = 0;
+      list = false;
+      delete form.dataset.ownerId;
+      form.reset();
+      if (source.dataset.objectUrl) URL.revokeObjectURL(source.dataset.objectUrl);
+      source.removeAttribute('src');
+      delete source.dataset.objectUrl;
+      find('#createServicePhotoPreview').hidden = true;
+      find('#serviceDefaultDurationField').hidden = true;
+      usual.required = false;
+      submit.disabled = false;
+      const error = find('#serviceError');
+      error.hidden = true;
+      error.textContent = '';
+      find('[data-service-schedule-name-setting]').renderServiceScheduleName?.();
+      row.parentElement.querySelectorAll('.ss-neighbor').forEach(el => el.remove());
+      view('details').open = false;
+      update();
+      text(view('.ss-meta span span'),'');
+      text(find('.ss-estimate'),'');
+    }
     function mount() {
+      const current = ++revision;
       if (draft) finish();
       area.before(form);
       dialog.replaceChildren(container);
@@ -548,18 +590,18 @@
       update();
       // Duplicate fills price and default minutes synchronously after opening the form.
       queueMicrotask(() => {
-        if (!dialog.open || !dialog.contains(form)) return;
+        if (revision !== current || !dialog.open || !dialog.contains(form)) return;
         update();
         switchView(!hasCard && !!name.value.trim() && !!price.value);
       });
     }
-    return mount;
+    return { mount, reset };
   }
 
   function mount(dialog, form, submit) {
     if (!instances.has(form)) instances.set(form, build(dialog, form, submit));
-    instances.get(form)();
+    instances.get(form).mount();
   }
 
-  window.MinutaServiceStudio = Object.freeze({mount});
+  window.MinutaServiceStudio = Object.freeze({mount, reset:form => instances.get(form)?.reset()});
 })();

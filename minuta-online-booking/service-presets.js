@@ -8,7 +8,7 @@
   let state = null;
   let context = null;
   let busy = false;
-  let opening = false;
+  let opening = null;
   let customSubmit = null;
   let savingCustom = false;
 
@@ -48,11 +48,30 @@
       if (busy || customSaving()) event.preventDefault();
     });
     dialog.addEventListener('close', () => {
+      // A queued close event may arrive after the next account has opened this dialog.
+      if (dialog.open || !context) return;
       context?.onCustomClose?.();
       context?.onClose?.();
     });
     document.body.append(dialog);
   }
+
+  window.addEventListener('minuta:provider-session-reset', () => {
+    if (opening) opening.button.disabled = false;
+    opening = null;
+    context = state = null;
+    busy = savingCustom = false;
+    if (!dialog) return;
+    const form = document.querySelector('#serviceForm');
+    if (form) {
+      window.MinutaServiceStudio?.reset?.(form);
+      if (customSubmit && !form.contains(customSubmit)) form.append(customSubmit);
+      if (dialog.contains(form)) document.querySelector('#serviceCreatorContent').append(form);
+    }
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
+    dialog.classList.remove('service-studio');
+  });
 
   const professionIcons = {
     massage_therapist: 'M3 16h18M4 20h16M6 12c1-3 3-4 6-4s5 1 6 4zM9 7c0-2 1-3 3-3s3 1 3 3',
@@ -229,6 +248,7 @@
   }
 
   async function save() {
+    const owner = state;
     if (context.isCurrentUser && !context.isCurrentUser()) { state.error = 'Аккаунт изменился. Закройте окно и откройте добавление заново.'; render('[role="alert"]'); return; }
     const error = validationMessage();
     if (error) { state.error = error; state.step = 2; render('[data-draft-price]'); return; }
@@ -250,18 +270,22 @@
         p_professions:state.professionIds,
         p_services:payload
       });
+      if (state !== owner) return;
       if (result.error) throw result.error;
       try {
         await context.onSaved?.(result.data);
       } catch {
+        if (state !== owner) return;
         busy = false;
         state.error = 'Услуги сохранены, но список не обновился. Закройте окно и обновите страницу.';
         render('[role="alert"]');
         return;
       }
+      if (state !== owner) return;
       busy = false;
       dialog.close();
     } catch (error) {
+      if (state !== owner) return;
       busy = false;
       const message = String(error?.message || error || '');
       state.error = /service_preset_request_conflict/.test(message)
@@ -376,14 +400,16 @@
     if (!button || opening) return;
     if (typeof currentUser === 'undefined' || !currentUser?.id || typeof db === 'undefined') return;
     const user = currentUser;
-    opening = true;
+    const request = {button};
+    opening = request;
     button.disabled = true;
     let professionIds = Array.isArray(currentUser.user_metadata?.minuta_profession_ids) ? currentUser.user_metadata.minuta_profession_ids : [];
     try {
       const { data, error } = await db.rpc('get_provider_service_preset_state_v160');
       if (!error && data?.catalog_version && Array.isArray(data?.profession_ids)) professionIds = data.profession_ids;
     } catch {}
-    opening = false;
+    if (opening !== request) return;
+    opening = null;
     button.disabled = false;
     if (typeof currentUser === 'undefined' || currentUser?.id !== user.id) return;
     open({
@@ -396,6 +422,7 @@
       onCustomClose:() => { if (typeof resetServicePublicCardPhotoPreview === 'function') resetServicePublicCardPhotoPreview('create'); },
       onSaved:async result => {
         if (typeof refreshAfterWrite === 'function') await refreshAfterWrite();
+        if (context?.user !== user) return;
         if (typeof notify === 'function') notify(result?.created_count ? `Добавлено услуг: ${result.created_count}` : 'Услуги уже были добавлены');
       },
       onExisting:item => {
