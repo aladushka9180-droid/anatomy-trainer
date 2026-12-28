@@ -544,10 +544,12 @@
   const preview=create('div','bpp-preview');
   preview.hidden=true;
   dashboard.append(preview);
-  let anchor,delay;
+  let anchor,delay,keyboardPreview=false;
+  const previewFocused=()=>anchor&&(anchor.contains(document.activeElement)||preview.contains(document.activeElement));
   function hidePreview(){
     clearTimeout(delay);
     anchor=null;
+    keyboardPreview=false;
     preview.hidden=true;
     preview.replaceChildren();
     resetSlot();
@@ -572,19 +574,25 @@
       preview.append(open,copy);
     }
     preview.hidden=false;
+    positionPreview(el);
+  }
+  function positionPreview(el){
     const r=el.getBoundingClientRect(),box=preview.getBoundingClientRect();
+    if(r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth){hidePreview();return;}
     preview.style.left=Math.max(8,Math.min(innerWidth-box.width-8,r.right-box.width))+'px';
     preview.style.top=(r.top>=box.height+6?r.top-box.height+1:r.bottom-1)+'px';
   }
   function discover(ev){
     if(mobile.matches||ev.buttons||ev.pointerType&&ev.pointerType!=='mouse')return;
     const el=ev.target.closest('.timeline-booking[data-open-booking],.calendar-week-booking[data-open-booking]');
-    if(!el||el===anchor||!personalContext())return;
+    if(!el||!personalContext()||(ev.type!=='focusin'&&(el===anchor||keyboardPreview&&previewFocused())))return;
     hidePreview();
     anchor=el;
+    keyboardPreview=ev.type==='focusin';
     delay=setTimeout(()=>showPreview(el),ev.type==='focusin'?80:330);
   }
   function leave(ev){
+    if(ev.type==='pointerout'&&keyboardPreview&&previewFocused())return;
     if(anchor&&!anchor.contains(ev.relatedTarget)&&!preview.contains(ev.relatedTarget))hidePreview();
   }
   card.addEventListener('pointerover',discover);
@@ -600,7 +608,14 @@
     }
   });
   card.addEventListener('click',e=>{if(anchor)hidePreview();},true);
-  window.addEventListener('scroll',hidePreview,true);
+  window.addEventListener('scroll',()=>{
+    resetSlot();
+    if(keyboardPreview&&previewFocused()){
+      if(!preview.hidden)positionPreview(anchor);
+      return;
+    }
+    hidePreview();
+  },true);
   window.addEventListener('resize',hidePreview);
 
   function personalContext() {
