@@ -8,6 +8,7 @@
     & #mobileNewBookingButton {display:none!important}
     & .schedule-card.bpp-personal:has(#dateStrip) {
       & .date-strip-frame>#dateStrip.date-strip>button[data-booking-date] {
+        content-visibility:auto;
         color:var(--theme-ink)!important;background:none!important;box-shadow:none!important;
         border:1px solid transparent!important;border-radius:15px!important;
         height:52px!important;min-height:52px!important;gap:2px!important;
@@ -172,5 +173,12 @@
       border-bottom:1px solid var(--theme-line);
     }
     & .timeline-booking {scroll-margin-top:106px}
+  }
+}
+
+/* A nonzero reduced-motion duration starts transitions on all 241 dates at once. */
+@media (max-width:760px) and (prefers-reduced-motion:reduce) {
+  #dateStrip, #dateStrip *, #dateStrip *::before, #dateStrip *::after {
+    transition-duration:0s!important;
   }
 }

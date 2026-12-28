@@ -287,8 +287,10 @@
     fitDay.hidden=!active;
     fitDay.setAttribute('aria-pressed',String(fit));
     fitDay.title=fit?'Вернуть равномерную шкалу':'Уместить рабочий день на экране';
-    if(stage&&mobile.matches&&!week&&calendarView==='day'&&window.PrimeTimeScheduleGrid?.axis&&Boolean(personalContext())!==Boolean(stage.axis)){renderBookings();return;}
-    if(!stage||mobile.matches||dashboard.hidden||dashboard.dataset.activeView!=='bookings'||teamCalendarController?.isTeamMode)return;
+    // Leaving the journal hides the day, it does not invalidate its time axis.
+    if(!stage||dashboard.hidden||dashboard.dataset.activeView!=='bookings')return;
+    if(mobile.matches&&!week&&calendarView==='day'&&window.PrimeTimeScheduleGrid?.axis&&Boolean(personalContext())!==Boolean(stage.axis)){renderBookings();return;}
+    if(mobile.matches||teamCalendarController?.isTeamMode)return;
     const scale=week?weekly:daily;
     const natural=week?parseFloat(stage.parentElement.style.getPropertyValue('--calendar-week-height')):Number(stage.dataset.timelineNaturalHeight);
     if(!natural||!scale.axis&&!active)return;
