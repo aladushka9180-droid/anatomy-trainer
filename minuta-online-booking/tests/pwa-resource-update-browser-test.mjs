@@ -72,13 +72,13 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1182';
+    const url = file + '?v=1183';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
 }
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('provider-telegram-access.js')"));
-organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1182';
+organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1183';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -191,23 +191,25 @@ function providerStatusThemeRequests(release) {
   // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
-    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1182',
+    {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1183", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
+    {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1183", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
+    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1183',
       bytes:28712, sha256:'dc27404429308fa843e3e8ec387df558c19d4dd1507db19218dd8b7e101af7c9', core:true },
       {
         "file": "client-profile-card.js",
-        "request": "client-profile-card.js?v=1182",
+        "request": "client-profile-card.js?v=1183",
         "bytes": 17864,
         "sha256": "9eff433caf4c73fcd4a4cbd34d18e2518efe56b09e4365ebacfd33e0b0194438"
       },
       {
         "file": "client-profile-card.css",
-        "request": "client-profile-card.css?v=1182",
+        "request": "client-profile-card.css?v=1183",
         "bytes": 48826,
         "sha256": "587a1c8f46dd2c0a6156f8a50cf1c858502f6831d74384b5f4c9ea5d2cb35f90"
       },
       {
         "file": "client-directory-soft.js",
-        "request": "client-directory-soft.js?v=1182",
+        "request": "client-directory-soft.js?v=1183",
         "bytes": 3798,
         "sha256": "aee06aa3d8a520f1793c4bbe79f084d6550e73aba1f7a4aea1ec94928ff817ae"
       },
@@ -218,8 +220,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1182' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1182' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1183' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1183' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
