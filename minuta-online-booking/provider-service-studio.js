@@ -341,7 +341,7 @@
       showPhoto(hero.querySelector('img'));
       hero.classList.toggle('ss-with-photo',hasPhoto);
       showPhoto(preview.querySelector('img'));
-      const title = (window.serviceName?.(name.value.trim()) ?? name.value.trim()) || 'Название услуги';
+      const title = (typeof window.serviceName === 'function' ? window.serviceName(name.value.trim()) : name.value.trim()) || 'Название услуги';
       setText(preview.querySelector('h3'), title);
       const copy = preview.querySelector('.ss-copy > p');
       copy.hidden = !description;
