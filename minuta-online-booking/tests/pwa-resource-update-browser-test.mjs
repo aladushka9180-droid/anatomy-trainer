@@ -72,13 +72,13 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1177';
+    const url = file + '?v=1178';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
 }
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('provider-telegram-access.js')"));
-organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1177';
+organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1178';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -188,14 +188,14 @@ function providerOrganizationRequests(release) {
 function providerStatusThemeRequests(release) {
   const html = release.files.get('provider.html').toString('utf8');
   const refs = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map(match => match[1]);
-  // Independent consumer contracts retain unchanged presentation bytes/queries.
+  // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1177",
-      "bytes": 12236,
-      "sha256": "54549e625a1ecd879be331d61049b951842a9d3a8f450f2175253be74f0dbadc"
+      "request": "client-profile-card.js?v=1178",
+      "bytes": 17551,
+      "sha256": "05043e982fb1a899111cc8198eea93db73e686c081f21f50283b2e2a26f5f947"
     },
     {
       "file": "provider-status-theme.css",
@@ -204,8 +204,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1177' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1177' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1178' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1178' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
@@ -231,8 +231,8 @@ function providerStatusThemeRequests(release) {
     if (!release.files.has(file)) release.files.set(file, newFile(file));
     const currentBytes = Buffer.from(release.files.get(file).toString('utf8').replace(/\r\n/g, '\n'));
     if (sha256) {
-      assert.equal(currentBytes.length, bytes, 'Pinned unchanged presentation byte length for ' + file);
-      assert.equal(sha(currentBytes), sha256, 'Pinned unchanged presentation SHA-256 for ' + file);
+      assert.equal(currentBytes.length, bytes, 'Pinned presentation byte length for ' + file);
+      assert.equal(sha(currentBytes), sha256, 'Pinned presentation SHA-256 for ' + file);
     }
     requests[file] = './' + request;
   }

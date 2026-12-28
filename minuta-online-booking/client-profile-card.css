@@ -1,46 +1,183 @@
-/* Same theme tokens and flat hierarchy as the appointment card. */
-.provider-body[data-provider-theme][data-provider-layout] .client-profile.client-profile-card {
-  padding:24px; background:var(--theme-surface); color:var(--theme-ink); border:0; box-shadow:none;
+/* Directory and detail are separate on a narrow screen. Keep the existing app navigation and theme. */
+.provider-body[data-provider-theme][data-provider-layout] [data-provider-panel="clients"].clients-soft {
+  --directory-tint:color-mix(in srgb,var(--theme-accent) 5%,var(--theme-surface));
+  font-family:"Manrope Schedule",system-ui,sans-serif;
 }
-.client-profile-card .profile-card-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;}
-.provider-body .client-profile-card #clientProfileBack {width:auto;min-height:44px;padding:0;border:0;background:none;box-shadow:none;color:var(--theme-ink);font-size:16px;font-weight:400;}
-.profile-card-menu {position:relative;z-index:6;margin-left:auto;}
-.profile-card-menu summary {display:grid;place-items:center;width:44px;height:44px;cursor:pointer;list-style:none;color:var(--theme-ink);}
-.profile-card-menu summary::-webkit-details-marker {display:none;}
-.profile-card-menu>div {position:absolute;right:0;top:48px;width:240px;display:grid;gap:6px;padding:10px;border:1px solid var(--theme-line);border-radius:16px;background:var(--theme-surface);box-shadow:0 8px 24px #0002;}
-.profile-card-menu:not([open])>div {display:none;}
-.client-profile-card:has(#clientProfileContent[hidden]) .profile-card-menu {display:none;}
-.profile-card-menu>div button {width:100%;min-height:44px;text-align:left;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-head {display:grid;grid-template-columns:184px minmax(0,1fr);gap:12px 16px;align-items:center;justify-items:stretch;text-align:left;margin:0 0 20px;padding:0;border:0;background:none;box-shadow:none;}
-.profile-card-avatar-slot {width:184px;height:184px;grid-column:1;grid-row:1;}
-.provider-body .client-profile-card .client-profile-orbit {margin:0;}
-.provider-body .client-profile-card .client-profile-identity {grid-column:2;grid-row:1;min-width:0;text-align:left;}
-.client-profile-card .client-profile-identity>small {display:none;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientName {font-size:26px;line-height:1.2;letter-spacing:-.5px;text-align:left;margin:0 0 8px;overflow-wrap:anywhere;}
-.provider-body .client-profile-card .client-relationship-status {justify-content:flex-start;margin:0 0 6px;}
-.provider-body .client-profile-card .client-relationship-status[hidden] {display:none;}
-.provider-body .client-profile-card #clientRelationshipTitle {font-size:12px;padding:5px 9px;border:0;border-radius:8px;background:var(--theme-accent-soft);color:var(--theme-accent);}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-contact {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:0 3px;margin:4px 0 0;text-align:left;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientPhone {padding:0;min-height:0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--theme-ink);font-size:16px;font-weight:400;white-space:normal;overflow-wrap:anywhere;}
-.provider-body .client-profile-card #clientCopyPhone {display:grid;place-items:center;width:44px;min-width:44px;min-height:44px;padding:8px;border:0;background:none;color:var(--theme-ink);}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientQuickRepeat {grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;margin:0;padding:10px;border:0;border-radius:12px;background:var(--theme-accent);color:var(--theme-accent-contrast,#fff);box-shadow:none;font-size:17px;font-weight:600;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-primary-actions {grid-column:1/-1;grid-row:auto;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0;margin:0;border:0;border-radius:0;background:none;box-shadow:none;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card :is(#clientContactButton,#clientProfileCall) {display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:48px;margin:0;padding:8px;border:0!important;border-radius:12px;background:var(--theme-accent-soft)!important;color:var(--theme-accent)!important;font-size:16px;font-weight:500;text-decoration:none;box-shadow:none!important;}
-.provider-body .client-profile-card #clientContactButton span {display:inline;}
-.client-profile-card [aria-disabled=true] {opacity:.5;cursor:default;}
-.client-profile-card .ui-icon {width:24px;height:24px;flex:none;}
-.profile-card-totals {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border-top:1px solid var(--theme-line);padding:18px 0 10px;font-size:15px;font-weight:600;}
-.profile-card-totals article {display:flex;gap:5px;}
-.profile-card-totals article+article:before {content:'·';margin-right:5px;}
-.profile-card-totals article div {display:flex;gap:5px;align-items:baseline;}
-.provider-body .client-profile-card .profile-card-totals .client-summary-icon {display:none;}
-.profile-card-totals :is(strong,small) {font:inherit;color:var(--theme-ink);}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-summary {display:grid!important;grid-template-columns:1fr;gap:0;margin:0;padding:0 0 12px;border-bottom:1px solid var(--theme-line);}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-summary article {display:flex;align-items:flex-start;gap:18px;min-height:72px;padding:14px 0;border:0;border-radius:0;background:none!important;box-shadow:none;}
-.provider-body .client-profile-card .client-summary article>div {display:flex;flex-direction:column;gap:3px;min-width:0;}
-.provider-body .client-profile-card .client-summary-icon {display:grid;place-items:center;width:28px;height:30px;margin:0;background:none;color:var(--theme-ink);}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-summary :is(strong,small) {font-size:16px;font-weight:400;line-height:1.4;white-space:normal;overflow:visible;text-overflow:clip;color:var(--theme-ink);text-align:left;}
-.provider-body .client-profile-card :is(#clientLastVisit,#clientNextDetails) {color:var(--theme-muted)!important;font-size:14px!important;white-space:normal;overflow:visible;display:block;}
+.provider-body .clients-soft>.view-description {display:none}
+.provider-body[data-provider-theme][data-provider-layout] .clients-soft>.view-title {margin:0 0 16px;align-items:center}
+.provider-body .clients-soft>.view-title #clientsCount {padding:3px 9px;border-radius:8px;background:var(--theme-surface-alt);letter-spacing:0;font-size:14px}
+.provider-body .clients-soft>.view-title [data-create-empty-booking] {min-height:44px;border-radius:11px!important}
+.provider-body .clients-soft #clientsLayout {align-items:start;gap:18px;margin:0;min-width:0}
+.provider-body .clients-soft #clientsLayout>.clients-directory {min-width:0;padding:0;overflow:visible;border-radius:19px!important;display:block}
+.provider-body .clients-soft #clientsLayout .clients-search-tools {grid-template-columns:minmax(0,1fr) 44px auto;gap:6px;margin:0;padding:12px;border-bottom:1px solid var(--theme-line);align-items:center;z-index:4}
+#clientsLayout .clients-search-tools .client-search {grid-area:1/1}
+#clientsLayout .clients-search-tools #clientSearch {height:44px;min-height:44px;min-width:0;padding:0 4px 0 34px!important;background:var(--directory-tint)!important;border:0;border-radius:10px;font-size:14px!important}
+#clientsLayout .clients-search-tools .client-search>.ui-icon {top:13px;left:11px}
+#clientsLayout #clientDirectoryFilters [data-client-filters] {grid-area:1/2;width:44px;min-width:44px;gap:0;padding:0!important;font-size:0!important}
+#clientsLayout #clientDirectoryFilters [data-client-filters]::before {width:19px;height:19px}
+#clientsLayout #clientDirectoryTools {grid-area:1/3;min-width:0}
+#clientsLayout #clientDirectoryTools>summary {min-width:44px;padding:0 9px!important;gap:2px;font-size:12px}
+#clientsLayout #clientDirectoryTools>div {top:58px;right:4px;max-width:calc(100% - 8px);z-index:8}
+#clientsLayout .clients-search-tools>[data-contextual-help] {grid-column:1/-1;grid-row:auto;justify-self:start}
+#clientsLayout .clients-search-tools>[data-contextual-help]:empty {display:none}
+#clientsLayout .clients-search-tools .contextual-help__trigger {min-height:30px}
+#clientsLayout #clientDirectoryFilters .client-directory-chips,#clientsLayout #clientDirectoryFilters [data-client-found] {grid-row:auto;grid-column:1/-1}
+#clientsLayout .directory-shortcuts {grid-column:1/-1;grid-row:2;display:flex;align-items:center;gap:3px}
+#clientsLayout .directory-shortcuts button,#clientsLayout .directory-shortcuts label {position:relative;display:grid;place-items:center;min-height:38px;min-width:0;width:auto;padding:0 9px;margin:0;color:var(--theme-muted);font:600 13px/1.3 "Manrope Schedule",system-ui;border:0;background:none!important;box-shadow:none!important;border-radius:9px!important;white-space:nowrap;cursor:pointer}
+#clientsLayout .directory-shortcuts [aria-pressed=true] {background:var(--theme-accent-soft)!important;color:var(--theme-accent)}
+#clientsLayout .directory-shortcuts label {margin-left:auto;font-size:20px;min-width:37px}
+#clientsLayout .directory-shortcuts select {position:absolute;inset:0;cursor:pointer;opacity:0;width:100%;height:100%;min-height:0;padding:0}
+#clientsLayout .directory-shortcuts label:focus-within {outline:2px solid var(--theme-accent)}
+#clientsLayout #clientsList {min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;margin:0;gap:0;padding:8px;scrollbar-width:thin}
+#clientsLayout #clientsList .client-list-item {display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:11px;align-items:center;min-height:77px;padding:11px 10px;box-shadow:none!important;border:0;border-radius:12px!important;text-align:left;contain-intrinsic-block-size:auto 77px}
+#clientsLayout #clientsList .client-list-item.active {background:var(--theme-accent-soft)!important;color:var(--theme-ink)}
+#clientsLayout #clientsList .client-list-item:not(.active)::after {left:63px}
+#clientsLayout #clientsList .client-list-item.active::after,#clientsLayout #clientsList .client-list-item>b::after {content:none}
+#clientsLayout .client-list-item .client-list-avatar {display:grid;place-items:center;overflow:hidden;width:42px;height:42px;font-size:15px;font-weight:700;border-radius:50%!important;background:var(--theme-accent-soft);color:var(--theme-accent);padding:0;border:0;box-shadow:none}
+#clientsLayout .client-list-avatar img {width:100%;height:100%;object-fit:cover}
+#clientsLayout #clientsList .client-list-main {min-width:0;gap:3px}
+#clientsLayout #clientsList .client-list-main strong {font-size:15px!important;font-weight:700;overflow-wrap:anywhere;white-space:normal}
+#clientsLayout #clientsList .client-list-main small {font-size:13px!important;font-weight:500;line-height:1.45}
+#clientsLayout #clientsList .client-list-item>b {display:grid;gap:3px;text-align:right;font-size:12px!important;font-weight:550;line-height:1.4;max-width:98px;overflow-wrap:anywhere}
+#clientsLayout #clientsList .client-list-item>b i {color:var(--theme-accent);font:inherit;font-weight:650}
+#clientsLayout .client-list-level {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+@media(min-width:981px){
+
+  .provider-body .clients-soft #clientsLayout {display:grid;grid-template-columns:clamp(318px,32%,414px) minmax(0,1fr)}
+  .provider-body .clients-soft #clientsLayout>.clients-directory {position:sticky;top:14px;max-height:calc(100dvh - 28px);display:flex;flex-direction:column}
+  #clientsLayout .clients-search-tools {flex:none}
+  #clientsLayout #clientsList {overflow:auto;min-height:140px;max-height:calc(100dvh - 215px)}
+  .provider-body .clients-soft #clientsLayout>.client-profile {display:block;position:relative;top:auto;min-width:0;margin:0}
+}
+@media(max-width:980px){
+  .provider-body .clients-soft #clientsLayout {display:block;grid-template-columns:1fr}
+  .provider-body .clients-soft #clientsLayout.is-detail>.clients-directory,.provider-body .clients-soft #clientsLayout:not(.is-detail)>.client-profile {display:none!important}
+  .provider-body .clients-soft #clientsLayout.is-detail>.client-profile {display:block;padding:0 16px 96px!important}
+  .provider-body .clients-soft #clientsLayout:not(.is-detail)>.clients-directory {display:block;border:0}
+  .provider-body .clients-soft #clientsLayout .clients-search-tools {padding:10px 8px}
+  #clientsLayout #clientsList {padding:6px;max-height:none;overflow:visible}
+  #clientsLayout .clients-search-tools #clientSearch {font-size:16px!important}
+}
+@media(max-width:380px),(min-width:981px) and (max-width:1250px){
+  #clientsLayout .directory-shortcuts button {font-size:12px;padding:0 6px}
+  #clientsLayout #clientsList .client-list-item {grid-template-columns:36px minmax(0,1fr) auto;gap:8px;padding:10px 6px}
+  #clientsLayout .client-list-item .client-list-avatar {width:36px;height:36px}
+  #clientsLayout #clientsList .client-list-main strong {font-size:14px!important}
+  #clientsLayout #clientsList .client-list-main small,#clientsLayout #clientsList .client-list-item>b {font-size:12px!important}
+}
+
+
+/* Compact client profile. Interactive nodes stay with their original controllers. */
+.provider-body[data-provider-theme][data-provider-layout] .client-profile.client-profile-card {
+  --avatar:72px;--soft-card:color-mix(in srgb,var(--theme-accent) 5%,var(--theme-surface));
+  position:relative;padding:24px;min-width:0;overflow:visible;
+  background:var(--theme-surface)!important;color:var(--theme-ink);
+  border:1px solid var(--theme-line);border-radius:19px!important;box-shadow:none!important;
+  font-family:"Manrope Schedule",system-ui,sans-serif;
+}
+.client-profile-card #clientProfileContent {min-width:0;overflow:visible}
+.client-profile-card .profile-card-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.provider-body .client-profile-card #clientProfileBack {width:auto;min-height:44px;margin:0;padding:0;border:0;background:none;box-shadow:none;color:var(--theme-accent);font-size:14px;font-weight:650}
+.profile-card-menu {position:relative;z-index:6;margin-left:auto}
+.profile-card-menu summary {display:grid;place-items:center;width:44px;height:44px;cursor:pointer;list-style:none;color:var(--theme-ink)}
+.profile-card-menu summary::-webkit-details-marker {display:none}
+.profile-card-menu>div {position:absolute;right:0;top:44px;width:min(254px,80vw);display:grid;gap:6px;padding:10px;border:1px solid var(--theme-line);border-radius:16px;background:var(--theme-surface);box-shadow:0 8px 24px #0002}
+.profile-card-menu:not([open])>div,.client-profile-card:has(#clientProfileContent[hidden]) .profile-card-menu {display:none}
+.profile-card-menu>div button {width:100%;min-height:44px;text-align:left}
+.client-profile-card .ui-icon {width:18px;height:18px;flex:none}
+.client-profile-card [aria-disabled=true] {opacity:.55;cursor:default}
+.client-profile-card #clientProfileContent .client-profile-head {
+  display:grid;grid-template-columns:var(--avatar) minmax(0,1fr) auto;
+  grid-template-rows:auto;gap:12px 15px;align-items:center;justify-items:stretch;
+  text-align:left;margin:0 0 18px;padding:0;border:0;background:none;box-shadow:none;
+}
+.client-profile-card .profile-card-avatar-slot {width:var(--avatar);height:var(--avatar);grid-area:1/1}
+.client-profile-card #clientProfileOrbit,.client-profile-card #clientProfileOrbit .client-profile-avatar-control,
+.client-profile-card #clientAvatar,.client-profile-card #clientProfileOrbit .client-profile-photo-open {
+  position:absolute;inset:0;width:var(--avatar);height:var(--avatar);min-width:0;min-height:0;
+  margin:0;padding:0;transform:none;animation:none;border:0;box-shadow:none!important;border-radius:50%!important;
+  background:transparent!important;
+}
+.client-profile-card #clientProfileOrbit {position:relative}
+.client-profile-card #clientProfileOrbit .loyalty-frame-decoration,.client-profile-card #clientProfileOrbit::after,.client-profile-card #clientProfileOrbit::before {display:none!important}
+.client-profile-card #clientProfileOrbit #clientAvatar {display:grid;place-items:center;overflow:hidden;background:var(--theme-accent-soft)!important;color:var(--theme-accent);font-size:23px;font-weight:700}
+.client-profile-card #clientProfileOrbit .client-profile-avatar-picker {top:auto;left:auto;right:-2px;bottom:-2px;width:24px;height:24px}
+.client-profile-card #clientProfileOrbit .client-avatar-remove {top:-3px;right:-3px;bottom:auto;left:auto}
+.client-profile-card #clientProfileOrbit .client-profile-photo-open {z-index:3}
+.client-profile-card #clientProfileContent .client-profile-identity {grid-area:1/2;min-width:0;text-align:left;display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;justify-content:flex-start}
+.client-profile-card .client-profile-identity>small,.client-profile-card #clientProfileBadges:empty {display:none!important}
+.client-profile-card #clientProfileContent #clientName {font-size:24px!important;line-height:1.25;letter-spacing:-.7px;font-weight:700;text-align:left;margin:0;overflow-wrap:anywhere}
+.client-profile-card #clientProfileContent .client-relationship-status {display:flex;justify-content:flex-start;margin:0}
+.client-profile-card .client-relationship-status[hidden] {display:none!important}
+.client-profile-card #clientRelationshipTitle {font-size:12px;padding:4px 9px;border:0;border-radius:8px;background:var(--theme-accent-soft);color:var(--theme-accent)}
+.client-profile-card #clientProfileContent #clientProfileBadges {margin:0;justify-content:start}
+.client-profile-card #clientProfileContent .client-profile-contact {display:flex;align-items:center;justify-content:flex-start;gap:2px;margin:0;flex-basis:100%;text-align:left;padding:0}
+.client-profile-card #clientProfileContent #clientPhone {padding:0;min-height:0;border:0;background:none;box-shadow:none;color:var(--theme-muted);font-size:15px!important;font-weight:550;white-space:normal;overflow-wrap:anywhere}
+.client-profile-card #clientCopyPhone {display:grid;place-items:center;width:36px;min-width:36px;min-height:34px;height:34px;margin:0;padding:7px;border:0;background:none;color:var(--theme-muted)}
+.client-profile-card #clientProfileContent .client-profile-primary-actions {grid-area:1/3;display:flex;gap:8px;min-width:0;padding:0;margin:0;border:0;background:none;box-shadow:none}
+.client-profile-card #clientProfileContent :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall) {
+  display:flex;align-items:center;justify-content:center;gap:7px;min-width:44px;width:auto;min-height:44px;
+  margin:0;padding:0 10px;box-shadow:none!important;text-decoration:none;font:650 14px/1.35 "Manrope Schedule",system-ui;
+  border:1px solid var(--theme-line)!important;border-radius:11px!important;background:var(--theme-surface)!important;color:var(--theme-ink)!important;
+}
+.client-profile-card #clientProfileContent #clientQuickRepeat {padding-inline:16px;border-color:transparent!important;background:var(--theme-accent)!important;color:var(--theme-accent-contrast,#fff)!important}
+.client-profile-card #clientProfileContent #clientOnlineBlockBadge {grid-column:1/-1;grid-row:auto}
+.client-profile-card #clientProfileContent .profile-card-totals {display:grid;grid-template-columns:.75fr 1.05fr 1.1fr 1.2fr;gap:0;margin:0;padding:16px 0;border-radius:14px;background:var(--soft-card)}
+.client-profile-card #clientProfileContent .profile-card-totals article {display:grid;align-content:start;grid-template-columns:16px minmax(0,1fr);gap:6px;min-width:0;padding:0 14px;text-align:left;background:none!important;box-shadow:none;border:0;border-radius:0!important}
+.client-profile-card #clientProfileContent .profile-card-totals article+article {border-left:1px solid var(--theme-line)}
+.client-profile-card .profile-card-totals article>div {display:contents}
+.client-profile-card .profile-card-totals .client-summary-icon {display:grid;place-items:center;grid-area:1/1;background:none;width:auto;height:auto;padding:0;color:var(--theme-muted)}
+.client-profile-card .profile-card-totals svg {width:16px;height:16px}
+.client-profile-card #clientProfileContent .profile-card-totals small {grid-area:1/2;font-size:13px!important;font-weight:550;line-height:1.45;letter-spacing:0;text-transform:none;color:var(--theme-muted);overflow-wrap:anywhere}
+.client-profile-card .profile-card-totals small::first-letter {text-transform:uppercase}
+.client-profile-card #clientProfileContent .profile-card-totals strong {grid-area:2/1/3/-1;font-size:18px!important;font-weight:700;line-height:1.28;letter-spacing:-.35px;white-space:normal;overflow-wrap:anywhere;color:var(--theme-ink)}
+.client-profile-card #clientProfileContent .profile-card-totals #clientNextDetails {grid-area:3/1/4/-1;font-size:12px!important;color:var(--theme-muted);overflow-wrap:anywhere}
+.client-profile-card #clientNextDetails:empty {display:none}
+.client-profile-card #clientProfileContent .client-note-pin:not([hidden]) {width:100%;min-height:44px;display:flex;align-items:center;gap:9px;justify-content:flex-start;padding:10px 13px;margin:14px 0 0;border:0;border-radius:10px!important;box-shadow:none;background:color-mix(in srgb,#e7ae39 11%,var(--theme-surface))!important;color:var(--theme-ink);font-size:14px;text-align:left;font-weight:550}
+.client-note-pin svg,.profile-card-sync {color:color-mix(in srgb,#ca7d0e 57%,var(--theme-ink))}
+.client-note-pin span {display:-webkit-box;flex:1;white-space:normal;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.client-note-pin b {color:var(--theme-muted)}
+.client-profile-card #clientProfileContent .client-profile-tabs {display:flex;align-items:stretch;justify-content:flex-start;gap:clamp(16px,2vw,34px);margin:6px 0 0;padding:0;border:0;border-bottom:1px solid var(--theme-line);border-radius:0;background:none;box-shadow:none}
+.client-profile-card #clientProfileContent .client-profile-tabs button {flex:none;width:auto;min-width:0;min-height:54px;padding:7px 0;margin:0;border:0;border-bottom:3px solid transparent;border-radius:0!important;background:none!important;box-shadow:none!important;color:var(--theme-muted)!important;font-size:15px;font-weight:600}
+.client-profile-card #clientProfileContent .client-profile-tabs button[aria-selected=true] {border-bottom-color:var(--theme-accent);color:var(--theme-accent)!important;font-weight:700}
+.client-profile-card #clientProfilePanelHistory {padding-top:0}
+.client-profile-card #clientRecords [data-cr-view=history] {display:none}
+.profile-card-period {display:flex;align-items:center;justify-content:space-between;min-height:58px;gap:8px}
+.client-profile-card #clientProfileContent .profile-card-period select {width:auto;min-height:44px;padding:0 20px 0 6px;border:0;color:var(--theme-muted);font:600 13px/1.3 "Manrope Schedule",system-ui;box-shadow:none;background-color:var(--theme-surface)}
+.profile-card-history :is(h4,h5) {margin:19px 0 6px;font-size:16px;color:var(--theme-ink);font-weight:700}
+.profile-card-history .profile-card-period h4 {margin:0}
+.profile-card-history :is(h4,h5)::first-letter {text-transform:uppercase}
+.profile-card-visit {border-bottom:1px solid var(--theme-line);padding:0;margin:0}
+@media screen {.profile-card-visit {content-visibility:auto;contain-intrinsic-block-size:auto 84px}}
+.client-profile-card #clientProfileVisitHistory .profile-card-visit-open {
+  display:grid;grid-template-columns:48px minmax(0,1fr) auto 14px;gap:14px;align-items:center;width:100%;min-height:83px;
+  font-family:inherit;line-height:1.42;text-align:left;margin:0;padding:12px 0;border:0;border-radius:0!important;
+  background:none!important;box-shadow:none!important;color:var(--theme-ink);white-space:normal
+}
+.client-profile-card #clientProfileVisitHistory .profile-card-visit-open:hover {background:var(--soft-card)!important}
+.profile-card-visit time {display:grid;place-content:center;min-height:50px;border-radius:11px;font-size:18px;line-height:1.22;text-align:center;font-weight:700;background:var(--soft-card)}
+.profile-card-visit time small {font-size:12px;color:var(--theme-muted);font-weight:600}
+.profile-card-service strong,.profile-card-amount strong {font-size:15px;font-weight:700;overflow-wrap:anywhere}
+.profile-card-visit-details {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:13px;font-weight:500;color:var(--theme-muted);margin-top:4px}
+.profile-card-status.is-success,.profile-card-amount strong+small {color:var(--theme-accent)}
+.profile-card-amount {text-align:right;max-width:150px;overflow-wrap:anywhere}
+.profile-card-amount small {display:block;color:var(--theme-muted);font-size:13px;font-weight:550;margin-top:3px}
+.profile-card-amount .profile-card-debt {color:var(--client-risk-tone);font-weight:700}
+.profile-card-sync {display:inline-flex;align-items:center;gap:4px}
+.profile-card-sync .ui-icon {width:15px;height:15px}
+.profile-card-arrow {font-size:22px;font-weight:400;text-align:center;color:var(--theme-muted)}
+.profile-card-history-more {width:100%;min-height:44px;margin:12px 0}
+.profile-card-empty {color:var(--theme-muted);font-size:14px;padding:20px 0}
+.profile-card-info {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--theme-line)}
+.client-profile-card #clientGuestHistories {margin-top:16px}
+.client-profile-card #clientProfilePanelServices :is(button,.client-favorite-service) {max-width:100%;padding:8px 12px;min-height:44px;font-size:14px!important;white-space:normal;height:auto}
+.client-profile-card #clientProfilePanelServices :is(button,.client-favorite-service)>span {white-space:normal;overflow-wrap:anywhere;font-size:14px!important}
+.client-profile-card #clientProfilePanelNotes .client-label-options {gap:6px}
+.client-profile-card #clientProfilePanelNotes .client-label-option {min-width:0}
+.client-profile-card #clientProfilePanelNotes textarea {font-weight:500;font-size:16px}
+
+
 .provider-body[data-provider-theme][data-provider-layout] .client-profile-card :is(#clientMilestoneCard,#clientBirthdayInfo) {display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:18px;align-items:center;padding:16px 0;margin:0;border:0;border-radius:0;background:none;box-shadow:none;}
 .provider-body .client-profile-card :is(#clientMilestoneCard,#clientBirthdayInfo)[hidden] {display:none!important;}
 .client-profile-card .profile-card-row-icon {grid-column:1;grid-row:1;color:var(--theme-ink);}
@@ -52,39 +189,105 @@
 .provider-body .client-profile-card #clientLoyaltyLevel {min-height:44px;margin:0;padding:4px 0 10px 46px;border-bottom:1px solid var(--theme-line);}
 .client-profile-card #clientLoyaltyLevel strong {font-size:13px;font-weight:500;}
 .client-profile-card #clientLoyaltyLevel small {font-size:12px;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-tabs {display:flex;justify-content:space-between;gap:0;margin:12px 0 0;padding:0;border:0;border-top:1px solid var(--theme-line);border-bottom:1px solid var(--theme-line);border-radius:0;background:none;}
-.provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-tabs button {flex:1;min-width:0;min-height:52px;padding:10px 4px;border:0;border-radius:0;border-bottom:3px solid transparent;background:none;color:var(--theme-muted);font-size:15px;font-weight:400;}
-.provider-body .client-profile-card .client-profile-tabs button[aria-selected=true] {border-bottom-color:var(--theme-accent);color:var(--theme-ink);font-weight:650;}
-.client-profile-card #clientRecords [data-cr-view=history] {display:none;}
-.profile-card-history h4 {margin:22px 0 6px;font-size:16px;color:var(--theme-muted);font-weight:600;}
-.profile-card-visit {display:grid;grid-template-columns:26px minmax(0,1fr);gap:16px;padding:18px 0;border-bottom:1px solid var(--theme-line);}
-@media screen {
- .profile-card-visit {content-visibility:auto;contain-intrinsic-block-size:auto 157px;}
-}
-.profile-card-visit>.ui-icon {margin-top:3px;color:var(--theme-ink);}
-.profile-card-visit time,.profile-card-visit-details,.profile-card-visit small {display:block;font-size:14px;line-height:1.5;color:var(--theme-muted);}
-.provider-body .client-profile-card .profile-card-visit-open {display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:44px;text-align:left;margin:3px 0;padding:0;border:0;background:none;box-shadow:none;color:var(--theme-ink);font-size:17px;line-height:1.4;}
-.profile-card-visit-open strong {font-weight:600;overflow-wrap:anywhere;}
-.profile-card-visit-open>span {font-size:26px;flex:none;}
-.profile-card-status {display:table;margin:8px 0;padding:4px 8px;border-radius:8px;font-size:12px;line-height:1.4;background:var(--theme-accent-soft);color:var(--theme-accent);}
-.profile-card-status.is-success {background:color-mix(in srgb,#39854c 15%,var(--theme-surface));color:var(--theme-ink);}
-.profile-card-status:is(.is-imported,.is-muted) {background:var(--theme-surface-alt);color:var(--theme-muted);}
-.profile-card-visit p {margin:8px 0 2px;font-size:15px;line-height:1.5;color:var(--theme-ink);}
-.profile-card-history-more {width:100%;min-height:44px;margin:12px 0;}
-.profile-card-empty {color:var(--theme-muted);font-size:14px;padding:20px 0;}
 .provider-body[data-provider-theme][data-provider-layout] #batchBookingError.form-error {color:#a13835!important;font-size:12px!important;line-height:1.5;}
-@media(max-width:760px) {
- .provider-body[data-provider-theme][data-provider-layout] .client-profile.client-profile-card {padding:16px;}
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-head {grid-template-columns:142px minmax(0,1fr);gap:10px;}
- .profile-card-avatar-slot {width:142px;height:148px;}
- .provider-body .client-profile-card .client-profile-orbit.has-session-frame {transform:scale(.78);transform-origin:left top;}
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientName {font-size:21px;letter-spacing:-.3px;}
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientPhone {font-size:14px;}
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card :is(#clientMilestoneCard,#clientBirthdayInfo) {gap:12px;}
+@media(min-width:981px){
+  .client-profile-card .profile-card-toolbar {position:absolute;top:32px;right:16px;z-index:5}
+  .client-profile-card #clientProfileContent .client-profile-head {padding-right:42px}
+  .client-profile-card:has(#clientProfileBack.is-booking-return) .profile-card-toolbar {position:relative;inset:auto;margin-bottom:10px}
+  .client-profile-card:has(#clientProfileBack.is-booking-return) #clientProfileContent .client-profile-head {padding-right:0}
+  .client-profile-card #clientProfileContent :is(#clientContactButton,#clientProfileCall)>span {display:none!important}
+  .client-profile-card #clientProfileContent .client-profile-primary-actions {align-self:center}
+  .client-profile-card #clientProfileContent :is(#clientContactButton,#clientProfileCall) {width:44px;padding:0}
 }
-@media(max-width:370px) {
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card .client-profile-head {grid-template-columns:125px minmax(0,1fr);}
- .profile-card-avatar-slot {width:125px;height:136px;}
- .provider-body .client-profile-card .client-profile-orbit.has-session-frame {transform:scale(.69);}
- .provider-body[data-provider-theme][data-provider-layout] .client-profile-card #clientName {font-size:19px;}
+@media(max-width:1350px){
+  .provider-body[data-provider-theme][data-provider-layout] .client-profile.client-profile-card {--avatar:60px;padding:16px}
+  .client-profile-card #clientProfileContent .profile-card-totals article {padding:0 10px;gap:4px}
+  .client-profile-card #clientProfileContent .profile-card-totals small {font-size:12px!important}
+  .client-profile-card #clientProfileContent .profile-card-totals strong {font-size:16px!important}
+  .client-profile-card #clientProfileContent #clientName {font-size:21px!important}
+  .client-profile-card #clientProfileContent .client-profile-head {gap:10px}
+  .client-profile-card .profile-card-toolbar {top:25px}
+  .client-profile-card #clientProfileContent .client-profile-tabs {justify-content:space-between;gap:4px}
+  .client-profile-card #clientProfileContent .client-profile-tabs button {min-height:49px;font-size:14px!important}
+  .profile-card-sync span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(max-width:980px),(min-width:981px) and (max-width:1350px) {
+  .client-profile-card #clientProfilePanelNotes .client-label-option {display:flex;flex-direction:column;justify-content:center;gap:5px;padding:7px 3px;text-align:center}
+  .client-profile-card #clientProfilePanelNotes .client-label-option strong {font-size:11px!important;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .client-profile-card #clientProfileContent .client-profile-head {grid-template-columns:var(--avatar) minmax(0,1fr);padding-right:0}
+  .client-profile-card #clientProfileContent .client-profile-primary-actions {grid-area:auto/1/auto/-1;display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:3px}
+  .client-profile-card #clientProfileContent :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall) {grid-column:auto;gap:5px;width:100%;font-size:13px!important;padding:0 3px;white-space:nowrap}
+  .client-profile-card #clientProfileContent :is(#clientContactButton,#clientProfileCall)>span {display:inline!important}
+  .client-profile-card #clientProfileContent .profile-card-totals {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0;padding:13px 0}
+  .client-profile-card #clientProfileContent .profile-card-totals article:nth-child(3) {border:0}
+  .client-profile-card #clientProfileVisitHistory .profile-card-visit-open {grid-template-columns:41px minmax(0,1fr) auto 14px;gap:7px;min-height:82px}
+  .profile-card-visit time {font-size:16px;min-height:46px}
+  .profile-card-amount {max-width:83px}
+  .profile-card-amount small,.profile-card-visit-details {font-size:12px;gap:3px 6px}
+  .profile-card-service strong,.profile-card-amount strong {font-size:14px}
+  .client-profile-card #clientProfileContent .client-note-pin:not([hidden]) {margin-top:12px;padding:8px 10px;gap:6px;font-size:13px}
+  .profile-card-period {min-height:52px}
+}
+@media(min-width:981px) and (max-width:1350px){
+  .client-profile-card #clientProfileContent .client-profile-identity {padding-right:44px}
+}
+@media(max-width:980px){
+  .client-profile-card .profile-card-toolbar {min-height:48px;margin:0 0 8px}
+  .client-profile-card #clientProfileContent .client-profile-head {margin-bottom:14px}
+  .client-profile-card #clientProfileContent #clientPhone {font-size:14px!important}
+  .client-profile-card #clientProfileContent .client-profile-tabs {gap:3px}
+  .client-profile-card #clientProfileContent .client-profile-tabs button {font-size:clamp(12px,3.52vw,14px)!important}
+  .client-profile-card #clientProfileContent #clientName {font-size:clamp(19px,5.55vw,23px)!important}
+  .client-profile-card #clientProfileContent .client-profile-primary-actions .ui-icon {width:16px;height:16px}
+}
+@media(max-width:395px){
+  .provider-body .clients-soft #clientsLayout.is-detail>.client-profile {padding-inline:11px!important}
+  .client-profile-card #clientProfileContent .profile-card-totals article {padding:0 9px}
+  .client-profile-card #clientProfileContent .profile-card-totals small {font-size:11.5px!important}
+  .client-profile-card #clientProfileContent :is(#clientMilestoneCard,#clientBirthdayInfo) {gap:8px}
+  .client-profile-card #clientProfileContent .client-profile-primary-actions {gap:5px}
+}
+@media(max-width:369px){
+  .client-profile-card #clientProfileContent :is(#clientContactButton,#clientProfileCall) .ui-icon,.client-profile-card .profile-card-totals .client-summary-icon {display:none}
+  .client-profile-card #clientProfileContent .profile-card-totals small {grid-column:1/-1}
+  .client-profile-card #clientProfileContent .client-profile-tabs {overflow-x:auto}
+  .client-profile-card #clientProfileContent :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall) {font-size:12px!important}
+  .client-profile-card #clientProfileVisitHistory .profile-card-visit-open {gap:6px;grid-template-columns:37px minmax(0,1fr) auto 14px}
+}
+#clientsLayout .directory-shortcuts .pro-select-trigger:not([hidden]) {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.client-profile-card #clientProfileContent .profile-card-period .pro-select-trigger {width:auto;min-width:0;min-height:44px;border:0;background:none!important;box-shadow:none!important;font-size:13px;padding:0 2px 0 6px;gap:6px;color:var(--theme-muted)}
+.client-profile-card #clientProfileContent .profile-card-period select.pro-select-native {min-height:0!important;min-width:0!important;padding:0!important}
+#clientsLayout .client-list-item>b i:empty {display:none}
+.provider-body:has([data-provider-panel="clients"]:not([hidden])) #syncState.is-warning i {background:#b57516!important}
+
+/* Only the client view uses the smaller space between navigation and directory. */
+@media(min-width:761px){
+  #dashboard.provider-app[data-active-view="clients"] {column-gap:0!important}
+  #dashboard[data-active-view="clients"] .provider-workspace {padding-inline:20px 12px!important}
+  #dashboard[data-active-view="clients"] .provider-topbar {height:auto!important;min-height:64px}
+  #dashboard[data-active-view="clients"] :is(.provider-topbar,.clients-soft) {max-width:1550px!important;width:100%!important;margin-inline:auto}
+}
+@media(min-width:981px) and (max-width:1350px){
+  #clientsLayout .client-profile-card #clientProfileContent #clientQuickRepeat {grid-column:auto;padding-inline:4px}
+  #clientsLayout .client-profile-card #clientProfileContent .client-profile-tabs button {font-size:13px!important}
+  #clientsLayout .client-profile-card #clientProfileContent #clientPhone {font-size:14px!important}
+}
+@media(min-width:981px) and (max-width:1090px){
+  #dashboard[data-active-view="clients"] .provider-workspace {padding-inline:12px 0!important}
+  #clientsLayout .client-profile-card #clientProfileContent .client-profile-identity {padding-right:29px}
+  #clientsLayout .client-profile-card #clientProfileContent :is(#clientContactButton,#clientProfileCall) svg {display:none}
+}
+#clientsLayout .client-profile-card #clientProfileContent :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall)[hidden] {display:none!important}
+#clientsLayout #clientDirectoryTools>summary {font-size:0!important;width:44px;justify-content:center;gap:0}
+#clientsLayout #clientDirectoryTools>summary::after {content:"•••";mask:none;font:700 14px system-ui;transform:none;border:0;width:auto;height:auto;margin:0;background:none}
+.client-profile-card .profile-card-status {border-radius:5px;padding:1px 4px}
+.client-profile-card .profile-card-status:is(.is-muted,.is-imported) {padding:0;color:var(--theme-muted)}
+#clientsLayout [data-initials-tone="0"] {--initials:#267653}
+#clientsLayout [data-initials-tone="1"] {--initials:#395d9a}
+#clientsLayout [data-initials-tone="2"] {--initials:#9d4268}
+#clientsLayout [data-initials-tone="3"] {--initials:#98512e}
+#clientsLayout [data-initials-tone="4"] {--initials:#665398}
+#clientsLayout :is(#clientProfileOrbit #clientAvatar,.client-list-item .client-list-avatar)[data-initials-tone] {
+  color:color-mix(in srgb,var(--initials) 68%,var(--theme-ink))!important;
+  background:color-mix(in srgb,var(--initials) 14%,var(--theme-surface))!important;
 }

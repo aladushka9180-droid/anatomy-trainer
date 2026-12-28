@@ -13627,11 +13627,10 @@ function renderClients(snapshot) {
   }
   $('#clientsList').innerHTML = visibleClients.map(client => {
     const upcoming = clientUpcoming(client);
-    const facts = clientRelationshipFacts(client);
-    const knownCount = facts.visits;
-    const nextText = upcoming ? `${new Date(`${upcoming.booking_date}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric', month:'short' })}, ${String(upcoming.booking_time).slice(0,5)}` : 'Нет будущих записей';
+    const {visits,title} = clientRelationshipFacts(client);
+    const nextText = upcoming ? `${new Date(`${upcoming.booking_date}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric', month:'short' })}, ${String(upcoming.booking_time).slice(0,5)}` : '';
     const displayPhone = newBookingClientPhoneLabel(client.phone, client.displayPhone);
-    return `<button class="client-list-item ${client.phone === selectedClientPhone ? 'active' : ''}${clientHighlightClasses(client.phone)}" type="button" data-client-phone="${client.phone}">${clientFramedAvatarMarkup(client.phone, client.name, client)}<span class="client-list-main"><span class="client-list-name-row"><strong>${escapeHtml(client.name)}</strong>${clientBadgeMarkup(client.phone)}</span><small>${escapeHtml(displayPhone)}</small><i>${escapeHtml(nextText)}</i><em class="client-list-level">${escapeHtml(facts.title)}</em></span><b aria-label="Завершённых визитов: ${knownCount}">${knownCount}</b></button>`;
+    return `<button class="client-list-item ${client.phone === selectedClientPhone ? 'active' : ''}${clientHighlightClasses(client.phone)}" type="button" data-client-phone="${client.phone}"><span class="client-list-avatar">${clientAvatarContent(client.phone, client.name)}</span><span class="client-list-main"><span class="client-list-name-row"><strong>${escapeHtml(client.name)}</strong>${clientBadgeMarkup(client.phone)}</span><small>${escapeHtml(displayPhone)}</small><em class="client-list-level">${escapeHtml(title)}</em></span><b>${visits} ${window.PrimeTimeClientRelationship?.visitWord(visits) || "виз."}<i>${escapeHtml(nextText)}</i></b></button>`;
   }).join('') + (filtered.length > visibleClients.length ? `<button class="secondary-button" type="button" data-load-more-clients>Показать ещё · осталось ${filtered.length - visibleClients.length}</button>` : '');
 }
 
@@ -13681,6 +13680,7 @@ function updateClientPreferencesPreview(phone, noteValue = clientNotes.get(phone
     labels.attention ? 'Внимание' : '',
     noteValue ? 'Есть заметка' : ''
   ].filter(Boolean);
+  window.PrimeTimeClientProfileCard?.setNote?.(noteValue);
   $('#clientPreferencesPreview').textContent = preferences.join(' · ') || 'Метки и заметка';
 }
 
@@ -14459,7 +14459,7 @@ function returnFromClientProfile() {
 }
 
 function activateClientProfileJump(name, { scroll = true } = {}) {
-  const targetName = ['history','services','notes','files'].includes(name) ? name : 'history';
+  const targetName = ['history','services','notes','files','profile'].includes(name) ? name : 'history';
   const profile = $('#clientProfileContent');
   if (profile) profile.dataset.clientProfileSection = targetName;
   $$('[data-client-profile-jump]').forEach(button => {
@@ -14478,7 +14478,7 @@ function activateClientProfileJump(name, { scroll = true } = {}) {
     if (records.parentElement !== target) target.append(records);
     clientRecordsController?.setView(targetName);
   }
-  if (scroll) target?.scrollIntoView({ behavior:'smooth', block:'start' });
+  if (scroll) target?.scrollIntoView({ behavior:'smooth', block:'nearest' });
 }
 
 async function loadClientCommerceHistory(client) {

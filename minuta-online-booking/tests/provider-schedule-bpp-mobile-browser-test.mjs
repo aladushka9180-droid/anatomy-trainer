@@ -82,7 +82,9 @@ try {
       };
       await clock('11:08');
       await shot('day');
-      assert.equal(await page.locator('.md-title span').textContent(),'7 записей · 5 ч');
+      assert.equal(await page.locator('.md-title span').textContent(),'Занято 5 ч');
+      assert.match(await page.locator('.md-title').getAttribute('aria-label'),/7 записей/);
+      assert.equal(await page.locator('#bppSummary .bpp-metrics b').first().textContent(),'7');
       assert.equal(await page.locator('.md-visit .md-paid').count(),3);
       assert.equal(await page.locator('.md-visit .md-part').count(),1);
       const data = await page.evaluate(()=>{
@@ -113,9 +115,11 @@ try {
       await page.click('.md-open');
       await page.waitForSelector('#bookingSheet:not([hidden])');
       await page.click('#bookingSheet .booking-sheet-close');
+      assert.ok(await page.locator('#bppSummary .bpp-metrics').isVisible());
       await page.click('.md-title');
       await page.waitForSelector('#bppSummary .bpp-metrics');
       await shot('summary');
+      await page.click('#providerTopbarToolsButton');
       await page.click('#scheduleLookButton');
       await page.click('#scheduleLookChoices [data-booking-look="classic"]');
       await page.waitForSelector('.md-title',{state:'detached'});

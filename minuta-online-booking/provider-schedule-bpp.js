@@ -100,6 +100,18 @@
   one('.provider-brand',sidebar).append(collapse);
   const messageIcon=one('[data-provider-view="messages"] .nav-icon',sidebar);
   messageIcon?.insertAdjacentHTML('beforeend','<svg class="bpp-chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8 9 9 0 0 1-3.7-.8L4 20l1.2-4.1A8 8 0 1 1 20 11.5Z"/><path d="M8.5 10h7m-7 3.5h4"/></svg>');
+  const chat=one('.bpp-chat',sidebar);
+  const mobileNav=one('.provider-mobile-nav');
+  if(chat&&mobileNav){
+    const updateChat=()=>{
+      const entry=one('[data-provider-view="messages"]',mobileNav);
+      if(entry&&!one('.bpp-chat',entry))entry.prepend(chat.cloneNode(true));
+    };
+    updateChat();
+    new MutationObserver(updateChat).observe(mobileNav,{childList:true});
+  }
+  const waitIcon=one('[data-provider-view="waitlist"] .nav-icon',sidebar);
+  waitIcon?.insertAdjacentHTML('beforeend','<svg class="bpp-chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h14M5 21h14M7 3v3c0 3 3 4 5 6-2 2-5 3-5 6v3m10 0v-3c0-3-3-4-5-6 2-2 5-3 5-6V3M8 7h8"/></svg>');
   const clock=one('#currentTimeLabel');
   const minute=create('time','bpp-minute');
   clock.after(minute);
@@ -123,12 +135,13 @@
     }
     if(active){
       if(bar.parentElement!==actions)actions.prepend(bar);
+    }else if(bar.parentElement===actions)home.after(bar);
+    if(personal){
       if(!tools.contains(opener)){
         opener.setAttribute('role','menuitem');
         one('#providerTopbarToolsMenu').prepend(opener);
       }
     }else{
-      if(bar.parentElement===actions)home.after(bar);
       if(tools.contains(opener)){opener.removeAttribute('role');placeButton();}
     }
   }
@@ -347,6 +360,13 @@
       metrics.append(group);
     }
     summary.replaceChildren(head,metrics);
+    if(capacity){
+      const track=create('div','bpp-load');
+      track.setAttribute('aria-hidden','true');
+      track.append(create('i'));
+      track.firstChild.style.width=(100*used/capacity)+'%';
+      summary.append(track);
+    }
   }
 
   function clearWindows() {
@@ -393,6 +413,8 @@
       }
       if(!result.windows.length){message('Свободных окон нет');return;}
       list.replaceChildren();
+      const total=result.windows.reduce((sum,w)=>sum+Number(w.durationMinutes),0);
+      if(total>0)header.firstChild.append(create('small','bpp-total',' · '+duration(total)));
       for(const win of result.windows){
         const title=win.startTime+' – '+win.endTime;
         const start=Math.ceil(minutesFromTime(win.startTime)/NEW_BOOKING_GRID_MINUTES)*NEW_BOOKING_GRID_MINUTES;
@@ -414,13 +436,200 @@
     },420);
   }
 
+  // Enhance native buttons, including filtered lists, without changing their actions.
+  const glyphs={
+    confirmed:'M6 12l4 4 8-8', visited:'M4 12l4 4 8-8m-4 8 6-6',
+    'no-show':'M9 9l6 6m0-6-6 6', cancelled:'M8 12h8', 'needs-result':'M12 7v6m0 3v.1'
+  };
+  function decorateVisits(root,items){
+    const map=new Map(items.map(row=>[String(row.id),row]));
+    for(const el of root.querySelectorAll('.timeline-booking[data-open-booking],.provider-booking-open[data-open-booking]')){
+      const row=map.get(el.dataset.openBooking);
+      if(!row||row.is_imported_history||isScheduleBlock(row))continue;
+      const visit=one('.booking-client-visit.is-new,.timeline-client-visit.is-new',el);
+      if(visit?.textContent==='Новый · 1-й визит'){
+        visit.dataset.bppVisit=visit.textContent;
+        visit.textContent='1-й визит';
+      }
+      const status=one('.booking-status,.timeline-booking-status:not(.timeline-booking-status-icon)',el);
+      if(status&&!one('.bpp-status',status)){
+        const key=bookingStatusClass(row);
+        const path=Object.hasOwn(glyphs,key)?glyphs[key]:'M12 7v5l3 2';
+        status.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" class="bpp-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="'+path+'"/></svg>');
+      }
+      if(el.classList.contains('provider-booking-open')&&!one('.bpp-amount',el)){
+        const amount=create('span','bpp-amount',money(reportServiceValue(row)));
+        el.append(amount);
+        if(status)el.append(status);
+      }
+    }
+  }
+  function decorateList(){
+    const active=personalJournal()&&board.classList.contains('schedule-list');
+    board.classList.toggle('bpp-list',active);
+    if(active)decorateVisits(board,bookingSourceItems());
+    else for(const amount of board.querySelectorAll('.bpp-amount')){
+      const el=amount.parentElement;
+      const status=one(':scope>.booking-status',el);
+      if(status)one('.provider-booking-signals',el)?.prepend(status);
+      amount.remove();
+    }
+  }
+
+  const weekInfo=new WeakMap();
+  function decorateWeek(root,rows){
+    const grid=one('.calendar-week-timeline-grid',root);
+    if(!grid)return;
+    const heads=[...grid.querySelectorAll('[data-calendar-open-date]')];
+    const cols=grid.querySelectorAll('.calendar-week-day-stage');
+    const days=heads.map(h=>h.dataset.calendarOpenDate);
+    const byDate=new Map(days.map(d=>[d,rows.filter(r=>r.booking_date===d)]));
+    const {start,end}=calendarWeekTimelineBounds(days.map(d=>parseLocalIsoDate(d)),byDate);
+    heads.forEach((head,i)=>{
+      const iso=days[i], col=cols[i], shift=scheduleStateForDate(iso), hours=shift.weekly;
+      const on=shift.working&&hours;
+      const label=on?[hours.start_time,hours.end_time].map(t=>t.slice(0,5)).join('–'):'Выходной';
+      const count=col.querySelectorAll('.calendar-week-booking:not(.is-block)').length;
+      if(!one('.bpp-shift',head)){
+        head.dataset.bppLabel=head.getAttribute('aria-label');
+        const sub=create('span','bpp-shift',label);
+        head.append(sub);
+        if(count)head.append(create('b','bpp-count',String(count)));
+        head.setAttribute('aria-label',head.getAttribute('aria-label')+'. '+label+'. Записей '+count);
+      }
+      head.classList.toggle('bpp-off',!on);
+      col.classList.toggle('bpp-off',!on);
+      weekInfo.set(col,{iso,start,end,hours:on?hours:null,rows:byDate.get(iso)});
+    });
+  }
+  // Empty slots are a time selection, not a guarantee of service availability.
+  function weekSlot(stage,y){
+    const info=weekInfo.get(stage);
+    if(!info?.hours||!personalContext()||mobile.matches)return;
+    const {iso,start,end,hours,rows}=info, box=stage.getBoundingClientRect();
+    const step=NEW_BOOKING_GRID_MINUTES;
+    const min=Math.floor((start+(y-box.top)*(end-start)/box.height)/step)*step;
+    const overlaps=(a,b)=>a<min+step&&b>min;
+    if(min<minutesFromTime(hours.start_time)||min+step>minutesFromTime(hours.end_time)
+      ||bookingMoveTimeIsPast(iso,timeFromMinutes(min))
+      ||(hours.break_start&&hours.break_end&&overlaps(minutesFromTime(hours.break_start),minutesFromTime(hours.break_end)))
+      ||(globalThis.providerDayRuntime?.closures(iso,daysOff)||daysOff).some(r=>r.off_date===iso&&(r.all_day||overlaps(minutesFromTime(r.start_time),minutesFromTime(r.end_time))))
+      ||rows.some(r=>{const a=minutesFromTime(r.booking_time);return overlaps(a,a+Number(r.duration_minutes||r.services?.duration_minutes||60));}))return;
+    return {iso,time:timeFromMinutes(min),top:100*(min-start)/(end-start),height:100*step/(end-start)};
+  }
+  let marked;
+  function resetSlot(){marked?.removeAttribute('data-bpp-slot');marked=null;}
+  card.addEventListener('pointermove',ev=>{
+    if(ev.pointerType!=='mouse'||ev.buttons)return resetSlot();
+    const stage=ev.target.closest('.calendar-week-day-stage');
+    if(!stage||ev.target!==stage)return resetSlot();
+    const slot=weekSlot(stage,ev.clientY);
+    if(!slot)return resetSlot();
+    if(marked===stage&&stage.dataset.bppSlot===slot.time)return;
+    resetSlot();
+    stage.style.setProperty('--slot-top',slot.top+'%');
+    stage.style.setProperty('--slot-height',slot.height+'%');
+    stage.dataset.bppSlot=slot.time;
+    marked=stage;
+  });
+  card.addEventListener('pointerleave',resetSlot);
+  card.addEventListener('click',ev=>{
+    if(marked&&ev.target===marked){
+      const slot=weekSlot(marked,ev.clientY);
+      if(slot&&slot.time===marked.dataset.bppSlot)openTimelineBookingAtTime(slot.time,slot.iso);
+      resetSlot();
+    }
+  });
+
+  const preview=create('div','bpp-preview');
+  preview.hidden=true;
+  dashboard.append(preview);
+  let anchor,delay,keyboardPreview=false;
+  const previewFocused=()=>anchor&&(anchor.contains(document.activeElement)||preview.contains(document.activeElement));
+  function hidePreview(){
+    clearTimeout(delay);
+    anchor=null;
+    keyboardPreview=false;
+    preview.hidden=true;
+    preview.replaceChildren();
+    resetSlot();
+  }
+  function showPreview(el){
+    if(!el.isConnected||el!==anchor||!personalContext()||mobile.matches||timelineBookingDrag)return;
+    const row=bookingSourceItems().find(r=>String(r.id)===el.dataset.openBooking);
+    if(!row||row.is_imported_history||isScheduleBlock(row))return;
+    const time=String(row.booking_time).slice(0,5);
+    const detail=serviceName(row.services?.name||'Услуга')+' · '+money(reportServiceValue(row))+' · '+bookingStatus(row);
+    if(el.matches('.calendar-week-booking')){
+      preview.setAttribute('role','tooltip');
+      preview.append(create('strong','',time+' · '+row.client_name),create('span','',detail));
+    }else{
+      preview.setAttribute('role','group');
+      const open=button('Открыть','Открыть запись',()=>el.click());
+      const copy=button('Копировать время','Копировать дату и время',async()=>{
+        try{await navigator.clipboard.writeText(fmt(row.booking_date,{weekday:'long',day:'numeric',month:'long'})+', '+time);notify('Дата и время скопированы');}
+        catch{notify('Не удалось скопировать дату и время');}
+        hidePreview();
+      });
+      preview.append(open,copy);
+    }
+    preview.hidden=false;
+    positionPreview(el);
+  }
+  function positionPreview(el){
+    const r=el.getBoundingClientRect(),box=preview.getBoundingClientRect();
+    if(r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth){hidePreview();return;}
+    preview.style.left=Math.max(8,Math.min(innerWidth-box.width-8,r.right-box.width))+'px';
+    preview.style.top=(r.top>=box.height+6?r.top-box.height+1:r.bottom-1)+'px';
+  }
+  function discover(ev){
+    if(mobile.matches||ev.buttons||ev.pointerType&&ev.pointerType!=='mouse')return;
+    const el=ev.target.closest('.timeline-booking[data-open-booking],.calendar-week-booking[data-open-booking]');
+    if(!el||!personalContext()||(ev.type!=='focusin'&&(el===anchor||keyboardPreview&&previewFocused())))return;
+    hidePreview();
+    anchor=el;
+    keyboardPreview=ev.type==='focusin';
+    delay=setTimeout(()=>showPreview(el),ev.type==='focusin'?80:330);
+  }
+  function leave(ev){
+    if(ev.type==='pointerout'&&keyboardPreview&&previewFocused())return;
+    if(anchor&&!anchor.contains(ev.relatedTarget)&&!preview.contains(ev.relatedTarget))hidePreview();
+  }
+  card.addEventListener('pointerover',discover);
+  card.addEventListener('focusin',discover);
+  for(const area of [card,preview]){
+    area.addEventListener('pointerout',leave);
+    area.addEventListener('focusout',leave);
+  }
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&anchor){if(preview.contains(document.activeElement))anchor.focus();hidePreview();}
+    if(e.key==='Tab'&&!e.shiftKey&&anchor===document.activeElement&&!preview.hidden&&preview.querySelector('button')){
+      e.preventDefault();preview.querySelector('button').focus();
+    }
+  });
+  card.addEventListener('click',e=>{if(anchor)hidePreview();},true);
+  window.addEventListener('scroll',()=>{
+    resetSlot();
+    if(keyboardPreview&&previewFocused()){
+      if(!preview.hidden)positionPreview(anchor);
+      return;
+    }
+    hidePreview();
+  },true);
+  window.addEventListener('resize',hidePreview);
+
   function personalContext() {
+    return personalJournal()&&currentFilter==='day';
+  }
+  function personalJournal() {
     return !dashboard.hidden&&dashboard.dataset.activeView==='bookings'&&dashboard.dataset.scheduleLook==='soft'&&
-      !teamCalendarController?.isTeamMode&&!bookingAnalyticsScope&&!bookingUsesDemoData()&&currentFilter==='day';
+      !teamCalendarController?.isTeamMode&&!bookingAnalyticsScope&&!bookingUsesDemoData();
   }
   function refresh() {
     const personal=personalContext();
+    hidePreview();
     arrangeHeader(personal);
+    decorateList();
     side.hidden=!personal;
     syncCertificate();
     queueSize();
@@ -442,7 +651,13 @@
       threeButton.dataset.wasActive=three?'1':'';
     }
     if(!personal){
-      board.querySelectorAll('.bpp-price').forEach(node=>node.remove());
+      if(!board.classList.contains('bpp-list')){
+        board.querySelectorAll('.bpp-status,.bpp-shift,.bpp-count').forEach(node=>node.remove());
+        board.querySelectorAll('[data-bpp-label]').forEach(node=>{node.setAttribute('aria-label',node.dataset.bppLabel);delete node.dataset.bppLabel;});
+        board.querySelectorAll('.bpp-off').forEach(node=>node.classList.remove('bpp-off'));
+        board.querySelectorAll('[data-bpp-visit]').forEach(node=>{node.textContent=node.dataset.bppVisit;delete node.dataset.bppVisit;});
+      }
+      board.querySelectorAll('.timeline-booking .bpp-price').forEach(node=>node.remove());
       clearWindows();
       mini.replaceChildren();
       summary.replaceChildren();
@@ -475,6 +690,8 @@
       node.classList.toggle('bpp-short',parseFloat(node.style.height)<48);
       node.append(create('span','bpp-price',money(reportServiceValue(row))));
     }
+    if(!mobile.matches && calendarView==='week')decorateWeek(three?threeGrid:board,rows);
+    if(!mobile.matches&&board.classList.contains('timeline-view'))decorateVisits(board,items);
     renderSummary(iso,items);
     if(compact.matches&&calendarView==='day')renderMini(rows,iso);
     else mini.replaceChildren();

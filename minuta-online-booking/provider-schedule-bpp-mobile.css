@@ -48,13 +48,24 @@
         & .ui-icon {display:block!important;width:16px!important;height:16px!important}
         &::after {content:'Запись';font-size:14px;font-weight:700}
       }
-      & #mobileDayStats {grid-column:1/-1;width:100%;padding-block:6px;min-width:0}
+      & #mobileDayStats {order:3;grid-column:1/-1;width:100%;padding-block:6px;min-width:0}
       & #mobileDayStats[hidden] {display:none!important}
       & #scheduleMobileSummary {display:flex!important;gap:6px;justify-content:center;font-size:12px;color:var(--theme-muted)}
-      & #bppSide:not([hidden]) {display:block!important;position:static!important;padding:9px!important;margin:6px 0!important}
+      & #bppSide:not([hidden]) {
+        display:block!important;position:static!important;order:2!important;grid-column:1/-1;width:100%!important;border:none!important;
+        background:none!important;box-shadow:none!important;padding:0!important;margin:0!important;
+        & .bpp-load {margin:5px 0 3px;height:3px}
+      }
+      & #bppSummary {display:block!important;padding:4px 0 1px!important;margin:4px 0 0!important;border-top:1px solid var(--theme-line);}
       & #bppSummary .bpp-row {display:none!important}
-      & #bppSummary .bpp-metrics {width:100%;justify-content:space-between}
-      & #scheduleLookButton {width:100%;margin:0;justify-content:center}
+      & #bppSummary .bpp-metrics {
+        display:flex!important;width:100%;justify-content:space-between;margin:3px 0!important;gap:4px;
+        & >div {display:flex!important;align-items:baseline;gap:4px;flex-wrap:wrap}
+        & small {font-size:12px!important}
+        & b {font-size:13px!important}
+        @media(max-width:375px) {& >div {flex-direction:column;gap:0}}
+      }
+
       & #providerBookings.timeline-view {
         & .timeline-empty-state {display:none!important}
         & .timeline-hour {font-size:12px!important;font-weight:750!important}
