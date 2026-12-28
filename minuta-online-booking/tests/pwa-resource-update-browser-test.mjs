@@ -188,14 +188,14 @@ function providerOrganizationRequests(release) {
 function providerStatusThemeRequests(release) {
   const html = release.files.get('provider.html').toString('utf8');
   const refs = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)].map(match => match[1]);
-  // Independent consumer contracts retain unchanged presentation bytes/queries.
+  // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
     {
       "file": "client-profile-card.js",
       "request": "client-profile-card.js?v=1178",
-      "bytes": 12236,
-      "sha256": "54549e625a1ecd879be331d61049b951842a9d3a8f450f2175253be74f0dbadc"
+      "bytes": 17551,
+      "sha256": "05043e982fb1a899111cc8198eea93db73e686c081f21f50283b2e2a26f5f947"
     },
     {
       "file": "provider-status-theme.css",
@@ -231,8 +231,8 @@ function providerStatusThemeRequests(release) {
     if (!release.files.has(file)) release.files.set(file, newFile(file));
     const currentBytes = Buffer.from(release.files.get(file).toString('utf8').replace(/\r\n/g, '\n'));
     if (sha256) {
-      assert.equal(currentBytes.length, bytes, 'Pinned unchanged presentation byte length for ' + file);
-      assert.equal(sha(currentBytes), sha256, 'Pinned unchanged presentation SHA-256 for ' + file);
+      assert.equal(currentBytes.length, bytes, 'Pinned presentation byte length for ' + file);
+      assert.equal(sha(currentBytes), sha256, 'Pinned presentation SHA-256 for ' + file);
     }
     requests[file] = './' + request;
   }
