@@ -194,8 +194,6 @@
       active=false;
       dashboard.classList.remove('md-active');
       homes.forEach(restore=>restore());
-      if (mobile.matches) card.before(look);
-      else dashboard.querySelector('.schedule-view-title .view-title-actions').prepend(look);
       title.remove();
       panel.remove();
       board.querySelectorAll('.md-visit').forEach(el=>{
@@ -211,8 +209,8 @@
     if (!active) {
       active=true;
       dashboard.classList.add('md-active');
-      toolbar.append(title,add,panel);
-      panel.append(count,side,look);
+      toolbar.append(title,add,side,panel);
+      panel.append(count);
       expand(false);
     }
     if (previousDate!==selectedDate) expand(false);
@@ -229,7 +227,8 @@
       decorate(el,row);
     }
     const word = ({one:'запись',few:'записи'})[plural.select(n)] || 'записей';
-    total.textContent = n ? n+' '+word+' · '+duration(minutes) : scheduleEmptyDayLabel(selectedDate,'') || 'Нет записей';
+    total.textContent = n ? 'Занято '+duration(minutes) : scheduleEmptyDayLabel(selectedDate,'') || 'Нет записей';
+    title.setAttribute('aria-label', date.textContent+', '+n+' '+word+', '+total.textContent);
     const marker = board.querySelector('[data-schedule-now-marker]');
     if (marker) {
       clock();

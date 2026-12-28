@@ -32,14 +32,13 @@ try {
    const view=()=>dash.getAttribute('data-schedule-look');
    const snapshot=()=>page.evaluate(()=>JSON.stringify([selectedDate,calendarView,journalMode,allBookings.map(i=>[i.id,i.status,i.booking_date,i.booking_time]),scheduleRows]));
    const switchTo=async look=>{
-    if(width<=760 && await view()==='soft' && !await page.locator('#scheduleLookButton').isVisible())await page.click('.md-title');
-    if(width>760 && await view()==='soft')await page.click('#providerTopbarToolsButton');
+    if(await view()==='soft' && !await page.locator('#scheduleLookButton').isVisible())await page.click('#providerTopbarToolsButton');
     await page.click('#scheduleLookButton');
     if(output&&look==='classic')await page.screenshot({path:output+'/chooser-'+width+'.png'});
     await page.click('#scheduleLookChoices [data-booking-look="'+look+'"]');
     assert.equal(await view(),look);
    };
-   if(width<=760){await page.waitForSelector('.md-title');assert.equal(await page.locator('#bppSummary').isVisible(),false);await page.click('.md-title')}
+   if(width<=760){await page.waitForSelector('.md-title');await page.locator('#bppSummary .bpp-metrics').waitFor();await page.click('.md-title')}
    await page.locator('#bppSummary').waitFor();
    if(width===1900)await page.evaluate(()=>{
     displayPreferences=normalizeDisplayPreferences({...displayPreferences,theme:'sage',color_mode:'light'});
@@ -67,6 +66,14 @@ try {
     await windows.first().waitFor();
     await snap('ready');
     assert.equal(await windows.count(),3);
+    assert.match(await page.locator('#bppFree .bpp-total').textContent(),/5 ч/);
+    assert.ok(await page.locator('#bppSummary .bpp-load').isVisible());
+    assert.ok(!await page.locator('#upcomingBookingsLabel').isVisible());
+    const visit=page.locator('.timeline-booking[data-open-booking]').first();
+    await visit.hover();
+    await page.locator('.bpp-preview button').first().waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.bpp-preview').waitFor({state:'hidden'});
     await windows.first().click();
     await page.waitForSelector('#newBookingForm[data-booking-look="soft"]');
     assert.equal(await page.inputValue('#newBookingDate'),date);
@@ -103,6 +110,11 @@ try {
     await page.waitForSelector('#bppThreeGrid .calendar-week-booking');
     assert.equal(await page.locator('#bppThreeGrid .calendar-week-date').count(),3);
     await snap('three');
+    assert.equal(await page.locator('#bppThreeGrid .bpp-shift').count(),3);
+    await page.locator('#bppThreeGrid .calendar-week-booking').first().focus();
+    await page.waitForSelector('.bpp-preview[role=tooltip]');
+    assert.match(await page.locator('.bpp-preview').innerText(),/₽/);
+    await page.keyboard.press('Escape');
     await page.locator('.date-navigation [data-date-shift="1"]').click();
     await page.waitForFunction(d=>selectedDate!==d,date);
     await page.locator('.date-navigation [data-date-shift="-1"]').click();
@@ -117,6 +129,8 @@ try {
    }
    await page.evaluate(()=>setJournalMode('list'));
    await snap('list');
+   assert.equal(await page.locator('#providerBookings .bpp-amount').count(),2);
+   assert.equal(await page.locator('#providerBookings .booking-status .bpp-status').count(),2);
    await page.evaluate(()=>setJournalMode('timeline'));
    await page.waitForSelector('.timeline-booking');
    await page.evaluate(()=>openNewBookingSheet('11:00'));
