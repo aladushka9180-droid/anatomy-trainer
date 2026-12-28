@@ -399,6 +399,7 @@ let displayPreferencesUpdatedAt = 0;
 let displayPreferencesPending = false;
 let displayPreferencesSaveTimer = null;
 let displayPreferencesSaveRevision = 0;
+let displayPreferencesWrite = Promise.resolve();
 let reportGoalsOriginalValues = null;
 let providerThemeFilter = '';
 let clientThemeFilter = '';
@@ -2475,34 +2476,8 @@ function normalizeDisplayPreferences(value = {}) {
   };
 }
 function displayPreferencesEqual(left, right) {
-  const a = normalizeDisplayPreferences(left);
-  const b = normalizeDisplayPreferences(right);
-  return a.layout === b.layout
-    && a.theme === b.theme
-    && JSON.stringify(a.porcelain) === JSON.stringify(b.porcelain)
-    && a.color_mode === b.color_mode
-    && a.text_scale === b.text_scale
-    && a.schedule_font_style === b.schedule_font_style
-    && a.break_color_default === b.break_color_default
-    && a.automatic_break_color === b.automatic_break_color
-    && JSON.stringify(a.break_icons) === JSON.stringify(b.break_icons)
-    && a.automatic_break_color_initial === b.automatic_break_color_initial
-    && JSON.stringify(a.automatic_break_color_history) === JSON.stringify(b.automatic_break_color_history)
-    && JSON.stringify(a.automatic_break_color_overrides) === JSON.stringify(b.automatic_break_color_overrides)
-    && JSON.stringify(a.break_color_history) === JSON.stringify(b.break_color_history)
-    && a.booking_card_density === b.booking_card_density
-    && a.show_phone === b.show_phone
-    && a.show_visit_number === b.show_visit_number
-    && a.show_client_type === b.show_client_type
-    && a.show_client_labels === b.show_client_labels
-    && a.show_notes === b.show_notes
-    && a.ios_transitions === b.ios_transitions
-    && a.team_calendar_enabled === b.team_calendar_enabled
-    && JSON.stringify(a.mobile_nav) === JSON.stringify(b.mobile_nav)
-    && JSON.stringify(a.mobile_nav_by_role) === JSON.stringify(b.mobile_nav_by_role)
-    && JSON.stringify(a.view_order_by_role) === JSON.stringify(b.view_order_by_role)
-    && JSON.stringify(a.analytics_goals) === JSON.stringify(b.analytics_goals)
-    && JSON.stringify(a.analytics_goals_by_scope) === JSON.stringify(b.analytics_goals_by_scope);
+  // Normalization emits the same fields in a fixed order, including per-role settings.
+  return JSON.stringify(normalizeDisplayPreferences(left)) === JSON.stringify(normalizeDisplayPreferences(right));
 }
 function normalizeDisplayPreferencesRecord(value = {}, exists = true) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -2562,9 +2537,17 @@ function persistLocalDisplayPreferences(userId = currentUser?.id) {
     }));
   } catch {}
 }
-function restoreDisplayPreferences(user = currentUser) {
+function resetDisplaySyncStatus() {
+  for (const selector of ['#providerDisplayStatus', '#providerNavigationStatus']) {
+    const status = $(selector);
+    if (status) status.textContent = 'Автосохранение включено';
+  }
   const goalsStatus = $('#reportGoalsSyncStatus');
   if (goalsStatus) goalsStatus.hidden = true;
+}
+window.addEventListener('minuta:provider-session-reset', resetDisplaySyncStatus);
+function restoreDisplayPreferences(user = currentUser) {
+  resetDisplaySyncStatus();
   const local = loadLocalDisplayPreferences(user?.id);
   const remoteValue = user?.user_metadata?.provider_display_preferences;
   const remoteExists = Boolean(remoteValue && typeof remoteValue === 'object' && !Array.isArray(remoteValue) && Object.keys(remoteValue).length);
@@ -2594,8 +2577,16 @@ function queueDisplayPreferencesSync(delay = 350) {
     if (goalsStatus && !goalsStatus.hidden) goalsStatus.textContent = goalsMessage;
   };
   if (!displayPreferencesPending) return;
+  const savedLocally = () => {
+    if (!currentUser?.id) return false;
+    const local = loadLocalDisplayPreferences(currentUser.id);
+    return local.exists && local.updatedAt === displayPreferencesUpdatedAt
+      && displayPreferencesEqual(local.preferences, displayPreferences);
+  };
   if (!currentUser || !navigator.onLine) {
-    setStatus('Сохранено на этом устройстве · синхронизируется при подключении');
+    setStatus(savedLocally()
+      ? 'Сохранено на этом устройстве · синхронизируется при подключении'
+      : 'Не сохранено. Оставьте страницу открытой до восстановления связи.');
     return;
   }
   const userId = currentUser.id;
@@ -2603,13 +2594,34 @@ function queueDisplayPreferencesSync(delay = 350) {
   setStatus('Сохраняем…');
   displayPreferencesSaveTimer = setTimeout(async () => {
     displayPreferencesSaveTimer = null;
-    const { data, error } = await db.auth.updateUser({ data: { provider_display_preferences: preferencesSnapshot } });
-    if (revision !== displayPreferencesSaveRevision || currentUser?.id !== userId) return;
-    if (error) {
-      setStatus('Сохранено на этом устройстве · синхронизируется при подключении', 'Сохранено на этом устройстве · синхронизация не удалась');
+    const isCurrent = () => revision === displayPreferencesSaveRevision && currentUser?.id === userId;
+    // Auth metadata may reorder object keys. Require every submitted field, including nested choices.
+    const matches = (expected, actual) => expected === actual || Boolean(expected && actual
+      && typeof expected === 'object' && typeof actual === 'object'
+      && Array.isArray(expected) === Array.isArray(actual)
+      && Object.keys(expected).length === Object.keys(actual).length
+      && Object.keys(expected).every(key => Object.hasOwn(actual, key) && matches(expected[key], actual[key])));
+    const confirmed = result => !result?.error && result?.data?.user?.id === userId
+      && matches(preferencesSnapshot, result.data.user.user_metadata?.provider_display_preferences);
+    // Ignoring a stale response alone cannot prevent an earlier PUT finishing last.
+    const write = displayPreferencesWrite.then(() => {
+      if (isCurrent()) return db.auth.updateUser({ data: { provider_display_preferences: preferencesSnapshot } });
+    });
+    displayPreferencesWrite = write.then(() => {}, () => {});
+    let result = await write.catch(() => null);
+    if (!isCurrent()) return;
+    if (!confirmed(result) && navigator.onLine) {
+      try { result = await db.auth.getUser(); } catch { /* Keep the pending snapshot. */ }
+    }
+    if (!isCurrent()) return;
+    if (!confirmed(result)) {
+      const message = savedLocally()
+        ? 'Сохранено на этом устройстве · синхронизация не удалась'
+        : 'Сохранение не подтверждено. Не закрывайте страницу до восстановления связи.';
+      setStatus(message);
       return;
     }
-    if (data?.user) currentUser = data.user;
+    currentUser = result.data.user;
     if (displayPreferencesUpdatedAt === preferencesSnapshot.updated_at
       && displayPreferencesEqual(displayPreferences, preferencesSnapshot)) {
       displayPreferencesPending = false;
@@ -2822,15 +2834,6 @@ function renderDisplayPreferencesForm() {
   if (layout) layout.checked = true;
   const theme = form.querySelector(`input[name="providerTheme"][value="${displayPreferences.theme}"]`);
   if (theme) theme.checked = true;
-  const porcelain = displayPreferences.porcelain || { shade:'gentle-pink', character:'petal' };
-  const catalog = window.MinutaThemeCatalog;
-  const porcelainPicker = $('#providerPorcelainCustomization');
-  if (porcelainPicker) {
-    // Pink Porcelain is edited only on its dedicated draft page.
-    porcelainPicker.hidden = true;
-    $('#providerPorcelainShadeOptions').innerHTML = catalog.porcelainShades.map(item => `<label class="porcelain-shade-choice porcelain-shade-${item.key}"><input type="radio" name="providerPorcelainShade" value="${item.key}" aria-label="${escapeHtml(item.label)}" ${item.key === porcelain.shade ? 'checked' : ''}><span class="porcelain-shade-disc" aria-hidden="true"></span><strong>${escapeHtml(item.label)}</strong>${item.recommended ? '<em>Рекомендуем</em>' : ''}</label>`).join('');
-    $('#providerPorcelainCharacterOptions').innerHTML = catalog.porcelainCharacters.map(item => `<label class="porcelain-option porcelain-art-${item.key}"><input type="radio" name="providerPorcelainCharacter" value="${item.key}" ${item.key === porcelain.character ? 'checked' : ''}><span class="porcelain-art" aria-hidden="true"><i></i><b></b></span><span class="porcelain-option-copy"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.tagline)}</small><span class="porcelain-mini-palette" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></span></label>`).join('');
-  }
   if (!providerThemeFilter) {
     providerThemeFilter = 'all';
   }
@@ -2840,7 +2843,7 @@ function renderDisplayPreferencesForm() {
   const scheduleFontStyle = form.querySelector(`input[name="scheduleFontStyle"][value="${displayPreferences.schedule_font_style}"]`);
   if (scheduleFontStyle) scheduleFontStyle.checked = true;
   const automaticBreakColorOptions = $('#automaticBreakColorOptions');
-  if (automaticBreakColorOptions) automaticBreakColorOptions.innerHTML = AUTOMATIC_BREAK_COLOR_KEYS.map(color => {
+  if (automaticBreakColorOptions && !automaticBreakColorOptions.childElementCount) automaticBreakColorOptions.innerHTML = AUTOMATIC_BREAK_COLOR_KEYS.map(color => {
     const label = color === 'neutral' ? 'Нежный серый' : color === 'theme' ? 'Цвет темы' : BOOKING_COLOR_LABELS[color];
     return `<label class="booking-color-option automatic-break-color-option color-${color}"><input type="radio" name="automaticBreakColor" value="${color}" aria-label="${label}" ${color === displayPreferences.automatic_break_color ? 'checked' : ''}><span aria-hidden="true"></span><small>${label}</small></label>`;
   }).join('');
@@ -2852,7 +2855,7 @@ function renderDisplayPreferencesForm() {
   if (customCardOptions) customCardOptions.hidden = displayPreferences.booking_card_density !== 'custom';
   const densityHint = $('#bookingCardDensityHint');
   if (densityHint) densityHint.textContent = displayPreferences.booking_card_density === 'detailed'
-    ? 'Телефон, метки и заметки видны сразу. Длинный текст ограничен двумя строками.'
+    ? 'Телефон, метки и отметка «Есть заметка». Текст заметки доступен в самой записи.'
     : displayPreferences.booking_card_density === 'custom'
     ? 'Отметьте только те данные, которые нужны вам в расписании.'
     : 'Время, услуга, клиент и одна важная метка. Остальное — после открытия.';
@@ -3034,21 +3037,15 @@ function displayPreferencesFromForm() {
   const roleNavigation={...displayPreferences.mobile_nav_by_role,[role]:$$('[data-mobile-nav-slot]').map(select=>select.value)};
   const visibleOrder=[...($('#providerRoleViewOrder')?.querySelectorAll('[data-role-view-order]')||[])].map(row=>row.dataset.roleViewOrder);
   const roleOrder={...displayPreferences.view_order_by_role,[role]:mergeVisibleRoleViewOrder(viewOrderForRole(role),roleNavigation[role],visibleOrder)};
+  const selected = name => $('#providerDisplayForm input[name="' + name + '"]:checked')?.value;
   return normalizeDisplayPreferences({
-    layout: $('#providerDisplayForm input[name="providerLayout"]:checked')?.value,
-    theme: $('#providerDisplayForm input[name="providerTheme"]:checked')?.value,
-    porcelain:{ shade:$('#providerDisplayForm input[name="providerPorcelainShade"]:checked')?.value, character:$('#providerDisplayForm input[name="providerPorcelainCharacter"]:checked')?.value },
-    color_mode: displayPreferences.color_mode,
-    text_scale: $('#providerDisplayForm input[name="providerTextScale"]:checked')?.value,
-    schedule_font_style:$('#providerDisplayForm input[name="scheduleFontStyle"]:checked')?.value,
-    break_color_default:displayPreferences.break_color_default,
-    automatic_break_color:$('#providerDisplayForm input[name="automaticBreakColor"]:checked')?.value || displayPreferences.automatic_break_color,
-    break_icons:displayPreferences.break_icons,
-    automatic_break_color_initial:displayPreferences.automatic_break_color_initial,
-    automatic_break_color_history:displayPreferences.automatic_break_color_history,
-    automatic_break_color_overrides:displayPreferences.automatic_break_color_overrides,
-    break_color_history:displayPreferences.break_color_history,
-    booking_card_density:$('#providerDisplayForm input[name="bookingCardDensity"]:checked')?.value,
+    ...displayPreferences,
+    layout:selected('providerLayout'),
+    theme:selected('providerTheme'),
+    text_scale:selected('providerTextScale'),
+    schedule_font_style:selected('scheduleFontStyle'),
+    automatic_break_color:selected('automaticBreakColor') || displayPreferences.automatic_break_color,
+    booking_card_density:selected('bookingCardDensity'),
     show_phone: $('#showBookingPhone').checked,
     show_visit_number: $('#showBookingVisitNumber').checked,
     show_client_type: $('#showBookingClientType').checked,
@@ -3057,12 +3054,10 @@ function displayPreferencesFromForm() {
     ios_transitions: $('#iosTransitionsEnabled').checked,
     mobile_nav: roleNavigation[activeProviderRole()] || displayPreferences.mobile_nav,
     mobile_nav_by_role:roleNavigation,
-    view_order_by_role:roleOrder,
-    analytics_goals:displayPreferences.analytics_goals,
-    analytics_goals_by_scope:displayPreferences.analytics_goals_by_scope
+    view_order_by_role:roleOrder
   });
 }
-function saveDisplayPreferences(next = displayPreferencesFromForm()) {
+function saveDisplayPreferences(next = displayPreferencesFromForm(), control = '') {
   const candidate = normalizeDisplayPreferences(next);
   if (candidate.automatic_break_color !== displayPreferences.automatic_break_color) {
     candidate.automatic_break_color_initial = displayPreferences.automatic_break_color_initial || displayPreferences.automatic_break_color;
@@ -3073,9 +3068,27 @@ function saveDisplayPreferences(next = displayPreferencesFromForm()) {
   displayPreferencesUpdatedAt = Math.max(Date.now(), displayPreferencesUpdatedAt + 1);
   displayPreferencesPending = true;
   persistLocalDisplayPreferences();
-  applyDisplayPreferences();
-  renderDisplayPreferencesForm();
-  renderBookings();
+  // A single radio change needs no rebuild of the navigation or the theme catalogue.
+  if (control === 'providerLayout') {
+    document.body.dataset.providerLayout = displayPreferences.layout;
+    const label = $('#providerAppearanceLayoutName');
+    if (label) label.textContent = PROVIDER_LAYOUT_LABELS[displayPreferences.layout];
+  } else if (control === 'scheduleFontStyle') {
+    document.body.dataset.scheduleFontStyle = displayPreferences.schedule_font_style;
+  } else if (control === 'providerTextScale') {
+    document.body.dataset.providerTextScale = displayPreferences.text_scale;
+  } else if (control === 'bookingCardDensity') {
+    document.body.dataset.bookingCardDensity = displayPreferences.booking_card_density;
+    renderDisplayPreferencesForm();
+  } else {
+    applyDisplayPreferences();
+    renderDisplayPreferencesForm();
+  }
+  if (control && $('#dashboard')?.dataset.activeView === 'settings') {
+    providerBookingViewRevisions.delete('bookings');
+  } else {
+    renderBookings();
+  }
   queueDisplayPreferencesSync();
 }
 function classifyVisitHistory(referenceTimestamp, completedTimestamps, currentCompleted = false) {
@@ -9555,7 +9568,7 @@ function renderTimeline(sourceItems) {
       : tightMobile && !block
       ? `<span class="timeline-booking-client-row"><small class="timeline-booking-client"><span class="timeline-mobile-time">${timeRangeMarkup}${mobileTimeline && duration === 40 ? '' : ' · '}</span><span class="timeline-client-name">${escapeHtml(item.client_name)}</span>${timelinePhoneMarkup}${notePresence ? '<span> · есть заметка</span>' : ''}</small></span>`
       : `<span class="timeline-booking-client-row"><small class="timeline-booking-client"><span class="timeline-mobile-time">${timeRangeMarkup}${block ? '' : ' · '}</span>${clientDetailsMarkup}</small></span>`;
-    const ariaDetails = displayPreferences.show_notes && note ? `${clientDetails}, заметка: ${note}` : clientDetails;
+    const ariaDetails = notePresence ? `${clientDetails}, есть заметка` : clientDetails;
     const highlightClasses = block ? '' : clientHighlightClasses(item.client_phone);
     const badgeDetails = block || !displayPreferences.show_client_labels ? '' : clientBadgeText(item.client_phone);
     const badgeMarkup = block || !displayPreferences.show_client_labels
@@ -9651,7 +9664,7 @@ function renderBookingList(items, emptyMessage = 'На выбранный пер
       : `data-open-booking="${escapeHtml(item.id)}"`;
     const actionLabel = item.automatic_break ? 'Открыть управление перерывом' : 'Открыть подробности';
     return `<article class="provider-booking status-${statusClass} color-${bookingColor(item)}${item.is_imported_history ? ' is-imported-history' : ''}${block ? ' is-schedule-block' : clientHighlightClasses(item.client_phone)}${item.automatic_break ? ` automatic-break${item.automatic_break_theme_color ? ' automatic-break-theme-color' : ''}` : ''}${item.id === recentlyCreatedBookingId ? ' booking-created-highlight' : ''}">
-      <button class="provider-booking-open" type="button" ${openAttributes} aria-label="${escapeHtml(fullTitle)}, с ${time} до ${endTime}, ${escapeHtml(details)}. ${actionLabel}">
+      <button class="provider-booking-open" type="button" ${openAttributes} aria-label="${escapeHtml(fullTitle)}, с ${time} до ${endTime}, ${escapeHtml(details)}${notePresence ? ', есть заметка' : ''}. ${actionLabel}">
         <span class="booking-time-column"><strong>${time}<small>до ${endTime}</small></strong><span>${dateFormat.format(itemDate)}</span></span>
         <span class="booking-main"><span class="provider-booking-top"><h3>${escapeHtml(title)}</h3></span>
         ${block ? `<span class="provider-booking-client-line"><span class="booking-break-origin">${breakOrigin}</span></span>` : `<span class="provider-booking-client-line"><span class="booking-client-name-row"><strong>${escapeHtml(item.client_name)}</strong>${displayPreferences.show_client_labels ? clientBadgeMarkup(item.client_phone, { limit:1, showLabels:mobileList }) : ''}</span>${displayPreferences.show_phone ? `<span class="provider-booking-phone">${phone}</span>` : ''}</span>`}
@@ -13357,7 +13370,7 @@ function calendarOverviewBookingMarkup(item, compact, visits) {
   const badgeText = block || !displayPreferences.show_client_labels ? '' : clientBadgeText(item.client_phone);
   const badgeMarkup = block || !displayPreferences.show_client_labels ? '' : clientBadgeMarkup(item.client_phone, { limit:1, showLabels:true });
   const importedText = item.is_imported_history ? 'Импортировано, только просмотр' : '';
-  const details = [fullTitle, client, time, visitText, badgeText, importedText, displayPreferences.show_notes && rawNote ? `заметка: ${rawNote}` : rawNote ? 'есть заметка' : ''].filter(Boolean).join(', ');
+  const details = [fullTitle, client, time, visitText, badgeText, importedText, notePresence ? 'есть заметка' : ''].filter(Boolean).join(', ');
   const cardDetails = compact ? '' : `<span class="calendar-overview-booking-details">
     <span class="calendar-overview-client-row"><b>${escapeHtml(client)}${item.is_imported_history ? ' · Импортировано' : ''}</b>${badgeMarkup}</span>
     ${phone ? `<small class="calendar-overview-phone">${escapeHtml(phone)}</small>` : ''}
@@ -19536,6 +19549,7 @@ function organizationFeatureOptions() {
     getSessionGeneration: () => sessionGeneration,
     sessionIsCurrent,
     applyWriteAvailability,
+    canWritePlan:()=>writesAllowed&&navigator.onLine,
     requestConfirmation:requestProviderConfirmation,
     onIssued:()=>clientCertificateController?.reload()
   };
@@ -20724,6 +20738,11 @@ function handleDisplayPreferencesChange(event) {
   if(event.target.matches('input[name="providerTheme"]')) {
     const selectedTheme = window.MinutaThemeCatalog.theme(event.target.value);
     displayPreferences = normalizeDisplayPreferences({ ...displayPreferences, color_mode:selectedTheme.palette.dark ? 'dark' : 'light' });
+  }
+  const field = { providerLayout:'layout', providerTextScale:'text_scale', scheduleFontStyle:'schedule_font_style', bookingCardDensity:'booking_card_density' }[event.target.name];
+  if (field) {
+    saveDisplayPreferences({ ...displayPreferences, [field]:event.target.value }, event.target.name);
+    return;
   }
   saveDisplayPreferences();
 }

@@ -777,3 +777,20 @@
     padding: 13px 14px !important;
   }
 }
+
+/* The desktop sidebars can leave less room than a phone for the tariff. */
+@media (min-width: 761px) {
+  #subscriptionSettingsCard {
+    container: tariff / inline-size;
+  }
+  @container tariff (max-width: 685px) {
+    .subscription-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .subscription-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .subscription-footnote { grid-template-columns: minmax(0, 1fr); }
+  }
+  @container tariff (max-width: 440px) {
+    .subscription-plan-grid, .subscription-feature-grid { grid-template-columns: minmax(0, 1fr); }
+    .subscription-settings-head { grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+    .subscription-settings-head .subscription-trial-badge { grid-column: 1 / -1; justify-self: start; }
+  }
+}

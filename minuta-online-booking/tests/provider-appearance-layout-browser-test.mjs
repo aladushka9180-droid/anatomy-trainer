@@ -27,6 +27,7 @@ ${between('const BOOKING_COLOR_KEYS =','const BOOKING_COLOR_DEFAULT =')}
 let providerThemeFilter='', displayPreferencesUpdatedAt=0, displayPreferencesPending=false;
 let displayPreferences={theme:'pink-porcelain',layout:'capsule',color_mode:'light',text_scale:'default',schedule_font_style:'current',porcelain:{shade:'gentle-pink',character:'petal'},automatic_break_color:'neutral',booking_card_density:'custom',show_phone:true,show_visit_number:true,show_client_type:true,show_client_labels:true,show_notes:true,ios_transitions:true};
 const organizationController=null, PROVIDER_MOBILE_NAV_ITEMS=[];
+const providerBookingViewRevisions = new Map([['bookings', 1]]);
 const activeProviderRole=()=> 'specialist', editedProviderRole=activeProviderRole;
 const navigationForRole=()=>[],viewOrderForRole=()=>[],mergeVisibleRoleViewOrder=()=>[];
 const renderMobileNavigationPreview=()=>{},renderBookings=()=>{};
@@ -117,6 +118,7 @@ async function run(){
       await form.locator('.provider-schedule-preferences>summary').click();
       await form.locator('label:has(input[name="scheduleFontStyle"][value="refined"])').click();
       assert.equal(await page.evaluate(()=>window.fixtureSaved.schedule_font_style),'refined');
+      assert.equal(await page.evaluate(()=>providerBookingViewRevisions.has('bookings')),false);
       await form.locator('label:has(input[name="automaticBreakColor"][value="theme"])').click();
       assert.equal(await page.evaluate(()=>window.fixtureSaved.automatic_break_color),'theme');
       await form.locator('#showBookingNotes').uncheck();

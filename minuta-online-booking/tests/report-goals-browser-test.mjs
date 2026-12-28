@@ -10,21 +10,23 @@ function declaration(name) {
   assert.ok(start >= 0, name);
   return source.slice(start, source.indexOf('\n}', start) + 2);
 }
-const functions = ['displayPreferencesServerSnapshot', 'queueDisplayPreferencesSync', 'reportGoalsScopeKey', 'reportGoals', 'renderReportGoalsForm', 'reportGoalsFormValues', 'reportGoalsDirty', 'requestCloseReportGoals', 'openReportGoals', 'saveReportGoals'];
+const functions = ['resetDisplaySyncStatus', 'restoreDisplayPreferences', 'normalizeDisplayPreferencesRecord', 'resolveDisplayPreferenceRecords', 'displayPreferencesServerSnapshot', 'queueDisplayPreferencesSync', 'reportGoalsScopeKey', 'reportGoals', 'renderReportGoalsForm', 'reportGoalsFormValues', 'reportGoalsDirty', 'requestCloseReportGoals', 'openReportGoals', 'saveReportGoals'];
 const handlers = source.slice(source.indexOf("$('#reportGoalsForm')?.addEventListener('submit'"), source.indexOf("$('#installAppButton').addEventListener", source.indexOf("$('#reportGoalsForm')?.addEventListener('submit'")));
 const script = `
   const $ = selector => document.querySelector(selector);
   let currentUser = { id:'synthetic-user' }, reportDataSource = 'own', displayPreferences = { analytics_goals:{ revenue_rub:0, utilization_percent:70, repeat_percent:35, cancellation_percent:10 }, analytics_goals_by_scope:{} };
   let displayPreferencesUpdatedAt = 0, displayPreferencesPending = false, displayPreferencesSaveTimer = null, displayPreferencesSaveRevision = 0;
+  let displayPreferencesWrite = Promise.resolve();
   let reportGoalsOriginalValues = null;
   const DEFAULT_DISPLAY_PREFERENCES = { analytics_goals:{ revenue_rub:0, utilization_percent:70, repeat_percent:35, cancellation_percent:10 } };
   const reportOrganizationId = () => 'synthetic-org';
   const normalizeAnalyticsGoals = goals => ({...DEFAULT_DISPLAY_PREFERENCES.analytics_goals, ...goals});
   const normalizeDisplayPreferences = preferences => preferences;
   const persistLocalDisplayPreferences = () => {};
+  const loadLocalDisplayPreferences = id => id === 'other' ? {exists:false} : {exists:true,updatedAt:displayPreferencesUpdatedAt,preferences:displayPreferences};
   const renderAnalytics = () => {};
   const displayPreferencesEqual = (a,b) => JSON.stringify(a.analytics_goals_by_scope) === JSON.stringify(b.analytics_goals_by_scope);
-  const db = { auth:{ updateUser:async () => ({data:{user:currentUser},error:null}) } };
+  const db = { auth:{ updateUser:async ({data}) => ({data:{user:{...currentUser,user_metadata:data}},error:null}) } };
   ${functions.map(declaration).join('\n')}
   ${handlers}
   document.addEventListener('click', event => {
@@ -83,6 +85,16 @@ try {
     await page.locator('#reportGoalsDialog').waitFor({state:'hidden'});
     await page.waitForFunction(() => document.querySelector('#reportGoalsSyncStatus')?.textContent?.includes('синхронизация не удалась'));
     assert.equal(await page.locator('#reportGoalsSyncStatus').isVisible(), true, 'Failed sync status is hidden');
+    const restored = await page.evaluate(() => {
+      const nav = document.createElement('p');
+      nav.id = 'providerNavigationStatus';
+      nav.textContent = 'Сохранено в аккаунте';
+      document.body.append(nav);
+      currentUser = { id:'other', user_metadata:{} };
+      restoreDisplayPreferences(currentUser);
+      return [displayPreferencesPending, $('#providerDisplayStatus').textContent, nav.textContent, $('#reportGoalsSyncStatus').hidden];
+    });
+    assert.deepEqual(restored, [false, 'Автосохранение включено', 'Автосохранение включено', true]);
     assert.deepEqual(errors, []);
     console.log(`PASS ${width}px: dirty goals protected and sync result remains visible`);
     await context.close();

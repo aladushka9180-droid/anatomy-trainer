@@ -5,10 +5,24 @@
   const people=n=>{const a=Math.abs(Number(n))%100,b=a%10;return a>10&&a<20||b!==1?'специалистов':'специалиста';};
   const places=n=>{const a=Math.abs(Number(n))%100,b=a%10;return a>10&&a<20||b!==1?'филиалов':'филиала';};
   let schemaUnavailable=false;
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  const date=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  function validState(data){
+    const {plans,mode,revision,staff_used,locations_used,allowed}=data;
+    if(!count(revision)||!count(staff_used)||!count(locations_used)||typeof allowed!=='boolean')return false;
+    if(!Array.isArray(plans)||!plans.length||!plans.every(p=>p&&typeof p.plan==='string'&&p.plan.trim()
+      &&typeof p.title==='string'&&p.title.trim()&&count(p.staff_limit)&&p.staff_limit>0
+      &&(p.location_limit===null||(count(p.location_limit)&&p.location_limit>0))))return false;
+    if(mode==='free')return revision===0&&data.plan===null&&allowed;
+    const plan=plans.find(p=>p.plan===data.plan);
+    return (mode==='licensed'||mode==='expired')&&revision>0&&plan&&plan.title===data.plan_title
+      &&plan.staff_limit===data.staff_limit&&plan.location_limit===data.location_limit
+      &&date(data.started_on)&&date(data.until_at)&&data.started_on<data.until_at;
+  }
 
-  function createController({db,$,requireWrites,requestConfirmation,getCurrentUser,getSessionGeneration}){
-    let bound=false,disposed=false,doc=null,panel=null,statusEl=null,stateEl=null,usageEl=null,form=null,select=null,submitBtn=null,renewBtn=null,retryBtn=null,reloadBtn=null;
-    let active='',epoch=0,organization=null,model=null,pending=null,busy=false;
+  function createController({db,$,requireWrites,canWritePlan,requestConfirmation,getCurrentUser,getSessionGeneration}){
+    let bound=false,disposed=false,doc=null,panel=null,summary=null,note=null,statusEl=null,stateEl=null,usageEl=null,form=null,select=null,submitBtn=null,renewBtn=null,retryBtn=null,reloadBtn=null;
+    let active='',epoch=0,organization=null,model=null,pending=null,busy=false,minRevision=0;
     const key=()=>{const o=organization,u=getCurrentUser?.();return o?.id&&u?.id?JSON.stringify([o.id,u.id,getSessionGeneration?.(),o.current_role]):'';};
     const current=(snapshot,version)=>!disposed&&active===snapshot&&epoch===version&&key()===snapshot;
     const canWrite=()=>{try{return requireWrites()!==false;}catch{return false;}};
@@ -18,7 +32,8 @@
 
     function lock(){
       if(!bound)return;
-      const allowed=canWrite(),frozen=busy||Boolean(pending),m=model;
+      const m=model,frozen=busy||Boolean(pending);
+      const allowed=Boolean(m)&&!frozen&&Boolean(getCurrentUser?.()?.id)&&(canWritePlan?canWritePlan():canWrite());
       select.disabled=frozen||!allowed;
       submitBtn.disabled=frozen||!allowed||Boolean(m&&m.mode==='licensed'&&select.value===m.plan);
       submitBtn.textContent=m&&m.mode!=='free'?'Сменить тариф':'Начать тестовый период';
@@ -54,7 +69,22 @@
       lock();
     }
 
-    async function load(successMessage=''){
+    function clearState(){
+      model=null;
+      select.replaceChildren();
+      stateEl.replaceChildren();
+      usageEl.textContent='';
+    }
+
+    function hidePanel(){
+      clearState();
+      pending=null;
+      panel.hidden=true;
+      panel.open=false;
+      statusEl.textContent='';
+    }
+
+    async function load(receipt=null){
       if(!bound||disposed||!active||!organization?.id||schemaUnavailable||busy)return;
       const snapshot=active,version=epoch,orgId=organization.id;
       busy=true;lock();statusEl.textContent='Загружаем состояние тарифа…';
@@ -62,16 +92,34 @@
         const r=await db.rpc('get_minuta_org_plan_state_v233',{p_organization:orgId});
         if(!current(snapshot,version))return;
         if(r.error){
-          if(missing(r.error)){schemaUnavailable=true;model=null;panel.hidden=true;panel.open=false;statusEl.textContent='';return;}
+          if(missing(r.error)){schemaUnavailable=true;hidePanel();return;}
           throw Error('plan_state_failed');
         }
         const data=r.data;
-        if(!data||data.organization_id!==orgId||!['free','licensed','expired'].includes(data.mode)||!Array.isArray(data.plans))throw Error('invalid_plan_state');
+        if(!data||data.organization_id!==orgId)throw Error('invalid_plan_scope');
+        if(data.contour===false){hidePanel();return;}
+        if(data.contour!==true)throw Error('invalid_plan_contour');
+        if(!validState(data)||data.revision<minRevision||(receipt&&data.revision===receipt.revision&&data.plan!==receipt.plan))throw Error('invalid_plan_state');
+        const advanced=pending&&data.revision!==pending.p_expected_revision;
+        if(advanced)pending=null;
+        minRevision=data.revision;
         model=data;
-        if(data.contour!==true){panel.hidden=true;panel.open=false;statusEl.textContent='';return;}
-        panel.hidden=false;render();statusEl.textContent=successMessage;
+        summary.textContent='Тариф в тестовом контуре';
+        note.hidden=false;
+        panel.hidden=false;
+        render();
+        statusEl.textContent=advanced||(receipt&&data.revision!==receipt.revision)
+          ?'Состояние тарифа изменилось. Проверьте текущие условия.'
+          :receipt?'Тариф обновлён (тестовая квитанция).':'';
+        return data;
       }catch{
-        if(current(snapshot,version)){panel.hidden=false;statusEl.textContent='Состояние тарифа не загрузилось. Повторите.';}
+        if(current(snapshot,version)){
+          clearState();
+          summary.textContent='Состояние тарифа';
+          note.hidden=true;
+          panel.hidden=false;
+          statusEl.textContent='Состояние тарифа не загрузилось. Повторите.';
+        }
       }finally{
         if(current(snapshot,version)){busy=false;lock();}
       }
@@ -82,32 +130,42 @@
       if(!canWrite()){statusEl.textContent='Изменения сейчас недоступны.';return;}
       const snapshot=active,version=epoch;
       pending=intent;busy=true;lock();statusEl.textContent='Сохраняем изменение тарифа…';
-      let succeeded=false;
+      let receipt=null;
       try{
         const r=await db.rpc('change_minuta_org_plan_v233',intent);
         if(!current(snapshot,version))return;
         if(r.error){
-          if(missing(r.error)){schemaUnavailable=true;pending=null;panel.hidden=true;panel.open=false;statusEl.textContent='';return;}
+          if(missing(r.error)){schemaUnavailable=true;hidePanel();return;}
           const code=String(r.error.code||''),message=String(r.error.message||'');
-          if(message==='test_contour_required'){pending=null;panel.hidden=true;panel.open=false;statusEl.textContent='';return;}
-          if(code==='42501'){pending=null;statusEl.textContent='Недостаточно прав для изменения тарифа.';}
+          if(message==='test_contour_required'){hidePanel();return;}
+          if(code==='42501'){pending=null;clearState();statusEl.textContent='Недостаточно прав для изменения тарифа.';}
           else if(code==='22023'){pending=null;statusEl.textContent='Действие недоступно для текущего тарифа. Обновите состояние.';}
-          else if(code==='40001'){pending=null;statusEl.textContent='Тариф уже изменился. Обновите состояние и повторите.';}
+          else if(code==='40001'){pending=null;clearState();minRevision=intent.p_expected_revision+1;statusEl.textContent='Тариф уже изменился. Обновите состояние и повторите.';}
           else if(code==='23514'||/plan_capacity_exceeded|plan_limit_exceeded/.test(message)){pending=null;statusEl.textContent='Текущий состав организации не помещается в выбранный тариф. Сократите специалистов или филиалы.';}
           else if(code==='23505'){pending=null;statusEl.textContent='Запрос уже использован с другими данными. Обновите состояние.';}
           else statusEl.textContent='Изменение не подтверждено. Повторите это же действие.';
           return;
         }
         const d=r.data;
-        if(!(d&&d.ok===true&&d.organization_id===intent.p_organization&&d.plan===intent.p_plan&&d.command===intent.p_command&&Number.isInteger(d.revision)))throw Error('invalid_receipt');
-        pending=null;succeeded=true;
+        if(!(d&&d.ok===true&&d.organization_id===intent.p_organization&&d.plan===intent.p_plan&&d.command===intent.p_command&&d.revision===intent.p_expected_revision+1))throw Error('invalid_receipt');
+        pending=null;minRevision=d.revision;receipt=d;
       }catch{
         if(current(snapshot,version))statusEl.textContent='Изменение не подтверждено. Повторите это же действие.';
       }finally{
         if(current(snapshot,version)){
           busy=false;lock();
-          if(succeeded)void load('Тариф обновлён (тестовая квитанция).');
+          if(receipt)void load(receipt);
         }
+      }
+    }
+
+    async function retry(){
+      if(!pending||busy||active!==key())return;
+      const snapshot=active,version=epoch,intent=pending;
+      // A lost receipt may already have advanced the plan in this or another tab.
+      const fresh=await load();
+      if(fresh&&current(snapshot,version)&&pending===intent&&fresh.revision===intent.p_expected_revision){
+        await write(intent);
       }
     }
 
@@ -122,7 +180,11 @@
       try{ok=await requestConfirmation({title:'Изменить тариф в тестовом контуре?',message,confirmLabel:'Подтвердить',cancelLabel:'Отмена'});}
       catch{if(current(snapshot,version))statusEl.textContent='Подтверждение не открылось. Повторите действие.';}
       finally{if(current(snapshot,version)){busy=false;lock();}}
-      if(!ok||!current(snapshot,version))return;
+      if(!current(snapshot,version))return;
+      if(!ok){
+        if(panel.open)(command==='renew'?renewBtn:submitBtn).focus?.();
+        return;
+      }
       const intent=Object.freeze({p_organization:organization.id,p_request:crypto.randomUUID(),p_command:command,p_plan:plan,p_expected_revision:model.revision});
       void write(intent);
     }
@@ -151,7 +213,8 @@
       doc=host.ownerDocument;
       panel=make(doc,'details','',{class:'minuta-four-tool organization-create org-plan-license'});
       panel.hidden=true;
-      panel.append(make(doc,'summary','Тариф в тестовом контуре'));
+      summary=make(doc,'summary','Тариф в тестовом контуре');
+      panel.append(summary);
       statusEl=make(doc,'p','',{role:'status'});
       stateEl=make(doc,'div','',{class:'org-plan-license-state'});
       usageEl=make(doc,'p','',{class:'org-plan-license-usage'});
@@ -163,19 +226,20 @@
       renewBtn=make(doc,'button','Продлить на месяц',{type:'button',class:'secondary-button'});
       retryBtn=make(doc,'button','Повторить изменение',{type:'button',class:'secondary-button'});
       reloadBtn=make(doc,'button','Обновить состояние',{type:'button',class:'secondary-button'});
-      panel.append(statusEl,stateEl,usageEl,form,renewBtn,make(doc,'p','Тестовый режим: оплата не взимается, подтверждение — тестовая квитанция.',{class:'org-plan-license-note'}),retryBtn,reloadBtn);
+      note=make(doc,'p','Тестовый режим: оплата не взимается, подтверждение — тестовая квитанция.',{class:'org-plan-license-note'});
+      panel.append(statusEl,stateEl,usageEl,form,renewBtn,note,retryBtn,reloadBtn);
       host.append(panel);
       bound=true;
       select.addEventListener('change',lock);
       form.addEventListener('submit',onSubmit);
       renewBtn.addEventListener('click',onRenew);
-      retryBtn.addEventListener('click',()=>void write());
+      retryBtn.addEventListener('click',()=>void retry());
       reloadBtn.addEventListener('click',()=>void load());
       lock();
     }
 
     function reset(){
-      epoch++;active='';model=null;pending=null;busy=false;
+      epoch++;active='';model=null;pending=null;busy=false;minRevision=0;
       if(select)select.replaceChildren();
       if(stateEl)stateEl.replaceChildren();
       if(usageEl)usageEl.textContent='';
@@ -190,6 +254,10 @@
       const roleOk=['owner','admin'].includes(org?.current_role);
       if(next!==active){reset();active=next;}
       organization=org||null;
+      // The host hides the entire section on reset. Restore the public pricing
+      // card on return even if the test panel is unavailable for this role.
+      const card=$('#subscriptionSettingsCard');
+      if(active&&card)card.hidden=false;
       if(!active||!roleOk||schemaUnavailable){panel.hidden=true;return;}
       if(!model&&!busy)await load();
     }

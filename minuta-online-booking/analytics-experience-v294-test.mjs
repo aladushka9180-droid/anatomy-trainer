@@ -19,8 +19,21 @@ assert.match(provider, /let reportPeriod = 'last30'/, 'Последние 30 д�
 assert.match(provider, /period === 'last30'[\s\S]*29 \* 86400000/, 'Период 30 дней должен включать сегодня и предыдущие 29 дней');
 assert.match(html, /id="reportGoalsDialog"[\s\S]*id="reportGoalRevenue"[\s\S]*id="reportGoalUtilization"[\s\S]*id="reportGoalRepeat"[\s\S]*id="reportGoalCancellation"/, 'Цели бизнеса собраны не полностью');
 assert.match(provider, /function normalizeAnalyticsGoals[\s\S]*revenue_rub[\s\S]*utilization_percent[\s\S]*repeat_percent[\s\S]*cancellation_percent/, 'Цели не нормализуются перед сохранением');
-assert.match(provider, /analytics_goals:displayPreferences\.analytics_goals/, 'Изменение оформления может стереть цели статистики');
-assert.match(provider, /analytics_goals_by_scope:displayPreferences\.analytics_goals_by_scope/, 'Цели организаций могут стереться при изменении оформления');
+// Exercise the actual form projection, including fields that have no visible inputs.
+const formSource=provider.slice(provider.indexOf('function displayPreferencesFromForm()'),provider.indexOf('function saveDisplayPreferences('));
+const preferences={
+  analytics_goals:{revenue_rub:42000},
+  analytics_goals_by_scope:{personal:{repeat_percent:60},team:{utilization_percent:75}},
+  team_calendar_enabled:true, mobile_nav_by_role:{},view_order_by_role:{}
+};
+const project=new Function('displayPreferences','$','$$','editedProviderRole','viewOrderForRole',
+  'mergeVisibleRoleViewOrder','activeProviderRole','normalizeDisplayPreferences',
+  formSource+'\nreturn displayPreferencesFromForm();');
+const projected=project(structuredClone(preferences),()=>({checked:true,value:'soft',querySelectorAll:()=>[]}),
+  ()=>[],()=> 'owner',()=>[],()=>[],()=> 'owner',x=>x);
+assert.deepEqual(projected.analytics_goals, preferences.analytics_goals, 'Оформление должно сохранять цели статистики');
+assert.deepEqual(projected.analytics_goals_by_scope, preferences.analytics_goals_by_scope, 'Оформление должно сохранять цели для каждого режима');
+assert.equal(projected.team_calendar_enabled, true, 'Оформление должно сохранять командный календарь');
 assert.match(provider, /function reportGoalsScopeKey[\s\S]*organization:/, 'Цели статистики не изолированы по организации');
 assert.match(provider, /weekdaySamples[\s\S]*pipeline[\s\S]*confidence/, 'Прогноз не учитывает дни недели, будущие записи и уверенность');
 assert.match(provider, /function reportHeatmapAvailability[\s\S]*function renderReportHeatmap[\s\S]*bookedMinutes[\s\S]*percentages/, 'Тепловая карта не нормализуется по доступному времени');

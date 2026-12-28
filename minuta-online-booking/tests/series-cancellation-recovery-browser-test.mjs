@@ -34,7 +34,7 @@ function listenerContaining(startText, marker) {
   return source.slice(start, end + 4);
 }
 const functions = ['openBookingSeriesCancellation', 'cancelBookingSeries', 'closeBookingSheet',
-  'resetClientProfileDialogs', 'closeClientProfileDialogs', 'clearClientBlockAccess', 'closeClientBlockConfirmation',
+  'resetDisplaySyncStatus', 'resetClientProfileDialogs', 'closeClientProfileDialogs', 'clearClientBlockAccess', 'closeClientBlockConfirmation',
   'sessionIsCurrent', 'requireWrites', 'applyWriteAvailability', 'bookingOutcome',
   'actionableSeriesBookings', 'seriesBookingCountLabel', 'bookingSeriesScopeMarkup',
   'seriesRpcErrorMessage', 'showFormError', 'clearFormError', 'escapeHtml'];

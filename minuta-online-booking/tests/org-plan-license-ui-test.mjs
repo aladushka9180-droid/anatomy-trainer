@@ -6,7 +6,10 @@ const plain = v => JSON.parse(JSON.stringify(v));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flood = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
 function load() {
-  const context = vm.createContext({ window:{}, URL, crypto:{ randomUUID:() => '10000000-0000-4000-8000-000000000001' } });
+  let requestNumber = 0;
+  const context = vm.createContext({ window:{}, URL, crypto:{
+    randomUUID:() => '10000000-0000-4000-8000-' + String(++requestNumber).padStart(12,'0')
+  } });
   vm.runInContext(source, context);
   return context.window.MinutaOrgPlanLicenseUI;
 }
@@ -100,7 +103,7 @@ function fixture(opt = {}) {
   assert.equal(f.submit.textContent, 'Сменить тариф'); assert.equal(f.button('Продлить на месяц').hidden, false);
   assert.equal(f.submit.disabled, true, 'the current plan cannot be submitted as a change');
 
-  // Change with a lost response keeps the frozen intent; retry sends exactly the same request.
+  // Lost response: a fresh read already sees the change, so do not resend.
   writeResult = { error:{ message:'transport' } };
   f.select.value = 'team'; f.select.listeners.change();
   assert.equal(f.submit.disabled, false);
@@ -109,12 +112,13 @@ function fixture(opt = {}) {
   const retry = f.button('Повторить изменение'); assert.equal(retry.hidden, false);
   f.select.value = 'business'; f.select.listeners.change();
   assert.equal(f.select.disabled, true, 'pending retry freezes the form'); assert.equal(f.submit.disabled, true);
-  assert.deepEqual(plain(f.writes()[1].params), { p_organization:'org-1', p_request:'10000000-0000-4000-8000-000000000001', p_command:'change', p_plan:'team', p_expected_revision:1 });
+  assert.deepEqual(plain(f.writes()[1].params), { p_organization:'org-1', p_request:'10000000-0000-4000-8000-000000000002', p_command:'change', p_plan:'team', p_expected_revision:1 });
   model = licensedState('org-1', 'team', 2);
   writeResult = { data:{ ok:true, organization_id:'org-1', command:'change', plan:'team', started_on:'2026-12-22', until_at:'2027-01-22', revision:2 } };
   retry.listeners.click(); await flood();
-  assert.equal(f.writes().length, 3); assert.deepEqual(f.writes()[2].params, f.writes()[1].params, 'retry sends the exact frozen intent');
-  assert.equal(f.status(), 'Тариф обновлён (тестовая квитанция).'); assert.equal(retry.hidden, true);
+  assert.equal(f.reads().length, 3);
+  assert.equal(f.writes().length, 2, 'advanced revision must not be written again');
+  assert.match(f.status(), /Состояние тарифа изменилось/); assert.equal(retry.hidden, true);
   assert.match(f.state(), /Тариф «Команда»: с 2026-12-22 до 2027-01-22/);
 
   // Definitive refusals clear the pending intent and explain the reason.
@@ -132,7 +136,46 @@ function fixture(opt = {}) {
     await f.form.listeners.submit({ preventDefault() {} }); await flood();
     assert.equal(f.status(), text); assert.equal(f.panel.hidden, hides, 'panel visibility for ' + code);
     assert.equal(f.button('Повторить изменение').hidden, true, 'definitive refusal clears pending for ' + code);
+    if(code==='40001'||code==='42501'){
+      assert.equal(f.form.hidden,true);
+      if(code==='40001'){
+        f.button('Обновить состояние').listeners.click(); await flood();
+        assert.equal(f.form.hidden,true,'conflict requires a newer revision');
+      }
+      model=licensedState('org-1','team',3);
+      f.button('Обновить состояние').listeners.click(); await flood();
+      assert.equal(f.form.hidden,false);
+    }
   }
+}
+
+{
+  // Lost ACK: a malformed read must neither revoke the contour nor forget the request ID.
+  let response = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? response : { error:{message:'lost'} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  const retry = f.button('Повторить изменение');
+  const first = f.writes()[0].params;
+  for(const data of [{organization_id:'org-1'}, ...[null,0,1,'false','true',{}].map(contour=>({...freeState('org-1').data,contour}))]){
+    response={data};
+    retry.listeners.click(); await flood();
+    assert.equal(f.panel.hidden,false,'missing or malformed contour must preserve recovery');
+    assert.match(f.status(),/не загрузилось/);
+    assert.equal(retry.hidden,false);
+    assert.equal(f.form.hidden,true);
+    assert.equal(f.writes().length,1);
+  }
+  response=freeState('org-1');
+  retry.listeners.click(); await flood();
+  assert.equal(f.confirmations.length,1);
+  assert.equal(f.writes().length,2);
+  assert.equal(f.writes()[1].params,first,'retry uses the original frozen request, including its UUID');
+  response={data:{organization_id:'org-1',contour:false}};
+  retry.listeners.click(); await flood();
+  assert.equal(f.panel.hidden,true);
+  assert.equal(retry.hidden,true);
+  assert.equal(f.writes().length,2);
 }
 
 {
@@ -150,11 +193,74 @@ function fixture(opt = {}) {
   // A late contour flag from the server is required on every response: absent contour is not enough.
   state = freeState('real-org'); delete state.data.contour;
   await f.button('Обновить состояние').listeners.click(); await flood();
-  assert.equal(f.panel.hidden, true, 'missing contour flag keeps the card hidden');
+  assert.match(f.status(), /не загрузилось/);
+  assert.equal(f.form.hidden, true, 'a missing contour never enables test actions');
+  assert.equal(f.button('Повторить изменение').hidden, true);
   state = licensedState('real-org', 'team', 2, { contour:false, mode:'expired', allowed:true });
   await f.button('Обновить состояние').listeners.click(); await flood();
   assert.equal(f.panel.hidden, true, 'even a returned expired state never renders outside the contour');
   assert.equal(f.writes().length, 0);
+}
+
+{
+  // A read failure alone does not establish that the account is in the test contour.
+  let response = { error:{code:'503'} };
+  const f = fixture({ handler:()=>response });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  assert.equal(f.panel.children[0].textContent,'Состояние тарифа');
+  const note = f.panel.children.find(n=>n.attributes.class==='org-plan-license-note');
+  assert.equal(note.hidden,true);
+  response = freeState('org-1');
+  f.button('Обновить состояние').listeners.click(); await flood();
+  assert.equal(f.panel.children[0].textContent,'Тариф в тестовом контуре');
+  assert.equal(note.hidden,false);
+}
+
+{
+  // If the original command did not run, retry only after a successful read.
+  let response = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? response : { error:{message:'lost'} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  const retry = f.button('Повторить изменение');
+  response = { error:{code:'503'} };
+  retry.listeners.click(); await flood();
+  assert.equal(f.writes().length, 1);
+  assert.equal(retry.hidden, false);
+  response = freeState('org-1');
+  retry.listeners.click(); retry.listeners.click(); await flood();
+  assert.deepEqual(f.calls.map(c=>c.name.split('_')[0]), ['get','change','get','get','change']);
+  assert.deepEqual(f.writes()[1].params, f.writes()[0].params);
+}
+
+{
+  // Reject partial, stale and cross-scope reads, including after a valid receipt.
+  let result = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? result :
+    { data:{ok:true,organization_id:'org-1',plan:'master',command:'start',revision:1} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  assert.doesNotMatch(f.status(), /обновлён/);
+  assert.equal(f.form.hidden, true);
+  const read = async value => {
+    result = value;
+    f.button('Обновить состояние').listeners.click(); await flood();
+  };
+  await read(licensedState('org-1', 'team', 3));
+  assert.match(f.state(), /Команда/);
+  for (const bad of [{error:{code:'503'}}, {data:null}, licensedState('other','master',4),
+      licensedState('org-1','team',4,{staff_used:-1}), licensedState('org-1','master',2),
+      licensedState('org-1','team',4,{until_at:undefined}), licensedState('org-1','team',4,{plans:[]})]) {
+    await read(bad);
+    assert.match(f.status(), /не загрузилось/);
+    assert.equal(f.state(), ''); assert.equal(f.usage(), '');
+    assert.equal(f.form.hidden, true); assert.equal(f.button('Продлить на месяц').hidden, true);
+    await f.button('Продлить на месяц').listeners.click();
+    assert.equal(f.confirmations.length, 1);
+  }
+  await read(licensedState('org-1', 'business', 4));
+  assert.match(f.state(), /Бизнес/);
+  assert.equal(f.form.hidden, false);
 }
 
 {
