@@ -16825,7 +16825,7 @@ async function addService(event) {
   try {
     const {data:createdService,error}=await db.from('services').insert({ performer_id: currentUser.id, name, price_rub: Math.round(price), duration_minutes: duration, active: true }).select('id').single();
     if(!ok())return;
-    if(error)return showFormError('#serviceError',serviceCreateErrorMessage(error));
+    if (error) return showFormError('#serviceError', serviceCreateErrorMessage(error));
     try {
       await persistServiceWithPublicCard({ serviceId:createdService.id,name,duration,price,active:true,prefix:'create',ok });
     } catch {
