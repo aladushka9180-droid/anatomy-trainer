@@ -233,3 +233,17 @@ body.provider-body[data-provider-theme="pink-porcelain"] #dashboard #certificate
   #certificateDesignerPanel [data-paper-view] { --paper-height:168px; grid-column:1; grid-row:1/3; justify-self:end; }
   #certificateDesignerPanel .certificate-layout:has([data-design]:not([hidden])) [data-paper-view] { --paper-height:clamp(250px,39dvh,390px); }
 }
+
+/* Use the panel gutters on phones. Keep zoom inside a fixed, proportional viewport. */
+@media (max-width:600px) {
+  #certificateDesignerPanel .certificate-layout .certificate-preview:has([data-canvas]:not([hidden])) {
+    display:flex; margin-inline:-18px; padding-inline:3px; gap:8px;
+  }
+  #certificateDesignerPanel .certificate-layout .certificate-preview:has([data-canvas]:not([hidden])) figcaption {
+    flex-direction:row; align-items:center; align-self:center; width:calc(100% - 30px);
+  }
+  #certificateDesignerPanel .certificate-layout .certificate-preview:has([data-canvas]:not([hidden])) [data-paper-view] {
+    width:100%; aspect-ratio:var(--ratio,1); max-height:none; flex:none;
+  }
+  #certificateDesignerPanel .certificate-preview [data-paper-caption] { align-self:center; }
+}
