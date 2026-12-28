@@ -11,14 +11,15 @@ try{
   await page.locator('body').evaluate((el,t)=>el.dataset.providerTheme=t,theme);
   for(const width of [390,760,1440]){
    await page.setViewportSize({width,height:950});
-   const geometry=await page.evaluate(()=>{const r=s=>document.querySelector(s).getBoundingClientRect().toJSON();return {avatar:r('#clientAvatar'),plaque:r('#clientProfileOrbit .loyalty-frame-count'),action:r('#clientQuickRepeat'),tabs:r('.client-profile-tabs'),name:r('#clientName'),overflow:document.documentElement.scrollWidth-innerWidth};});
+   const geometry=await page.evaluate(()=>{const r=s=>document.querySelector(s).getBoundingClientRect().toJSON();return {avatar:r('#clientAvatar'),frame:r('#clientProfileOrbit .loyalty-frame-decoration'),action:r('#clientQuickRepeat'),tabs:r('.client-profile-tabs'),name:r('#clientName'),overflow:document.documentElement.scrollWidth-innerWidth};});
    assert.ok(geometry.overflow<=1,`${theme}/${width}: overflow`);
    assert.ok(geometry.avatar.right<geometry.name.left,`${theme}/${width}: avatar beside name`);
    assert.ok(geometry.name.left-geometry.avatar.right<115,`${theme}/${width}: identity stays next to avatar`);
-   assert.ok(geometry.plaque.top>=geometry.avatar.top+geometry.avatar.height*.65,`${theme}/${width}: face centre clear`);
-   assert.ok(geometry.action.top<550&&geometry.action.height>=48,`${theme}/${width}: primary action prominent`);
-   assert.ok(geometry.action.width>geometry.name.right-geometry.avatar.left,`${theme}/${width}: primary action spans header`);
-   assert.equal(await page.locator('.profile-card-totals .client-summary-icon').first().isVisible(),false);
+   assert.equal(geometry.frame.width,0,'No decorative frames on a client');
+   assert.ok(geometry.avatar.width>=48&&geometry.avatar.width<=80,'Compact photo without a ring');
+   assert.ok(geometry.action.top<550&&geometry.action.height>=44,`${theme}/${width}: primary action prominent`);
+   assert.ok(geometry.action.width>=80&&geometry.action.right<=width,'Booking action fits the header');
+   assert.equal(await page.locator('.profile-card-totals article').count(),4);
    assert.ok(geometry.tabs.top>geometry.action.bottom);
    assert.equal(await page.locator('#clientRecords [data-cr-view=history]').isVisible(),false);
    assert.equal(await page.locator('#clientProfileCall').getAttribute('href'),'tel:79000000000');
@@ -38,6 +39,8 @@ try{
  const [photoChooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.client-profile-photo-open').click()]);
  assert.equal(await photoChooser.element().getAttribute('id'),'clientAvatarInput','Mobile avatar opens the existing photo picker');
  assert.equal(await page.locator('dialog[open]').count(),0);
+ await page.locator('[data-client-profile-jump=profile]').click();
+ assert.ok(await page.locator('#clientProfilePanelProfile').isVisible());
  await page.locator('#clientLoyaltyLevel').click();assert.equal(await page.getByRole('dialog').isVisible(),true);await page.keyboard.press('Escape');
  for(const id of ['clientQuickRepeat','clientContactButton','clientBirthdayEdit','clientLoyaltyOpenSettings','clientCopyPhone'])await page.locator('#'+id).click();
  for(const focus of ['.profile-card-menu summary','#clientMoreButton']){
@@ -48,9 +51,18 @@ try{
   assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('.profile-card-menu summary')),true);
  }
  await page.locator('.profile-card-menu summary').click();await page.locator('#clientMoreButton').click();
+ await page.locator('[data-client-profile-jump=history]').click();
  await page.locator('[data-open-booking=future]').click();
  assert.deepEqual(await page.evaluate(()=>fixtureClicks),['clientQuickRepeat','clientContactButton','clientBirthdayEdit','clientLoyaltyOpenSettings','clientCopyPhone','clientMoreButton','future']);
  for(const key of ['notes','files','history']){await page.locator(`[data-client-profile-jump=${key}]`).click();assert.equal(await page.locator(`[data-client-profile-panel=${key}]`).isVisible(),true);if(key!=='history')assert.equal(await page.locator(`[data-cr-view=${key}]`).isVisible(),true);}
+ await page.evaluate(()=>PrimeTimeClientProfileCard.setNote('<i>Тест</i>'));
+ assert.equal(await page.locator('.client-note-pin span').textContent(),'<i>Тест</i>');
+ await page.locator('.client-note-pin').click();
+ assert.ok(await page.locator('#clientNote').isVisible());
+ await page.locator('[data-client-profile-jump=history]').click();
+ await page.locator('[data-history-filter]').selectOption('imported');
+ assert.equal(await page.locator('.profile-card-visit').count(),1);
+ await page.locator('[data-history-filter]').selectOption('all');
  await page.evaluate(()=>{fixtureClient.bookings.push(...Array.from({length:20},(_,i)=>({...fixtureClient.bookings[1],id:'extra-'+i})));renderProfile();renderProfile();});
  assert.equal(await page.locator('.profile-card-toolbar').count(),1);assert.equal(await page.locator('.profile-card-avatar-slot').count(),1);
  assert.equal(await page.locator('.profile-card-visit').count(),9);await page.locator('[data-profile-history-more]').click();assert.equal(await page.locator('.profile-card-visit').count(),21);
