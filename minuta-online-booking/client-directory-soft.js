@@ -49,6 +49,9 @@
     if (!toolbar || !list) return false;
     preparation?.disconnect();
     panel.classList.add('clients-soft');
+    const title = panel.querySelector(':scope > .view-title h2');
+    const count = panel.querySelector('#clientsCount');
+    if (title && count) title.after(count);
     const description = panel.querySelector(':scope > .view-description');
     if (description) description.textContent = 'История визитов и заметки';
     const help = panel.querySelector('.clients-directory > [data-contextual-help]');
