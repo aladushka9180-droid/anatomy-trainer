@@ -17,11 +17,14 @@ try{
     const geometry=await page.evaluate(()=>{const avatar=document.querySelector('#clientAvatar').getBoundingClientRect();const plaque=document.querySelector('#clientProfileOrbit .loyalty-frame-count').getBoundingClientRect();return {avatar:avatar.toJSON(),plaque:plaque.toJSON(),overflow:document.documentElement.scrollWidth-innerWidth};});
     assert.ok(geometry.overflow<=1,`${theme}/${width}/${count}: overflow`);
     assert.ok(geometry.plaque.top>=geometry.avatar.top+geometry.avatar.height*.65,`${theme}/${width}/${count}: plaque leaves face centre clear`);
-    assert.ok(geometry.avatar.width>=104&&geometry.avatar.width<=118,'Photo fills the current frame aperture');
+    assert.equal(geometry.avatar.width,118,'All tiers keep the same photo size');
+    assert.equal(await page.locator('.loyalty-frame-art').count(),0);
    }
    await page.locator('#clientLoyaltyLevel').click();
    await page.getByRole('dialog').waitFor({state:'visible'});
-   assert.match(await page.getByRole('dialog').innerText(),/Максимальный ободок/);
+   assert.doesNotMatch(await page.getByRole('dialog').innerText(),/уров|достиж|ободок/i);
+   assert.equal(await page.locator('dialog .loyalty-frame-art,dialog .loyalty-next-preview').count(),0);
+   assert.equal(await page.locator('dialog .loyalty-thresholds').count(),0);
    await page.getByRole('button',{name:'Закрыть',exact:true}).click();
    if(process.env.MINUTA_LOYALTY_SCREENSHOTS){mkdirSync(process.env.MINUTA_LOYALTY_SCREENSHOTS,{recursive:true});await page.screenshot({path:`${process.env.MINUTA_LOYALTY_SCREENSHOTS}/${theme}-${width}.png`,fullPage:true});}
   }
@@ -36,15 +39,16 @@ try{
  }
  await page.evaluate(()=>{PrimeTimeLoyaltyFrames.reset();renderCount(8);});
  await page.locator('#clientLoyaltyLevel').focus();await page.keyboard.press('Enter');
- assert.match(await page.getByRole('dialog').innerText(),/Следующий ободок — на 9 сеансах/);
+ assert.match(await page.getByRole('dialog').innerText(),/8 сеансов/);
  await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog').isVisible(),false);
- await page.evaluate(()=>renderCount(9));assert.equal(await page.locator('#clientProfileOrbit').evaluate(el=>el.classList.contains('loyalty-level-up')),true);
+ await page.evaluate(()=>renderCount(9));assert.equal(await page.locator('#clientProfileOrbit').evaluate(el=>el.classList.contains('loyalty-level-up')),false);
+ assert.equal(await page.locator('#clientLoyaltyLevel strong').innerText(),'9 сеансов');
  await page.evaluate(()=>renderCount(2,false));await page.locator('#clientLoyaltyLevel').click();assert.match(await page.getByRole('dialog').innerText(),/По доступной истории/);
  await page.keyboard.press('Escape');
  for(const dimensions of [[300,500],[500,300]]){
   await page.evaluate(([w,h])=>{renderCount(100);const image=document.createElement('img');image.src='data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#bcd9cc"/><circle cx="50%" cy="48%" r="60" fill="#c18e72"/></svg>`);document.querySelector('#clientAvatar').replaceChildren(image);document.querySelector('#clientProfileOrbit').classList.add('has-photo');},dimensions);
   const photo=await page.locator('#clientAvatar img').evaluate(el=>({fit:getComputedStyle(el).objectFit,w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height,clip:getComputedStyle(el.parentElement).overflow}));
-  assert.deepEqual(photo,{fit:'cover',w:118,h:118,clip:'hidden'},'Portrait and landscape photos fill the crown aperture with a circular crop');
+  assert.deepEqual(photo,{fit:'cover',w:118,h:118,clip:'hidden'},'Portrait and landscape photos retain a circular crop');
  }
  await page.evaluate(()=>{document.querySelector('#clientAvatar').textContent='В';document.querySelector('#clientProfileOrbit').classList.remove('has-photo');});
  assert.deepEqual(errors,[]);
@@ -56,5 +60,5 @@ try{
   });
   await page.locator('#frameGallery').screenshot({path:`${process.env.MINUTA_LOYALTY_SCREENSHOTS}/all-tiers.png`});
  }
- console.log('Loyalty frames: 14 tiers, 101+, 4 themes × 390/760/1440, photo clearance, dialog, keyboard and pending state PASS (isolated fixture)');
+ console.log('Visit counts: 14 boundaries, 101+, 4 themes × 390/760/1440, photo clearance, dialog, keyboard and pending state PASS (isolated fixture)');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

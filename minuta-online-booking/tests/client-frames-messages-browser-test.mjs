@@ -19,8 +19,10 @@ try{
   await page.route('**/*',r=>r.request().url()===url+'frame-messages.html'?r.fulfill({contentType:'text/html',body:html}):r.request().url().startsWith(url)?r.continue():r.abort());
   await page.goto(url+'frame-messages.html');
   await page.locator('.client-framed-count').waitFor();
+  assert.equal(await page.locator('.loyalty-frame-art').count(),0);
+  assert.equal(await page.locator('.client-framed-photo').innerText(),'А');
   assert.equal(await page.locator('.client-framed-count').textContent(),'100');
-  assert.equal(await page.locator('.message-center-avatar').count(),0,'Client group uses the approved client frame');
+  assert.equal(await page.locator('.message-center-avatar').count(),0,'Client group uses the client avatar');
   await page.getByRole('button',{name:'Техподдержка',exact:true}).click();
   assert.equal(await page.locator('.message-center-avatar').count(),1,'Support keeps its own avatar');
   assert.equal(await page.locator('.client-framed-count').count(),0);
@@ -30,5 +32,5 @@ try{
   assert.equal(await page.locator('.message-center-composer').isVisible(),true);
   await page.close();
  }
- console.log('PASS: message client frames, support fallback, opening synthetic conversation; 390/760/1440, no sends.');
+ console.log('PASS: message client avatars, support fallback, opening synthetic conversation; 390/760/1440, no sends.');
 }finally{await browser.close();server.close();}

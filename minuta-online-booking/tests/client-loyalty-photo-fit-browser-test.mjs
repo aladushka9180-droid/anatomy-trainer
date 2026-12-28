@@ -8,23 +8,15 @@ try {
  const page=await browser.newPage({viewport:{width:980,height:900},reducedMotion:'reduce'});
  await page.route('**/*',route=>route.request().url().startsWith(url)?route.continue():route.abort());
  await page.goto(url);
- // Measure the actual transparent aperture, independently of the photo fit table.
- const fits=await page.evaluate(async()=>{
-  const images=await Promise.all(['assets/loyalty/frames-v1.png','assets/loyalty/frame-100-v1.png'].map(async src=>{const image=new Image();image.src=src;await image.decode();return image;}));
-  return PrimeTimeLoyaltyFrames.thresholds.map((total,index)=>{
-   renderCount(total);const orbit=document.querySelector('#clientProfileOrbit'),avatar=document.querySelector('#clientAvatar');
-   const art=orbit.querySelector('.loyalty-frame-art'),style=getComputedStyle(art),canvas=document.createElement('canvas');canvas.width=canvas.height=184;
-   const context=canvas.getContext('2d'),size=parseFloat(style.getPropertyValue('--frame-size')),top=parseFloat(style.getPropertyValue('--frame-top'));
-   if(index===13)context.drawImage(images[1],92-size/2,top,size,size);
-   else {const sheet=parseFloat(style.getPropertyValue('--frame-sheet')),x=parseFloat(style.getPropertyValue('--frame-x')),y=parseFloat(style.getPropertyValue('--frame-y'));context.save();context.beginPath();context.rect(92-size/2,top,size,parseFloat(style.height));context.clip();context.drawImage(images[0],92-size/2+x,top+y,sheet,sheet);context.restore();}
-   const pixels=context.getImageData(0,0,184,184).data,hole=new Set(),queue=[88*184+92];
-   while(queue.length){const key=queue.pop();if(hole.has(key)||pixels[key*4+3]>=180)continue;hole.add(key);const x=key%184,y=Math.floor(key/184);if(x>0)queue.push(key-1);if(x<183)queue.push(key+1);if(y>0)queue.push(key-184);if(y<183)queue.push(key+184);}
-   const a=avatar.getBoundingClientRect(),o=orbit.getBoundingClientRect(),cx=a.x-o.x+a.width/2,cy=a.y-o.y+a.height/2,r=a.width/2;
-   let gap=0,spill=0;for(let y=0;y<184;y++)for(let x=0;x<184;x++){const key=y*184+x,inside=(x-cx)**2+(y-cy)**2<=r*r;if(hole.has(key)&&!inside)gap++;if(inside&&!hole.has(key)&&pixels[key*4+3]<80)spill++;}
-   return {total,cx,cy,r,gap,spill,hole:hole.size,photoLayer:getComputedStyle(avatar).zIndex,frameLayer:getComputedStyle(orbit.querySelector('.loyalty-frame-decoration')).zIndex,picker:getComputedStyle(orbit.querySelector('.client-profile-avatar-picker')).zIndex};
-  });
- });
- for(const fit of fits){assert.ok(fit.hole>6500&&fit.hole<10000,`${fit.total}: closed aperture`);assert.ok(fit.gap<=4,`${fit.total}: empty pixels inside rim: ${fit.gap}`);assert.ok(fit.spill<=4,`${fit.total}: photo outside rim: ${fit.spill}`);assert.ok(Number(fit.frameLayer)>Number(fit.photoLayer));assert.ok(Number(fit.picker)>Number(fit.frameLayer));}
+ // Tier changes must never resize a photo or move its upload target.
+ for(const total of await page.evaluate(()=>PrimeTimeLoyaltyFrames.thresholds)){
+  await page.evaluate(n=>renderCount(n),total);
+  const avatar=await page.locator('#clientAvatar').boundingBox();
+  assert.deepEqual(await page.locator('.client-profile-photo-open').boundingBox(),avatar);
+  assert.equal(avatar.width,avatar.height);
+  assert.equal(await page.locator('.loyalty-frame-art').count(),0);
+  assert.equal(await page.locator('.loyalty-frame-count').textContent(),String(total));
+ }
  const choosePhoto=async action=>{
   const [chooser]=await Promise.all([page.waitForEvent('filechooser'),action()]);
   assert.equal(await chooser.element().getAttribute('id'),'clientAvatarInput');
@@ -52,5 +44,5 @@ try {
   await page.evaluate(()=>{document.body.dataset.providerTheme='midnight';const gallery=document.createElement('div');gallery.id='fitGallery';gallery.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:20px;background:var(--theme-surface);color:var(--theme-ink)';for(const n of PrimeTimeLoyaltyFrames.thresholds){renderCount(n);const box=document.createElement('div');box.style.textAlign='center';const frame=document.querySelector('#clientProfileOrbit').cloneNode(true);frame.removeAttribute('id');frame.querySelectorAll('input,button,label').forEach(el=>el.remove());frame.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'));frame.style.margin='auto';box.append(frame);const label=document.createElement('p');label.textContent=n+' сеансов';box.append(label);gallery.append(box);}document.querySelector('main').hidden=true;document.body.append(gallery);});
   await page.locator('#fitGallery').screenshot({path:`${process.env.MINUTA_LOYALTY_SCREENSHOTS}/photo-fit-all-tiers.png`});
  }
- console.log('Photo fit: 14 apertures without gaps/spill; layers and portrait/landscape cover; photo click/Enter/Space choose file, separate level information, unavailable picker guarded PASS');
+ console.log('Photo fit: 14 stable photo and picker targets and portrait/landscape cover; photo click/Enter/Space choose file, separate level information, unavailable picker guarded PASS');
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

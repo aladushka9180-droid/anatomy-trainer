@@ -162,7 +162,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('#clientRecords [data-cr-view="notes"] .cr-event-dot').length === 1);
     assert.equal(await page.locator('#clientRecords [data-cr-view="history"] .cr-event-dot').count(), 2, 'real records renderer: two synthetic visits');
     assert.equal(await page.locator('.client-benefit-history-marker').count(), 3, 'real benefit renderer: three synthetic events');
-    assert.equal(await page.locator('.loyalty-thresholds li').count(), 14, 'real loyalty renderer: all thresholds');
+    assert.equal(await page.locator('.loyalty-thresholds li').count(), 0, 'session details have no achievement thresholds');
     const filled = [
       '#clientQuickRepeat', '#clientRecords [data-cr-note] .cr-button', '#newBookingButton', '#mobileNewBookingButton', '.booking-time-slots button.active',
       '#freeSlotsDialog .free-slots-source input:checked+span', '#freeSlotsDialog .free-slots-time-grid input:checked+span'
@@ -326,22 +326,19 @@ try {
             client:{ phone:'synthetic-phone', bookings:Array.from({ length:visits }, (_, index) => ({ id:`synthetic-visit-${index}`, status:'visited' })) },
             outcome:() => ({ visit_status:'completed' }), scope:'synthetic-org'
           }), visits);
-          const current = page.locator('.loyalty-thresholds [aria-current="step"]');
-          assert.equal(await current.count(), 1, `${width} ${character}/${shade}: one current threshold`);
-          assert.equal(await current.textContent(), expected, `${width} ${character}/${shade}: current rank`);
-          const selected = await current.evaluate(element => {
-            const style = getComputedStyle(element); const rect = element.getBoundingClientRect();
-            return { background:style.backgroundColor, color:style.color, border:style.borderTopColor,
-              width:rect.width, height:rect.height, weight:Number(style.fontWeight), x:rect.x };
+          const total = page.locator('#clientLoyaltyLevelsDialog .loyalty-level-total');
+          assert.equal(await total.count(), 1);
+          assert.equal(await total.textContent(), expected + (visits === 3 ? ' сеанса' : ' сеансов'));
+          const selected = await total.evaluate(element => {
+            const style = getComputedStyle(element), rect = element.getBoundingClientRect();
+            const background = getComputedStyle(element.closest('dialog')).backgroundColor;
+            return { background, color:style.color, width:rect.width, weight:Number(style.fontWeight), x:rect.x };
           });
-          assert.equal(selected.background, toRgb(palette.actionBg));
-          assert.equal(selected.color, toRgb(palette.actionInk));
-          assert.equal(selected.border, toRgb(palette.actionInk));
-          assert.ok(contrast(selected.color, selected.background) >= 4.5 && contrast(selected.border, selected.background) >= 3);
-          assert.ok(selected.width >= 34 && selected.height === 32 && selected.weight >= 700, 'threshold geometry and emphasis');
-          assert.ok(selected.x >= 0 && selected.x + selected.width <= width, 'selected threshold inside viewport');
+          assert.ok(contrast(selected.color, selected.background) >= 4.5, 'session count contrast');
+          assert.ok(selected.width > 0 && selected.weight >= 700, 'session count emphasis');
+          assert.ok(selected.x >= 0 && selected.x + selected.width <= width + 1, 'session count inside viewport');
         }
-        assert.ok(await page.locator('.loyalty-thresholds').evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'thresholds wrap without internal overflow');
+        assert.equal(await page.locator('.loyalty-thresholds, .loyalty-frame-art, [data-session-tier]').count(), 0);
         assert.notEqual(await page.locator('.primary.danger').evaluate(element => getComputedStyle(element).backgroundColor), toRgb(palette.actionBg), 'danger stays separate');
         if (character === 'petal' && shade === 'gentle-pink') {
           await page.evaluate(() => {
@@ -403,7 +400,7 @@ try {
           await page.locator('#clientRecords').screenshot({ path:path.join(outputDir, `x15-records-${width}.png`) });
           await page.locator('#clientBenefitLifecycle').screenshot({ path:path.join(outputDir, `x15-benefit-${width}.png`) });
           await page.evaluate(() => document.querySelector('#clientLoyaltyLevelsDialog').showModal());
-          await page.locator('.loyalty-thresholds').screenshot({ path:path.join(outputDir, `x15-thresholds-${width}.png`) });
+          await page.locator('.loyalty-level-content').screenshot({ path:path.join(outputDir, `x15-sessions-${width}.png`) });
         }
       }
     }
@@ -533,7 +530,7 @@ try {
     await page.evaluate(() => MinutaServicePresets.close());
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}px overflow`);
     assert.deepEqual(errors, [], `${width}px page errors`);
-    console.log(`${width}px: 15 palettes, retention thumb minimum ${minimumThumbContrast.toFixed(2)}:1, ordinary controls, timeline markers, current threshold, inventory, contrast, overflow PASS; network attempts blocked: ${blocked.length}`);
+    console.log(`${width}px: 15 palettes, retention thumb minimum ${minimumThumbContrast.toFixed(2)}:1, ordinary controls, timeline markers, session count, inventory, contrast, overflow PASS; network attempts blocked: ${blocked.length}`);
     await page.close();
   }
 } finally {
