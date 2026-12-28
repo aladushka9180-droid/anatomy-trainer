@@ -30,27 +30,36 @@
     panel.append(batch);
     batch.querySelector('summary').hidden=true;
     const one=panel.querySelector('[data-one-date]'), many=panel.querySelector('[data-many-dates]');
+    let resume=false;
     const close=focus=>{
+      resume=false;
       panel.hidden=true;
       quick.setAttribute('aria-expanded','false');
       if(focus)quick.focus();
     };
     closeDateChoices=()=>{close(false);batch.open=false;many.setAttribute('aria-expanded','false');};
     const availability=()=>{
+      // The controller clears open on reset or denial, but keeps it during a refresh.
+      if(!batch.open && many.getAttribute('aria-expanded')==='true')closeDateChoices();
       if(batch.hidden){
-        closeDateChoices();
+        if(batch.open){
+          resume=resume||!panel.hidden;
+          panel.hidden=true;
+        }else closeDateChoices();
         quick.removeAttribute('aria-expanded');
         quick.removeAttribute('aria-controls');
       }else{
+        if(resume && batch.open)panel.hidden=false;
+        resume=false;
         quick.setAttribute('aria-controls',panel.id);
         quick.setAttribute('aria-expanded',String(!panel.hidden));
       }
     };
-    new MutationObserver(availability).observe(batch,{attributes:true,attributeFilter:['hidden']});
+    new MutationObserver(availability).observe(batch,{attributes:true,attributeFilter:['hidden','open']});
     availability();
     let single=false;
     quick.addEventListener('click',event=>{
-      if(batch.hidden || single)return;
+      if(batch.hidden || single){resume=false;return;}
       event.stopPropagation();
       if(!panel.hidden){close(true);return;}
       panel.hidden=false;
