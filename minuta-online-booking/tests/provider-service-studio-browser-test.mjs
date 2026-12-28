@@ -1,0 +1,103 @@
+// Run under the shared browser QA wrapper. All application requests stay in this fixture.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve, dirname, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const read = file => readFileSync(resolve(root, file), 'utf8');
+const imported = await import(process.env.MINUTA_PLAYWRIGHT_MODULE
+  ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href : 'playwright');
+const { chromium } = imported.default || imported;
+const pageHtml = read('provider.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+const browser = await chromium.launch({ headless:true });
+try {
+  for (const width of [390,760,1440]) {
+    const page = await browser.newPage({ viewport:{ width,height:844 }, serviceWorkers:'block' });
+    const faults = [];
+    page.on('pageerror', err => faults.push(err.message));
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== 'https://studio.invalid' || route.request().method() !== 'GET') return route.abort();
+      if (url.pathname === '/provider.html') return route.fulfill({ contentType:'text/html',body:pageHtml });
+      const path = resolve(root, '.' + url.pathname);
+      if (!path.startsWith(root+sep) || !/\.(css|js|woff2|svg|png|webp)$/.test(path)) return route.abort();
+      return route.fulfill({ path });
+    });
+    try {
+      await page.goto('https://studio.invalid/provider.html');
+      await page.evaluate(() => {
+        document.documentElement.className = 'provider-ready top-level';
+        document.body.dataset.providerTheme = 'pink-porcelain';
+        document.body.dataset.providerLayout = 'soft';
+        document.querySelectorAll('#providerBoot,#siteUpdateNotice').forEach(el => {el.hidden = true;});
+      });
+      if (!pageHtml.includes('provider-service-studio.css')) await page.addStyleTag({url:'/provider-service-studio.css'});
+      for (const src of ['provider-selects','service-presets-catalog','provider-service-studio','service-presets']) {
+        await page.addScriptTag({url:'/'+src+'.js'});
+      }
+      await page.evaluate(() => {
+        const form = document.getElementById('serviceForm');
+        const submit = form.querySelector('button[type=submit]');
+        window.testForm = form;
+        window.submissions = [];
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          window.submissions.push(event.submitter === submit);
+        });
+        window.MinutaServicePresets.open({prepareCustom:()=>form.reset()});
+      });
+      const start = page.locator('[data-start-custom-service]');
+      const mount = async () => {
+        await start.click();
+        if (!read('service-presets.js').includes('MinutaServiceStudio')) {
+          // Standalone candidate, before the release owner connects the shell.
+          await page.evaluate(() => {
+            const dialog = document.querySelector('#servicePresetsDialog');
+            dialog.classList.add('service-studio');
+            window.MinutaServiceStudio.mount(dialog, window.testForm, dialog.querySelector('[form=serviceForm]'));
+          });
+        }
+      };
+      await mount();
+      const save = page.locator('.service-studio .ss-save');
+      await save.click();
+      assert.equal(await page.evaluate(()=>window.submissions.length), 0);
+      assert.equal(await page.locator('.ss-side').isVisible(), width > 760);
+      await page.fill('#serviceName', 'Спортивный массаж <b>тест</b>');
+      await page.fill('#servicePrice', '2500');
+      await page.locator('.ss-card').click();
+      const copy = page.locator('.ss-popup .ss-desc textarea');
+      await copy.fill('Черновик');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.inputValue('#createServiceShortDescription'), '');
+      await page.locator('.ss-card').click();
+      await copy.fill('Для тех, кто регулярно тренируется.');
+      await page.locator('.ss-options button').first().click();
+      await page.locator('.ss-extras input').first().fill('Особенность');
+      await page.locator('.ss-popup .ss-save').click();
+      assert.equal(await page.locator('[data-create-service-highlight]').first().inputValue(), 'Особенность');
+      if (width <= 760) await page.locator('.ss-eye').click();
+      const preview = page.locator('.ss-client:visible');
+      assert.equal(await preview.locator('h3').innerText(), 'Спортивный массаж <b>тест</b>');
+      assert.equal(await preview.locator('h3 b').count(), 0);
+      assert.match(await preview.locator('.ss-meta').innerText(), /2\s500 ₽/);
+      if (width <= 760) await page.keyboard.press('Escape');
+      await page.locator(width <= 760 ? '.ss-mobile-back' : '.ss-brand').click();
+      await mount();
+      assert.equal(await page.inputValue('#createServiceShortDescription'), 'Для тех, кто регулярно тренируется.');
+      await page.evaluate(()=>document.fonts.ready);
+      assert.ok(await save.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const d = el.closest('dialog');
+        return box.top >= 0 && box.bottom <= innerHeight && d.scrollWidth <= d.clientWidth + 1
+          && el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+      }), 'Save must be accessible without scrolling at '+width);
+      await save.click();
+      assert.deepEqual(await page.evaluate(()=>window.submissions), [true]);
+      assert.equal(await page.evaluate(()=>document.querySelector('#serviceForm') === window.testForm),true);
+      assert.deepEqual(faults, []);
+      console.log('Service Studio OK',width);
+    } finally { await page.close(); }
+  }
+} finally { await browser.close(); }
