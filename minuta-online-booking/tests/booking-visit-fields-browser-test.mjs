@@ -1,6 +1,6 @@
 // Real booking sheet and visit editor. Only the local fixture and in-memory answers.
 import assert from 'node:assert/strict';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {startFixture} from './booking-detail-card-fixture.mjs';
 const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
@@ -15,6 +15,11 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
   await page.goto(url);
+  // Use the provider's real falsy-value escaping in the visit editor.
+  const provider=readFileSync(new URL('../provider.js',import.meta.url),'utf8');
+  const helper=provider.match(/^function escapeHtml\(value\) \{[\s\S]*?^\}/m);
+  assert.ok(helper);
+  await page.addScriptTag({content:'window.visitEscape='+helper[0]});
   await page.addScriptTag({url:url+'/client-fields.js'});
   await page.evaluate(async()=>{
     document.body.dataset.providerTheme='sage';
@@ -47,7 +52,7 @@ try {
     Object.assign(window,{org,reads:0,saves:[],bad:[],db:api,mode:'filled',writesAllowed:true,bookingsSnapshotFromCache:false,
       organizationController:{getActiveOrganization:()=>org},batchBookingsController:null,
       sessionGeneration:1,organizationFeatureContextRevision:1,sessionIsCurrent:()=>true,
-      clientFieldsController:createMinutaClientFieldsUIController({db:api,escapeHtml})});
+      clientFieldsController:createMinutaClientFieldsUIController({db:api,escapeHtml:window.visitEscape})});
     await clientFieldsController.setOrganization(org);
     window.showVisit=(modeName='filled')=>{
       window.mode=modeName;
@@ -88,6 +93,7 @@ try {
     await page.setViewportSize({width:390,height:860});
     await summary.click();
     const input=row.locator('[data-visit-field-value="c"]');
+    assert.equal(await row.locator('[data-visit-field-value="a"]').inputValue(),'0');
     await input.fill('Тест');
     await label('Заполнено 2 из 3');
     await page.evaluate(()=>window.mode='reject');
@@ -115,7 +121,7 @@ try {
     await page.evaluate(()=>{window.writesAllowed=true;PrimeTimeBookingDetailCard.refreshSync(document.querySelector('#bookingSheet'),fixtureOutcome);});
     await label('Заполнено 2 из 3');
     assert.equal(await page.evaluate(()=>reads),count+1);
-    assert.equal(await page.evaluate(()=>saves.length),2);
+    assert.deepEqual(await page.evaluate(()=>saves),Array(2).fill({a:0,b:false,c:'Тест'}));
     assert.deepEqual(await page.evaluate(()=>bad),[]);
     console.log('Visit fields: filled, empty, zero/false, failed/successful save, scope, retry, stale and ready PASS');
   }
