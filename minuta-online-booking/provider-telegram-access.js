@@ -114,7 +114,19 @@
           dialog.close();
           return notify('Telegram уже привязан к этому кабинету');
         }
-        await auth.start(db,'telegram','provider-link','provider.html?view=settings',id);
+        const before = await db.auth.getSession();
+        if (!active()) return;
+        const session = before.data?.session;
+        if (before.error || session?.user?.id!==id || !session.access_token) throw Error();
+        await auth.start(db,'telegram','provider-link','provider.html?view=settings',id,async (result,owns)=>{
+          if (!owns()) return;
+          if (!active()) throw Error();
+          const after = await db.auth.getSession();
+          if (!owns()) return;
+          if (!active() || after.error || after.data?.session?.user?.id!==id ||
+              after.data.session.access_token!==session.access_token || !result?.url) throw Error();
+          location.assign(result.url);
+        });
       } catch (e) {
         if (active()) error.textContent = e.code==='manual_linking_disabled' ? 'Привязка пока недоступна на сервере.' : auth.message(e);
       } finally { if (active()) submit.disabled = false; }

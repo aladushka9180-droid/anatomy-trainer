@@ -51,3 +51,54 @@ for (const [search,hash,expected] of [
   assert.equal(recover,expected);
 }
 console.log('PASS verified return, missing identity, switched user, cached session, SDK rejection and recovery routing');
+
+// Real signedIn handler and social helper. Only the dialog, SDK and navigation are synthetic.
+const access = read('provider-telegram-access.js');
+const begin = access.indexOf('  function signedIn() {');
+const finishAt = access.indexOf('\n  }',begin);
+assert.ok(begin>0 && finishAt>begin);
+const signedIn = new vm.Script(access.slice(begin,finishAt+4)+'\nsignedIn();');
+for (const scenario of ['normal','cancel','reset','token','account','new-attempt','new-during-check','new-then-error']) {
+  const user = {id:'primary',email:'fixture@example.invalid'};
+  const nav = [], started = Promise.withResolvers(), reply = Promise.withResolvers();
+  const checking = Promise.withResolvers(), checked = Promise.withResolvers();
+  let submit, token = 'fixture', owner = user, reads = 0;
+  const dialog = {open:true,contains:()=>true,append(){}};
+  const snapshot = ()=>({data:{session:{user:owner,access_token:token}}});
+  Object.assign(context,{
+    db,auth,currentUser:user,providerSessionTrust:'verified',sessionGeneration:1,
+    sessionIsCurrent:(id,n)=>id===user.id && n===context.sessionGeneration,
+    pending:{email:user.email,until:Date.now()+30000},dialog,
+    panel(){},show(){},cancel(){},document:{createElement:()=>({setAttribute(){}})},
+    button:(_,fn)=>{submit=fn;return {};}
+  });
+  context.location.assign=url=>nav.push(url);
+  db.auth.getUser=async()=>({data:{user}});
+  db.auth.getSession=async()=>{
+    if (++reads===2 && scenario==='new-during-check') {checking.resolve();await checked.promise;}
+    return snapshot();
+  };
+  db.auth.linkIdentity=async payload=>{started.resolve(payload);return reply.promise;};
+  signedIn.runInContext(context);
+  const pending = submit();
+  const payload = await started.promise;
+  assert.equal(payload.options.skipBrowserRedirect,true);
+  assert.equal(payload.provider,'custom:telegram');
+  if (scenario==='cancel') dialog.open=false;
+  if (scenario==='reset') context.sessionGeneration++;
+  if (scenario==='token') token='replaced';
+  if (scenario==='account') owner={id:'other'};
+  const newer = async()=>{
+    db.auth.linkIdentity=async({options})=>{assert.equal(options.skipBrowserRedirect,undefined);return {data:{}};};
+    await auth.start(db,'telegram','provider-link','provider.html?view=settings','new-owner');
+  };
+  if (scenario==='new-attempt' || scenario==='new-then-error') await newer();
+  if (scenario==='new-then-error') reply.reject(Error('late error'));
+  else reply.resolve({data:{url:'https://fixture.invalid/telegram'}});
+  if (scenario==='new-during-check') {await checking.promise;await newer();checked.resolve();}
+  await pending;
+  assert.deepEqual(nav,scenario==='normal'?['https://fixture.invalid/telegram']:[],scenario);
+  assert.equal(auth.flow()?.userId,scenario.startsWith('new-')?'new-owner':scenario==='normal'?'primary':undefined,scenario);
+  auth.clearFlow();
+}
+console.log('PASS Telegram redirects: 8 cases including superseded attempts');
