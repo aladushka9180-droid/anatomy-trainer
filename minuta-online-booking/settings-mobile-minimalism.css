@@ -61,6 +61,13 @@
 #providerDisplayForm .provider-schedule-preferences>summary>span { grid-column:1; color:var(--theme-muted); font-size:12px; line-height:1.4; }
 #providerDisplayForm .provider-schedule-preferences>summary>b { grid-column:2; grid-row:1/3; justify-self:end; }
 #providerDisplayForm .provider-schedule-preferences-content { display:grid; gap:18px; padding-top:8px; }
+@media (min-width:761px) and (max-width:1000px) {
+  #providerDisplayForm :is(fieldset,details,.provider-schedule-preferences-content,.booking-card-custom,.booking-card-options,.settings-check,.settings-check>span) { min-width:0; }
+  #providerDisplayForm :is(.booking-card-options,.booking-card-density-options,.provider-text-scale-options,.provider-theme-options,.provider-layout-options,.schedule-font-style-options) { grid-template-columns:minmax(0,1fr); }
+  #providerDisplayForm .automatic-break-color-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  #providerDisplayForm :is(.settings-check,.booking-card-density-option,.provider-theme-option,.provider-layout-option) { overflow-wrap:anywhere; }
+  #providerDisplayForm .provider-theme-filter { flex-wrap:wrap; }
+}
 .provider-body [data-provider-panel="settings"] .settings-layout>.booking-rules-card { order:1; }
 .provider-body [data-provider-panel="settings"] .settings-layout>.batch-booking-settings-card { order:2; }
 .provider-body [data-provider-panel="settings"] .settings-layout>.team-calendar-settings-card { order:3; }

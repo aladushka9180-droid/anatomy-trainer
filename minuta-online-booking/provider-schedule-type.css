@@ -370,6 +370,15 @@ html body.provider-body[data-provider-theme] #dashboard[data-active-view="bookin
 .provider-body .automatic-break-color-options { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
 .provider-body .automatic-break-color-option { min-height:58px; padding:7px 5px; }
 .provider-body .automatic-break-color-option small { max-width:100%; font-size:10px; line-height:1.2; text-align:center; white-space:normal; overflow-wrap:anywhere; }
+#providerDisplayForm .automatic-break-color-option:has(input:focus-visible) {
+  outline:2px solid var(--theme-accent);
+  outline-offset:2px;
+}
+@media(max-width:760px) {
+  body.provider-body[data-schedule-font-style="refined"] #providerBookings.timeline-view .timeline-booking .md-visit {
+    font-family:"Manrope Schedule",system-ui,sans-serif;
+  }
+}
 .provider-body .automatic-break-color-option.color-neutral { --booking-swatch:#e6e2df; }
 .provider-body .automatic-break-color-option.color-theme { --booking-swatch:var(--theme-accent); }
 
