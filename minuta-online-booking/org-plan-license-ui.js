@@ -33,7 +33,7 @@
     function lock(){
       if(!bound)return;
       const m=model,frozen=busy||Boolean(pending);
-      const allowed=Boolean(m)&&!frozen&&(canWritePlan?canWritePlan():canWrite());
+      const allowed=Boolean(m)&&!frozen&&Boolean(getCurrentUser?.()?.id)&&(canWritePlan?canWritePlan():canWrite());
       select.disabled=frozen||!allowed;
       submitBtn.disabled=frozen||!allowed||Boolean(m&&m.mode==='licensed'&&select.value===m.plan);
       submitBtn.textContent=m&&m.mode!=='free'?'Сменить тариф':'Начать тестовый период';
@@ -97,7 +97,8 @@
         }
         const data=r.data;
         if(!data||data.organization_id!==orgId)throw Error('invalid_plan_scope');
-        if(data.contour!==true){hidePanel();return;}
+        if(data.contour===false){hidePanel();return;}
+        if(data.contour!==true)throw Error('invalid_plan_contour');
         if(!validState(data)||data.revision<minRevision||(receipt&&data.revision===receipt.revision&&data.plan!==receipt.plan))throw Error('invalid_plan_state');
         const advanced=pending&&data.revision!==pending.p_expected_revision;
         if(advanced)pending=null;
@@ -253,6 +254,10 @@
       const roleOk=['owner','admin'].includes(org?.current_role);
       if(next!==active){reset();active=next;}
       organization=org||null;
+      // The host hides the entire section on reset. Restore the public pricing
+      // card on return even if the test panel is unavailable for this role.
+      const card=$('#subscriptionSettingsCard');
+      if(active&&card)card.hidden=false;
       if(!active||!roleOk||schemaUnavailable){panel.hidden=true;return;}
       if(!model&&!busy)await load();
     }

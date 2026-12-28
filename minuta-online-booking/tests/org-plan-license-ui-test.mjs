@@ -6,7 +6,10 @@ const plain = v => JSON.parse(JSON.stringify(v));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flood = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
 function load() {
-  const context = vm.createContext({ window:{}, URL, crypto:{ randomUUID:() => '10000000-0000-4000-8000-000000000001' } });
+  let requestNumber = 0;
+  const context = vm.createContext({ window:{}, URL, crypto:{
+    randomUUID:() => '10000000-0000-4000-8000-' + String(++requestNumber).padStart(12,'0')
+  } });
   vm.runInContext(source, context);
   return context.window.MinutaOrgPlanLicenseUI;
 }
@@ -109,7 +112,7 @@ function fixture(opt = {}) {
   const retry = f.button('Повторить изменение'); assert.equal(retry.hidden, false);
   f.select.value = 'business'; f.select.listeners.change();
   assert.equal(f.select.disabled, true, 'pending retry freezes the form'); assert.equal(f.submit.disabled, true);
-  assert.deepEqual(plain(f.writes()[1].params), { p_organization:'org-1', p_request:'10000000-0000-4000-8000-000000000001', p_command:'change', p_plan:'team', p_expected_revision:1 });
+  assert.deepEqual(plain(f.writes()[1].params), { p_organization:'org-1', p_request:'10000000-0000-4000-8000-000000000002', p_command:'change', p_plan:'team', p_expected_revision:1 });
   model = licensedState('org-1', 'team', 2);
   writeResult = { data:{ ok:true, organization_id:'org-1', command:'change', plan:'team', started_on:'2026-12-22', until_at:'2027-01-22', revision:2 } };
   retry.listeners.click(); await flood();
@@ -147,6 +150,35 @@ function fixture(opt = {}) {
 }
 
 {
+  // Lost ACK: a malformed read must neither revoke the contour nor forget the request ID.
+  let response = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? response : { error:{message:'lost'} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  const retry = f.button('Повторить изменение');
+  const first = f.writes()[0].params;
+  for(const data of [{organization_id:'org-1'}, ...[null,0,1,'false','true',{}].map(contour=>({...freeState('org-1').data,contour}))]){
+    response={data};
+    retry.listeners.click(); await flood();
+    assert.equal(f.panel.hidden,false,'missing or malformed contour must preserve recovery');
+    assert.match(f.status(),/не загрузилось/);
+    assert.equal(retry.hidden,false);
+    assert.equal(f.form.hidden,true);
+    assert.equal(f.writes().length,1);
+  }
+  response=freeState('org-1');
+  retry.listeners.click(); await flood();
+  assert.equal(f.confirmations.length,1);
+  assert.equal(f.writes().length,2);
+  assert.equal(f.writes()[1].params,first,'retry uses the original frozen request, including its UUID');
+  response={data:{organization_id:'org-1',contour:false}};
+  retry.listeners.click(); await flood();
+  assert.equal(f.panel.hidden,true);
+  assert.equal(retry.hidden,true);
+  assert.equal(f.writes().length,2);
+}
+
+{
   // A real organization outside the test contour never sees the card and gets no write path.
   let state = { data:{ ...freeState('real-org').data, contour:false } };
   const f = fixture({ handler:() => state });
@@ -161,7 +193,9 @@ function fixture(opt = {}) {
   // A late contour flag from the server is required on every response: absent contour is not enough.
   state = freeState('real-org'); delete state.data.contour;
   await f.button('Обновить состояние').listeners.click(); await flood();
-  assert.equal(f.panel.hidden, true, 'missing contour flag keeps the card hidden');
+  assert.match(f.status(), /не загрузилось/);
+  assert.equal(f.form.hidden, true, 'a missing contour never enables test actions');
+  assert.equal(f.button('Повторить изменение').hidden, true);
   state = licensedState('real-org', 'team', 2, { contour:false, mode:'expired', allowed:true });
   await f.button('Обновить состояние').listeners.click(); await flood();
   assert.equal(f.panel.hidden, true, 'even a returned expired state never renders outside the contour');
