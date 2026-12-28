@@ -14,6 +14,7 @@ const browser = await chromium.launch({ headless:true });
 try {
   for (const width of [390,760,761,840,841,1440]) {
     const page = await browser.newPage({ viewport:{ width,height:844 }, serviceWorkers:'block' });
+    page.setDefaultTimeout(5500);
     const faults = [];
     page.on('pageerror', err => faults.push(err.message));
     await page.route('**/*', route => {
@@ -39,6 +40,17 @@ try {
       await page.evaluate(() => {
         const form = document.getElementById('serviceForm');
         const submit = form.querySelector('button[type=submit]');
+        // The application normally installs this preview binding in prepareServiceCreator.
+        const image = form.querySelector('#createServicePhotoPreviewImage');
+        const clearPhoto = () => {
+          if (image.dataset.objectUrl) URL.revokeObjectURL(image.dataset.objectUrl);
+          delete image.dataset.objectUrl;
+        };
+        form.querySelector('#createServicePhoto').onchange = event => {
+          clearPhoto();
+          image.dataset.objectUrl = URL.createObjectURL(event.target.files[0]);
+        };
+        form.addEventListener('reset', clearPhoto);
         window.testForm = form;
         window.submissions = [];
         form.addEventListener('submit', event => {
@@ -60,7 +72,7 @@ try {
       assert.equal(await page.locator('.ss-row button').isVisible(), false);
       await page.locator('[data-ss-tab=card]').click();
       await page.locator('.ss-empty button').click();
-      assert.ok(await page.locator('.ss-popup .ss-desc').isVisible());
+      assert.ok(await page.locator('.ss-editor .ss-desc').isVisible());
       await page.keyboard.press('Escape');
       for (const minutes of ['30','60','90']) {
         const quick = page.locator('[data-ss-minutes="'+minutes+'"]');
@@ -70,9 +82,26 @@ try {
       }
       await page.fill('#serviceName', 'Спортивный массаж <b>тест</b>');
       await page.fill('#servicePrice', '2500');
+      await page.locator('[data-rate=minute]').click();
+      assert.equal(await page.inputValue('#serviceDuration'),'1');
+      assert.equal(await page.inputValue('#servicePrice'),'');
+      await page.fill('#servicePrice','35');
+      await page.locator('[data-ss-minutes="90"]').click();
+      assert.equal(await page.inputValue('#serviceDefaultDuration'),'90');
+      assert.match(await page.innerText('.ss-estimate'),/90 мин × 35 ₽ = 3\s150 ₽/);
+      await page.locator('[data-rate=fixed]').click();
+      assert.equal(await page.inputValue('#servicePrice'),'2500');
+      assert.equal(await page.inputValue('#serviceDuration'),'90');
+      await page.locator('[data-rate=minute]').click();
+      assert.equal(await page.inputValue('#servicePrice'),'35');
+      await page.locator('[data-rate=fixed]').click();
       await page.locator('.ss-card').click();
-      const copy = page.locator('.ss-popup .ss-desc textarea');
+      const copy = page.locator('.ss-editor .ss-desc textarea');
       await copy.fill('Черновик');
+      if (width <= 840) await page.locator('.ss-eye').click();
+      assert.equal(await page.innerText('.ss-copy > p'),'Черновик');
+      if (width <= 840) await page.keyboard.press('Escape');
+      assert.ok(await copy.isVisible());
       await page.locator('.ss-upload').evaluate(async el => {
         const canvas = document.createElement('canvas');
         const blob = await new Promise(resolve => canvas.toBlob(resolve));
@@ -87,17 +116,28 @@ try {
       assert.equal(await page.locator('#createServicePhoto').evaluate(el=>el.files.length),0);
       await page.locator('.ss-card').click();
       await copy.fill('Для тех, кто регулярно тренируется.');
-      await page.locator('.ss-options button').first().click();
+      await page.locator('.ss-extra').click();
       await page.locator('.ss-extras input').first().fill('Особенность');
-      await page.locator('.ss-popup .ss-save').click();
+      await page.locator('.ss-extra').click();
+      await page.locator('.ss-extra').click();
+      assert.equal(await page.locator('.ss-extra').isVisible(),false);
+      await page.locator('.ss-point button').last().click();
+      await page.locator('.ss-caution button').click();
+      await page.fill('#studioNote','Заметка');
+      await page.locator('.ss-editor .ss-save').click();
+      assert.equal(await page.inputValue('#createServiceImportantNote'),'Заметка');
+      await page.locator('.ss-card').click();
+      await copy.fill('Изменение без сохранения');
+      await page.locator('.ss-back').click();
+      assert.equal(await page.inputValue('#createServiceShortDescription'),'Для тех, кто регулярно тренируется.');
       assert.equal(await page.locator('[data-create-service-highlight]').first().inputValue(), 'Особенность');
       if (width <= 840) await page.locator('.ss-eye').click();
       const preview = page.locator('.ss-client:visible');
       assert.equal(await preview.locator('h3').innerText(), 'Спортивный массаж <b>тест</b>');
       assert.equal(await preview.locator('h3 b').count(), 0);
-      assert.ok(await page.locator('.ss-no-photo').isVisible());
+      assert.equal(await preview.locator('li').innerText(),'Особенность');
       assert.equal(await preview.locator('img').isVisible(),false);
-      assert.match(await preview.locator('.ss-meta span').innerText(), /^90 мин/);
+      assert.match(await preview.locator('.ss-meta > span').innerText(), /^90 мин/);
       await preview.locator('.ss-book').click();
       assert.deepEqual(await page.evaluate(()=>window.submissions),[]);
       await page.locator('[data-ss-tab=list]').click();
@@ -106,6 +146,26 @@ try {
       assert.ok(await preview.isVisible());
       assert.match(await preview.locator('.ss-meta').innerText(), /2\s500 ₽/);
       if (width <= 840) await page.keyboard.press('Escape');
+      // A successful upload must keep both the image and caption inside the clickable card.
+      await page.locator('.ss-card').click();
+      const valid = await page.evaluate(() => document.createElement('canvas').toDataURL());
+      await page.locator('.ss-upload input').setInputFiles({
+        name:'cover.png',mimeType:'image/png',buffer:Buffer.from(valid.split(',')[1],'base64')
+      });
+      await page.locator('.ss-editor .ss-save').click();
+      assert.ok(await page.locator('.ss-card').evaluate(button => {
+        const frame = button.getBoundingClientRect();
+        const title = button.querySelector('strong').getBoundingClientRect();
+        const image = button.querySelector('img').getBoundingClientRect();
+        return image.width > 40 && image.height > 40 && title.width > 90
+          && title.right <= frame.right && title.bottom <= frame.bottom
+          && (image.bottom <= title.top || image.right <= title.left)
+          && button.scrollWidth <= button.clientWidth + 1;
+      }), 'The photo must not displace the title at '+width);
+      await page.locator('.ss-card').click();
+      await page.locator('.ss-remove').click();
+      await page.locator('.ss-cancel').click();
+      assert.equal(await page.locator('#createServicePhoto').evaluate(el=>el.files.length),1);
       await page.locator('.ss-back').click();
       await mount();
       assert.equal(await page.inputValue('#createServiceShortDescription'), 'Для тех, кто регулярно тренируется.');
@@ -139,7 +199,11 @@ try {
           assert.ok(await meta.isVisible());
           assert.equal(await meta.locator('small').innerText(), duration==='1' ? 'Поминутная оплата' : minutes+' мин');
           if (duration==='1') assert.equal(await page.inputValue('#serviceDefaultDuration'),minutes);
-          assert.equal(await page.locator('.ss-other.ss-picked > span[aria-hidden]').innerText(),duration+' мин');
+          assert.equal(await page.locator('[data-rate][aria-pressed=true]').getAttribute('data-rate'),duration==='1'?'minute':'fixed');
+          if (duration==='1') {
+            assert.equal(await page.locator('[data-ss-minutes="90"]').getAttribute('aria-pressed'),'true');
+            assert.match(await page.innerText('.ss-estimate'),/3\s150 ₽/);
+          } else assert.equal(await page.locator('.ss-other.ss-picked > span[aria-hidden]').innerText(),duration+' мин');
           assert.equal((await meta.locator('b').innerText()).replace(/\s/g,''),price+'₽'+(duration==='1'?'/мин':''));
         }
       }

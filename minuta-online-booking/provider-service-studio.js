@@ -2,8 +2,12 @@
 (() => {
   'use strict';
   const paths = {
+    edit:'m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1ZM14 6l4 4',
+    trash:'M3 6h18M9 6V3h6v3M5 6l1 14q0 2 1 1h10q1 0 1-1l1-14M10 10v7m4-7v7',
+    info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5M12 8h.01',
+    clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
     close:'M5 5l14 14m0-14L5 19', add:'M4 12h16M12 4v16', go:'m9 6 6 6-6 6',
-    next:'M5 12h14m-6-6 6 6-6 6', down:'m6 9 6 6 6-6', check:'m4 13 5 5L20 6',
+    down:'m6 9 6 6 6-6', check:'m4 13 5 5L20 6',
     back:'M20 12H4m7-7-7 7 7 7',
     panel:'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3ZM3 10h18M8 15h7',
     list:'M8 6h12M8 12h12M8 18h12M3 6h.6M3 12h.6M3 18h.6',
@@ -15,63 +19,13 @@
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   const mark = `<path fill="#d53e79" d="M1 17C1 7 11 1 22 2L30 2C27 9 22 11 15 11Q9 11 7 20L5 25Q1 23 1 17Z"/><path fill="#f589b3" d="M7 23Q9 13 17 13H27Q25 20 17 20H13Q9 20 7 23Z"/><path fill="#a22158" d="M6 26Q10 22 16 22H30Q25 31 16 30Q10 30 6 26Z"/>`;
   const logo = `<svg viewBox="0 0 32 32" aria-hidden="true">${mark}</svg>`;
-  const wave = `<svg class="ss-wave" viewBox="0 0 500 680" preserveAspectRatio="none" aria-hidden="true">${Array.from({length:32},(_,k) =>
-    `<path d="M-30 ${210+k*11} C145 ${90+k*24} 318 ${765-k*13} 530 ${378-k*7}"/>`).join('')}</svg>`;
 
-  // This ornament belongs to the editor. It is never used as a client photograph.
-  function ornament(key, offset = 165) {
-    const id = 'ss-art-'+key;
-    return `<svg viewBox="0 0 400 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>
-      <linearGradient id="${id}a" x2="1" y2=".45"><stop stop-color="#fae8ef"/><stop offset=".6" stop-color="#f6c9dd"/><stop offset="1" stop-color="#d094b8"/></linearGradient>
-      <linearGradient id="${id}b" x1=".35" y1="0" x2=".5" y2="1"><stop stop-color="#ffeff7"/><stop offset=".63" stop-color="#eda5c6"/><stop offset="1" stop-color="#c675a1"/></linearGradient>
-      <linearGradient id="${id}c" x1=".24" y1=".2" x2=".6" y2="1"><stop stop-color="#fff6f6"/><stop offset="1" stop-color="#f9c6d6"/></linearGradient>
-      </defs>
-      <path fill="url(#${id}a)" d="M0 0h400v160H0z"/>
-      <path fill="url(#${id}b)" d="M-5 145Q90 144 216 18Q270 -32 350 -22C247 1 188 192 -5 172Z"/>
-      <path fill="url(#${id}c)" d="M-10 110C98 173 177 148 258 74Q345 0 429 7V177H-10Z"/>
-      <path fill="url(#${id}b)" d="M54 205 C241 175 327 39 416 87V209Z"/>
-      ${Array.from({length:15},(_,n)=>`<path d="M-10 ${14+n*5} Q191 ${210+n*5} 410 ${50+n*5}" fill="none" stroke="#fff" stroke-width=".8" opacity=".6"/>`).join('')}
-      <g transform="translate(${offset} 47) scale(2.15)" fill="#fff" opacity=".93">${mark.replace(/fill="[^"]+"/g,'')}</g>
-      </svg>`;
-  }
+  const instances = new WeakMap();
+  const format = new Intl.NumberFormat('ru-RU');
+  const saving = () => window.MinutaServicePresets.isCustomSaving();
+  const text = (el, value) => { if (el.textContent !== value) el.textContent = value; };
+  const titleOf = name => typeof window.serviceName === 'function' ? window.serviceName(name) : name;
 
-  const panel = `<div class="ss-preview">
-    <h2 class="ss-caption">${icon('eye')}Как увидит клиент</h2>
-    <div class="ss-tabs" role="group" aria-label="Режим предпросмотра">
-      <button type="button" data-ss-tab="card" aria-pressed="true">${icon('panel')}Карточка</button>
-      <button type="button" data-ss-tab="list" aria-pressed="false">${icon('list')}В списке</button>
-    </div>
-    <div class="ss-empty" hidden>
-      <span class="ss-art">${ornament('empty')}</span><strong>Создайте карточку услуги</strong>
-      <p>Добавьте фото или описание, чтобы клиент мог открыть «Подробнее».</p>
-      <button type="button" data-ss-edit>${icon('add')}Оформить карточку</button>
-    </div>
-    <button type="button" class="ss-no-photo" data-ss-edit hidden>
-      <span class="ss-art">${ornament('small')}</span>
-      <span>Добавить фото<small>Клиент видит только текст</small></span>${icon('camera')}
-    </button>
-    <article class="ss-client" hidden>
-      <img alt="" hidden>
-      <div class="ss-copy">
-        <small>Об услуге</small><h3></h3>
-        <div class="ss-meta"><span></span><strong></strong></div>
-        <p hidden></p><ul hidden></ul>
-        <details class="ss-note" hidden><summary>Важно</summary><p></p></details>
-      </div>
-      <div class="ss-foot"><div class="ss-book" aria-disabled="true">Выбрать услугу ${icon('check')}</div></div>
-    </article>
-    <section class="ss-list" hidden>
-      <small>Услуги</small>
-      <div class="ss-row">
-        <div><strong></strong><small></small></div><b></b>
-        <button type="button" aria-label="Подробнее" title="Подробнее">${icon('next')}</button>
-      </div>
-      <p></p>
-    </section>
-    <div class="ss-lock">${icon('lock')}Только просмотр · без записи</div>
-  </div>`;
-
-  // Same distinction as client app.js: list uses hours, details use minutes and the provider name.
   function durationLabel(minutes) {
     if (minutes === 1) return 'Поминутная оплата';
     if (minutes < 60) return minutes + ' мин';
@@ -80,355 +34,531 @@
     return hours + (hours === 1 ? ' час' : hours < 5 ? ' часа' : ' часов');
   }
 
-  function quickChoices(select) {
-    // Retain the native select and its existing provider-selects trigger inside “Другое”.
-    const label = select.closest('label');
-    const group = document.createElement('div');
-    group.className = 'ss-time';
-    group.setAttribute('role','group');
-    group.setAttribute('aria-label','Длительность');
-    label.before(group);
-    group.innerHTML = '<span>Длительность</span><div class="ss-picks"></div>';
-    const row = group.lastElementChild;
-    const options = [30,60,90].map(minutes => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.dataset.ssMinutes = String(minutes);
-      button.innerHTML = icon('check') + minutes + ' мин';
-      button.onclick = () => {
-        if (select.disabled || window.MinutaServicePresets.isCustomSaving()) return;
-        select.value = button.dataset.ssMinutes;
-        select.dispatchEvent(new Event('input',{bubbles:true}));
-        select.dispatchEvent(new Event('change',{bubbles:true}));
-      };
-      row.append(button);
-      return button;
+  // The existing save path reads 1 for billing by minute, and a separate booking length.
+  function setupTiming(form, select, price) {
+    const usual = form.querySelector('#serviceDefaultDuration');
+    const holder = form.querySelector('#serviceDefaultDurationField');
+    const fixed = select.closest('label');
+    const block = document.createElement('div');
+    fixed.before(block);
+    block.className = 'ss-timing';
+    block.innerHTML = `<div class="ss-field">Оплата
+      <div class="ss-segment" role="group" aria-label="Оплата">
+        <button type="button" data-rate="fixed">Фиксированная</button>
+        <button type="button" data-rate="minute">За минуту</button>
+      </div>
+    </div>
+    <div class="ss-field ss-time" role="group" aria-labelledby="studioDurationLabel">
+      <span id="studioDurationLabel"></span>
+      <div class="ss-picks">${[30,60,90].map(n =>
+        `<button type="button" data-ss-minutes="${n}">${icon('check')}${n} мин</button>`).join('')}</div>
+    </div>`;
+    const row = block.querySelector('.ss-picks');
+    const rates = [...block.querySelectorAll('[data-rate]')];
+    const buttons = [...row.querySelectorAll('button')];
+    const custom = document.createElement('label');
+    const menu = document.createElement('select');
+    menu.className = 'ss-usual-menu';
+    menu.add(new Option('Указать минуты','custom'));
+    menu.add(new Option('1 мин','1'));
+    for (const option of [...select.options]) {
+      if (option.value !== '1') menu.add(new Option(option.text,option.value));
+    }
+    menu.add(new Option('45 мин','45'),menu.querySelector('option[value="60"]'));
+    custom.append(menu);
+    select.querySelector('option[value="1"]').hidden = true;
+    if (!select.querySelector('option[value="45"]')) select.add(new Option('45 мин','45'),select.querySelector('option[value="60"]'));
+    if (fixed.firstChild?.nodeType === Node.TEXT_NODE) fixed.firstChild.remove();
+    [fixed,custom].forEach((label,i) => {
+      label.className = 'ss-other';
+      label.querySelector('select').setAttribute('aria-label', i ? 'Обычная длительность' : 'Другая длительность');
+      label.insertAdjacentHTML('beforeend',`<span aria-hidden="true"></span>${icon('down')}`);
+      row.append(label);
     });
-    if (label.firstChild?.nodeType === Node.TEXT_NODE) label.firstChild.remove();
-    label.classList.add('ss-other');
-    select.setAttribute('aria-label','Другая длительность');
-    label.insertAdjacentHTML('beforeend',`<span aria-hidden="true"></span>${icon('down')}`);
-    const value = label.querySelector(':scope > span[aria-hidden]');
-    row.append(label);
-    return () => {
-      let other = true;
-      for (const button of options) {
-        const on = button.dataset.ssMinutes === select.value;
-        if (on) other = false;
-        button.disabled = select.disabled;
-        button.setAttribute('aria-pressed', String(on));
+    block.lastElementChild.append(holder);
+    usual.setAttribute('aria-label','Обычная длительность в минутах');
+    usual.insertAdjacentHTML('afterend','<span>мин</span>');
+    const isMinute = () => select.value === '1';
+    const prices = { fixed:'', minute:'' };
+    let fixedTime = '60';
+    let editing = false;
+    form.addEventListener('reset', () => {
+      fixedTime = '60';
+      prices.fixed = prices.minute = '';
+      editing = false;
+    });
+    function change(target, value) {
+      target.value = value;
+      target.dispatchEvent(new Event('input',{bubbles:true}));
+      target.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    for (const button of rates) button.onclick = () => {
+      const minute = button.dataset.rate === 'minute';
+      if (saving() || select.disabled || minute === isMinute()) return;
+      if (!minute) prices.minute = price.value;
+      else {
+        prices.fixed = price.value;
+        fixedTime = select.value;
       }
-      label.classList.toggle('ss-picked', other);
-      setText(value, other ? select.value + ' мин' : 'Другое');
+      editing = false;
+      price.value = prices[button.dataset.rate];
+      change(select,minute ? '1' : fixedTime);
+    };
+    for (const button of buttons) button.onclick = () => {
+      if (saving() || select.disabled) return;
+      editing = false;
+      change(isMinute() ? usual : select, button.dataset.ssMinutes);
+    };
+    menu.onchange = () => {
+      if (saving()) return;
+      editing = menu.value === 'custom';
+      if (editing) {
+        holder.classList.add('ss-custom');
+        usual.focus();
+        usual.select();
+      } else change(usual, menu.value);
+    };
+    return () => {
+      const minute = isMinute();
+      const value = minute ? usual.value : select.value;
+      const quick = buttons.some(b=>b.dataset.ssMinutes === value);
+      usual.disabled = !minute;
+      fixed.hidden = minute;
+      custom.hidden = !minute;
+      text(block.querySelector('#studioDurationLabel'), minute ? 'Обычная длительность' : 'Длительность');
+      for (const button of rates) button.setAttribute('aria-pressed', String((button.dataset.rate === 'minute') === minute));
+      for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.ssMinutes === value));
+      const label = minute ? custom : fixed;
+      label.classList.toggle('ss-picked', !quick);
+      text(label.querySelector(':scope > span[aria-hidden]'),quick || !value ? 'Другое' : value+' мин');
+      if (minute) {
+        const preset = [...menu.options].some(o=>o.value === value);
+        // A typed duration stays editable even when it matches an offered interval.
+        const active = editing || !preset;
+        holder.classList.toggle('ss-custom',active);
+        const selected = active ? 'custom' : value;
+        if (menu.value !== selected) menu.value = selected;
+      }
     };
   }
-  const instances = new WeakMap();
-  const priceFormat = new Intl.NumberFormat('ru-RU');
 
-  function setText(el, value) {
-    if (el.textContent !== value) el.textContent = value;
-  }
-
-  function sheet(title) {
-    const popup = document.createElement('dialog');
-    popup.className = 'ss-popup';
-    popup.id = 'serviceStudioPopup';
-    popup.setAttribute('aria-label', title);
-    popup.innerHTML = `<div class="ss-pophead"><h2>${title}</h2><button type="button" aria-label="Закрыть">${icon('close')}</button></div>`;
-    popup.querySelector('button').onclick = () => popup.close();
-    document.body.append(popup);
-    popup.addEventListener('close', () => popup.remove(), { once:true });
-    return popup;
-  }
-
-  // Edit a temporary copy. Closing with Escape must leave the saved draft, including the File, intact.
-  function editCard(form, update) {
-    const popup = sheet('Карточка для клиента');
+  // Use temporary controls until Done. Esc, Back and Cancel never modify the original FileList.
+  function editCard(form, area, update, finish) {
     const original = form.querySelector('#createServicePhoto');
-    const fields = [...form.querySelectorAll('#createServiceShortDescription, [data-create-service-highlight], #createServiceImportantNote')];
-    const [description, first, second, third, note] = fields.map(field => {
-      const copy = field.cloneNode(false);
-      copy.removeAttribute('id');
-      copy.removeAttribute('data-create-service-highlight');
-      copy.value = field.value;
-      if (field.placeholder) copy.setAttribute('aria-label', field.placeholder);
-      return copy;
-    });
-    popup.insertAdjacentHTML('beforeend', `
-      <label class="ss-upload"><img hidden alt="">${icon('camera')}
-        <span><strong></strong><small>JPG, PNG или WebP до 12 МБ</small></span>
-        <input aria-label="Выбрать фото" type="file"></label>
+    const description = form.querySelector('#createServiceShortDescription');
+    const note = form.querySelector('#createServiceImportantNote');
+    const fields = [...form.querySelectorAll('[data-create-service-highlight]')];
+    const find = selector => area.querySelector(selector);
+    area.innerHTML = `
+      <div class="ss-upload">
+        <div class="ss-crop">${icon('pic')}<img alt="Фотография услуги" hidden></div>
+        <div class="ss-tools">
+          <button type="button" class="ss-replace">${icon('camera')}<span></span></button>
+          <button type="button" class="ss-remove">${icon('trash')}Убрать фото</button>
+          <small>JPG, PNG, WebP до 12 МБ</small>
+        </div>
+        <input type="file" aria-label="Выбрать фото" hidden>
+      </div>
       <p class="ss-err" role="alert" hidden></p>
-      <button type="button" class="ss-link ss-remove">Убрать фото</button>
-      <label class="ss-desc">Короткое описание</label>
-      <div class="ss-options"><button type="button" class="ss-link">${icon('add')}Особенности</button>
-        <button type="button" class="ss-link">${icon('add')}Ограничения</button></div>
-      <div class="ss-extras"><small>До трёх особенностей услуги</small></div>
-      <label class="ss-caution">Что важно знать клиенту</label>
-      <button type="button" class="ss-save">${icon('check')}Готово</button>`);
-    const find = selector => popup.querySelector(selector);
-    const count = document.createElement('small');
-    const countDescription = () => setText(count, description.value.length+' / '+description.maxLength);
-    countDescription();
-    description.addEventListener('input', countDescription);
-    find('.ss-desc').append(count, description);
-    find('.ss-extras').append(first, second, third);
-    find('.ss-caution').append(note);
-    popup.querySelectorAll('.ss-options button').forEach((button, index) => {
-      const area = find(index ? '.ss-caution' : '.ss-extras');
-      const toggle = open => {
-        area.hidden = !open;
-        button.setAttribute('aria-expanded', String(open));
-      };
-      toggle([...area.querySelectorAll('input, textarea')].some(item => item.value.trim()));
-      button.onclick = () => {
-        toggle(area.hidden);
-        if (!area.hidden) area.querySelector('input,textarea').focus();
-      };
-    });
+      <label class="ss-field ss-desc"><span class="ss-between">Короткое описание<small></small></span>
+        <textarea rows="3" placeholder="Что входит в услугу и кому она подходит"></textarea>
+      </label>
+      <div class="ss-field"><div class="ss-between">Особенности<small class="ss-count"></small></div>
+        <div class="ss-extras"></div>
+        <button type="button" class="ss-link ss-extra">${icon('add')}Добавить особенность</button>
+      </div>
+      <div class="ss-caution">
+        <button type="button" aria-controls="studioNote">${icon('info')}Ограничения и подготовка${icon('down')}</button>
+        <textarea id="studioNote" rows="2" aria-label="Ограничения и подготовка" placeholder="Что стоит знать до записи"></textarea>
+      </div>
+      <div class="ss-actions">
+        <button type="button" class="ss-cancel">Отмена</button>
+        <button type="button" class="ss-save">${icon('check')}Готово</button>
+      </div>`;
+    const copy = find('.ss-desc textarea');
+    const caution = find('.ss-caution textarea');
+    const toggle = find('.ss-caution button');
+    const add = find('.ss-extra');
+    const extras = find('.ss-extras');
     const picker = find('input[type=file]');
     const remove = find('.ss-remove');
     const picture = find('img');
     const error = find('.ss-err');
     const apply = find('.ss-save');
+    let url = '';
+    let disposed = false;
+    copy.maxLength = description.maxLength;
+    copy.value = description.value;
+    caution.maxLength = note.maxLength;
+    caution.value = note.value;
+    function toggleNote(on) {
+      caution.hidden = !on;
+      toggle.setAttribute('aria-expanded',String(on));
+    }
+    toggleNote(!!caution.value);
+    toggle.onclick = () => {
+      toggleNote(caution.hidden);
+      if (!caution.hidden) caution.focus();
+    };
+    function refresh() {
+      text(find('.ss-desc small'), copy.value.length+' / '+copy.maxLength);
+      text(find('.ss-count'), extras.children.length+' из '+fields.length);
+      add.hidden = extras.children.length >= fields.length;
+      update();
+    }
+    function append(value) {
+      const row = document.createElement('div');
+      row.className = 'ss-point';
+      row.innerHTML = `<input aria-label="Особенность" placeholder="Например, включает разминку">
+        <button type="button" aria-label="Удалить особенность">${icon('trash')}</button>`;
+      const input = row.querySelector('input');
+      input.value = value;
+      input.maxLength = fields[0].maxLength;
+      row.querySelector('button').onclick = () => { row.remove(); refresh(); add.focus(); };
+      extras.append(row);
+      return input;
+    }
+    fields.forEach(field => { if (field.value) append(field.value); });
+    add.onclick = () => {
+      if (extras.children.length >= fields.length) return;
+      const input = append('');
+      refresh();
+      input.focus();
+    };
+    area.oninput = event => { if (event.target !== picker) refresh(); };
     picker.accept = original.accept;
-    // Chromium shares the FileList by reference. A cancelled removal must not clear the original.
     if (original.files.length) {
       const transfer = new DataTransfer();
       transfer.items.add(original.files[0]);
       picker.files = transfer.files;
     }
-    let url = '';
-    function paintPhoto() {
+    function paint() {
       if (url) URL.revokeObjectURL(url);
       const file = picker.files[0];
       url = file ? URL.createObjectURL(file) : '';
       if (url) picture.src = url;
       else picture.removeAttribute('src');
       picture.hidden = remove.hidden = !file;
-      find('.ss-upload svg').toggleAttribute('hidden', !!file);
-      find('.ss-upload strong').textContent = file ? 'Заменить фото' : 'Добавить фото';
+      find('.ss-tools small').hidden = !!file;
+      text(find('.ss-replace span'),file ? 'Заменить фото' : 'Добавить фото');
       error.hidden = true;
       apply.disabled = false;
     }
-    paintPhoto();
-    remove.onclick = () => { picker.value = ''; paintPhoto(); };
+    paint();
+    find('.ss-replace').onclick = () => picker.click();
+    remove.onclick = () => { picker.value = ''; paint(); refresh(); };
     const drop = find('.ss-upload');
-    drop.ondragover = event => event.preventDefault();
-    drop.ondrop = event => {
-      event.preventDefault();
-      const files = event.dataTransfer?.files;
-      if (files?.length !== 1) return;
-      picker.files = files;
+    drop.ondragover = e => e.preventDefault();
+    drop.ondrop = e => {
+      e.preventDefault();
+      if (e.dataTransfer?.files.length !== 1) return;
+      picker.files = e.dataTransfer.files;
       picker.dispatchEvent(new Event('change'));
     };
     picker.onchange = async () => {
       const file = picker.files[0];
-      paintPhoto();
-      if (!file) return;
+      paint();
+      if (!file) { refresh(); return; }
       apply.disabled = true;
+      const current = url;
       try {
         if (!original.accept.split(',').includes(file.type) || file.size > 12*1024*1024) throw new Error();
         await picture.decode();
-        if (picker.files[0] === file) apply.disabled = false;
+        if (disposed || url !== current) return;
+        apply.disabled = false;
       } catch {
-        if (picker.files[0] !== file) return;
+        if (disposed || url !== current) return;
         error.textContent = 'Выберите изображение JPG, PNG или WebP до 12 МБ.';
         error.hidden = false;
+        picture.hidden = true;
       }
+      refresh();
     };
-    popup.addEventListener('close', () => { if (url) URL.revokeObjectURL(url); }, {once:true});
+    const values = () => ({
+      description:copy.value, items:[...extras.querySelectorAll('input')].map(e=>e.value.trim()).filter(Boolean),
+      note:caution.value, photo:apply.disabled ? '' : url
+    });
+    find('.ss-cancel').onclick = finish;
     apply.onclick = () => {
-      [description, first, second, third, note].forEach((field, index) => { fields[index].value = field.value; });
+      if (saving() || apply.disabled) return;
+      const result = values();
+      description.value = result.description;
+      note.value = result.note;
+      fields.forEach((field,i) => { field.value = result.items[i] || ''; });
       if (picker.files[0] !== original.files[0]) {
         original.files = picker.files;
         if (original.files.length) original.dispatchEvent(new Event('change', { bubbles:true }));
         else resetServicePublicCardPhotoPreview('create');
       }
-      update();
-      popup.close();
+      finish();
     };
-    popup.showModal();
-    return popup;
+    return { values, refresh, dispose() {
+      disposed = true;
+      if (url) URL.revokeObjectURL(url);
+      area.oninput = null;
+      area.replaceChildren();
+    }};
+  }
+
+  const panel = `<div class="ss-preview">
+    <h2 class="ss-caption">${icon('eye')}Как увидит клиент<button class="ss-round" type="button" aria-label="Закрыть предпросмотр">${icon('close')}</button></h2>
+    <div class="ss-segment ss-tabs" role="group" aria-label="Режим предпросмотра">
+      <button type="button" data-ss-tab="card">${icon('panel')}Карточка</button>
+      <button type="button" data-ss-tab="list">${icon('list')}В списке</button>
+    </div>
+    <div class="ss-empty" hidden>${icon('pic')}<strong>Пока только в списке</strong>
+      <p>Добавьте фото или описание, чтобы клиент мог открыть карточку.</p>
+      <button class="ss-link" type="button">${icon('edit')}Оформить карточку</button>
+    </div>
+    <article class="ss-client" hidden>
+      <img alt="Фото услуги" hidden>
+      <div class="ss-copy">
+        <h3></h3><div class="ss-meta"><span>${icon('clock')}<span></span></span><strong></strong></div>
+        <p hidden></p><ul></ul><details hidden><summary>Важно знать</summary><p></p></details>
+      </div>
+      <div class="ss-book" aria-disabled="true">Выбрать услугу ${icon('check')}</div>
+    </article>
+    <article class="ss-list" hidden><h3>Услуги</h3>
+      <div class="ss-row ss-line"><div><strong></strong><small></small></div><b></b>
+        <button type="button" aria-label="Подробнее">${icon('go')}</button>
+      </div>
+    </article>
+    <div class="ss-hint">${icon('lock')}Только просмотр · без записи</div>
+  </div>`;
+
+  function setImage(el, url) {
+    el.hidden = !url;
+    if (!url) el.removeAttribute('src');
+    else if (el.getAttribute('src') !== url) el.src = url;
+  }
+
+  function renderListContext(row, owner) {
+    row.parentElement.querySelectorAll('.ss-neighbor').forEach(el=>el.remove());
+    if (!owner || typeof ownServices === 'undefined' || !Array.isArray(ownServices)) return;
+    const items = ownServices.filter(item=>item.active && item.performer_id === owner).slice(0,2);
+    items.forEach((item,i) => {
+      const line = document.createElement('div');
+      line.className = 'ss-line ss-neighbor';
+      line.innerHTML = `<div><strong></strong><small></small></div><b></b>${icon('go')}`;
+      text(line.querySelector('strong'), titleOf(item.name));
+      text(line.querySelector('small'), durationLabel(Number(item.duration_minutes)));
+      text(line.querySelector('b'), format.format(item.price_rub)+(Number(item.duration_minutes)===1?' ₽/мин':' ₽'));
+      if (i) row.after(line);
+      else row.before(line);
+    });
   }
 
   function build(dialog, form, submit) {
     const find = selector => form.querySelector(selector);
     const name = find('#serviceName');
-    const price = find('#servicePrice');
     const duration = find('#serviceDuration');
-    // Keep the selected value compact. The adjacent price label explains per-minute billing.
-    const minuteOption = duration.querySelector('option[value="1"]');
-    if (minuteOption) minuteOption.label = '1 мин';
+    const usual = find('#serviceDefaultDuration');
+    const price = find('#servicePrice');
     const source = find('#createServicePhotoPreviewImage');
-    const editor = find('.service-public-card-editor');
-    editor.hidden = true;
+    const original = find('.service-public-card-editor');
+    original.hidden = true;
     const container = document.createElement('div');
+    const get = selector => container.querySelector(selector);
     container.className = 'ss-layout';
     container.innerHTML = `
       <div class="ss-bar">
-        <button type="button" data-service-presets-back class="ss-back" aria-label="Назад к выбору профессии">${icon('back')}<span>К выбору профессии</span></button>
+        <button type="button" class="ss-back" aria-label="Назад к выбору профессии" data-service-presets-back>${icon('back')}<span>К выбору профессии</span></button>
         <div class="ss-brand">${logo}<span>Eldion <b>Pro</b></span></div>
-        <button type="button" class="ss-x" data-close-service-presets aria-label="Закрыть">${icon('close')}</button>
+        <button type="button" class="ss-x ss-round" data-close-service-presets aria-label="Закрыть">${icon('close')}</button>
       </div>
       <div class="ss-edit">
-        <h2 id="servicePresetsTitle">Новая услуга</h2>
-        <div class="ss-hero">
-          <span class="ss-art">${ornament('hero',241)}</span><img alt="" hidden>
-          <button type="button" class="ss-eye">${icon('eye')}Предпросмотр</button>
-          <button type="button" class="ss-camera" aria-label="Редактировать фото">${icon('camera')}</button>
+        <div class="ss-heading">
+          <h2 id="servicePresetsTitle">Новая услуга</h2>
+          <button type="button" class="ss-eye ss-link">${icon('eye')}Просмотр</button>
         </div>
-        <div class="ss-main"></div>
+        <div class="ss-editor" hidden></div>
       </div>
-      <div class="ss-side">${wave}${panel}</div>`;
-    container.querySelector('.ss-main').append(form);
+      <div class="ss-side">${panel}</div>`;
+    const area = get('.ss-editor');
+    const rail = get('.ss-side');
+    const viewer = get('.ss-preview');
+    const view = selector => viewer.querySelector(selector);
+    const tabs = [...viewer.querySelectorAll('[data-ss-tab]')];
+    const row = view('.ss-row');
+    const back = get('.ss-back');
+    const title = get('#servicePresetsTitle');
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'ss-card';
-    card.innerHTML = `<img alt="" hidden><span class="ss-pic">${icon('pic')}</span>
-      <span>Карточка для клиента<small></small></span>${icon('go')}`;
-    editor.before(card);
+    card.innerHTML = `<span class="ss-tile">${icon('pic')}<img alt="" hidden></span>
+      <span class="ss-card-text"><strong>Карточка услуги</strong><small></small></span>${icon('edit')}`;
+    original.before(card);
     name.placeholder = 'Например, спортивный массаж';
     price.placeholder = '0';
     price.inputMode = 'numeric';
     const priceLabel = price.closest('label');
     if (priceLabel.firstChild?.nodeType === Node.TEXT_NODE) priceLabel.firstChild.remove();
+    priceLabel.classList.add('ss-price','ss-field');
     priceLabel.insertAdjacentHTML('afterbegin','<span class="ss-price-label"></span>');
-    priceLabel.insertAdjacentHTML('beforeend','<span class="ss-amount" aria-hidden="true"></span><b aria-hidden="true">₽</b>');
-    priceLabel.classList.add('ss-price');
-    const syncDuration = quickChoices(duration);
-    const toggle = find('#createServiceScheduleNameEnabled');
-    toggle.setAttribute('role','switch');
-    submit.setAttribute('form', form.id);
+    priceLabel.insertAdjacentHTML('beforeend','<span class="ss-amount" aria-hidden="true"></span><b aria-hidden="true"></b>');
+    priceLabel.insertAdjacentHTML('afterend','<div class="ss-estimate" aria-live="polite" hidden></div>');
+    name.closest('label').classList.add('ss-field');
+    find('#createServiceScheduleName').closest('label').classList.add('ss-field');
+    find('#createServiceScheduleNameEnabled').setAttribute('role','switch');
+    const syncDuration = setupTiming(form, duration, price);
+    const actions = document.createElement('div');
+    actions.className = 'ss-actions';
+    form.append(actions);
+    submit.setAttribute('form',form.id);
     submit.classList.add('ss-save');
     submit.insertAdjacentHTML('afterbegin',icon('add'));
-    const rail = container.querySelector('.ss-side');
-    const hero = container.querySelector('.ss-hero');
-    const viewer = rail.querySelector('.ss-preview');
-    const preview = viewer.querySelector('.ss-client');
-    const listing = viewer.querySelector('.ss-list');
-    const tabs = [...viewer.querySelectorAll('[data-ss-tab]')];
-    const amount = find('.ss-amount');
-    let hasCard = false;
-    let showList = false;
-    function switchView(list) {
-      showList = list;
+    actions.append(submit);
+    let draft, popup, scroll = 0, list = false, hasCard = false;
+    function switchView(next) {
+      list = next;
       for (const tab of tabs) tab.setAttribute('aria-pressed', String(list === (tab.dataset.ssTab === 'list')));
-      listing.hidden = !list;
-      preview.hidden = list || !hasCard;
-      viewer.querySelector('.ss-empty').hidden = list || hasCard;
-      viewer.querySelector('.ss-no-photo').hidden = list || !hasCard || !!source.dataset.objectUrl;
+      view('.ss-list').hidden = !list;
+      view('.ss-client').hidden = list || !hasCard;
+      view('.ss-empty').hidden = list || hasCard;
+      view('.ss-empty button').hidden = !!draft;
+      row.querySelector('button').hidden = !hasCard;
     }
     for (const tab of tabs) tab.onclick = () => switchView(tab.dataset.ssTab === 'list');
-    listing.querySelector('button').onclick = () => { switchView(false); tabs[0].focus(); };
-    function showPhoto(image) {
-      const src = source.dataset.objectUrl;
-      image.hidden = !src;
-      if (!src) image.removeAttribute('src');
-      else if (image.getAttribute('src') !== src) image.src = src;
-    }
+    row.querySelector('button').onclick = () => { switchView(false); tabs[0].focus(); };
     function update() {
       syncDuration();
-      const description = find('#createServiceShortDescription').value.trim();
-      const items = [...form.querySelectorAll('[data-create-service-highlight]')].map(e=>e.value.trim()).filter(Boolean);
-      const note = find('#createServiceImportantNote').value.trim();
-      const hasPhoto = !!source.dataset.objectUrl;
-      const parts = [hasPhoto && 'фото', description && 'описание', items.length && 'особенности', note && 'ограничения'].filter(Boolean).join(', ');
-      setText(card.querySelector('small'), parts ? parts[0].toUpperCase()+parts.slice(1) : 'Добавьте фото или описание');
-      hasCard = Boolean(parts);
-      showPhoto(card.querySelector('img'));
-      card.querySelector('.ss-pic').hidden = hasPhoto;
-      showPhoto(hero.querySelector('img'));
-      hero.classList.toggle('ss-with-photo',hasPhoto);
-      showPhoto(preview.querySelector('img'));
-      const title = (typeof window.serviceName === 'function' ? window.serviceName(name.value.trim()) : name.value.trim()) || 'Название услуги';
-      setText(preview.querySelector('h3'), title);
-      const copy = preview.querySelector('.ss-copy > p');
-      copy.hidden = !description;
-      setText(copy, description);
-      const list = preview.querySelector('ul');
-      list.hidden = !items.length;
-      list.replaceChildren(...items.map(text => {
-        const li = document.createElement('li'); li.textContent = text; return li;
+      const { description, items, note, photo } = draft ? draft.values() : {
+        description:find('#createServiceShortDescription').value,
+        items:[...form.querySelectorAll('[data-create-service-highlight]')].map(e=>e.value.trim()).filter(Boolean),
+        note:find('#createServiceImportantNote').value, photo:source.dataset.objectUrl
+      };
+      hasCard = !!(photo || description.trim() || items.length || note.trim());
+      if (!draft) {
+        setImage(card.querySelector('img'),photo);
+        card.classList.toggle('ss-empty-tile',!photo);
+        text(card.querySelector('small'), hasCard ? 'Что увидит клиент при записи' : 'Добавить фото или описание');
+      }
+      setImage(view('.ss-client img'),photo);
+      const service = titleOf(name.value.trim()) || 'Название услуги';
+      text(view('.ss-copy h3'),service);
+      const copy = view('.ss-copy > p');
+      copy.hidden = !description.trim();
+      text(copy,description.trim());
+      view('.ss-copy ul').replaceChildren(...items.map(item => {
+        const li = document.createElement('li');
+        li.innerHTML = icon('check');
+        li.append(document.createTextNode(item));
+        return li;
       }));
-      const caution = preview.querySelector('.ss-note');
-      caution.hidden = !note;
-      setText(caution.querySelector('p'), note);
-      const perMinute = duration.value === '1';
-      const number = price.value && price.validity.valid ? priceFormat.format(price.valueAsNumber) : '';
-      setText(find('.ss-price-label'),perMinute ? 'Цена за минуту' : 'Цена');
-      setText(amount, number);
-      priceLabel.classList.toggle('ss-formatted', !!number);
-      const total = (number || '—') + ' ₽' + (perMinute ? '/мин' : '');
+      view('details').hidden = !note.trim();
+      text(view('details p'),note.trim());
+      const minute = duration.value === '1';
+      const amount = price.value && price.validity.valid ? format.format(price.valueAsNumber) : '';
+      text(find('.ss-price-label'),minute ? 'Цена за минуту' : 'Цена');
+      text(find('.ss-price b'),minute ? '₽/мин' : '₽');
+      text(find('.ss-amount'),amount);
+      priceLabel.classList.toggle('ss-formatted',!!amount);
+      const estimate = find('.ss-estimate');
+      estimate.hidden = !minute || !amount || !usual.value || !usual.validity.valid;
+      if (!estimate.hidden) text(estimate,usual.value+' мин × '+amount+' ₽ = '+format.format(usual.valueAsNumber*price.valueAsNumber)+' ₽');
+      const total = (amount || '—')+(minute ? ' ₽/мин' : ' ₽');
       const provider = document.getElementById('sidebarName')?.textContent.trim();
       const master = !provider || provider.toLowerCase() === 'исполнитель' ? 'Мастер' : provider;
-      const time = perMinute ? 'Поминутная оплата' : duration.value+' мин';
-      setText(preview.querySelector('.ss-meta span'), time+' · '+master);
-      setText(preview.querySelector('.ss-meta strong'), total);
-      setText(listing.querySelector('.ss-row strong'), title);
-      setText(listing.querySelector('.ss-row small'), durationLabel(Number(duration.value)));
-      setText(listing.querySelector('b'), total);
-      listing.querySelector('button').hidden = !hasCard;
-      setText(listing.querySelector('p'), hasCard ? 'Клиент может открыть подробную карточку услуги.' :
-        'Пока нет фото или описания, услуга отображается только в списке.');
-      switchView(showList);
+      text(view('.ss-meta span span'), (minute?'Поминутно':duration.value+' мин')+' · '+master);
+      text(view('.ss-meta strong'), total);
+      text(row.querySelector('strong'),service);
+      text(row.querySelector('small'),durationLabel(Number(duration.value)));
+      text(row.querySelector('b'),total);
+      switchView(list);
     }
 
-    let popup;
-    function closePreview() {
-      if (viewer.parentElement === rail) return;
+    function restoreViewer() {
       rail.append(viewer);
-      popup?.close();
       popup?.remove();
+      popup = null;
+    }
+    function closePreview() {
+      if (!popup) return;
+      popup.close();
+      restoreViewer();
+    }
+    get('.ss-eye').onclick = () => {
+      if (popup || saving()) return;
+      update();
+      const sheet = document.createElement('dialog');
+      popup = sheet;
+      sheet.id = 'serviceStudioPopup';
+      sheet.className = 'ss-popup';
+      sheet.setAttribute('aria-label','Как увидит клиент');
+      document.body.append(sheet);
+      sheet.append(viewer);
+      sheet.addEventListener('close', () => { if (popup === sheet) restoreViewer(); }, {once:true});
+      sheet.showModal();
+    };
+    view('.ss-caption button').onclick = closePreview;
+    function setEditor(active) {
+      area.hidden = !active;
+      form.hidden = active;
+      container.classList.toggle('ss-editing',active);
+      text(title,active ? 'Карточка услуги' : 'Новая услуга');
+      back.setAttribute('aria-label',active ? 'К услуге' : 'Назад к выбору профессии');
+      text(back.querySelector('span'),active ? 'К услуге' : 'К выбору профессии');
+    }
+    function finish() {
+      if (!draft) return;
+      draft.dispose();
+      draft = null;
+      setEditor(false);
+      update();
+      dialog.scrollTop = scroll;
+      card.focus({preventScroll:true});
     }
     function openEditor() {
-      if (window.MinutaServicePresets.isCustomSaving()) return;
+      if (saving() || draft) return;
       closePreview();
-      popup = editCard(form, update);
+      scroll = dialog.scrollTop;
+      list = false;
+      setEditor(true);
+      draft = editCard(form,area,update,finish);
+      draft.refresh();
+      dialog.scrollTop = 0;
+      back.focus({preventScroll:true});
     }
     card.onclick = openEditor;
-    hero.querySelector('.ss-camera').onclick = openEditor;
-    viewer.querySelectorAll('[data-ss-edit]').forEach(button => { button.onclick = openEditor; });
-    hero.querySelector('.ss-eye').onclick = () => {
-      update();
-      popup = sheet('Как увидит клиент');
-      popup.classList.add('ss-viewer');
-      popup.append(viewer);
-      popup.addEventListener('close', event => {
-        if (event.target.contains(viewer)) rail.append(viewer);
-      }, {once:true});
-      popup.showModal();
+    view('.ss-empty button').onclick = openEditor;
+    for (const button of [back,get('.ss-x')]) button.onclick = event => {
+      if (!draft) return;
+      event.stopPropagation();
+      finish();
     };
-    function resetView() {
-      closePreview();
-      preview.querySelector('details').open = false;
-      // A duplicate without public details is available in the service list only.
-      switchView(!hasCard && !!name.value.trim() && !!price.value);
-    }
-    form.addEventListener('input',update);
-    form.addEventListener('change',update);
-    form.addEventListener('click', event => { if (event.target.closest('[data-service-default-duration]')) update(); });
+    dialog.addEventListener('cancel', event => {
+      if (!draft) return;
+      event.preventDefault();
+      finish();
+    });
     dialog.addEventListener('close', () => {
       closePreview();
-      if (popup?.open) popup.close();
-      popup = null;
+      if (draft) { draft.dispose(); draft = null; setEditor(false); }
       if (dialog.contains(form)) update();
     });
-    return { container, update, resetView };
+    form.addEventListener('input', e => { if (!e.target.matches('.ss-usual-menu')) update(); });
+    form.addEventListener('change',update);
+    function mount() {
+      if (draft) finish();
+      area.before(form);
+      dialog.replaceChildren(container);
+      dialog.scrollTop = 0;
+      view('details').open = false;
+      renderListContext(row,form.dataset.ownerId);
+      update();
+      // Duplicate fills price and default minutes synchronously after opening the form.
+      queueMicrotask(() => {
+        if (!dialog.open || !dialog.contains(form)) return;
+        update();
+        switchView(!hasCard && !!name.value.trim() && !!price.value);
+      });
+    }
+    return mount;
   }
 
   function mount(dialog, form, submit) {
     if (!instances.has(form)) instances.set(form, build(dialog, form, submit));
-    const { container, update, resetView } = instances.get(form);
-    container.querySelector('.ss-main').append(form);
-    form.append(submit);
-    dialog.replaceChildren(container);
-    dialog.scrollTop = 0;
-    // Duplicate fills price and default minutes synchronously after opening the form.
-    queueMicrotask(() => {
-      if (dialog.open && dialog.contains(form)) { update(); resetView(); }
-    });
-    update();
+    instances.get(form)();
   }
 
   window.MinutaServiceStudio = Object.freeze({mount});
