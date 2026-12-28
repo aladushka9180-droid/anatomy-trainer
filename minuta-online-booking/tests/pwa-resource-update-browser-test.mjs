@@ -191,7 +191,7 @@ function providerStatusThemeRequests(release) {
   // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
-    {"file": "batch-bookings.js", "request": "batch-bookings.js?v=1187", "bytes": 29333, "sha256": "9012b6750a948cf2ca791533d2f9dbe34579c7f644b99d45022c7b9d217cbeed"},
+    {"core": true, "file": "batch-bookings.js", "request": "batch-bookings.js?v=1187", "bytes": 29333, "sha256": "9012b6750a948cf2ca791533d2f9dbe34579c7f644b99d45022c7b9d217cbeed"},
     {"file": "client-records.css", "request": "client-records.css?v=1187", "bytes": 33440, "sha256": "cd9da8f865ee7dec1fa2e1701f657dd40c083f60a150ef950b086cf29a827fa8"},
     {"file": "client-records.js", "request": "client-records.js?v=1187", "bytes": 24431, "sha256": "237de66e1ca7a1da988ff4f6bdd63ddf879036a346debfcd228b5682320b24ff"},
     {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1187", "bytes": 15744, "sha256": "ff10b18653c6cb362a6729f562f626805108e7cc169ffb182f735f26bc2e6400"},
