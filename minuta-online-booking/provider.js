@@ -9155,7 +9155,7 @@ function beginTimelineBookingDrag(event, card) {
     duration:Math.max(1, Number(item.duration_minutes || item.services?.duration_minutes || 60)),
     startX:event.clientX,
     startY:event.clientY,
-    pointerOffsetY:event.clientY - rect.top + Math.max(0, visualTop - timelineTop),
+    pointerOffsetY:stage.axis ? event.clientY - stage.getBoundingClientRect().top - stage.axis(minutesFromTime(item.booking_time)) : event.clientY - rect.top + Math.max(0, visualTop - timelineTop),
     originalTop:card.style.top,originalHeight:card.style.height,
     targetMinute:minutesFromTime(item.booking_time),
     active:false,
@@ -9232,7 +9232,7 @@ function setTimelineKeyboardMinute(stage, minute) {
 
 document.addEventListener('keydown', event => {
   const stage = event.target.closest?.('[data-create-booking-at]');
-  if (!stage || event.target.closest?.('.timeline-booking')) return;
+  if (!stage || event.target !== stage) return;
   const current = timelineKeyboardMinute(stage);
   const moves = { ArrowLeft:-30, ArrowDown:-30, ArrowRight:30, ArrowUp:30, PageDown:-60, PageUp:60 };
   if (Object.hasOwn(moves, event.key)) {
