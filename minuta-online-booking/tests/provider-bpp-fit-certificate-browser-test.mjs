@@ -186,9 +186,55 @@ try {
      await page.waitForSelector('#bookingSheet',{state:'hidden'});
     }
     await fit.click();
+    // Exercise the real pointer capture at a 5-minute step. Return to origin before pointerup.
+    await page.setViewportSize({width,height:650});
     await page.evaluate(()=>{
      const rows=allBookings.filter(r=>r.booking_date===selectedDate);
-     rows[0].duration_minutes=60;rows[1].booking_time='15:00';renderBookings();
+     Object.assign(rows[0],{booking_time:'12:00',duration_minutes:90});
+     Object.assign(rows[1],{booking_time:'15:00',duration_minutes:15});
+     scheduleRows.forEach(row=>row.slot_interval_minutes=5);
+     renderBookings();window.scrollTo(0,0);
+    });
+    await snap('five-minute');
+    const more=page.locator('.timeline-booking + .bpp-more').first();
+    for(const key of ['Enter','Space']){
+     await more.press(key);
+     await page.waitForSelector('.bpp-preview[role=group] button');
+     assert.ok(!await page.locator('#bookingSheet').isVisible());
+     await page.keyboard.press('Escape');
+     assert.equal(await more.getAttribute('aria-expanded'),'false');
+    }
+    const pos=await stage.evaluate(el=>{
+     const first=el.querySelector('[data-timeline-movable]');
+     const r=first.getBoundingClientRect(),y=el.axis;
+     const previous=writesAllowed;
+     writesAllowed=true; // isolated fixture, no request or confirmation
+     return {x:r.left+32,y:r.top+12,dy:y(960)-y(720),previous,step:scheduleStepForDate(selectedDate),hour:y(780)-y(720)};
+    });
+    try{
+     assert.equal(pos.step,5);
+     assert.equal(pos.hour,38);
+     await page.mouse.move(pos.x,pos.y);
+     await page.mouse.down();
+     await page.mouse.move(pos.x+14,pos.y);
+     assert.equal(await page.evaluate(()=>timelineBookingDrag?.targetMinute),720);
+     await page.mouse.move(pos.x+14,pos.y+pos.dy);
+     assert.equal(await page.evaluate(()=>timelineBookingDrag?.targetMinute),960);
+     await page.mouse.move(pos.x+14,pos.y);
+     assert.equal(await page.evaluate(()=>timelineBookingDrag?.targetMinute),720);
+     await page.mouse.up();
+     assert.equal(await page.evaluate(()=>!!timelineBookingDrag||timelineMoveConfirmationPending),false);
+     assert.ok(!await page.locator('#bookingSheet').isVisible());
+    }finally{
+     await page.evaluate(previous=>{finishTimelineBookingDrag();writesAllowed=previous;},pos.previous);
+    }
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>{
+     const rows=allBookings.filter(r=>r.booking_date===selectedDate);
+     Object.assign(rows[0],{booking_time:'13:00',duration_minutes:60});
+     Object.assign(rows[1],{booking_time:'15:00',duration_minutes:60});
+     scheduleRows.forEach(row=>row.slot_interval_minutes=30);
+     renderBookings();
     });
    }
    if(width<1160){assert.ok(!await shortcut.isVisible());continue;}
