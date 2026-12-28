@@ -540,3 +540,8 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
 @media(max-width:340px){
   #dashboard[data-active-view=clients] .clients-soft>.view-title #clientsCount {padding-inline:3px!important;font-size:11px!important}
 }
+
+/* Keep the appearance menu inside the narrow client workspace. */
+@media(max-width:359px){
+  #dashboard[data-active-view=clients] .provider-appearance-popover {right:-40px}
+}
