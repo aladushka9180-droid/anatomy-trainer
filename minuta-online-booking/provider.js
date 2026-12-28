@@ -2050,7 +2050,7 @@ function updateScheduleNowMarkers(now = new Date()) {
     if (marker.hidden) return;
     const time = marker.querySelector('time');
     if (time.textContent === clock.label) return;
-    marker.style.top = `${((clock.minutes - start) / 60) * hourHeight}px`;
+    marker.style.top = `${marker.parentElement?.axis?.(clock.minutes) ?? (clock.minutes - start) / 60 * hourHeight}px`;
     marker.toggleAttribute('data-now-top', clock.minutes - start < 15);
     marker.setAttribute('aria-label', `Сейчас ${clock.label}`);
     if (time.firstChild?.nodeType === 3 && !time.firstChild.nextSibling) time.firstChild.data = clock.label;
@@ -8415,7 +8415,7 @@ function timelineTimeFromClick(stage, event) {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || rect.height <= 0) return '';
   const scaleHeight = Number(stage.dataset.timelineNaturalHeight) || rect.height;
   const position = Math.max(0, Math.min(scaleHeight, event.clientY - rect.top));
-  const rawMinute = start + ((position / scaleHeight) * (end - start));
+  const rawMinute = stage.axis?.minute(position) ?? start + position / scaleHeight * (end - start);
   const step = NEW_BOOKING_GRID_MINUTES;
   const snappedMinute = Math.floor(rawMinute / step) * step;
   const firstSlot = Math.ceil(start / step) * step;
@@ -8433,7 +8433,8 @@ function timelineMinuteFromPointer(stage, clientY, pointerOffsetY, duration, dat
   if (!rect || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || rect.height <= 0) return null;
   const step = scheduleStepForDate(dateIso);
   const scaleHeight = Number(stage.dataset.timelineNaturalHeight) || rect.height;
-  const rawMinute = start + (((clientY - rect.top - pointerOffsetY) / scaleHeight) * (end - start));
+  const y = clientY - rect.top - pointerOffsetY;
+  const rawMinute = stage.axis?.minute(y) ?? start + y / scaleHeight * (end - start);
   const snapped = Math.round(rawMinute / step) * step;
   return Math.max(start, Math.min(end - duration, snapped));
 }
@@ -8700,7 +8701,7 @@ function finishTimelineBookingDrag({ restore = true } = {}) {
   state.stage.classList.remove('is-magnetic-target', 'is-magnetic-invalid');
   state.card.classList.remove('is-dragging', 'is-drag-pressed', 'is-drag-invalid', 'is-magnetized');
   state.card.removeAttribute('aria-grabbed');
-  if (restore && state.card.isConnected) state.card.style.top = state.originalTop;
+  if (restore && state.card.isConnected) Object.assign(state.card.style,{top:state.originalTop,height:state.originalHeight});
   document.body.classList.remove('timeline-booking-dragging');
   try { state.card.releasePointerCapture(state.pointerId); } catch {}
   timelineBookingDrag = null;
@@ -8732,11 +8733,11 @@ function updateTimelineBookingDrag(state, clientY) {
   state.targetMinute = minute;
   state.issue = target.issue;
   state.magnetized = target.magnetized;
-  const start = Number(state.stage.dataset.timelineStart);
-  const end = Number(state.stage.dataset.timelineEnd);
-  const rect = state.stage.getBoundingClientRect();
-  const scaleHeight = Number(state.stage.dataset.timelineNaturalHeight) || rect.height;
-  const top = ((minute - start) / (end - start)) * scaleHeight + 2;
+  const {timelineStart:start,timelineEnd:end,timelineNaturalHeight:h} = state.stage.dataset;
+  const y = state.stage.axis || (m => (m-start)/(end-start)*(+h || state.stage.clientHeight));
+  const top = y(minute) + 2;
+  const height = Math.max(18,y(minute+state.duration)-top-2);
+  if (state.stage.axis) state.card.style.height = height+'px';
   const endTime = timeFromMinutes(minute + state.duration);
   state.card.style.top = `${top}px`;
   state.card.classList.toggle('is-drag-invalid', Boolean(target.issue));
@@ -8747,7 +8748,7 @@ function updateTimelineBookingDrag(state, clientY) {
     state.preview.classList.toggle('is-invalid', Boolean(target.issue));
     state.preview.classList.toggle('is-magnetized', Boolean(target.magnetized));
     state.preview.style.top = `${top}px`;
-    state.preview.style.height = `${Math.max(18, (state.duration / 60) * (scaleHeight / ((end - start) / 60)) - 4)}px`;
+    state.preview.style.height = `${height}px`;
   }
   const strong = state.label?.querySelector('strong');
   const small = state.label?.querySelector('small');
@@ -9154,8 +9155,8 @@ function beginTimelineBookingDrag(event, card) {
     duration:Math.max(1, Number(item.duration_minutes || item.services?.duration_minutes || 60)),
     startX:event.clientX,
     startY:event.clientY,
-    pointerOffsetY:event.clientY - rect.top + Math.max(0, visualTop - timelineTop),
-    originalTop:card.style.top,
+    pointerOffsetY:stage.axis ? event.clientY - stage.getBoundingClientRect().top - stage.axis(minutesFromTime(item.booking_time)) : event.clientY - rect.top + Math.max(0, visualTop - timelineTop),
+    originalTop:card.style.top,originalHeight:card.style.height,
     targetMinute:minutesFromTime(item.booking_time),
     active:false,
     holdTimer:null,
@@ -9210,24 +9211,19 @@ function openTimelineBookingAtTime(time, dateIso = selectedDate) {
   openNewBookingSheet(time, { date:dateIso, historical:dateIso < today || (dateIso === today && bookingMoveTimeIsPast(dateIso, time)) });
 }
 
-function timelineKeyboardMinute(stage) {
+function timelineKeyboardMinute(stage, minute=stage.dataset.timelineKeyboardMinute) {
   const start = Number(stage.dataset.timelineStart || 0);
   const end = Math.max(start, Number(stage.dataset.timelineEnd || start) - 1);
   const firstSlot = Math.ceil(start / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
   const lastSlot = Math.floor(end / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
-  const stored = Number(stage.dataset.timelineKeyboardMinute);
+  const stored = Number(minute);
   if (firstSlot > lastSlot) return start;
   const aligned = Math.floor((Number.isFinite(stored) ? stored : firstSlot) / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
   return Math.max(firstSlot, Math.min(lastSlot, aligned));
 }
 
 function setTimelineKeyboardMinute(stage, minute) {
-  const start = Number(stage.dataset.timelineStart || 0);
-  const end = Math.max(start, Number(stage.dataset.timelineEnd || start) - 1);
-  const firstSlot = Math.ceil(start / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
-  const lastSlot = Math.floor(end / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
-  const aligned = Math.floor(Number(minute || firstSlot) / NEW_BOOKING_GRID_MINUTES) * NEW_BOOKING_GRID_MINUTES;
-  const value = firstSlot <= lastSlot ? Math.max(firstSlot, Math.min(lastSlot, aligned)) : start;
+  const value = timelineKeyboardMinute(stage,minute);
   const time = timeFromMinutes(value);
   stage.dataset.timelineKeyboardMinute = String(value);
   stage.setAttribute('aria-label', `Выбор свободного времени. Выбрано ${time}. Стрелками измените время, Enter создаст запись`);
@@ -9236,7 +9232,7 @@ function setTimelineKeyboardMinute(stage, minute) {
 
 document.addEventListener('keydown', event => {
   const stage = event.target.closest?.('[data-create-booking-at]');
-  if (!stage || event.target.closest?.('.timeline-booking')) return;
+  if (!stage || event.target !== stage) return;
   const current = timelineKeyboardMinute(stage);
   const moves = { ArrowLeft:-30, ArrowDown:-30, ArrowRight:30, ArrowUp:30, PageDown:-60, PageUp:60 };
   if (Object.hasOwn(moves, event.key)) {
@@ -9505,12 +9501,13 @@ function renderTimeline(sourceItems) {
   let { start, end } = fullBounds;
   const currentClock = selectedDate === businessTodayIso() ? businessClock() : null;
   const hourHeight = window.PrimeTimeScheduleGrid?.height(items, mobileTimeline) || (mobileTimeline ? 75 : 76);
-  const naturalTimelineHeight = ((end - start) / 60) * hourHeight;
+  const y = window.PrimeTimeScheduleGrid?.axis?.(start,end,hourHeight,items) || (m => (m-start)/60*hourHeight);
+  const naturalTimelineHeight = y(end);
   const timelineItems = items.map((item, index) => {
     const itemStart = minutesFromTime(item.booking_time);
     const duration = Number(item.duration_minutes || item.services?.duration_minutes || 60);
-    const top = ((itemStart - start) / 60) * hourHeight;
-    const naturalHeight = (duration / 60) * hourHeight;
+    const top = y(itemStart);
+    const naturalHeight = y(itemStart+duration)-top;
     const minuteOnly = duration <= 1;
     const height = minuteOnly ? (mobileTimeline ? 44 : 40) : mobileTimeline && duration < 30 ? Math.max(24, naturalHeight - 4) : Math.max(mobileTimeline ? 30 : 36, naturalHeight - 4);
     return { item, index, duration, top, visualTop:top, height, minuteOnly };
@@ -9526,9 +9523,9 @@ function renderTimeline(sourceItems) {
   const lines = [];
   for (let minute = start; minute <= end; minute += 60) {
     const label = `${String(Math.floor(minute / 60)).padStart(2, '0')}:00`;
-    const top = ((minute - start) / 60) * hourHeight;
+    const top = y(minute);
     labels.push(`<span class="timeline-hour" style="top:${top}px">${label}</span>`);
-    if (minute + 30 < end) labels.push(`<span class="timeline-hour timeline-half-hour" style="top:${top + hourHeight / 2}px">${String(Math.floor(minute / 60)).padStart(2, '0')}:30</span>`);
+    if (minute + 30 < end) labels.push(`<span class="timeline-hour timeline-half-hour" style="top:${y(minute+30)}px">${String(Math.floor(minute / 60)).padStart(2, '0')}:30</span>`);
     lines.push(`<i class="timeline-grid-line" style="top:${top}px" aria-hidden="true"></i>`);
   }
   const cards = timelineItems.map(({ item, duration, top, visualTop, height, minuteOnly }) => {
@@ -9616,6 +9613,7 @@ function renderTimeline(sourceItems) {
   holder.className = 'provider-bookings timeline-view';
   const stageInteraction = closedLabel ? '' : `data-create-booking-at tabindex="0" aria-label="Выбор свободного времени. Выбрано ${timeFromMinutes(start)}. Стрелками измените время, Enter создаст запись"`;
   holder.innerHTML = `${closedLabel ? `<div class="provider-empty compact-empty"><strong>${escapeHtml(closedLabel)}</strong><small>Запись на этот день закрыта.</small></div>` : ''}<div class="day-timeline" style="--timeline-height:${totalHeight}px;--half-hour-offset:${hourHeight / 2}px;--timeline-empty-hint-top:${emptyHintTop}px"><div class="timeline-hours">${labels.join('')}</div><div class="timeline-stage" ${stageInteraction} data-timeline-date="${selectedDate}" data-timeline-start="${start}" data-timeline-end="${end}" data-timeline-natural-height="${naturalTimelineHeight}" data-timeline-keyboard-minute="${start}" role="group">${lines.join('')}${nowMarker}${closedLabel ? '' : scheduleCreateHintMarkup()}${cards || `<div class="timeline-empty-state"><span>${uiIcon('plus')}</span><small>Нажмите <i>нужное </i><b>на </b>время,<br> чтобы <i>записать клиента или поставить перерыв</i><b>добавить запись</b></small></div>`}</div></div>`;
+  if (y.minute) holder.querySelector('.timeline-stage').axis = y;
   if (typeof updateScheduleNowMarkers === 'function') updateScheduleNowMarkers();
 }
 
@@ -13411,10 +13409,11 @@ function stackWeekTimelineItems(items, gap = 3) {
 function calendarWeekTimelineMarkup(days, byDate, today) {
   const { start, end } = calendarWeekTimelineBounds(days, byDate);
   const hourHeight = window.PrimeTimeScheduleGrid?.weekHeight?.(byDate,end) || 66;
-  const height = ((end - start) / 60) * hourHeight;
+  const y = window.PrimeTimeScheduleGrid?.axis?.(start,end,hourHeight,byDate) || (m => (m-start)/60*hourHeight);
+  const height = y(end);
   const labels = [];
   for (let minute = start; minute <= end; minute += 30) {
-    const top = ((minute - start) / 60) * hourHeight;
+    const top = y(minute);
     labels.push(`<span class="calendar-week-time${minute % 60 ? ' is-half' : ''}" style="top:${top}px">${timeFromMinutes(minute)}</span>`);
   }
   const headers = days.map((date, index) => {
@@ -13426,8 +13425,9 @@ function calendarWeekTimelineMarkup(days, byDate, today) {
     const iso = localIsoDate(date);
     const timelineItems = (byDate.get(iso) || []).map((item, itemIndex) => {
       const duration = Math.max(1, Number(item.duration_minutes || item.services?.duration_minutes || 60));
-      const top = ((minutesFromTime(item.booking_time) - start) / 60) * hourHeight;
-      const naturalHeight = (duration / 60) * hourHeight;
+      const itemStart = minutesFromTime(item.booking_time);
+      const top = y(itemStart);
+      const naturalHeight = y(itemStart+duration)-top;
       return { item, index:itemIndex, duration, top, visualTop:top, height:duration <= 1 ? 34 : Math.max(30, naturalHeight - 4), minuteOnly:duration <= 1 };
     });
     stackWeekTimelineItems(timelineItems);

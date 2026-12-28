@@ -158,9 +158,11 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
 
 /* Keep the existing visit actions and disclosures, including their focus order. */
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) #bookingSheetContent {
-  & .detail-card-row:is(.visit-materials-panel,.visit-history-panel,.visit-links-panel) {
+  & .detail-card-row:is(.visit-materials-panel,.visit-history-panel,.visit-links-panel,.visit-fields-panel) {
     display:block;min-width:0;background:transparent!important;
   }
+  & .visit-fields-panel.detail-card-row[hidden] {display:none!important}
+  & .visit-fields-panel.detail-card-row .detail-card-row-copy>strong {overflow-wrap:anywhere}
   & .detail-card-row>summary, & button.detail-card-chat {
     display:grid!important;grid-template-columns:28px minmax(0,1fr) 16px;
     align-items:center;gap:16px;min-height:76px;padding:13px 0!important;
@@ -174,7 +176,7 @@ html body.provider-body[data-provider-theme="pink-porcelain"][data-provider-layo
   }
   & .detail-card-chat>.detail-card-icon:last-child {width:16px;height:16px}
   & .detail-card-chat .detail-card-row-copy strong {font:500 18px/1.35 Arial,Helvetica,sans-serif}
-  & :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel) .detail-card-row-value {
+  & :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel,.visit-fields-panel) .detail-card-row-value {
     font-size:16px;font-weight:400;line-height:1.4;text-transform:none;
     color:color-mix(in srgb,var(--detail-muted) 78%,var(--detail-ink))!important;
     overflow-wrap:anywhere;
@@ -242,5 +244,5 @@ body.provider-body[data-provider-theme]:is([data-provider-theme="graphite"],[dat
     }
   }
   #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) #bookingSheetContent
-  :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel) .detail-card-row-value {font-size:15px}
+  :is(.detail-card-chat,.visit-materials-panel,.visit-history-panel,.visit-links-panel,.visit-fields-panel) .detail-card-row-value {font-size:15px}
 }

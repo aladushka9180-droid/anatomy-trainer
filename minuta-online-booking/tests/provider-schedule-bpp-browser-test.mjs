@@ -71,6 +71,11 @@ try {
     assert.ok(!await page.locator('#upcomingBookingsLabel').isVisible());
     const visit=page.locator('.timeline-booking[data-open-booking]').first();
     await visit.hover();
+    const more=page.locator('.timeline-booking + .bpp-more').first();
+    await more.waitFor();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('.bpp-preview').isVisible(),false);
+    await more.click();
     await page.locator('.bpp-preview button').first().waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.bpp-preview').waitFor({state:'hidden'});

@@ -42,6 +42,8 @@ jobs:
         run: npx playwright install chrome
       - run: node minuta-online-booking/tests/code-scanner-browser-test.cjs
       - run: node minuta-online-booking/tests/inventory-scanner-context-browser-test.mjs
+      - name: Verify visit field completeness and scoped reads
+        run: node minuta-online-booking/tests/booking-visit-fields-browser-test.mjs
       - run: node minuta-online-booking/tests/new-booking-card-browser-test.mjs
         env:
           MINUTA_SCREENSHOT_DIR: ${{ runner.temp }}/theme-regression/approved-safe-routes/new-booking
