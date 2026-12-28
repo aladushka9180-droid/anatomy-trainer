@@ -19536,6 +19536,7 @@ function organizationFeatureOptions() {
     getSessionGeneration: () => sessionGeneration,
     sessionIsCurrent,
     applyWriteAvailability,
+    canWritePlan:()=>writesAllowed&&navigator.onLine,
     requestConfirmation:requestProviderConfirmation,
     onIssued:()=>clientCertificateController?.reload()
   };
