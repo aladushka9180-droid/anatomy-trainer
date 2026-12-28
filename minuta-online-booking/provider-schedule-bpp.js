@@ -846,7 +846,11 @@
     const badge=one('#bppFree .bpp-link span');
     if(badge)badge.textContent=one('#waitlistBadge:not([hidden])')?.textContent||'›';
   }).observe(one('#waitlistBadge'),{childList:true,attributes:true,attributeFilter:['hidden']});
-  new MutationObserver(schedule).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
+  new MutationObserver(()=>{
+    // Return the shared bar before the next section paints, even inside a frame callback.
+    if(dashboard.dataset.activeView!=='bookings' && bar.parentElement===actions)arrangeHeader(false);
+    schedule();
+  }).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
   for(const media of [compact,mobile])media.addEventListener('change',schedule);
   for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{clearWindows();schedule();});
   schedule();
