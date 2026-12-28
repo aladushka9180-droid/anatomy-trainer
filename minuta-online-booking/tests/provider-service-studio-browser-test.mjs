@@ -12,7 +12,7 @@ const { chromium } = imported.default || imported;
 const pageHtml = read('provider.html').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 const browser = await chromium.launch({ headless:true });
 try {
-  for (const width of [390,760,1440]) {
+  for (const width of [390,760,761,840,841,1440]) {
     const page = await browser.newPage({ viewport:{ width,height:844 }, serviceWorkers:'block' });
     const faults = [];
     page.on('pageerror', err => faults.push(err.message));
@@ -53,8 +53,8 @@ try {
       const save = page.locator('.service-studio .ss-save');
       await save.click();
       assert.equal(await page.evaluate(()=>window.submissions.length), 0);
-      assert.equal(await page.locator('.ss-side').isVisible(), width > 760);
-      if (width <= 760) await page.locator('.ss-eye').click();
+      assert.equal(await page.locator('.ss-side').isVisible(), width > 840);
+      if (width <= 840) await page.locator('.ss-eye').click();
       assert.ok(await page.locator('.ss-empty').isVisible());
       await page.locator('[data-ss-tab=list]').click();
       assert.equal(await page.locator('.ss-row button').isVisible(), false);
@@ -73,15 +73,25 @@ try {
       await page.locator('.ss-card').click();
       const copy = page.locator('.ss-popup .ss-desc textarea');
       await copy.fill('Черновик');
+      await page.locator('.ss-upload').evaluate(async el => {
+        const canvas = document.createElement('canvas');
+        const blob = await new Promise(resolve => canvas.toBlob(resolve));
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([blob], 'probe.png', {type:'image/png'}));
+        el.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer}));
+      });
+      await page.waitForFunction(() => document.querySelector('.ss-upload img').naturalWidth > 0);
+      assert.equal(await page.locator('.ss-upload input').evaluate(el=>el.files.length),1);
       await page.keyboard.press('Escape');
       assert.equal(await page.inputValue('#createServiceShortDescription'), '');
+      assert.equal(await page.locator('#createServicePhoto').evaluate(el=>el.files.length),0);
       await page.locator('.ss-card').click();
       await copy.fill('Для тех, кто регулярно тренируется.');
       await page.locator('.ss-options button').first().click();
       await page.locator('.ss-extras input').first().fill('Особенность');
       await page.locator('.ss-popup .ss-save').click();
       assert.equal(await page.locator('[data-create-service-highlight]').first().inputValue(), 'Особенность');
-      if (width <= 760) await page.locator('.ss-eye').click();
+      if (width <= 840) await page.locator('.ss-eye').click();
       const preview = page.locator('.ss-client:visible');
       assert.equal(await preview.locator('h3').innerText(), 'Спортивный массаж <b>тест</b>');
       assert.equal(await preview.locator('h3 b').count(), 0);
@@ -95,7 +105,7 @@ try {
       await page.locator('.ss-row button').click();
       assert.ok(await preview.isVisible());
       assert.match(await preview.locator('.ss-meta').innerText(), /2\s500 ₽/);
-      if (width <= 760) await page.keyboard.press('Escape');
+      if (width <= 840) await page.keyboard.press('Escape');
       await page.locator('.ss-back').click();
       await mount();
       assert.equal(await page.inputValue('#createServiceShortDescription'), 'Для тех, кто регулярно тренируется.');
@@ -109,7 +119,7 @@ try {
       await save.click();
       assert.deepEqual(await page.evaluate(()=>window.submissions), [true]);
       assert.equal(await page.evaluate(()=>document.querySelector('#serviceForm') === window.testForm),true);
-      if (width > 760) {
+      if (width > 840) {
         for (const [duration, price, minutes] of [['40','1900','40'], ['1','35','90']]) {
           // Mirror duplicateService, which assigns the final fields without input events.
           await page.evaluate(([duration, price, minutes]) => {
