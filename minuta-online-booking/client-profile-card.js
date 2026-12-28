@@ -94,6 +94,7 @@
     pin.innerHTML='<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 5-8-8 5-1 5-4zM3 21l5-5"/></svg><span></span><b aria-hidden="true">›</b>';
     pin.addEventListener('click',()=>$('#clientProfileTabNotes').click());
     tabs.before(pin);
+    mountPreferences(pin);
     const history=document.createElement('section');
     history.id='clientProfileVisitHistory';
     history.className='profile-card-history';
@@ -102,7 +103,56 @@
     history.querySelector('select').addEventListener('change',()=>{limit=8;renderHistory();});
     history.addEventListener('click',event=>{if(event.target.closest('[data-profile-history-more]')){limit+=12;renderHistory(true);}});
   }
+  // Keep the original inputs, draft ownership and provider save listeners.
+  function mountPreferences(pin) {
+    const disclosure=$('#clientPreferencesDisclosure'), input=$('#clientNote'), save=$('#saveClientNote');
+    if(!disclosure || !input || !save)return;
+    const summary=disclosure.querySelector('summary');
+    summary.querySelector('span').textContent='Метки клиента';
+    summary.insertAdjacentHTML('beforeend',`<span class="cr-private">${icon('lock')} Только для вас</span>`);
+    const paper=document.createElement('section');
+    paper.className='cr-paper';
+    paper.innerHTML=`<div class="cr-paper-head"><h3>${pin.querySelector('svg').outerHTML} Постоянная заметка</h3>
+      <button type="button" class="cr-edit-pin" aria-label="Изменить постоянную заметку">${icon('edit')}<span>Изменить</span></button></div>
+      <div class="cr-note-actions" hidden><small></small><button type="button" class="cr-cancel-pin">Отмена</button></div>`;
+    disclosure.after(paper);
+    const actions=paper.querySelector('.cr-note-actions'), edit=paper.querySelector('.cr-edit-pin');
+    input.setAttribute('aria-label','Постоянная заметка');
+    const label=input.closest('label');
+    actions.before(input);
+    // A readonly text area is still selectable and keyboard reachable.
+    label?.remove();
+    actions.append(save);
+    const count=()=>{actions.querySelector('small').textContent=input.value.length+' / '+input.maxLength;};
+    function editing(on) {
+      input.readOnly=!on;
+      input.rows=on?4:1;
+      edit.hidden=on;
+      actions.hidden=!on;
+      count();
+    }
+    edit.onclick=()=>{if(!input.disabled){editing(true);input.focus();}};
+    input.addEventListener('click',()=>{if(input.readOnly)edit.click();});
+    input.addEventListener('input',count);
+    paper.querySelector('.cr-cancel-pin').onclick=()=>{
+      input.value=input.defaultValue;
+      input.unsavedDraft=null;
+      setNote(input.value);
+      editing(false);
+      edit.focus();
+    };
+    syncPaper=value=>{
+      if(input.unsavedDraft){editing(true);return;}
+      const changed=input.defaultValue!==value;
+      if(changed)input.defaultValue=value;
+      if(input.value!==value)input.value=value;
+      if(changed || document.activeElement!==input)editing(false);
+    };
+    editing(false);
+  }
+  let syncPaper;
   function setNote(value) {
+    syncPaper?.(String(value??""));
     const pin=$('.client-note-pin');
     if(!pin)return;
     const text=String(value||'').trim();
