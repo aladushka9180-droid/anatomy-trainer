@@ -431,5 +431,15 @@
     });
   });
 
-  window.MinutaServicePresets = Object.freeze({ open, validationMessage, catalog, close:() => dialog?.close(), isCustomSaving:() => savingCustom, setCustomSaving:value => { savingCustom = value === true; } });
+  // A reset invalidates the attempt even if the same account signs back in.
+  function setCustomSaving(value) {
+    if (!value) { savingCustom = false; return; }
+    const id = currentUser.id;
+    const generation = typeof sessionGeneration === 'undefined' ? null : sessionGeneration;
+    const valid = () => savingCustom === valid && currentUser?.id === id
+      && (generation === null || sessionGeneration === generation);
+    savingCustom = valid;
+    return valid;
+  }
+  window.MinutaServicePresets = Object.freeze({ open, validationMessage, catalog, close:() => dialog?.close(), isCustomSaving:() => Boolean(savingCustom), setCustomSaving });
 })();
