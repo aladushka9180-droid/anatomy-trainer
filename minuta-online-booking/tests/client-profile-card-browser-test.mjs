@@ -96,6 +96,57 @@ try{
    assert.equal(await page.evaluate(()=>fixtureClicks.at(-1)),'2099-0');
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  }
+ // Exercise the profile and the real batch controller against an in-memory RPC only.
+ await page.addScriptTag({url:url+'batch-bookings.js'});
+ await page.evaluate(async()=>{
+   const $=s=>document.querySelector(s);
+   const parsed=new DOMParser().parseFromString(await(await fetch('provider.html')).text(),'text/html');
+   document.body.append(document.importNode(parsed.querySelector('#batchBookingSettingsCard'),true));
+   const data={current_role:'owner',enabled:true,locations:[{id:'l',name:'L'}],services:[{id:'s',name:'S'}]};
+   const test=window.batchFixture={writes:0};
+   const controller=test.controller=MinutaBatchBookings.createController({
+     $,notify:()=>{},escapeHtml:String,requireWrites:()=>true,
+     getCurrentUser:()=>({id:'actor'}),getSessionGeneration:()=>1,
+     sessionIsCurrent:(id,n)=>id==='actor'&&n===1,onCreated:()=>false,
+     db:{async rpc(name,args){
+       if(name==='get_minuta_batch_booking_workspace'){
+         if(test.pause)await new Promise(resolve=>test.release=resolve);
+         return test.deny?{error:{code:'42501'}}:{data};
+       }
+       if(name!=='create_minuta_batch_bookings')throw new Error(name);
+       test.writes++;
+       return {data:{batch_id:'batch',created_count:args.p_items.length,
+         created:args.p_items.map((row,i)=>({...row,position:i+1,booking_id:'id'+i}))}};
+     }}
+   });
+   controller.bind();
+   controller.setOrganization({id:'org',current_role:'owner'});
+   controller.setClient({phone:'A',name:'Demo'});
+ });
+ await page.waitForFunction(()=>!document.querySelector('#batchBookingComposer').hidden);
+ await page.click('#clientQuickRepeat');
+ await page.click('[data-many-dates]');
+ await page.evaluate(()=>{
+   batchFixture.pause=true;
+   document.querySelector('#batchBookingForm').dispatchEvent(new Event('submit',{cancelable:true}));
+ });
+ await page.waitForFunction(()=>batchFixture.release&&document.querySelector('#clientDateChoices').hidden);
+ await page.evaluate(()=>{batchFixture.pause=false;batchFixture.release();});
+ await page.waitForFunction(()=>!document.querySelector('#batchBookingError').hidden);
+ assert.ok(await page.isVisible('#batchBookingResult'));
+ assert.ok(await page.isVisible('#batchBookingError'));
+ assert.match(await page.innerText('#batchBookingError'),/не создавая пакет повторно/);
+ assert.equal(await page.evaluate(()=>batchFixture.writes),1);
+ await page.click('[data-close-dates]');
+ await page.evaluate(()=>batchFixture.controller.load());
+ assert.ok(!await page.isVisible('#clientDateChoices'));
+ await page.click('#clientQuickRepeat');
+ await page.evaluate(()=>batchFixture.controller.setClient({phone:'A',name:'Demo',clientAccountId:'other'}));
+ assert.ok(!await page.isVisible('#clientDateChoices'));
+ await page.click('#clientQuickRepeat');
+ await page.click('[data-many-dates]');
+ await page.evaluate(()=>{batchFixture.deny=true;return batchFixture.controller.load();});
+ assert.ok(!await page.isVisible('#clientDateChoices'));
  await page.evaluate(()=>{fixtureClient.phone='';renderProfile();});assert.equal(await page.locator('#clientProfileCall').getAttribute('aria-disabled'),'true');
  await page.evaluate(()=>{fixtureClient.bookings=[];fixtureClient.imported={};renderProfile();});assert.match(await page.locator('#clientProfileVisitHistory').innerText(),/после первой записи/);
  assert.deepEqual(errors,[]);console.log('Compact profile: 4 themes × 390/760/1440, photo clearance, actions, history grouping/debt/import, tabs, pagination, empty phone/history PASS (isolated fixture)');

@@ -35,15 +35,13 @@ let generationAtOpen = null;
 let requestId = uuid();
 let bound = false;
 
-// Never rebuild an unresolved RPC from editable fields or refreshed client metadata.
-// Memory only. A different session must never inherit a prior operator's requests.
+// Keep unresolved RPC payloads immutable and session-local.
 const pendingBatches = new Map();
 function batchScope() {
 return JSON.stringify([organization?.id, organization?.current_role, client?.phone, client?.clientAccountId || '']);
 }
 
-// Like v134's identity lock, check both ends by operator and canonical phone.
-// Only the existence of a reservation crosses organization boundaries.
+// Cross-org identity lock: expose only reservation presence.
 function hasPendingForPhone(phone,userId,generation) {
 if (actor !== userId || generationAtOpen !== generation || !sessionIsCurrent(userId,generation)) return false;
 const key = normalizePhone(phone);
@@ -114,6 +112,7 @@ settings.hidden = !supported;
 const settingsNav = $('#batchBookingSettingsNav');
 if (settingsNav) settingsNav.hidden = !supported;
 composer.hidden = !(supported && availability === 'ready' && workspace?.enabled && client);
+if (composer.hidden && availability !== 'loading') composer.open = false;
 if (!supported) return;
 const loading = availability === 'loading';
 const enabled = queuedSettings?.p_enabled ?? (workspace?.enabled === true);
@@ -191,6 +190,7 @@ return { ok:true, optional:true };
 }
 
 function resetClientDraft() {
+$('#batchBookingComposer').open = false;
 $('#batchBookingComment').value = '';
 $('#batchBookingResult').hidden = true;
 $('#batchBookingResult').innerHTML = '';
