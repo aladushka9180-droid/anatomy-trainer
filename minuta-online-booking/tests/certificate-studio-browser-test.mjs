@@ -71,6 +71,18 @@ try {
       assert.ok(await artwork() === before, 'opening must not change existing artwork');
       assert.ok(await page.locator(studio).evaluate(el =>
         document.documentElement.scrollWidth <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1));
+      if (width <= 600) {
+        const paper = page.locator('[data-paper-view]');
+        const bounds = await paper.boundingBox();
+        assert.ok(bounds.width >= width * .88 && bounds.x >= 0 && bounds.x + bounds.width <= width);
+        assert.ok(await paper.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1));
+        await press(studio+' summary');
+        await press('#plus');
+        assert.ok(await paper.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth > el.clientWidth));
+        await press('#zoom');
+        await press(studio+' summary');
+        assert.ok(await artwork() === before);
+      }
       await press('#fields button:nth-child(2)');
       await press(studio+' summary');
       await page.locator('#y').fill('72');
