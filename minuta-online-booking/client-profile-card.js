@@ -12,6 +12,69 @@
       : day.toLocaleString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
   };
   let current = null, limit = 8, clientKey = '', previousPage = null;
+  // Move the existing form once. Its controller owns availability, validation and drafts.
+  let closeDateChoices;
+  function mountDateChoices(head,quick) {
+    const batch=$('#batchBookingComposer');
+    if(!batch)return;
+    const panel=document.createElement('div');
+    panel.id='clientDateChoices';
+    panel.hidden=true;
+    panel.innerHTML=`<div role="group" aria-label="Записать клиента">
+      <button type="button" data-one-date>Одна дата</button>
+      <button type="button" data-many-dates aria-controls="batchBookingComposer" aria-expanded="false">Несколько дат</button>
+      <button type="button" aria-label="Закрыть выбор дат" data-close-dates>${icon('close')}</button>
+    </div>`;
+    quick.querySelector('svg')?.querySelector('use')?.setAttribute('href','ui-icons.svg#icon-calendar');
+    head.after(panel);
+    panel.append(batch);
+    batch.querySelector('summary').hidden=true;
+    const one=panel.querySelector('[data-one-date]'), many=panel.querySelector('[data-many-dates]');
+    const close=focus=>{
+      panel.hidden=true;
+      quick.setAttribute('aria-expanded','false');
+      if(focus)quick.focus();
+    };
+    closeDateChoices=()=>{close(false);batch.open=false;many.setAttribute('aria-expanded','false');};
+    const availability=()=>{
+      if(batch.hidden){
+        closeDateChoices();
+        quick.removeAttribute('aria-expanded');
+        quick.removeAttribute('aria-controls');
+      }else{
+        quick.setAttribute('aria-controls',panel.id);
+        quick.setAttribute('aria-expanded',String(!panel.hidden));
+      }
+    };
+    new MutationObserver(availability).observe(batch,{attributes:true,attributeFilter:['hidden']});
+    availability();
+    let single=false;
+    quick.addEventListener('click',event=>{
+      if(batch.hidden || single)return;
+      event.stopPropagation();
+      if(!panel.hidden){close(true);return;}
+      panel.hidden=false;
+      quick.setAttribute('aria-expanded','true');
+      (batch.open?many:one).focus({preventScroll:true});
+      panel.querySelector('[role=group]').scrollIntoView({block:'nearest'});
+    });
+    one.onclick=()=>{
+      if(quick.disabled)return;
+      close(true);
+      single=true;
+      try{quick.click();}finally{single=false;}
+    };
+    many.onclick=()=>{
+      batch.open=!batch.open;
+      many.setAttribute('aria-expanded',String(batch.open));
+    };
+    panel.querySelector('[data-close-dates]').onclick=()=>close(true);
+    panel.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!event.defaultPrevented){
+        event.preventDefault();event.stopPropagation();close(true);
+      }
+    });
+  }
   function mount() {
     const profile = $('#clientProfileContent')?.closest('.client-profile');
     if (!profile || profile.classList.contains('client-profile-card')) return;
@@ -46,6 +109,9 @@
     $('#clientCopyPhone').innerHTML = icon('copy');
     const actions = profile.querySelector('.client-profile-primary-actions');
     const quick = $('#clientQuickRepeat'); quick.querySelector('span').textContent='Записать';
+    mountDateChoices(head,quick);
+    const automatic=$('#clientAutomaticLabel');
+    if(automatic)identity.insertBefore(automatic,contact);
     const write = $('#clientContactButton'); write.innerHTML = `${icon('message')}<span>Написать</span>`;
     write.setAttribute('aria-label','Выбрать способ связи с клиентом');
     const call = document.createElement('a');call.id='clientProfileCall';call.setAttribute('aria-label','Позвонить');call.title='Позвонить';write.title='Написать';call.innerHTML=`${icon('phone')}<span>Позвонить</span>`;actions.append(call);
@@ -265,8 +331,10 @@
     const relationshipTitle = $('#clientRelationshipTitle');
     const relationshipStatus = relationshipTitle?.closest('.client-relationship-status');
     if (relationshipStatus) relationshipStatus.hidden = /^(Вернулся|Вернулась)$/.test(relationshipTitle.textContent.trim());
+    if(relationshipStatus && relationshipTitle.textContent.trim()==='Новый' && $('#clientAutomaticLabel')?.textContent)relationshipStatus.hidden=true;
     const key=`${options.scope || ''}:${options.client.phone}`;
     if(key!==clientKey){
+      closeDateChoices?.();
       clientKey=key;limit=8;previousPage=null;
       $('[data-history-filter]').value='all';
       $('#clientProfileContent').closest('.client-profile').scrollTop=0;
@@ -292,6 +360,6 @@
     $('#clientNextDetails').textContent=next?options.serviceName(next.services?.name||'Услуга'):'';
     renderHistory();
   }
-  window.addEventListener('minuta:provider-session-reset',()=>{current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
+  window.addEventListener('minuta:provider-session-reset',()=>{closeDateChoices?.();current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
   window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote});
 })();
