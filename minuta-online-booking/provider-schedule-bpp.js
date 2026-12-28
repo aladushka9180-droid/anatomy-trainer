@@ -204,55 +204,84 @@
   new MutationObserver(()=>{
     if(!mobile.matches && personalContext() && !tools.contains(opener))arrangeHeader(true);
   }).observe(actions,{childList:true});
-  // Keep the native minute scale for clicks, keyboard, now marks and drag.
-  // A 15 minute interval needs 36px + gutters even with fit turned off.
-  function separation(rows,end,space){
-    const starts=rows.map(row=>minutesFromTime(row.booking_time)).sort((a,b)=>a-b);
-    let required=0;
-    for(let i=0;i<starts.length;i++){
-      const gap=(starts[i+1]??end)-starts[i];
-      if(gap>0)required=Math.max(required,Math.ceil(space*60/Math.max(5,gap)));
+  // One shared scale per hour. Short visits expand only the hours they touch.
+  // The inverse is used by creation, drag and the weekly pointer guide.
+  const daily={budget:Infinity}, weekly={budget:Infinity};
+  function axis(start,end,base,rows){
+    const week=rows instanceof Map, scale=week?weekly:daily;
+    scale.axis=null;
+    if(!personalContext() || (week?calendarView!=='week'||mobile.matches:calendarView!=='day'))return;
+    const phone=mobile.matches;
+    const step=phone?Math.max(0,parseFloat(getComputedStyle(document.body).getPropertyValue('--provider-text-step'))||0):0;
+    const space=week?34:phone?40+3*step:40;
+    const regular=week?66:76;
+    const floor=Array(Math.ceil((end-start)/60)).fill(week?34:38);
+    let mobileFloor=75;
+    for(const group of week?rows.values():[rows]){
+      const sorted=[...group].sort((a,b)=>minutesFromTime(a.booking_time)-minutesFromTime(b.booking_time));
+      sorted.forEach((item,i)=>{
+        const t=minutesFromTime(item.booking_time);
+        const duration=Number(item.duration_minutes||item.services?.duration_minutes||60);
+        if(phone&&duration>1&&duration<=30&&!item.automatic_break&&!isScheduleBlock(item))
+          mobileFloor=Math.max(mobileFloor,(34+3*step)*60/duration);
+        const gap=Math.min(duration,i+1<sorted.length?minutesFromTime(sorted[i+1].booking_time)-t:end-t);
+        if(gap<=1)return; // the native renderer stacks minute notes separately
+        for(let h=Math.max(0,Math.floor((t-start)/60));h<floor.length&&start+h*60<t+gap;h++)
+          floor[h]=Math.max(floor[h],Math.ceil(space*60/Math.max(5,gap)));
+      });
     }
-    return required;
-  }
-  const daily={height:76,min:48}, weekly={height:66,min:44};
-  if(window.PrimeTimeScheduleGrid){
-    window.PrimeTimeScheduleGrid.desktopHeight=items=>{
-      if(!personalContext() || mobile.matches || calendarView!=='day')return 76;
-      daily.min=Math.max(48,separation(items,timelineBounds(items).end,40));
-      return Math.max(daily.min,fit?daily.height:76);
+    const zoom=phone?Math.max(1,base/mobileFloor):1;
+    const total=level=>floor.reduce((n,min,i)=>n+Math.max(level,min)*Math.min(1,(end-start)/60-i),0);
+    function levelFor(budget){
+      if(phone)return 75;
+      if(!fit)return Math.max(regular,...floor);
+      let level=regular;
+      while(level>0&&total(level)>budget)level--;
+      return level;
+    }
+    const level=levelFor(scale.budget);
+    const stops=[0];
+    for(const min of floor)stops.push(stops.at(-1)+Math.max(level,min)*zoom);
+    const y=t=>{
+      const hour=(t-start)/60, i=Math.min(floor.length-1,Math.max(0,Math.floor(hour)));
+      return stops[i]+(hour-i)*(stops[i+1]-stops[i]);
     };
-    window.PrimeTimeScheduleGrid.weekHeight=(byDate,end)=>{
-      if(!personalContext() || mobile.matches || calendarView!=='week')return 66;
-      weekly.min=Math.max(44,...Array.from(byDate.values(),items=>separation(items,end,34)));
-      return Math.max(weekly.min,fit?weekly.height:66);
+    y.minute=px=>{
+      let i=0;
+      while(i<floor.length-1&&px>=stops[i+1])i++;
+      return start+60*(i+(px-stops[i])/(stops[i+1]-stops[i]))+1e-7;
     };
+    y.adaptive=stops.some((v,i)=>i&&Math.abs(v-i*stops[1])>.01);
+    scale.target=budget=>total(levelFor(budget));
+    scale.axis=y;
+    return y;
   }
+  if(window.PrimeTimeScheduleGrid)window.PrimeTimeScheduleGrid.axis=axis;
   function sizeDay(){
     const week=calendarView==='week';
     const stage=week?one('.calendar-week-axis',three?threeGrid:board):one('.timeline-stage',board);
-    const active=window.PrimeTimeScheduleGrid?.desktopHeight && !mobile.matches && personalContext() &&
+    const active=window.PrimeTimeScheduleGrid?.axis && !mobile.matches && personalContext() &&
       (week || calendarView==='day') && journalMode==='timeline' && stage;
     fitDay.hidden=!active;
     fitDay.setAttribute('aria-pressed',String(fit));
-    fitDay.title=fit?'Вернуть обычную высоту часов':'Уместить рабочий день на экране';
-    if(!stage || mobile.matches || dashboard.hidden || dashboard.dataset.activeView!=='bookings' || teamCalendarController?.isTeamMode)return;
+    fitDay.title=fit?'Вернуть равномерную шкалу':'Уместить рабочий день на экране';
+    if(stage&&mobile.matches&&!week&&calendarView==='day'&&window.PrimeTimeScheduleGrid?.axis&&Boolean(personalContext())!==Boolean(stage.axis)){renderBookings();return;}
+    if(!stage||mobile.matches||dashboard.hidden||dashboard.dataset.activeView!=='bookings'||teamCalendarController?.isTeamMode)return;
     const scale=week?weekly:daily;
-    const style=stage.parentElement.style;
-    const natural=week?parseFloat(style.getPropertyValue('--calendar-week-height')):Number(stage.dataset.timelineNaturalHeight);
-    const hours=week?natural/parseFloat(style.getPropertyValue('--calendar-week-hour')):(Number(stage.dataset.timelineEnd)-Number(stage.dataset.timelineStart))/60;
-    if(!(hours>0) || !natural)return;
-    const regular=week?66:76;
-    scale.height=regular;
-    if(active && fit){
-      const top=stage.getBoundingClientRect().top + window.scrollY;
-      const available=document.documentElement.clientHeight-top-32;
-      scale.height=Math.min(regular,Math.floor(available/hours));
-      if(Math.max(scale.min,scale.height)*hours>available+1)fitDay.title='Для читаемости записей нужна прокрутка. Нажмите для обычного масштаба.';
+    const natural=week?parseFloat(stage.parentElement.style.getPropertyValue('--calendar-week-height')):Number(stage.dataset.timelineNaturalHeight);
+    if(!natural||!scale.axis&&!active)return;
+    if(active){
+      scale.budget=document.documentElement.clientHeight-stage.getBoundingClientRect().top-window.scrollY-24;
+      const target=scale.target?.(scale.budget);
+      const limited=fit&&target>scale.budget+1;
+      fitDay.classList.toggle('bpp-limited',limited);
+      fitDay.classList.toggle('bpp-adaptive',fit&&!!scale.axis?.adaptive);
+      const caption=limited?'Весь день ↕':fit&&scale.axis?.adaptive?'Весь день · авто':'Весь день';
+      if(fitDay.lastChild.nodeValue!==caption)fitDay.lastChild.nodeValue=caption;
+      if(limited)fitDay.title='Коротким записям нужна прокрутка. Вернуть равномерную шкалу';
+      else if(fit&&scale.axis?.adaptive)fitDay.title='Часы с короткими визитами расширены. Вернуть равномерную шкалу';
+      if(scale.axis&&Math.abs(natural-target)<.1)return;
     }
-    // Appearance changes can keep the existing DOM. Reset its scale too.
-    const target=active?Math.max(scale.height,scale.min):regular;
-    if(Math.abs(natural-target*hours)<0.1)return;
     if(timelineBookingDrag || timelineMovePending || timelineMoveConfirmationPending || scheduleDaySwipe?.active)return;
     if(three)refresh();
     else renderBookings();
@@ -327,7 +356,7 @@
     mini.replaceChildren(head,grid);
   }
 
-  function renderSummary(iso,items) {
+  function occupancy(iso,items) {
     const visits=items.filter(row=>!isScheduleBlock(row));
     const counted=visits.filter(row=>bookingStatusClass(row)!=='no-show');
     const shift=scheduleStateForDate(iso);
@@ -347,6 +376,10 @@
         if(inside(m,busy))used++;
       }
     }
+    return {capacity,used,visits,counted,shift,weekly};
+  }
+  function renderSummary(iso,items) {
+    const {capacity,used,visits,counted,shift,weekly}=occupancy(iso,items);
     const value=counted.reduce((sum,row)=>sum+Number(reportServiceValue(row)||0),0);
     const hours=shift.working&&weekly?[weekly.start_time,weekly.end_time].map(t=>String(t).slice(0,5)).join(' – '):'';
     if(calendarView==='day')periodInfo.textContent=hours;
@@ -446,6 +479,7 @@
     for(const el of root.querySelectorAll('.timeline-booking[data-open-booking],.provider-booking-open[data-open-booking]')){
       const row=map.get(el.dataset.openBooking);
       if(!row||row.is_imported_history||isScheduleBlock(row))continue;
+      if(el.classList.contains('timeline-booking'))addActions(el,row);
       const visit=one('.booking-client-visit.is-new,.timeline-client-visit.is-new',el);
       if(visit?.textContent==='Новый · 1-й визит'){
         visit.dataset.bppVisit=visit.textContent;
@@ -497,6 +531,26 @@
         if(count)head.append(create('b','bpp-count',String(count)));
         head.setAttribute('aria-label',head.getAttribute('aria-label')+'. '+label+'. Записей '+count);
       }
+      if(on&&!one('.bpp-day-load',head)){
+        const {capacity,used}=occupancy(iso,byDate.get(iso));
+        if(capacity){
+          const load=Math.round(100*used/capacity)+'%';
+          const meter=create('i','bpp-day-load');
+          meter.style.setProperty('--busy',load);
+          head.append(meter);
+          head.setAttribute('aria-label',head.getAttribute('aria-label')+'. Загрузка '+load);
+        }
+      }
+      col.axis=weekly.axis;
+      if(weekly.axis&&!one('.bpp-rule',col)){
+        for(let m=start+30;m<end;m+=30){
+          const line=create('i','bpp-rule'+(m%60?' half':''));
+          line.style.top=weekly.axis(m)+'px';
+          col.append(line);
+        }
+        const marker=one('[data-schedule-now-marker]',col);
+        if(marker&&!marker.hidden)marker.style.top=weekly.axis(businessClock().minutes)+'px';
+      }
       head.classList.toggle('bpp-off',!on);
       col.classList.toggle('bpp-off',!on);
       weekInfo.set(col,{iso,start,end,hours:on?hours:null,rows:byDate.get(iso)});
@@ -506,16 +560,17 @@
   function weekSlot(stage,y){
     const info=weekInfo.get(stage);
     if(!info?.hours||!personalContext()||mobile.matches)return;
-    const {iso,start,end,hours,rows}=info, box=stage.getBoundingClientRect();
+    const {iso,start,end,hours,rows}=info, box=stage.getBoundingClientRect(), yAt=stage.axis;
     const step=NEW_BOOKING_GRID_MINUTES;
-    const min=Math.floor((start+(y-box.top)*(end-start)/box.height)/step)*step;
+    const min=Math.floor((yAt?yAt.minute(y-box.top):start+(y-box.top)*(end-start)/box.height)/step)*step;
     const overlaps=(a,b)=>a<min+step&&b>min;
     if(min<minutesFromTime(hours.start_time)||min+step>minutesFromTime(hours.end_time)
       ||bookingMoveTimeIsPast(iso,timeFromMinutes(min))
       ||(hours.break_start&&hours.break_end&&overlaps(minutesFromTime(hours.break_start),minutesFromTime(hours.break_end)))
       ||(globalThis.providerDayRuntime?.closures(iso,daysOff)||daysOff).some(r=>r.off_date===iso&&(r.all_day||overlaps(minutesFromTime(r.start_time),minutesFromTime(r.end_time))))
       ||rows.some(r=>{const a=minutesFromTime(r.booking_time);return overlaps(a,a+Number(r.duration_minutes||r.services?.duration_minutes||60));}))return;
-    return {iso,time:timeFromMinutes(min),top:100*(min-start)/(end-start),height:100*step/(end-start)};
+    const pct=m=>100*(yAt?yAt(m)/yAt(end):(m-start)/(end-start));
+    return {iso,time:timeFromMinutes(min),top:pct(min),height:pct(min+step)-pct(min)};
   }
   let marked;
   function resetSlot(){marked?.removeAttribute('data-bpp-slot');marked=null;}
@@ -548,6 +603,7 @@
   const previewFocused=()=>anchor&&(anchor.contains(document.activeElement)||preview.contains(document.activeElement));
   function hidePreview(){
     clearTimeout(delay);
+    if(anchor?.visit)anchor.setAttribute('aria-expanded','false');
     anchor=null;
     keyboardPreview=false;
     preview.hidden=true;
@@ -556,7 +612,8 @@
   }
   function showPreview(el){
     if(!el.isConnected||el!==anchor||!personalContext()||mobile.matches||timelineBookingDrag)return;
-    const row=bookingSourceItems().find(r=>String(r.id)===el.dataset.openBooking);
+    const visit=el.visit||el;
+    const row=bookingSourceItems().find(r=>String(r.id)===visit.dataset.openBooking);
     if(!row||row.is_imported_history||isScheduleBlock(row))return;
     const time=String(row.booking_time).slice(0,5);
     const detail=serviceName(row.services?.name||'Услуга')+' · '+money(reportServiceValue(row))+' · '+bookingStatus(row);
@@ -565,11 +622,11 @@
       preview.append(create('strong','',time+' · '+row.client_name),create('span','',detail));
     }else{
       preview.setAttribute('role','group');
-      const open=button('Открыть','Открыть запись',()=>el.click());
+      const open=button('Открыть','Открыть запись',()=>visit.click());
       const copy=button('Копировать время','Копировать дату и время',async()=>{
         try{await navigator.clipboard.writeText(fmt(row.booking_date,{weekday:'long',day:'numeric',month:'long'})+', '+time);notify('Дата и время скопированы');}
         catch{notify('Не удалось скопировать дату и время');}
-        hidePreview();
+        if(anchor===el){hidePreview();el.focus({preventScroll:true});}
       });
       preview.append(open,copy);
     }
@@ -584,14 +641,15 @@
   }
   function discover(ev){
     if(mobile.matches||ev.buttons||ev.pointerType&&ev.pointerType!=='mouse')return;
-    const el=ev.target.closest('.timeline-booking[data-open-booking],.calendar-week-booking[data-open-booking]');
-    if(!el||!personalContext()||(ev.type!=='focusin'&&(el===anchor||keyboardPreview&&previewFocused())))return;
+    const el=ev.target.closest('.calendar-week-booking[data-open-booking]');
+    if(anchor?.visit||!el||!personalContext()||(ev.type!=='focusin'&&(el===anchor||keyboardPreview&&previewFocused())))return;
     hidePreview();
     anchor=el;
     keyboardPreview=ev.type==='focusin';
     delay=setTimeout(()=>showPreview(el),ev.type==='focusin'?80:330);
   }
   function leave(ev){
+    if(ev.type==='pointerout'&&anchor?.visit)return;
     if(ev.type==='pointerout'&&keyboardPreview&&previewFocused())return;
     if(anchor&&!anchor.contains(ev.relatedTarget)&&!preview.contains(ev.relatedTarget))hidePreview();
   }
@@ -607,7 +665,30 @@
       e.preventDefault();preview.querySelector('button').focus();
     }
   });
-  card.addEventListener('click',e=>{if(anchor)hidePreview();},true);
+  document.addEventListener('pointerdown',e=>{
+    if(anchor&&!preview.contains(e.target)&&!anchor.contains(e.target))hidePreview();
+  },true);
+  card.addEventListener('click',e=>{if(anchor&&!anchor.contains(e.target))hidePreview();},true);
+  function addActions(el,row){
+    if(el.nextElementSibling?.visit===el||el.matches('.minute-only,.is-imported-history'))return;
+    const more=button('…','Действия · '+row.client_name+' · '+row.booking_time.slice(0,5),ev=>{
+      ev.stopPropagation();
+      if(anchor===more){hidePreview();return;}
+      hidePreview();
+      anchor=more;
+      keyboardPreview=!ev.detail;
+      showPreview(more);
+      if(!preview.hidden){
+        more.setAttribute('aria-expanded','true');
+        if(keyboardPreview)preview.firstChild.focus();
+      }
+    });
+    more.className='bpp-more';
+    more.visit=el;
+    more.style.top=(parseFloat(el.style.top)+parseFloat(el.style.height)/2)+'px';
+    more.setAttribute('aria-expanded','false');
+    el.after(more);
+  }
   window.addEventListener('scroll',()=>{
     resetSlot();
     if(keyboardPreview&&previewFocused()){
@@ -650,9 +731,10 @@
       }
       threeButton.dataset.wasActive=three?'1':'';
     }
+    if(!personal||mobile.matches)board.querySelectorAll('.bpp-more').forEach(el=>el.remove());
     if(!personal){
       if(!board.classList.contains('bpp-list')){
-        board.querySelectorAll('.bpp-status,.bpp-shift,.bpp-count').forEach(node=>node.remove());
+        board.querySelectorAll('.bpp-status,.bpp-shift,.bpp-count,.bpp-rule,.bpp-day-load,.bpp-more').forEach(node=>node.remove());
         board.querySelectorAll('[data-bpp-label]').forEach(node=>{node.setAttribute('aria-label',node.dataset.bppLabel);delete node.dataset.bppLabel;});
         board.querySelectorAll('.bpp-off').forEach(node=>node.classList.remove('bpp-off'));
         board.querySelectorAll('[data-bpp-visit]').forEach(node=>{node.textContent=node.dataset.bppVisit;delete node.dataset.bppVisit;});
@@ -689,6 +771,14 @@
       if(Number(row.duration_minutes||row.services?.duration_minutes||0)<=1)continue;
       node.classList.toggle('bpp-short',parseFloat(node.style.height)<48);
       node.append(create('span','bpp-price',money(reportServiceValue(row))));
+    }
+    const stage=one('.timeline-stage',board);
+    if(stage?.axis){
+      const y=stage.axis,start=Number(stage.dataset.timelineStart);
+      stage.querySelectorAll('.timeline-grid-line').forEach((line,i)=>{
+        const m=start+i*60;
+        line.style.setProperty('--half-hour-offset',(y(m+30)-y(m))+'px');
+      });
     }
     if(!mobile.matches && calendarView==='week')decorateWeek(three?threeGrid:board,rows);
     if(!mobile.matches&&board.classList.contains('timeline-view'))decorateVisits(board,items);

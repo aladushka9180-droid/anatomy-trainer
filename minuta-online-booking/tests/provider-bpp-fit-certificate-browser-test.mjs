@@ -151,6 +151,34 @@ try {
      const visits=page.locator('.timeline-booking[data-open-booking]');
      const [a,b]=await visits.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect()));
      assert.ok(a.bottom<=b.top,'15-minute overlap '+(a.bottom-b.top));
+     if(mode==='fit'){
+      assert.ok((await measure())[3]<=height,'short visits pushed the end of the shift offscreen');
+      const result=await stage.evaluate(el=>{
+       const y=el.axis;
+       const first=el.querySelector('.timeline-booking');
+       const rect=el.getBoundingClientRect();
+       const samples=[600,655,780,785,795,810,840,960,1155];
+       const clicks=samples.map(m=>timelineTimeFromClick(el,{clientY:rect.top+y(m)}));
+       const drag=samples.map(m=>timelineMinuteFromPointer(el,rect.top+y(m)+8,8,15));
+       const state={stage:el,card:first,pointerOffsetY:8,date:selectedDate,duration:15,
+        item:allBookings.find(r=>r.id===first.dataset.openBooking),preview:document.createElement('div')};
+       const style=first.style.cssText;
+       updateTimelineBookingDrag(state,rect.top+y(960)+8);
+       const moved=state.targetMinute===960&&Math.abs(parseFloat(state.preview.style.top)-y(960)-2)<.01;
+       first.style.cssText=style;
+       el.classList.remove('is-magnetic-target','is-magnetic-invalid');
+       return {adaptive:y.adaptive,clicks,drag,samples,moved};
+      });
+      assert.equal(result.adaptive,true);
+      assert.deepEqual(result.clicks,['10:00','10:30','13:00','13:00','13:00','13:30','14:00','16:00','19:00']);
+      assert.deepEqual(result.drag,result.samples.map(m=>Math.round(m/30)*30));
+      assert.ok(result.moved,'preview must follow the rescaled 16:00 line');
+      const y=await page.locator('.timeline-hour').filter({hasText:/^16:00$/}).evaluate(el=>parseFloat(el.style.top));
+      await stage.click({position:{x:60,y:y+1}});
+      await page.waitForSelector('#newBookingForm');
+      assert.ok(await page.evaluate(()=>[newBookingTime,newBookingPreferredTime].includes('16:00')));
+      await page.click('#bookingSheet .booking-sheet-close');
+     }
      await page.mouse.click(a.left+a.width*.3,a.top+a.height*.6);
      await page.waitForSelector('#bookingSheet:not([hidden])');
      assert.match(await page.locator('#bookingSheet .booking-detail-facts').innerText(),/13:00/);

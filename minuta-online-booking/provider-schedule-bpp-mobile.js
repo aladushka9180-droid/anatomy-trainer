@@ -179,7 +179,7 @@
     const top = parseFloat(marker.style.top);
     const occupied = !marker.hidden && [...board.querySelectorAll('.timeline-booking')].some(el=>{
       const y = parseFloat(el.dataset.mobileTimelineTop)-2;
-      return top>=y && top<y+Number(el.dataset.bookingDuration)*Number(marker.dataset.hourHeight)/60;
+      return top>=y && top<y+parseFloat(el.style.height)+4;
     });
     marker.classList.toggle('md-busy',occupied);
     board.querySelectorAll('.timeline-hour').forEach(el=>{
