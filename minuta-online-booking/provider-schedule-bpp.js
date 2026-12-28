@@ -215,7 +215,11 @@
     const step=phone?Math.max(0,parseFloat(getComputedStyle(document.body).getPropertyValue('--provider-text-step'))||0):0;
     const space=week?34:phone?40+3*step:40;
     const regular=week?66:76;
-    const floor=Array(Math.ceil((end-start)/60)).fill(week?34:38);
+    // Fit weeks by actual occupied minutes. A lone short visit should
+    // not magnify the rest of the hour in every column.
+    const unit=week&&fit?1:60;
+    const floor=Array(Math.ceil((end-start)/unit)).fill(unit===1?10:week?34:38);
+    const spans=[];
     let mobileFloor=75;
     for(const group of week?rows.values():[rows]){
       const sorted=[...group].sort((a,b)=>minutesFromTime(a.booking_time)-minutesFromTime(b.booking_time));
@@ -226,12 +230,26 @@
           mobileFloor=Math.max(mobileFloor,(34+3*step)*60/duration);
         const gap=Math.min(duration,i+1<sorted.length?minutesFromTime(sorted[i+1].booking_time)-t:end-t);
         if(gap<=1)return; // the native renderer stacks minute notes separately
-        for(let h=Math.max(0,Math.floor((t-start)/60));h<floor.length&&start+h*60<t+gap;h++)
+        if(unit===1){spans.push([t-start,gap]);return;}
+        for(let h=Math.max(0,Math.floor((t-start)/unit));h<floor.length&&start+h*unit<t+gap;h++)
           floor[h]=Math.max(floor[h],Math.ceil(space*60/Math.max(5,gap)));
       });
     }
+    if(unit===1){
+      // Short visits across the week can already give a longer one enough
+      // room. Share those pixels before adding any more to the same hour.
+      const reserve=(from,length,pixels)=>{
+        const a=Math.max(0,Math.floor(from)), b=Math.min(floor.length,Math.ceil(from+length));
+        if(b<=a)return;
+        let deficit=pixels*60;
+        for(let i=a;i<b;i++)deficit-=floor[i];
+        if(deficit>0)for(let i=a;i<b;i++)floor[i]+=deficit/(b-a);
+      };
+      spans.sort((a,b)=>a[1]-b[1]).forEach(([from,length])=>reserve(from,length,space));
+      for(let i=0;i<floor.length;i+=60)reserve(i,60,28);
+    }
     const zoom=phone?Math.max(1,base/mobileFloor):1;
-    const total=level=>floor.reduce((n,min,i)=>n+Math.max(level,min)*Math.min(1,(end-start)/60-i),0);
+    const total=level=>floor.reduce((n,min,i)=>n+Math.max(level,min)*Math.min(unit,end-start-i*unit)/60,0);
     function levelFor(budget){
       if(phone)return 75;
       if(!fit)return Math.max(regular,...floor);
@@ -241,15 +259,19 @@
     }
     const level=levelFor(scale.budget);
     const stops=[0];
-    for(const min of floor)stops.push(stops.at(-1)+Math.max(level,min)*zoom);
+    for(const min of floor)stops.push(stops.at(-1)+Math.max(level,min)*zoom*unit/60);
     const y=t=>{
-      const hour=(t-start)/60, i=Math.min(floor.length-1,Math.max(0,Math.floor(hour)));
+      const hour=(t-start)/unit, i=Math.min(floor.length-1,Math.max(0,Math.floor(hour)));
       return stops[i]+(hour-i)*(stops[i+1]-stops[i]);
     };
     y.minute=px=>{
-      let i=0;
-      while(i<floor.length-1&&px>=stops[i+1])i++;
-      return start+60*(i+(px-stops[i])/(stops[i+1]-stops[i]))+1e-7;
+      let i=0, hi=floor.length;
+      while(hi-i>1){
+        const mid=(i+hi)>>1;
+        if(stops[mid]<=px)i=mid;
+        else hi=mid;
+      }
+      return start+unit*(i+(px-stops[i])/(stops[i+1]-stops[i]))+1e-7;
     };
     y.adaptive=stops.some((v,i)=>i&&Math.abs(v-i*stops[1])>.01);
     scale.target=budget=>total(levelFor(budget));
@@ -276,7 +298,7 @@
       const limited=fit&&target>scale.budget+1;
       fitDay.classList.toggle('bpp-limited',limited);
       fitDay.classList.toggle('bpp-adaptive',fit&&!!scale.axis?.adaptive);
-      const caption=limited?'Весь день ↕':fit&&scale.axis?.adaptive?'Весь день · авто':'Весь день';
+      const caption=limited?'Обзор ↕':fit&&scale.axis?.adaptive?'Весь день · авто':'Весь день';
       if(fitDay.lastChild.nodeValue!==caption)fitDay.lastChild.nodeValue=caption;
       if(limited)fitDay.title='Коротким записям нужна прокрутка. Вернуть равномерную шкалу';
       else if(fit&&scale.axis?.adaptive)fitDay.title='Часы с короткими визитами расширены. Вернуть равномерную шкалу';
@@ -459,7 +481,10 @@
           openTimelineBookingAtTime(timeFromMinutes(start),iso);
         });
         row.append(create('span','',title),create('small','',duration(win.durationMinutes)),create('span','','+'));
-        if(start!==minutesFromTime(win.startTime))row.title='Начать в '+timeFromMinutes(start);
+        if(start!==minutesFromTime(win.startTime)&&start<minutesFromTime(win.endTime)){
+          row.title='Начать в '+timeFromMinutes(start);
+          row.firstChild.append(create('small','bpp-start',row.title));
+        }
         if(start>=minutesFromTime(win.endTime)){
           row.disabled=true;row.title='В этом промежутке нет начала по сетке записи';row.lastChild.textContent='';
           row.setAttribute('aria-label',title+'. '+row.title);
@@ -474,11 +499,20 @@
     confirmed:'M6 12l4 4 8-8', visited:'M4 12l4 4 8-8m-4 8 6-6',
     'no-show':'M9 9l6 6m0-6-6 6', cancelled:'M8 12h8', 'needs-result':'M12 7v6m0 3v.1'
   };
+  function compactName(label){
+    if(!label||label.childElementCount||label.dataset.bppFull)return;
+    const full=label.textContent.trim(), parts=full.split(/\s+/);
+    if(parts.length<2||full.length<14||parts[1].length<2)return;
+    label.dataset.bppFull=full;
+    label.textContent=parts[0]+' '+Array.from(parts[1])[0]+'.';
+    if(label.classList.contains('timeline-client-name'))label.title=full;
+  }
   function decorateVisits(root,items){
     const map=new Map(items.map(row=>[String(row.id),row]));
     for(const el of root.querySelectorAll('.timeline-booking[data-open-booking],.provider-booking-open[data-open-booking]')){
       const row=map.get(el.dataset.openBooking);
       if(!row||row.is_imported_history||isScheduleBlock(row))continue;
+      if(el.classList.contains('bpp-short'))compactName(one('.timeline-client-name',el));
       if(el.classList.contains('timeline-booking'))addActions(el,row);
       const visit=one('.booking-client-visit.is-new,.timeline-client-visit.is-new',el);
       if(visit?.textContent==='Новый · 1-й визит'){
@@ -514,6 +548,13 @@
   function decorateWeek(root,rows){
     const grid=one('.calendar-week-timeline-grid',root);
     if(!grid)return;
+    for(const label of grid.querySelectorAll('.calendar-week-time.is-half')){
+      const top=parseFloat(label.style.top);
+      label.hidden=top-parseFloat(label.previousElementSibling?.style.top)<14||
+        parseFloat(label.nextElementSibling?.style.top)-top<14;
+    }
+    for(const label of grid.querySelectorAll('.calendar-week-booking.is-compact:not(.is-block):not(.is-imported-history) small'))
+      compactName(label);
     const heads=[...grid.querySelectorAll('[data-calendar-open-date]')];
     const cols=grid.querySelectorAll('.calendar-week-day-stage');
     const days=heads.map(h=>h.dataset.calendarOpenDate);
@@ -730,6 +771,14 @@
         else if(calendarView==='week')arrow.setAttribute('aria-label',Number(arrow.dataset.dateShift)<0?'Показать предыдущую неделю':'Показать следующую неделю');
       }
       threeButton.dataset.wasActive=three?'1':'';
+    }
+    if(!personal||mobile.matches){
+      board.querySelectorAll('[data-bpp-full]').forEach(label=>{
+        label.textContent=label.dataset.bppFull;
+        if(label.title===label.dataset.bppFull)label.removeAttribute('title');
+        delete label.dataset.bppFull;
+      });
+      board.querySelectorAll('.calendar-week-time.is-half[hidden]').forEach(label=>label.hidden=false);
     }
     if(!personal||mobile.matches)board.querySelectorAll('.bpp-more').forEach(el=>el.remove());
     if(!personal){

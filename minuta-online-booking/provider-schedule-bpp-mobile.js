@@ -186,12 +186,22 @@
       el.classList.toggle('md-covered',!marker.hidden && Math.abs(parseFloat(el.style.top)-top)<15);
     });
   }
+  // Scroll the date strip away, keeping the native actions and totals together.
+  const context=toolbar.closest('.schedule-context');
+  const pin=()=>{
+    if(!active||!context)return;
+    const inset=context.getBoundingClientRect().top-toolbar.getBoundingClientRect().top;
+    context.style.setProperty('--md-pin',Math.min(0,inset)+'px');
+  };
+  const sizing=window.ResizeObserver&&new ResizeObserver(pin);
   function refresh() {
     clockObserver.disconnect();
     close();
     if (!valid()) {
       if (!active) return;
       active=false;
+      sizing?.disconnect();
+      context?.style.removeProperty('--md-pin');
       dashboard.classList.remove('md-active');
       homes.forEach(restore=>restore());
       title.remove();
@@ -211,6 +221,11 @@
       dashboard.classList.add('md-active');
       toolbar.append(title,add,side,panel);
       panel.append(count);
+      if(context){
+        sizing?.observe(context);
+        sizing?.observe(toolbar);
+        pin();
+      }
       expand(false);
     }
     if (previousDate!==selectedDate) expand(false);

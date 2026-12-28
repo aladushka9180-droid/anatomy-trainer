@@ -159,3 +159,18 @@
     & .timeline-stage .timeline-booking .md-visit.md-tiny:not(:has(.md-paid,.md-part)) .md-service {font-size:calc(12px + var(--md-scale))!important}
   }
 }
+
+@media (max-width:760px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard.md-active[data-active-view="bookings"][data-schedule-look="soft"] .schedule-card.bpp-personal:has(#dateStrip) {
+    overflow:visible!important;
+    & .schedule-context:has(.md-title):not(:has(#scheduleViewMenu[open])) {
+      position:sticky!important;top:var(--md-pin,0px)!important;z-index:5!important;
+      align-self:start!important;
+    }
+    & .schedule-toolbar {
+      background:var(--theme-surface,#fff)!important;
+      border-bottom:1px solid var(--theme-line);
+    }
+    & .timeline-booking {scroll-margin-top:106px}
+  }
+}

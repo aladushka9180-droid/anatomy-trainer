@@ -630,3 +630,6 @@ body.provider-body:has(#dashboard[data-schedule-look=soft] .bpp-personal) #booki
 html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[data-schedule-look=soft] .bpp-personal #providerBookings .timeline-grid-line::after {
   top:var(--half-hour-offset)!important;background:none!important;border-top:1px dashed var(--bpp-line)!important;opacity:.8;
 }
+
+#dashboard #bppFree .bpp-start {display:block;color:var(--theme-ink);font-weight:600;line-height:1.45}
+#dashboard[data-schedule-look="soft"] .calendar-week-axis .calendar-week-time[hidden] {display:none!important}
