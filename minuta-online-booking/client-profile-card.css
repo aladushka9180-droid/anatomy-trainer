@@ -542,6 +542,6 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
 }
 
 /* Keep the appearance menu inside the narrow client workspace. */
-@media(max-width:359px){
+@media(max-width:379px){
   #dashboard[data-active-view=clients] .provider-appearance-popover {right:-40px}
 }
