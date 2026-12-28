@@ -26,6 +26,7 @@
     let template = null, image = null, record = null, intent = null, renderRevision = 0, viewing = false, selectedClient = null, clientRevision = 0, copyValidity = null;
     const loadedFonts = new Map(), loadingFonts = new Map();
     let detectionRevision=0, detectionJob=null, detecting=false;
+    let manualExpiry = false;
     let activeDraft=null, draftIntent=null, draftsRevision=0, draftsCursor=null;
     const $ = selector => root.querySelector(selector);
     root.classList.add('certificate-designer');
@@ -235,7 +236,7 @@
             const changedDate = text[1].split('.').reverse().join('-');
             if ($('[data-date]').value !== changedDate) {
               $('[data-date]').value = changedDate;
-              $('[data-expiry]').value = expiryFor(changedDate);
+              updateExpiry();
             }
             lock(false);
             message(template.saved ? 'Данные перенесены в форму.' : 'Правки перенесены в форму. Сохрани макет перед выдачей.');
@@ -656,7 +657,7 @@
     }
     const draftFields=['content-mode','custom-text','service','sessions','font','date','number','number-mode','expiry','remind','benefit','format','paper'];
     function draftBody() {
-      return {form:Object.fromEntries(draftFields.map(key=>[key,$(`[data-${key}]`).value])),template:template?structuredClone(template):null,client:selectedClient?{phone:selectedClient.phone,name:selectedClient.name,account_id:selectedClient.account_id||null}:null,copy_validity:copyValidity?structuredClone(copyValidity):null};
+      return {manual_expiry:manualExpiry,form:Object.fromEntries(draftFields.map(key=>[key,$(`[data-${key}]`).value])),template:template?structuredClone(template):null,client:selectedClient?{phone:selectedClient.phone,name:selectedClient.name,account_id:selectedClient.account_id||null}:null,copy_validity:copyValidity?structuredClone(copyValidity):null};
     }
     async function saveDraft() {
       if (busy||viewing||intent||!writesAllowed()||!repository.saveDraft)return;
@@ -724,19 +725,14 @@
         if(clientData){clientChoices=[client];client.account_id=clientData.client_account_id||null;selectedClient=client;client.instruments=clientData.instruments||[];benefitOptions();$('[data-benefit]').value=form.benefit||'';}
         if(nextTemplate){if(!workspace.templates.some(t=>t.id===nextTemplate.id))$('[data-template]').add(new Option(nextTemplate.name,nextTemplate.id));$('[data-template]').value=nextTemplate.id;fieldInputs();}
         copyValidity=body.copy_validity||null;
+        // Older drafts had no flag. Keep a supplied date unless it was the default.
+        manualExpiry = Boolean(form.expiry) && (body.manual_expiry ?? (!form.date || form.expiry !== expiryFor(form.date)));
         $('[data-download]').textContent='Скачать '+$('[data-format]').selectedOptions[0].textContent;
         tab('create');contentMode();numbering();await preview();
         if(!current(scope))return;
         message(unavailableClient?'Черновик открыт. Клиент недоступен: выбери клиента заново.':'Черновик открыт. Изменения сохраняются кнопкой «Сохранить черновик».');
         if(!image){$('[data-canvas]').hidden=true;$('[data-empty]').hidden=false;}
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
-    }
-    async function nextNumber() {
-      if(!automaticNumber()||!workspace||intent)return;
-      const scope=capture(),data=await repository.workspace(scope.org);
-      if(!current(scope)||!automaticNumber()||intent)return;
-      if(data.organization_id!==scope.org||!data.next_number)throw new Error('unavailable');
-      workspace.next_number=data.next_number;$('[data-number]').value=data.next_number;
     }
     function tab(name) {
       if (name !== 'create') { closeStudio(); enlarged.close(); }
@@ -752,17 +748,37 @@
     $('[data-drafts-more]').addEventListener('click',()=>drafts(true));
     $('[data-fresh-draft]').addEventListener('click',()=>{if(busy||intent||draftIntent)return;activeDraft=null;message('Начат новый черновик с текущими данными. Предыдущий сохранён во вкладке «Черновики».');lock(false);});
     $('[data-number-mode]').addEventListener('change',async()=>{
-      if(busy||intent||draftIntent||viewing)return;
-      const scope=capture();
-      $('[data-number]').value='';
-      numbering();
-      if(automaticNumber()){
-        lock(true);
-        try { await nextNumber(); }
-        catch(reason){ if(current(scope)){ $('[data-number-mode]').value='manual'; await preview(); fail(reason); } return; }
-        finally { if(current(scope))lock(false); }
+      if(busy||intent||draftIntent||viewing||!workspace)return;
+      const number = $('[data-number]');
+      if (!automaticNumber()) {
+        number.value = '';
+        numbering();
+        await preview();
+        return;
       }
-      if(current(scope))await preview();
+      const scope = capture(), source = workspace, initialTemplate = template, initialDraft = activeDraft;
+      const sameForm = () => current(scope) && workspace === source && template === initialTemplate &&
+        activeDraft === initialDraft && !viewing && !intent && !draftIntent;
+      const previous = number.value;
+      lock(true);
+      try {
+        const data = await repository.workspace(scope.org);
+        if (!sameForm() || !automaticNumber()) return;
+        if (data?.organization_id !== scope.org || !String(data.next_number ?? '').trim()) throw new Error('unavailable');
+        source.next_number = data.next_number;
+        number.value = data.next_number;
+      } catch (reason) {
+        if (!sameForm() || !automaticNumber()) return;
+        $('[data-number-mode]').value = 'manual';
+        number.value = previous;
+        numbering();
+        await preview();
+        if (sameForm()) fail(reason);
+        return;
+      } finally {
+        if (current(scope) && workspace === source) lock(false);
+      }
+      if (sameForm()) await preview();
     });
     $('[data-detect]').addEventListener('click',detectLayout);
     $('[data-cancel-detect]').addEventListener('click',()=>{cancelDetection();$('[data-detection]').textContent='Выбери поле и нажми на макет или задай координаты вручную.';preview();});
@@ -788,8 +804,8 @@
       if (busy || draftIntent) return;
       if (selector === '[data-font]') $('[data-font-file]').value = '';
       if(selector==='[data-service]'||selector==='[data-sessions]')benefitOptions();
-      if (selector === '[data-date]') { try { $('[data-expiry]').value = expiryFor($('[data-date]').value); } catch { $('[data-expiry]').value=''; } }
-      if(selector==='[data-expiry]'&&copyValidity){try{copyValidity=validity($('[data-date]').value,$('[data-expiry]').value)}catch{}}
+      if (selector === '[data-date]') updateExpiry();
+      if (selector === '[data-expiry]') manualExpiry = Boolean($('[data-expiry]').value);
       preview();
     });
     $('[data-font-file]').addEventListener('change', async () => {
@@ -808,7 +824,13 @@
       if (!date) return '';
       return copyValidity ? copiedExpiry(date,copyValidity) : R.addMonths(date,6);
     }
+    function updateExpiry() {
+      if (manualExpiry) return;
+      try { $('[data-expiry]').value = expiryFor($('[data-date]').value); }
+      catch { $('[data-expiry]').value = ''; }
+    }
     function clearIssueFields() {
+      manualExpiry = false;
       $('[data-date]').value=''; $('[data-expiry]').value=''; $('[data-number]').value='';
       $('[data-number-mode]').value='manual';
     }
