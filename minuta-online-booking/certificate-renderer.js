@@ -86,10 +86,15 @@
     day(record.issued_on); day(record.expires_on);
     customText(record.procedure);
     if (day(record.expires_on) < day(record.issued_on) || !String(record.number || '').trim() || String(record.number).length > 40) throw new Error('invalid_certificate');
+    return renderPreview(canvas, image, record, layout, family);
+  }
+  // An editable template may have any subset of the three inscriptions.
+  function renderPreview(canvas, image, record, layout = fields, family = 'Times New Roman') {
     canvas.width = image.width; canvas.height = image.height;
     const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
     const info = {};
-    for (const [key, text] of Object.entries({ procedure: record.procedure, date: dateLabel(record.issued_on), number: record.number })) {
+    for (const [key, text] of Object.entries({ procedure: record.procedure, date: record.issued_on && dateLabel(record.issued_on), number: record.number })) {
+      if (!text) continue;
       info[key] = drawText(ctx, text, layout[key], image.width, image.height, family);
     }
     return info;
@@ -132,7 +137,7 @@
     chunks.push(encode(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
     return new Blob(chunks,{type});
   }
-  const api = { studioFonts, fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, exportFormats, exportBlob, paperSizes, printSize };
+  const api = { studioFonts, fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, renderPreview, exportFormats, exportBlob, paperSizes, printSize };
   scope.MinutaCertificateRenderer = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

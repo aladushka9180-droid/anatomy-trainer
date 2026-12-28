@@ -64,7 +64,7 @@
     }
   };
   function nextNumber(){return (state.records.reduce((n,r)=>/^[0-9]+$/.test(r.number)&&BigInt(r.number)>n?BigInt(r.number):n,0n)+1n).toString()}
-  const controller=MinutaCertificateDesigner.createController({root:document.getElementById('certificateDesignerPanel'),repository,defaultNumber:new URLSearchParams(location.search).has('automatic')?undefined:'267',defaultDate:'2026-10-03',getCurrentUser:()=>({id:'demo'}),requireWrites:()=>true,onIssued:()=>card.reload()});
+  const controller=MinutaCertificateDesigner.createController({root:document.getElementById('certificateDesignerPanel'),repository,getCurrentUser:()=>({id:'demo'}),requireWrites:()=>true,onIssued:()=>card.reload()});
   controller.bind();
   await controller.setOrganization({id:org});
   const card=MinutaCertificateClientCard.createController({root:document.getElementById('clientCertificateDesigns'),repository,getCurrentUser:()=>({id:'demo'}),onOpen:async item=>{await controller.openIssued(item);document.getElementById('certificateDesignerPanel').scrollIntoView()}});

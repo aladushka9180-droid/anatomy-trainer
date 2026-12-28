@@ -59,7 +59,7 @@
           <p class="certificate-help">Привязка видна в карточке клиента. Имя и телефон не добавляются на изображение.</p></div></details>
         <div class="certificate-pair"><label data-sessions-wrapper>Количество сеансов<input type="number" data-sessions min="1" max="1000" step="1" value="1" required></label><label>Шрифт<select data-font><option value="Times New Roman">Классический</option><option value="Gabriola">Gabriola</option><option value="History Pro 02">History Pro 02</option></select></label></div>
         <label data-font-upload hidden>Файл выбранного шрифта<input type="file" accept=".ttf,.otf,.woff,.woff2" data-font-file></label>
-        <label>Нумерация<select data-number-mode><option value="auto">Автоматически</option><option value="manual">Ввести вручную</option></select></label>
+        <label>Нумерация<select data-number-mode><option value="manual">Ввести вручную</option><option value="auto">Автоматически</option></select></label>
         <div class="certificate-pair"><label>Дата выдачи<input type="date" data-date required></label><label>Номер сертификата<input type="text" data-number maxlength="40" required></label></div>
         <p class="certificate-help" data-number-help></p>
         <div class="certificate-pair"><label>Действует по<input type="date" data-expiry required></label><label>Напомнить за, дней<input type="number" min="0" max="365" step="1" value="7" data-remind required></label></div>
@@ -158,7 +158,7 @@
         const family = $('[data-font]').value;
         if (!await ensureFont(family)) throw new Error('font_missing');
         if (!valid()) return;
-        const date = $('[data-date]').value || workspace.today;
+        const date = $('[data-date]').value;
         const number = $('[data-number]').value;
         let label = '';
         const catalog = $('[data-content-mode]').value === 'catalog';
@@ -166,7 +166,7 @@
           const service = workspace.services.find(item => String(item.id) === $('[data-service]').value);
           if (service) label = R.procedureLabel(service.name, Number($('[data-sessions]').value), Number(service.duration_minutes));
         } else label = $('[data-custom-text]').value;
-        const initial = { text:[label,R.dateLabel(date),number], catalog };
+        const initial = { text:[label,date ? R.dateLabel(date) : '',number], catalog };
         if(original.saved && scope.user && scope.org && original.id && !activeDraft){
           initial.recoveryKey = 'eldion:certificate:layout:' + JSON.stringify([scope.user, scope.org, workspace.current_role, original.id]);
         }
@@ -194,7 +194,7 @@
             const changedDate = text[1].split('.').reverse().join('-');
             if ($('[data-date]').value !== changedDate) {
               $('[data-date]').value = changedDate;
-              $('[data-expiry]').value = copyValidity ? copiedExpiry(changedDate,copyValidity) : R.addMonths(changedDate,6);
+              $('[data-expiry]').value = expiryFor(changedDate);
             }
             lock(false);
             message(template.saved ? 'Данные перенесены в форму.' : 'Правки перенесены в форму. Сохрани макет перед выдачей.');
@@ -241,9 +241,12 @@
       const sessions = Number($('[data-sessions]').value), remind = Number($('[data-remind]').value);
       if (!Number.isInteger(remind) || remind < 0 || remind > 365) throw new Error('invalid_certificate');
       const custom = $('[data-content-mode]').value === 'custom';
-      if (!custom && !service) throw new Error('invalid_procedure');
-      const value = { service_id:custom?null:service.id, service_name:custom?null:service.name, duration_minutes:custom?null:Number(service.duration_minutes), sessions:custom?null:sessions,
-        procedure:custom?R.customText($('[data-custom-text]').value):R.procedureLabel(service.name, sessions, Number(service.duration_minutes)), issued_on:$('[data-date]').value,
+      if (!custom && !service && $('[data-service]').value) throw new Error('invalid_procedure');
+      const selected = custom ? null : service;
+      const value = { service_id:selected?.id ?? null, service_name:selected?.name ?? null, duration_minutes:selected ? Number(selected.duration_minutes) : null, sessions:selected ? sessions : null,
+        procedure:custom ? ($('[data-custom-text]').value.trim() ? R.customText($('[data-custom-text]').value) : '')
+          : service ? R.procedureLabel(service.name, sessions, Number(service.duration_minutes)) : '',
+        issued_on:$('[data-date]').value,
         expires_on:$('[data-expiry]').value, number:$('[data-number]').value.trim(), remind_days:remind,
         font_family:$('[data-font]').value, template_id:template?.id, layout:structuredClone(template?.layout || R.fields) };
       if (custom) value.content_mode = 'custom';
@@ -286,7 +289,7 @@
     }
     function benefitOptions() {
       const chosen=$('[data-benefit]').value,service=$('[data-service]').value,sessions=Number($('[data-sessions]').value);
-      const items=$('[data-content-mode]').value==='custom'?[]:(selectedClient?.instruments||[]).filter(item=>item.visits_count===sessions&&(!item.services?.length||item.services.some(s=>s.service_id===service)));
+      const items=!service || $('[data-content-mode]').value==='custom'?[]:(selectedClient?.instruments||[]).filter(item=>item.visits_count===sessions&&(!item.services?.length||item.services.some(s=>s.service_id===service)));
       $('[data-benefit]').replaceChildren(new Option('Без учёта остатка',''));
       for(const item of items)$('[data-benefit]').add(new Option(`${item.name} · осталось ${item.remaining_visits} из ${item.visits_count}`,item.id));
       $('[data-benefit]').value=items.some(item=>item.id===chosen)?chosen:'';$('[data-benefit-wrapper]').hidden=!items.length;
@@ -327,19 +330,19 @@
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
       $('[data-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
       if (!image || !workspace) return;
-      if (!intent && $('[data-content-mode]').value==='custom' && !$('[data-custom-text]').value.trim()) {
-        clearError(); $('[data-canvas]').hidden=true; $('[data-empty]').hidden=false; return;
-      }
       try {
         const value = readRecord();
         const available = await ensureFont(value.font_family);
         if (ticket !== renderRevision) return;
         $('[data-font-upload]').hidden = value.font_family === 'Times New Roman' || Boolean(template?.font_files?.[value.font_family]);
         if (!available) throw new Error('font_missing');
-        const incomplete=!value.number;
-        clearError(); R.render($('[data-canvas]'), image, incomplete?{...value,number:'—'}:value, value.layout, value.font_family);
-        $('[data-canvas]').hidden = false; $('[data-empty]').hidden = true; record = incomplete?null:value;
-        $('[data-canvas]').setAttribute('aria-label', `${value.procedure}. Дата ${R.dateLabel(value.issued_on)}. Номер ${value.number||'не указан'}.`);
+        const incomplete = !value.procedure || !value.issued_on || !value.expires_on || !value.number;
+        clearError();
+        const render = incomplete ? R.renderPreview : R.render;
+        render($('[data-canvas]'), image, value, value.layout, value.font_family);
+        $('[data-canvas]').hidden = false; $('[data-empty]').hidden = true; record = incomplete ? null : value;
+        const description = [value.procedure, value.issued_on && 'Дата ' + R.dateLabel(value.issued_on), value.number && 'Номер ' + value.number].filter(Boolean);
+        $('[data-canvas]').setAttribute('aria-label', description.length ? description.join('. ') + '.' : 'Пустой бланк сертификата');
         $('[data-download]').disabled = busy||incomplete||!canExport(); $('[data-share]').disabled = busy||incomplete||!canExport();
         $('[data-print]').disabled = busy||incomplete||!canExport(); printQuality();
       } catch (reason) { if (ticket === renderRevision) { fail(reason); $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; } }
@@ -367,7 +370,9 @@
       } catch (reason) { if (current(scope)) fail(reason); }
     }
     function selectOptions(select, rows, label) {
-      select.replaceChildren(); for (const item of rows) { const option = document.createElement('option'); option.value = String(item.id); option.textContent = label(item); select.append(option); }
+      select.replaceChildren();
+      if (select === $('[data-service]')) select.add(new Option('Выбери услугу', ''));
+      for (const item of rows) { const option = document.createElement('option'); option.value = String(item.id); option.textContent = label(item); select.append(option); }
     }
     async function loadWorkspace() {
       const scope = capture(); workspace = null; lock(true); message('Загружаем сертификаты…');
@@ -376,8 +381,6 @@
         if (!current(scope)) return;
         if (!data || data.organization_id !== scope.org || !Array.isArray(data.templates) || !Array.isArray(data.services)) throw new Error('unavailable');
         workspace = data; selectOptions($('[data-template]'), data.templates, t => t.name); selectOptions($('[data-service]'), data.services, s => s.name);
-        $('[data-date]').value ||= options.defaultDate || data.today; $('[data-expiry]').value ||= R.addMonths($('[data-date]').value, 6);
-        if (automaticNumber()) $('[data-number]').value=data.next_number || '1'; else $('[data-number]').value ||= options.defaultNumber || '';
         const pending = intent ? JSON.parse(intent.snapshot) : null;
         if (pending) {
           clientSelection(pending.client_phone?{phone:pending.client_phone,name:pending.client_name,account_id:pending.client_account_id}:null);
@@ -644,7 +647,7 @@
         selectOptions($('[data-service]'),workspace.services,s=>s.name);
         if(form.service&&!workspace.services.some(s=>s.id===form.service)){const option=new Option('Сохранённая услуга недоступна',form.service);option.disabled=true;$('[data-service]').add(option);}
         for(const key of draftFields)if(typeof form[key]==='string')$(`[data-${key}]`).value=form[key];
-        if(!['auto','manual'].includes($('[data-number-mode]').value))$('[data-number-mode]').value='auto';
+        if(!['auto','manual'].includes($('[data-number-mode]').value))$('[data-number-mode]').value='manual';
         if(automaticNumber())$('[data-number]').value=workspace.next_number||'1';
         clientSelection(client);
         if(clientData){clientChoices=[client];client.account_id=clientData.client_account_id||null;selectedClient=client;client.instruments=clientData.instruments||[];benefitOptions();$('[data-benefit]').value=form.benefit||'';}
@@ -677,7 +680,19 @@
     $('[data-save-draft]').addEventListener('click',saveDraft);
     $('[data-drafts-more]').addEventListener('click',()=>drafts(true));
     $('[data-fresh-draft]').addEventListener('click',()=>{if(busy||intent||draftIntent)return;activeDraft=null;message('Начат новый черновик с текущими данными. Предыдущий сохранён во вкладке «Черновики».');lock(false);});
-    $('[data-number-mode]').addEventListener('change',async()=>{if(busy||intent||draftIntent||viewing)return;numbering();if(automaticNumber())$('[data-number]').value=workspace?.next_number||'1';else $('[data-number]').value='';await preview();});
+    $('[data-number-mode]').addEventListener('change',async()=>{
+      if(busy||intent||draftIntent||viewing)return;
+      const scope=capture();
+      $('[data-number]').value='';
+      numbering();
+      if(automaticNumber()){
+        lock(true);
+        try { await nextNumber(); }
+        catch(reason){ if(current(scope)){ $('[data-number-mode]').value='manual'; await preview(); fail(reason); } return; }
+        finally { if(current(scope))lock(false); }
+      }
+      if(current(scope))await preview();
+    });
     $('[data-detect]').addEventListener('click',detectLayout);
     $('[data-cancel-detect]').addEventListener('click',()=>{cancelDetection();$('[data-detection]').textContent='Выбери поле и нажми на макет или задай координаты вручную.';preview();});
     for (const selector of ['[data-x]','[data-y]','[data-width]','[data-size]']) $(selector).addEventListener('input', () => {
@@ -701,7 +716,7 @@
       if (busy || draftIntent) return;
       if (selector === '[data-font]') $('[data-font-file]').value = '';
       if(selector==='[data-service]'||selector==='[data-sessions]')benefitOptions();
-      if (selector === '[data-date]' && $('[data-date]').value) { try { $('[data-expiry]').value = copyValidity?copiedExpiry($('[data-date]').value,copyValidity):R.addMonths($('[data-date]').value, 6); } catch {} }
+      if (selector === '[data-date]') { try { $('[data-expiry]').value = expiryFor($('[data-date]').value); } catch { $('[data-expiry]').value=''; } }
       if(selector==='[data-expiry]'&&copyValidity){try{copyValidity=validity($('[data-date]').value,$('[data-expiry]').value)}catch{}}
       preview();
     });
@@ -717,14 +732,20 @@
       } catch (reason) { if (current(scope)) fail(reason); }
     });
     $('[data-form]').addEventListener('submit', issue); $('[data-download]').addEventListener('click', () => download().catch(fail)); $('[data-share]').addEventListener('click', () => share().catch(fail));
+    function expiryFor(date) {
+      if (!date) return '';
+      return copyValidity ? copiedExpiry(date,copyValidity) : R.addMonths(date,6);
+    }
+    function clearIssueFields() {
+      $('[data-date]').value=''; $('[data-expiry]').value=''; $('[data-number]').value='';
+      $('[data-number-mode]').value='manual';
+    }
     $('[data-new]').addEventListener('click', async () => {
       if (busy || intent || draftIntent) return;
-      const scope=capture();
       viewing=false; activeDraft=null; selectOptions($('[data-service]'),workspace.services,s=>s.name); $('[data-sessions]').value='1'; $('[data-content-mode]').value='catalog'; $('[data-custom-text]').value='';
       clientSelection(null);++clientRevision;copyValidity=null;
-      $('[data-date]').value=workspace.today; $('[data-expiry]').value=R.addMonths(workspace.today,6); $('[data-number]').value='';
-      $('[data-number-mode]').value=options.defaultNumber?'manual':'auto';lock(true);
-      try{await nextNumber();if(current(scope))message(automaticNumber()?'Номер назначится автоматически при выдаче.':'Введи номер нового сертификата.');}catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}if(current(scope))await preview();
+      clearIssueFields();
+      message(''); lock(false); await preview();
     });
     function validity(issued,expires){
       for(let months=1;months<=120;months++)if(R.addMonths(issued,months)===expires)return{months};
@@ -733,17 +754,15 @@
     function copiedExpiry(issued,period){return period.months?R.addMonths(issued,period.months):new Date(R.day(issued)+period.days).toISOString().slice(0,10)}
     $('[data-similar]').addEventListener('click',async()=>{
       if(busy||intent||!viewing||!record)return;
-      const scope=capture();
       const source=structuredClone(record);viewing=false;record=null;activeDraft=null;++clientRevision;clientSelection(null);
       template.layout=structuredClone(source.layout);fieldInputs();
       selectOptions($('[data-service]'),workspace.services,s=>s.name);$('[data-service]').value=source.service_id;
       $('[data-sessions]').value=source.sessions;$('[data-font]').value=source.font_family;$('[data-remind]').value=source.remind_days;
       $('[data-content-mode]').value=source.content_mode==='custom'?'custom':'catalog';$('[data-custom-text]').value=source.content_mode==='custom'?source.procedure:'';
-      $('[data-date]').value=workspace.today;$('[data-number]').value='';
-      copyValidity=validity(source.issued_on,source.expires_on);$('[data-expiry]').value=copiedExpiry(workspace.today,copyValidity);
-      message(source.content_mode==='custom'?'Оформление и текст скопированы. Укажи новый номер и при необходимости выбери клиента.':$('[data-service]').value?'Оформление и сеансы скопированы. Укажи новый номер и при необходимости выбери клиента.':'Услуга из старой выдачи недоступна. Выбери актуальную услугу и новый номер.');
-      $('[data-number-mode]').value=options.defaultNumber?'manual':'auto';lock(true);
-      try{await nextNumber();if(current(scope)&&automaticNumber())message('Оформление скопировано. Номер назначится автоматически при выдаче.');}catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}if(current(scope)){await preview();$('[data-number]').focus();}
+      clearIssueFields();
+      copyValidity=validity(source.issued_on,source.expires_on);
+      message(source.content_mode==='custom' || $('[data-service]').value ? 'Укажи дату и номер нового сертификата.' : 'Услуга недоступна. Выбери услугу, дату и номер.');
+      lock(false); await preview(); $('[data-date]').focus();
     });
     let clientTimer;$('[data-client-query]').addEventListener('input',()=>{clearTimeout(clientTimer);clientTimer=setTimeout(searchClients,200)});
     $('[data-client-settings]').addEventListener('toggle',()=>{if($('[data-client-settings]').open)searchClients()});
@@ -767,7 +786,7 @@
       ++clientRevision;clientChoices=[];clientSelection(null);copyValidity=null;clearTimeout(clientTimer);$('[data-client-settings]').open=false;
       $('[data-history]').replaceChildren(); $('[data-canvas]').hidden = true; $('[data-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
       $('[data-form]').reset(); $('[data-download]').textContent='Скачать PNG'; root.hidden = !organization;
-      $('[data-number-mode]').value=options.defaultNumber?'manual':'auto';
+      clearIssueFields();
       editorScope = organization ? { ...capture(), role:organization.current_role } : null;
       if (!organization) { lock(false); return; }
       try { const stored = localStorage.getItem(intentKey()); if (stored) intent = JSON.parse(stored); } catch { fail(new Error('storage_failed')); return; }

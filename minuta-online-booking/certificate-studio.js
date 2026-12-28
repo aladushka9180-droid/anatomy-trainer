@@ -226,13 +226,8 @@ export async function openStudio({ img, layout, initial, family, automatic, vali
     }
 
     function draw() {
-      const missing = cleanState();
-      let issue =
-        missing < 0
-          ? ''
-          : missing === 1
-            ? 'Введи дату в формате ДД.ММ.ГГГГ.'
-            : 'Заполни поле «' + fields[missing].textContent + '».';
+      const incomplete = data.some(field => !field.text.trim());
+      let issue = data[1].text.trim() && !validDate(data[1].text) ? 'Введи дату в формате ДД.ММ.ГГГГ.' : '';
       let info = {};
       const value = {
         procedure: data[0].text.trim(),
@@ -242,7 +237,8 @@ export async function openStudio({ img, layout, initial, family, automatic, vali
       value.expires_on = value.issued_on;
       if (!issue) {
         try {
-          info = R.render(canvas, img, value, nextLayout(), family);
+          const render = incomplete ? R.renderPreview : R.render;
+          info = render(canvas, img, value, nextLayout(), family);
         } catch {
           issue = 'Надпись не помещается. Сократи текст или увеличь ширину поля.';
         }
@@ -252,11 +248,11 @@ export async function openStudio({ img, layout, initial, family, automatic, vali
         canvas.height = H;
         canvas.getContext('2d').drawImage(img, 0, 0, W, H);
       }
-      $('shrink').hidden = missing >= 0;
+      $('shrink').hidden = incomplete;
       $('warning').hidden = !issue;
       $('notice').textContent = issue;
       $('apply').disabled = !!issue;
-      $('download').disabled = !!issue || automatic;
+      $('download').disabled = !!issue || incomplete || automatic;
       data.forEach((a, i) => {
         const metrics = info[keys[i]],
           size = metrics?.size || a.size,
@@ -575,10 +571,6 @@ export async function openStudio({ img, layout, initial, family, automatic, vali
     });
     $('size').inputMode = 'numeric';
     for (const el of all('#font option')) el.style.fontFamily = el.value;
-    function cleanState() {
-      const issue = data.findIndex((a, i) => !a.text.trim() || (i === 1 && !validDate(a.text)));
-      return issue;
-    }
     function validDate(s) {
       if (!/^\d{2}\.\d{2}\.\d{4}$/.test(s)) return false;
       const [d, m, y] = s.split('.').map(Number),

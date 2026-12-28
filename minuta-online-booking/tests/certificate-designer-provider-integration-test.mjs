@@ -98,8 +98,9 @@ try{
       await open(f.page);
       assert.deepEqual(await f.page.evaluate(()=>scripts),['certificate-renderer.js','certificate-designer.js']);
       assert.equal(await f.page.locator('#organizationSectionNav').getAttribute('data-active-organization-group'),'sales');
-      assert.equal(await f.page.locator('[data-number]').inputValue(),'267');
-      assert.equal(await f.page.locator('[data-number-mode]').inputValue(),'auto');
+      for(const field of ['service','date','expiry','number'])assert.equal(await f.page.locator(`[data-${field}]`).inputValue(),'');
+      assert.equal(await f.page.locator('[data-number-mode]').inputValue(),'manual');
+      assert.equal(await f.page.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
       assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);checks+=5;
       for(const name of['Черновики','История','Создать'])await f.page.getByRole('tab',{name,exact:true}).click();
       await f.page.locator('[data-canvas]').waitFor({state:'visible'});checks++;
@@ -111,8 +112,8 @@ try{
       await f.page.locator('[data-studio]').click();
       const studio=f.page.locator('[data-certificate-studio]');
       await studio.locator('#apply').waitFor({state:'visible', timeout:7000});
-      assert.equal(await studio.locator('#download').isVisible(),false);
-      assert.equal(await studio.locator('#number').evaluate(input=>input.readOnly),true);
+      assert.equal(await studio.locator('#download').isDisabled(),true);
+      for(const field of ['service','date','number'])assert.equal(await studio.locator('#'+field).inputValue(),'');
       if(output)await f.page.screenshot({path:resolve(output,'provider-studio-'+width+'.png')});
       await studio.locator('#fields button').nth(1).click();
       await studio.locator('#bold').click();
