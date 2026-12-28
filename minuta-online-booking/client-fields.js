@@ -187,13 +187,14 @@
       activeVisit = panel;
       const valid = () => panel.isConnected && activeVisit === panel && epoch === visitEpoch && organization === org
         && !$('#bookingSheet').hidden && $('#bookingSheet').dataset.bookingId === String(item.id);
+      panel.readVisit = () => valid() && readVisitFields(item.id,epoch);
       let loading = false;
       panel.addEventListener('toggle',async () => {
-        if (!panel.open || loading || content.querySelector('form') || !valid()) return;
+        if (!panel.open || loading || content.firstElementChild || !valid()) return;
         loading = true;
         content.textContent = 'Загружаем поля…';
         try {
-          const info = await readVisitFields(item.id,epoch);
+          const info = await panel.readVisit();
           if (!info || !valid()) return;
           if (!info.definitions.length) {
             content.textContent = 'Для записей пока нет дополнительных полей.';
@@ -202,7 +203,7 @@
           content.innerHTML = `<form class="client-field-definition-form">
             ${info.definitions.map(d => `<label><span>${escapeHtml(d.label)}${d.required ? ' *' : ''}</span>${fieldMarkup(d,info.values?.[d.id],true)}</label>`).join('')}
             <button type="submit" class="primary">Сохранить поля визита</button><small role="status"></small></form>`;
-          const form = content.querySelector('form'), result = form.querySelector('[role=status]');
+          const form = content.firstElementChild, result = form.lastElementChild;
           form.addEventListener('submit',async event => {
             event.preventDefault();
             if (!valid() || !requireWrites() || visitRequests.get(form)?.pending) return;
@@ -218,7 +219,7 @@
             result.textContent = 'Сохраняем…';
             try {
               const response = await saveVisitFields(form,item.id,info.revision,data,epoch);
-              if (response && valid()) { info.revision = response.revision; result.textContent = 'Поля визита сохранены'; }
+              if (response && valid()) { info.revision = response.revision; panel.onSaved?.(data); result.textContent = 'Поля визита сохранены'; }
             } catch (error) {
               if (valid()) result.textContent = error?.code === '40001'
                 ? 'Запись уже изменена. Откройте её заново и проверьте значения.'
@@ -245,7 +246,7 @@
       }
       const type = definition.field_type === 'number' ? 'number' : definition.field_type === 'date' ? 'date' : 'text';
       const limit = type === 'text' ? ' maxlength="200"' : type === 'number' ? ' step="any"' : '';
-      return `<input ${common} type="${type}"${limit} value="${escapeHtml(value ?? '')}">`;
+      return `<input ${common} type="${type}"${limit} value="${escapeHtml(visit ? String(value ?? '') : value ?? '')}">`;
     }
 
     function render() {

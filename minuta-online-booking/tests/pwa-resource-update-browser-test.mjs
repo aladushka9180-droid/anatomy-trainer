@@ -72,13 +72,13 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1178';
+    const url = file + '?v=1179';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
 }
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('provider-telegram-access.js')"));
-organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1178';
+organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1179';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -193,7 +193,7 @@ function providerStatusThemeRequests(release) {
   const contracts = [
     {
       "file": "client-profile-card.js",
-      "request": "client-profile-card.js?v=1178",
+      "request": "client-profile-card.js?v=1179",
       "bytes": 17551,
       "sha256": "05043e982fb1a899111cc8198eea93db73e686c081f21f50283b2e2a26f5f947"
     },
@@ -204,8 +204,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1178' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1178' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1179' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1179' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
