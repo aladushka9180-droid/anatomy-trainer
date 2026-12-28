@@ -100,7 +100,7 @@ function fixture(opt = {}) {
   assert.equal(f.submit.textContent, 'Сменить тариф'); assert.equal(f.button('Продлить на месяц').hidden, false);
   assert.equal(f.submit.disabled, true, 'the current plan cannot be submitted as a change');
 
-  // Change with a lost response keeps the frozen intent; retry sends exactly the same request.
+  // Lost response: a fresh read already sees the change, so do not resend.
   writeResult = { error:{ message:'transport' } };
   f.select.value = 'team'; f.select.listeners.change();
   assert.equal(f.submit.disabled, false);
@@ -113,8 +113,9 @@ function fixture(opt = {}) {
   model = licensedState('org-1', 'team', 2);
   writeResult = { data:{ ok:true, organization_id:'org-1', command:'change', plan:'team', started_on:'2026-12-22', until_at:'2027-01-22', revision:2 } };
   retry.listeners.click(); await flood();
-  assert.equal(f.writes().length, 3); assert.deepEqual(f.writes()[2].params, f.writes()[1].params, 'retry sends the exact frozen intent');
-  assert.equal(f.status(), 'Тариф обновлён (тестовая квитанция).'); assert.equal(retry.hidden, true);
+  assert.equal(f.reads().length, 3);
+  assert.equal(f.writes().length, 2, 'advanced revision must not be written again');
+  assert.match(f.status(), /Состояние тарифа изменилось/); assert.equal(retry.hidden, true);
   assert.match(f.state(), /Тариф «Команда»: с 2026-12-22 до 2027-01-22/);
 
   // Definitive refusals clear the pending intent and explain the reason.
@@ -132,6 +133,16 @@ function fixture(opt = {}) {
     await f.form.listeners.submit({ preventDefault() {} }); await flood();
     assert.equal(f.status(), text); assert.equal(f.panel.hidden, hides, 'panel visibility for ' + code);
     assert.equal(f.button('Повторить изменение').hidden, true, 'definitive refusal clears pending for ' + code);
+    if(code==='40001'||code==='42501'){
+      assert.equal(f.form.hidden,true);
+      if(code==='40001'){
+        f.button('Обновить состояние').listeners.click(); await flood();
+        assert.equal(f.form.hidden,true,'conflict requires a newer revision');
+      }
+      model=licensedState('org-1','team',3);
+      f.button('Обновить состояние').listeners.click(); await flood();
+      assert.equal(f.form.hidden,false);
+    }
   }
 }
 
@@ -155,6 +166,67 @@ function fixture(opt = {}) {
   await f.button('Обновить состояние').listeners.click(); await flood();
   assert.equal(f.panel.hidden, true, 'even a returned expired state never renders outside the contour');
   assert.equal(f.writes().length, 0);
+}
+
+{
+  // A read failure alone does not establish that the account is in the test contour.
+  let response = { error:{code:'503'} };
+  const f = fixture({ handler:()=>response });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  assert.equal(f.panel.children[0].textContent,'Состояние тарифа');
+  const note = f.panel.children.find(n=>n.attributes.class==='org-plan-license-note');
+  assert.equal(note.hidden,true);
+  response = freeState('org-1');
+  f.button('Обновить состояние').listeners.click(); await flood();
+  assert.equal(f.panel.children[0].textContent,'Тариф в тестовом контуре');
+  assert.equal(note.hidden,false);
+}
+
+{
+  // If the original command did not run, retry only after a successful read.
+  let response = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? response : { error:{message:'lost'} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  const retry = f.button('Повторить изменение');
+  response = { error:{code:'503'} };
+  retry.listeners.click(); await flood();
+  assert.equal(f.writes().length, 1);
+  assert.equal(retry.hidden, false);
+  response = freeState('org-1');
+  retry.listeners.click(); retry.listeners.click(); await flood();
+  assert.deepEqual(f.calls.map(c=>c.name.split('_')[0]), ['get','change','get','get','change']);
+  assert.deepEqual(f.writes()[1].params, f.writes()[0].params);
+}
+
+{
+  // Reject partial, stale and cross-scope reads, including after a valid receipt.
+  let result = freeState('org-1');
+  const f = fixture({ handler:name => name.startsWith('get_') ? result :
+    { data:{ok:true,organization_id:'org-1',plan:'master',command:'start',revision:1} } });
+  await f.controller.setOrganization({ id:'org-1', current_role:'owner' });
+  await f.form.listeners.submit({ preventDefault() {} }); await flood();
+  assert.doesNotMatch(f.status(), /обновлён/);
+  assert.equal(f.form.hidden, true);
+  const read = async value => {
+    result = value;
+    f.button('Обновить состояние').listeners.click(); await flood();
+  };
+  await read(licensedState('org-1', 'team', 3));
+  assert.match(f.state(), /Команда/);
+  for (const bad of [{error:{code:'503'}}, {data:null}, licensedState('other','master',4),
+      licensedState('org-1','team',4,{staff_used:-1}), licensedState('org-1','master',2),
+      licensedState('org-1','team',4,{until_at:undefined}), licensedState('org-1','team',4,{plans:[]})]) {
+    await read(bad);
+    assert.match(f.status(), /не загрузилось/);
+    assert.equal(f.state(), ''); assert.equal(f.usage(), '');
+    assert.equal(f.form.hidden, true); assert.equal(f.button('Продлить на месяц').hidden, true);
+    await f.button('Продлить на месяц').listeners.click();
+    assert.equal(f.confirmations.length, 1);
+  }
+  await read(licensedState('org-1', 'business', 4));
+  assert.match(f.state(), /Бизнес/);
+  assert.equal(f.form.hidden, false);
 }
 
 {
