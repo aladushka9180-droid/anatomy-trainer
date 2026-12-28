@@ -20,8 +20,7 @@
     return provider;
   }
 
-  // VK ID (PKCE + edge function) and Gmail are wired only into the client
-  // login, never into the provider cabinet that relies on Supabase identities.
+  // VK ID and Gmail are client-only.
   function enabled(key, context = 'provider') {
     const name = String(key || '').toLowerCase();
     if (CLIENT_ONLY.includes(name) && context !== 'client') return false;
@@ -99,22 +98,27 @@
     return { provider:'vk', redirect:url.href };
   }
 
-  async function start(db, key, mode, page) {
+  async function start(db, key, mode, page, userId, onLink) {
     const provider = definition(key);
     const context = mode === 'client-login' ? 'client' : 'provider';
     if (!enabled(key, context)) throw new Error('social_provider_disabled');
     if (!navigator.onLine) throw new Error('social_auth_offline');
     if (String(key).toLowerCase() === 'vk') return startVkClientLogin(page);
-    const attempt = saveFlow(key, mode);
+    const link = mode==='provider-link';
+    const attempt = saveFlow(key,mode,link ? {userId} : {});
     const options = { redirectTo:callbackUrl(page) };
-    const result = mode === 'provider-link'
-      ? await db.auth.linkIdentity({ provider:provider.id, options })
-      : await db.auth.signInWithOAuth({ provider:provider.id, options });
-    if (result.error) {
+    if (link && onLink) options.skipBrowserRedirect = true;
+    try {
+      const result = link
+        ? await db.auth.linkIdentity({ provider:provider.id, options })
+        : await db.auth.signInWithOAuth({ provider:provider.id, options });
+      if (result.error) throw result.error;
+      if (link && onLink) await onLink(result.data,()=>activeFlowAttempt===attempt);
+      return result.data;
+    } catch (error) {
       if (activeFlowAttempt === attempt) clearFlow();
-      throw result.error;
+      throw error;
     }
-    return result.data;
   }
 
   function vkCallbackPayload(search = location.search) {

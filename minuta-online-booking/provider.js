@@ -479,7 +479,12 @@ let daysOff = [];
 let monthlyScheduleMonth = businessTodayIso().slice(0, 7);
 let selectedMonthlyScheduleDate = '';
 let scheduleDirty = false;
-let recoveryMode = new URLSearchParams(location.hash.slice(1)).get('type') === 'recovery' || new URLSearchParams(location.hash.slice(1)).has('error_code');
+let recoveryMode, socialError;
+{
+  const hash = new URLSearchParams(location.hash.slice(1));
+  socialError = new URLSearchParams(location.search).has('social_auth') && hash.get('error_code');
+  recoveryMode = hash.get('type')==='recovery' || !socialError && hash.has('error_code');
+}
 let recoverySessionVerified = false;
 let bookingsChannel = null;
 let syncTimer = null;
@@ -16137,22 +16142,21 @@ async function handleSession(session) {
   currentUser = session?.user || null;
   if (previousUserId && currentUser?.id !== previousUserId) connectionGuidanceOutageObserved = !navigator.onLine;
   const accessState = !currentUser ? false : cachedOnly ? null : accessVerified ? true : navigator.onLine ? await providerAccessAllowed(currentUser.id) : null;
+  const social = window.MinutaSocialAuth, flow = social?.flow();
   if (currentUser && accessState === false) {
     providerSessionTrust = 'none';
     providerAuthStorage.forget();
     providerAuthStorage.removeItem(providerAuthStorageKey);
-    const socialFlow = window.MinutaSocialAuth?.flow();
+    const external = flow?.mode==='provider-login';
     await db.auth.signOut({ scope:'local' });
-    if (socialFlow?.mode === 'provider-login') {
-      window.MinutaSocialAuth.clearFlow();
-    }
+    if (external) social.clearFlow();
     currentUser = null;
     $('#authCard').hidden = false;
     $('#dashboard').hidden = true;
     setAuthTabImmediate('login');
-    showFormError('#loginError', socialFlow?.mode === 'provider-login'
-      ? 'Этот внешний аккаунт ещё не привязан к кабинету. Войдите по email и привяжите его в настройках.'
-      : 'Для этого аккаунта нет доступа к кабинету исполнителя.');
+    showFormError('#loginError', external
+      ? 'Войдите по email и привяжите аккаунт в настройках.'
+      : 'Нет доступа к кабинету исполнителя.');
     renderProviderSocialState();
     finishProviderBoot();
     return;
@@ -16161,14 +16165,15 @@ async function handleSession(session) {
   providerSessionTrust = !currentUser ? 'none' : localSessionOnly ? 'cached' : 'verified';
   providerVerifiedSessionExpiresAt = localSessionOnly ? 0 : Number(session?.expires_at || 0) * 1000;
   if (currentUser && !localSessionOnly) void providerFeedbackController.refreshAvailability();
-  const completedSocialFlow = window.MinutaSocialAuth?.flow();
-  if (currentUser && !localSessionOnly && completedSocialFlow?.mode === 'provider-link') {
-    window.MinutaSocialAuth.clearFlow();
-    notify(`${window.MinutaSocialAuth.PROVIDERS[completedSocialFlow.provider].label} привязан`);
-  } else if (currentUser && !localSessionOnly && completedSocialFlow?.mode === 'provider-login') {
-    window.MinutaSocialAuth.clearFlow();
+  if (currentUser && !localSessionOnly && flow?.mode.startsWith('provider-')) {
+    social.clearFlow();
+    if (flow.mode === 'provider-link') {
+      const label = social.PROVIDERS[flow.provider].label;
+      notify(flow.userId===currentUser.id && social.isLinked(currentUser,flow.provider)
+        ? label+' привязан' : 'Привязка '+label+' не подтверждена');
+    }
   }
-  const loginHint = providerLoginHint(currentUser, completedSocialFlow);
+  const loginHint = providerLoginHint(currentUser, flow);
   let displayPreferencesNeedSync = false;
   let serviceScheduleNamesNeedSync = false;
   if (currentUser) {
@@ -16315,6 +16320,7 @@ async function handleSession(session) {
   if (!bookingsChannel) startLiveUpdates();
   setProviderView(providerViewFromLocation(), { historyMode:'replace', focusHeading:false });
   syncScheduleContextHistory();
+  window.MinutaTelegramAccess?.signedIn();
 }
 
 async function loadProviderDisplayName(userId, generation) {
@@ -16349,26 +16355,35 @@ providerSocialLinkScope = scope;
 $$('[data-social-auth-link]').forEach(button => clientProfileWriteOwners.delete(button));
   }
 auth.render(document);
-const loginButtons = $$('#loginForm [data-social-auth-login]');
-loginButtons.forEach(button => { button.hidden = button.disabled; });
-const available = loginButtons.some(button => !button.hidden);
-$('#providerSocialOptions').hidden = !available;
+const buttons = $$('#loginForm [data-social-auth-login]');
+buttons.forEach(b => b.hidden = b.disabled);
+$('#providerSocialOptions').hidden = buttons.every(b => b.hidden);
 $$('[data-social-auth-link]').forEach(button => {
-const linked = Boolean(currentUser) && auth.isLinked(currentUser, button.dataset.socialAuthProvider);
+const key = button.dataset.socialAuthProvider;
+const linked = auth.isLinked(currentUser,key);
 button.classList.toggle('is-linked', linked);
-if (linked || clientProfileWriteOwners.has(button)) button.disabled = true;
-const state = button.querySelector('[data-social-auth-state]');
-if (state && linked) state.textContent = 'Привязан';
+if (linked && key!=='telegram' || clientProfileWriteOwners.has(button)) button.disabled = true;
+if (linked) button.querySelector('[data-social-auth-state]').textContent = key==='telegram' ? 'Привязан · Управлять' : 'Привязан';
   });
 }
 
-async function startProviderSocialLogin(button) {
+async function telegramAccess() {
+  await loadProviderFeatureScript('provider-telegram-access.js');
+  return window.MinutaTelegramAccess;
+}
+async function startProviderSocialLogin(button, chosen=false) {
   clearFormError('#loginError');
+  const key = button.dataset.socialAuthProvider, auth = window.MinutaSocialAuth;
   button.disabled = true;
   try {
-    await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'provider-login', 'provider.html');
+    if (key==='telegram' && !chosen) {
+      const access = await telegramAccess();
+      renderProviderSocialState();
+      return access.choose(()=>startProviderSocialLogin(button,true));
+    }
+    await auth.start(db,key,'provider-login','provider.html');
   } catch (error) {
-    showFormError('#loginError', window.MinutaSocialAuth?.message(error) || 'Не удалось выполнить вход.');
+    showFormError('#loginError',auth.message(error));
     renderProviderSocialState();
   }
 }
@@ -16379,7 +16394,13 @@ const userId = currentUser.id, generation = sessionGeneration;
 clearFormError('#providerSocialLinkError');
 const operation = beginClientProfileWrite(button);
 try {
-await window.MinutaSocialAuth.start(db, button.dataset.socialAuthProvider, 'provider-link', 'provider.html?view=settings');
+const auth = window.MinutaSocialAuth, key = button.dataset.socialAuthProvider;
+if (key==='telegram' && auth.isLinked(currentUser,key)) {
+  const access = await telegramAccess();
+  if (releaseClientProfileWrite(button,operation)) access.manage(userId,generation);
+  return;
+}
+await auth.start(db,key,'provider-link','provider.html?view=settings',userId);
   } catch (error) {
 if (!releaseClientProfileWrite(button, operation) || !sessionIsCurrent(userId, generation)) return;
 showFormError('#providerSocialLinkError', window.MinutaSocialAuth?.message(error) || 'Не удалось привязать аккаунт.');
@@ -16560,11 +16581,8 @@ async function initializePhoneAuth() {
 }
 
 function initializeSocialAuth() {
-  if (!window.MinutaSocialAuth) {
-    $('#providerSocialAuthStatus').textContent = 'Модуль внешнего входа не загрузился.';
-    return;
-  }
-  renderProviderSocialState();
+  if (window.MinutaSocialAuth) renderProviderSocialState();
+  else $('#providerSocialAuthStatus').textContent = 'Внешний вход недоступен.';
 }
 
 function authConnectionFailed(error) {
@@ -21184,6 +21202,10 @@ prepareProviderViewBeforeSession();
 window.addEventListener('online', () => {
   if (providerSessionTrust === 'cached' && currentUser?.id) void verifyCachedProviderSession(currentUser.id);
 });
+if (socialError && !recoveryMode) {
+  window.MinutaSocialAuth?.clearFlow();
+  notify(socialError==='identity_already_exists' ? 'Аккаунт уже привязан к другому кабинету' : 'Внешний вход отменён или недоступен');
+}
 startProviderSession();
 initializePhoneAuth();
 initializeSocialAuth();
