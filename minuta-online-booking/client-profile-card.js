@@ -19,6 +19,12 @@
     const head = profile.querySelector('.client-profile-head');
     const toolbar = document.createElement('div'); toolbar.className = 'profile-card-toolbar';
     const back = $('#clientProfileBack'); profile.prepend(toolbar); toolbar.append(back);
+    // Keep the original return label for assistive technology and the booking controller.
+    const shortBack = document.createElement('b');
+    shortBack.className = 'client-back-short';
+    shortBack.setAttribute('aria-hidden','true');
+    shortBack.textContent = 'Клиенты';
+    back.append(shortBack);
     const menu = document.createElement('details'); menu.className = 'profile-card-menu';
     menu.innerHTML = `<summary aria-label="Дополнительно">${icon('more')}</summary><div></div>`;
     toolbar.append(menu);

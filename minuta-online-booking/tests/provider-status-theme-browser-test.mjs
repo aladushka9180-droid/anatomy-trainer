@@ -79,6 +79,10 @@ try{
   for(const theme of cases)for(const width of [390,760,1440]){
     await page.setViewportSize({width,height:950});await page.evaluate(c=>applyStatusTheme(c),theme);
     await stylesheet.evaluate(e=>e.sheet.disabled=true);
+    // Materialize all measured offscreen rows before comparing their geometry.
+    await page.evaluate(()=>document.fonts.ready);
+    await page.locator(confirmed+','+completed+','+unchanged).evaluateAll(es=>es.map(statusColors));
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const before=await page.locator(unchanged).evaluateAll(es=>es.map(statusColors));
     const metricsBefore=await page.locator(confirmed+','+completed).evaluateAll(es=>es.map(statusColors));
     await stylesheet.evaluate(e=>e.sheet.disabled=false);
