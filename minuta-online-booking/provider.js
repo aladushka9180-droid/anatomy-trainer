@@ -277,9 +277,9 @@ const PROVIDER_MOBILE_NAV_ITEMS = Object.freeze([
 const DEFAULT_MOBILE_NAV = Object.freeze(['bookings', 'clients', 'messages', 'notifications']);
 const PROVIDER_ROLE_KEYS = Object.freeze(['owner','admin','specialist']);
 const DEFAULT_MOBILE_NAV_BY_ROLE = Object.freeze({
-  owner:Object.freeze(['bookings','clients','messages','notifications']),
-  admin:Object.freeze(['bookings','clients','messages','notifications']),
-  specialist:Object.freeze(['bookings','clients','messages','notifications'])
+  owner:DEFAULT_MOBILE_NAV,
+  admin:DEFAULT_MOBILE_NAV,
+  specialist:DEFAULT_MOBILE_NAV
 });
 const PROVIDER_SECTION_STORAGE_PREFIX = 'minuta-provider-subsection-v1';
 const providerSectionMobileQuery = window.matchMedia('(max-width: 760px)');
@@ -2008,7 +2008,12 @@ function renderProviderBookingView(view, force = false) {
     if (selectedClientPhone) renderClientDetail(selectedClientPhone);
   }
   if (view === 'notifications') renderNotifications();
-  if (view === 'analytics') { renderAnalytics(); void globalThis.MinutaProviderFeatureAssets.ensure('statistics').catch(() => {}); }
+  if (view === 'analytics') {
+    const panel=$('#analyticsView');
+    if (!globalThis.MinutaStatisticsAuditProvider) panel.classList.add('report-start');
+    renderAnalytics();
+    void globalThis.MinutaProviderFeatureAssets.ensure('statistics').catch(()=>{}).finally(()=>panel.classList.remove('report-start'));
+  }
   if (['bookings', 'clients', 'notifications', 'analytics'].includes(view)) providerBookingViewRevisions.set(view, providerBookingRenderRevision);
 }
 
@@ -2346,14 +2351,8 @@ function bindServiceScheduleNameSetting({ prefix, nameSelector }) {
   render();
 }
 function normalizeMobileNavigation(value) {
-  const allowed = new Set(PROVIDER_MOBILE_NAV_ITEMS.map(item => item.key));
-  const result = [];
-  const requested = Array.isArray(value) ? value : [];
-  [...requested, ...DEFAULT_MOBILE_NAV, ...PROVIDER_MOBILE_NAV_ITEMS.map(item => item.key)].forEach(key => {
-    const normalized = String(key || '');
-    if (allowed.has(normalized) && !result.includes(normalized) && result.length < 4) result.push(normalized);
-  });
-  return result;
+  const keys=PROVIDER_MOBILE_NAV_ITEMS.map(item=>item.key);
+  return [...new Set([...(Array.isArray(value)?value:[]),...DEFAULT_MOBILE_NAV,...keys].map(String))].filter(k=>keys.includes(k)).slice(0,4);
 }
 function normalizeProviderRole(value) { return PROVIDER_ROLE_KEYS.includes(value) ? value : 'specialist'; }
 const LEGACY_MOBILE_NAV_SIGNATURES = new Set([
@@ -2391,7 +2390,21 @@ function normalizeRoleViewOrder(value) {
 }
 function activeProviderRole() { return normalizeProviderRole(organizationController?.getActiveOrganization?.()?.current_role || 'specialist'); }
 function editedProviderRole() { return normalizeProviderRole($('#providerPreferenceRole')?.value || activeProviderRole()); }
-function navigationForRole(role=activeProviderRole()) { return normalizeMobileNavigation(displayPreferences.mobile_nav_by_role?.[normalizeProviderRole(role)] || displayPreferences.mobile_nav); }
+function navigationForRole(role) {
+  const menus=displayPreferences.mobile_nav_by_role;
+  if (!role && currentUser) {
+    const key=providerDisplayStorageKey()+':nav';
+    role=organizationController.getActiveOrganization()?.current_role;
+    try {
+      if (role) { if(localStorage.getItem(key)!==role) localStorage.setItem(key,role); }
+      else if (organizationController.availability!=='ready') role=localStorage.getItem(key);
+      else localStorage.removeItem(key);
+    } catch {}
+    if (!role && organizationController.availability===null && navigator.onLine)
+      return menus.specialist.map((k,i)=>Object.values(menus).every(m=>m[i]===k)?k:'');
+  }
+  return menus[normalizeProviderRole(role)];
+}
 function viewOrderForRole(role=activeProviderRole()) { return normalizeProviderViewOrder(displayPreferences.view_order_by_role?.[normalizeProviderRole(role)]); }
 function normalizeAnalyticsGoals(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
@@ -2636,14 +2649,15 @@ function renderMobileNavigation() {
   const selected = navigationForRole();
   const activeView = $('#dashboard')?.dataset.activeView || 'bookings';
   nav.innerHTML = `${selected.map(key => {
+    if (!key) return '<button type="button" disabled aria-label="Загрузка раздела">…</button>';
     const item = PROVIDER_MOBILE_NAV_ITEMS.find(entry => entry.key === key);
     const badge = key === 'notifications' ? '<b class="mobile-nav-badge" data-mobile-notification-badge hidden>0</b>' : '';
     return `<button type="button" data-provider-view="${item.key}">${uiIcon(item.icon)}<span>${item.label}</span>${badge}</button>`;
   }).join('')}<button type="button" data-provider-view="more">${uiIcon('more')}<span>Разделы</span></button>`;
-  const pendingBadge = $('#notificationBadge');
+  const pending = $('#notificationBadge');
   nav.querySelectorAll('[data-mobile-notification-badge]').forEach(badge => {
-    badge.textContent = pendingBadge?.textContent || '0';
-    badge.hidden = pendingBadge?.hidden !== false;
+    badge.textContent = pending?.textContent || '0';
+    badge.hidden = pending?.hidden !== false;
   });
   nav.querySelectorAll('[data-provider-view]').forEach(button => {
     const active = button.dataset.providerView === activeView
@@ -7525,7 +7539,7 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   }
   renderBookingDataSourceNotice();
   refreshSectionNavigation();
-  window.scrollTo({ top:returnTop, left:0, behavior:returnTop ? 'instant' : 'auto' });
+  window.scrollTo({ top:returnTop, left:0, behavior:returnTop || view==='analytics' ? 'instant' : 'auto' });
   if (document.scrollingElement) document.scrollingElement.scrollLeft = 0;
   document.body.scrollLeft = 0;
   if (focusHeading) focusProviderViewHeading(view);
