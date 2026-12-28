@@ -181,6 +181,12 @@
     const last = state.step === 3;
     const nextLabel = last ? 'Добавить услуги' : 'Продолжить';
     dialog.classList.toggle("profession-picker", first);
+    const studio = state.custom && customForm && customSubmit && window.MinutaServiceStudio;
+    dialog.classList.toggle('service-studio', Boolean(studio));
+    if (studio) {
+      studio.mount(dialog, customForm, customSubmit);
+      return;
+    }
     dialog.innerHTML = `<div class="service-presets-shell">
       ${first ? `<header class="profession-head">
         <strong>Добавить услугу</strong>
@@ -280,7 +286,7 @@
       if (context.prepareCustom && document.querySelector('#serviceForm')) {
         if (!state.customPrepared) { context.prepareCustom(); state.customPrepared = true; }
         state.custom = true;
-        render('#serviceName');
+        render(window.MinutaServiceStudio ? '' : '#serviceName');
       } else { const id = customDraft(); state.step = 2; render(`[data-service-draft="${id}"] input`); }
       return;
     }
