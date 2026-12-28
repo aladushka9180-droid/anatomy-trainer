@@ -54,6 +54,20 @@ try {
       await save.click();
       assert.equal(await page.evaluate(()=>window.submissions.length), 0);
       assert.equal(await page.locator('.ss-side').isVisible(), width > 760);
+      if (width <= 760) await page.locator('.ss-eye').click();
+      assert.ok(await page.locator('.ss-empty').isVisible());
+      await page.locator('[data-ss-tab=list]').click();
+      assert.equal(await page.locator('.ss-row button').isVisible(), false);
+      await page.locator('[data-ss-tab=card]').click();
+      await page.locator('.ss-empty button').click();
+      assert.ok(await page.locator('.ss-popup .ss-desc').isVisible());
+      await page.keyboard.press('Escape');
+      for (const minutes of ['30','60','90']) {
+        const quick = page.locator('[data-ss-minutes="'+minutes+'"]');
+        await quick.click();
+        assert.equal(await page.inputValue('#serviceDuration'), minutes);
+        assert.equal(await quick.getAttribute('aria-pressed'),'true');
+      }
       await page.fill('#serviceName', 'Спортивный массаж <b>тест</b>');
       await page.fill('#servicePrice', '2500');
       await page.locator('.ss-card').click();
@@ -71,9 +85,18 @@ try {
       const preview = page.locator('.ss-client:visible');
       assert.equal(await preview.locator('h3').innerText(), 'Спортивный массаж <b>тест</b>');
       assert.equal(await preview.locator('h3 b').count(), 0);
+      assert.ok(await page.locator('.ss-no-photo').isVisible());
+      assert.equal(await preview.locator('img').isVisible(),false);
+      assert.match(await preview.locator('.ss-meta span').innerText(), /^90 мин/);
+      await preview.locator('.ss-book').click();
+      assert.deepEqual(await page.evaluate(()=>window.submissions),[]);
+      await page.locator('[data-ss-tab=list]').click();
+      assert.equal(await page.locator('.ss-row small').innerText(),'1 ч 30 мин');
+      await page.locator('.ss-row button').click();
+      assert.ok(await preview.isVisible());
       assert.match(await preview.locator('.ss-meta').innerText(), /2\s500 ₽/);
       if (width <= 760) await page.keyboard.press('Escape');
-      await page.locator(width <= 760 ? '.ss-mobile-back' : '.ss-brand').click();
+      await page.locator('.ss-back').click();
       await mount();
       assert.equal(await page.inputValue('#createServiceShortDescription'), 'Для тех, кто регулярно тренируется.');
       await page.evaluate(()=>document.fonts.ready);
@@ -92,6 +115,9 @@ try {
           await page.evaluate(([duration, price, minutes]) => {
             window.MinutaServicePresets.open({prepareCustom:()=>window.testForm.reset()});
             document.querySelector('[data-start-custom-service]').click();
+            const name = document.querySelector('#serviceName');
+            name.value = 'Тест (копия)';
+            name.dispatchEvent(new Event('input',{bubbles:true}));
             const select = document.querySelector('#serviceDuration');
             if (![...select.options].some(o=>o.value===duration)) select.add(new Option(duration,duration));
             select.value = duration;
@@ -99,9 +125,12 @@ try {
             document.querySelector('#servicePrice').value = price;
             if (duration === '1') document.querySelector('#serviceDefaultDuration').value = minutes;
           }, [duration, price, minutes]);
-          const meta = page.locator('.ss-side .ss-meta');
-          assert.equal(await meta.locator('span span').innerText(), minutes+' мин');
-          assert.equal((await meta.locator('strong').innerText()).replace(/\s/g,''),price+'₽'+(duration==='1'?'/мин':''));
+          const meta = page.locator('.ss-side .ss-row');
+          assert.ok(await meta.isVisible());
+          assert.equal(await meta.locator('small').innerText(), duration==='1' ? 'Поминутная оплата' : minutes+' мин');
+          if (duration==='1') assert.equal(await page.inputValue('#serviceDefaultDuration'),minutes);
+          assert.equal(await page.locator('.ss-other.ss-picked > span[aria-hidden]').innerText(),duration+' мин');
+          assert.equal((await meta.locator('b').innerText()).replace(/\s/g,''),price+'₽'+(duration==='1'?'/мин':''));
         }
       }
       assert.deepEqual(faults, []);
