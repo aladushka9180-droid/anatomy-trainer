@@ -555,6 +555,11 @@
       overview.dataset.reportSection = 'overview';
       overview.setAttribute('aria-label', 'Финансы за выбранный период');
       overview.innerHTML = summaryShell(true) + overviewShell();
+      const loading = createElement('div', 'finance-placeholder');
+      loading.setAttribute('role', 'status');
+      loading.setAttribute('aria-label', 'Загружаем финансовые данные');
+      loading.innerHTML = '<i></i><i></i><i></i><i></i><i></i>';
+      overview.append(loading);
       root.before(overview);
       root.closest('#analyticsView').classList.add('report-financial-first');
       listen(overview, 'click', event => {
@@ -835,6 +840,7 @@
     }
 
     function render(data) {
+      overview?.querySelector('.finance-placeholder')?.remove();
       state.data = data; state.operations = data.operations; state.nextCursor = data.nextCursor; state.visibleOperations = 30;
       state.period = data.filters.selectedPeriod || state.period; state.master = data.filters.selectedMaster || state.master;
       fillOptions(elements.period, data.filters.periods, state.period); fillOptions(elements.master, data.filters.masters, state.master);

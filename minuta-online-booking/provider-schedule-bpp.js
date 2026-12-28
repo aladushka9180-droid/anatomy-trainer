@@ -287,8 +287,10 @@
     fitDay.hidden=!active;
     fitDay.setAttribute('aria-pressed',String(fit));
     fitDay.title=fit?'Вернуть равномерную шкалу':'Уместить рабочий день на экране';
-    if(stage&&mobile.matches&&!week&&calendarView==='day'&&window.PrimeTimeScheduleGrid?.axis&&Boolean(personalContext())!==Boolean(stage.axis)){renderBookings();return;}
-    if(!stage||mobile.matches||dashboard.hidden||dashboard.dataset.activeView!=='bookings'||teamCalendarController?.isTeamMode)return;
+    // Leaving the journal hides the day, it does not invalidate its time axis.
+    if(!stage||dashboard.hidden||dashboard.dataset.activeView!=='bookings')return;
+    if(mobile.matches&&!week&&calendarView==='day'&&window.PrimeTimeScheduleGrid?.axis&&Boolean(personalContext())!==Boolean(stage.axis)){renderBookings();return;}
+    if(mobile.matches||teamCalendarController?.isTeamMode)return;
     const scale=week?weekly:daily;
     const natural=week?parseFloat(stage.parentElement.style.getPropertyValue('--calendar-week-height')):Number(stage.dataset.timelineNaturalHeight);
     if(!natural||!scale.axis&&!active)return;
@@ -846,7 +848,11 @@
     const badge=one('#bppFree .bpp-link span');
     if(badge)badge.textContent=one('#waitlistBadge:not([hidden])')?.textContent||'›';
   }).observe(one('#waitlistBadge'),{childList:true,attributes:true,attributeFilter:['hidden']});
-  new MutationObserver(schedule).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
+  new MutationObserver(()=>{
+    // Return the shared bar before the next section paints, even inside a frame callback.
+    if(dashboard.dataset.activeView!=='bookings' && bar.parentElement===actions)arrangeHeader(false);
+    schedule();
+  }).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
   for(const media of [compact,mobile])media.addEventListener('change',schedule);
   for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{clearWindows();schedule();});
   schedule();

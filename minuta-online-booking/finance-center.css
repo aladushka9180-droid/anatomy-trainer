@@ -539,3 +539,44 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView #re
     }
   }
 }
+
+/* Keep the report surface stable during the lazy module and first balance read. */
+#analyticsView.report-start:not([hidden]) {
+  position:relative;
+  min-height:80svh;
+  & > * {visibility:hidden}
+  & .report-head h2 {visibility:visible}
+  &::after {
+    content:""; position:absolute; inset:92px 0 auto; height:100px;
+    border-radius:16px; background:var(--theme-soft,var(--theme-line));
+  }
+}
+#analyticsView #reportFinanceOverview:has(> .finance-placeholder) {
+  & > :not(.finance-placeholder) { display:none!important }
+  & .finance-placeholder {
+    display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:14px;
+    grid-template-rows:100px 73px 316px; padding-bottom:128px;
+    & i {
+      display:block; border-radius:16px; background:var(--finance-surface);
+      border:1px solid var(--theme-line); padding:18px;
+      &::before, &::after {
+        content:""; display:block; border-radius:8px; width:min(65%,144px);
+        height:11px; background:color-mix(in srgb,var(--finance-ink) 8%,transparent);
+      }
+      &::after {margin-top:14px; width:min(40%,76px); height:20px}
+    }
+    & i:first-child {background:color-mix(in srgb,var(--finance-accent) 8%,var(--finance-surface))}
+    & i:nth-child(n+4) {grid-column:1/-1}
+    & i:last-child {margin-top:32px; height:316px}
+    & i:last-child::after {width:100%; height:65%; opacity:.45}
+    @media(max-width:900px) {
+      gap:10px; grid-template-rows:100px 66px 282px; padding-bottom:290px;
+      & i:last-child {margin-top:36px; height:282px}
+    }
+    @media(max-width:520px) {
+      grid-template-columns:1fr 1fr; grid-template-rows:100px 84px 66px 292px;
+      & i:first-child {grid-column:1/-1}
+      & i:last-child {margin-top:23px; height:292px}
+    }
+  }
+}
