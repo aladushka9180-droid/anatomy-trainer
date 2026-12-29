@@ -10643,9 +10643,9 @@ function bindServicePublicCardEditor(prefix, details = {}) {
   const field=k=>$('#'+prefix+'ServicePhoto'+k);
   const input=field(''),preview=field('Preview'),image=field('PreviewImage'),remove=field('Remove');
   if(!image||!preview)return;
-  let signed;
+  const photo=image.servicePhoto={};
   function show(){
-    const src=image.dataset.objectUrl||signed;
+    const src=image.dataset.objectUrl||image.servicePhoto?.url;
     preview.hidden=!!remove?.checked||!src;
     if(!preview.hidden)image.src=src;
   }
@@ -10659,8 +10659,9 @@ function bindServicePublicCardEditor(prefix, details = {}) {
   };
   if(remove)remove.onchange=show;
   if(details.photo_storage_path){
+    const owner=currentUser?.id,g=sessionGeneration;
     void db.storage.from(SERVICE_IMAGE_BUCKET).createSignedUrl(details.photo_storage_path,900).then(({data})=>{
-      if(image.isConnected&&data?.signedUrl){signed=data.signedUrl;show();}
+      if(image.isConnected&&image.servicePhoto===photo&&sessionIsCurrent(owner,g)&&data?.signedUrl){photo.url=data.signedUrl;show();}
     });
   }
 }
@@ -10676,10 +10677,12 @@ function readServicePublicCardFields(prefix) {
 }
 
 function resetServicePublicCardPhotoPreview(prefix) {
+  const input=$('#'+prefix+'ServicePhoto');
+  if(input)input.value='';
   const preview = $(`#${prefix}ServicePhotoPreview`);
   const image = $(`#${prefix}ServicePhotoPreviewImage`);
   if (image?.dataset.objectUrl) URL.revokeObjectURL(image.dataset.objectUrl);
-  if (image) { image.removeAttribute('src'); delete image.dataset.objectUrl; }
+  if (image) { image.removeAttribute('src'); delete image.dataset.objectUrl; delete image.servicePhoto; }
   if (preview) preview.hidden = true;
 }
 
