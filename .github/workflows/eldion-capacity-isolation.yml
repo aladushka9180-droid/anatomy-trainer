@@ -1,0 +1,29 @@
+name: Eldion capacity isolation
+on:
+  pull_request:
+    paths:
+      - 'minuta-online-booking/sql-candidates/org-plan-license/**'
+      - 'minuta-online-booking/tests/org-plan-license-v233-isolation-test.py'
+      - '.github/workflows/eldion-capacity-isolation.yml'
+permissions:
+  contents: read
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Disposable PostgreSQL 17, two sessions, no subscription commands
+        run: |
+          set -euo pipefail
+          docker build -t capacity-pg - <<'IMAGE'
+          FROM postgres:17-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends python3
+          USER postgres
+          IMAGE
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 \
+            --mount type=bind,src="$PWD/minuta-online-booking",dst=/app,readonly \
+            --entrypoint python3 capacity-pg -ISB /app/tests/org-plan-license-v233-isolation-test.py \
+            --bin /usr/lib/postgresql/17/bin
