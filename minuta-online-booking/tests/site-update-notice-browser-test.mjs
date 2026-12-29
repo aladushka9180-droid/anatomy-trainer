@@ -9,11 +9,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const baseline = process.env.MINUTA_BASELINE_REF || process.argv[2];
 assert.ok(baseline, 'Pin the preceding published release');
+function providerSource(html, worker, version) {
+  const sources = [...html.matchAll(/<script\s+src=["']((?:\.\/)?provider\.js\?v=\d+)["']/gi)];
+  assert.equal(sources.length, 1, 'Expected one provider script in the real release HTML');
+  const src = sources[0][1];
+  const asset = './' + src.replace(/^\.\//, '');
+  assert.equal(asset, './provider.js?v=' + version, 'Provider shell and worker versions differ');
+  const core = worker.split('const ASSETS = [')[1]?.split('];')[0];
+  assert.ok(core && [...core.matchAll(/['"]([^'"]+)['"]/g)].some(match => match[1] === asset), 'Provider script missing from core');
+  return src;
+}
 function release(read) {
   const worker = read('sw.js');
   const version = worker.match(/const CACHE = `\$\{CACHE_PREFIX\}v(\d+)`;/)?.[1];
   assert.ok(version);
-  return { version, worker, updater:read('site-update.js') };
+  const providerHtml = read('provider.html');
+  return { version, worker, updater:read('site-update.js'), providerHtml, providerSrc:providerSource(providerHtml, worker, version) };
 }
 const oldRelease = release(file => execFileSync('git', ['show', `${baseline}:minuta-online-booking/${file}`], { cwd:root, encoding:'utf8' }));
 const newRelease = release(file => readFileSync(resolve(root, file), 'utf8'));
@@ -23,7 +34,7 @@ let offline = false;
 const server = createServer((request, response) => {
   if (offline) { request.socket.destroy(); return; }
   const path = new URL(request.url, 'http://localhost').pathname;
-  const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><body data-release="${phase.version}"><h1>Isolated update fixture</h1><script src="./site-update.js?v=${phase.version}"></script></body></html>`;
+  const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><body data-release="${phase.version}"><h1>Isolated update fixture</h1><template><script src="${phase.providerSrc}"></script></template><script src="./site-update.js?v=${phase.version}"></script></body></html>`;
   const body = path.endsWith('/sw.js') ? phase.worker : path.endsWith('/site-update.js') ? phase.updater : path.endsWith('.html') || path.endsWith('/') ? html : path.endsWith('.svg') ? '<svg xmlns="http://www.w3.org/2000/svg"></svg>' : '';
   response.writeHead(200, { 'Content-Type':path.endsWith('.js') ? 'text/javascript' : path.endsWith('.svg') ? 'image/svg+xml' : 'text/html', 'Cache-Control':'no-store', 'Service-Worker-Allowed':'/', 'Content-Security-Policy':"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'" }).end(body);
 });
@@ -142,6 +153,7 @@ try {
     const future = String(Number(newRelease.version) + 1);
     const advance = source => source.replaceAll(`v=${newRelease.version}`, `v=${future}`).replaceAll(`v${newRelease.version}`, `v${future}`);
     phase = {version:future,worker:advance(newRelease.worker),updater:advance(newRelease.updater)};
+    phase.providerSrc = providerSource(advance(newRelease.providerHtml), phase.worker, phase.version);
     await context.setOffline(false);
     // The page's online listener initiates this update; avoid a second update()
     // racing the real updater against the same registration.
