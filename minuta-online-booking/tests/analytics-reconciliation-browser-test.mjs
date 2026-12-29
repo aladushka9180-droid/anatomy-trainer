@@ -48,7 +48,7 @@ finishOldRequest({data:{bookings:[],has_more:false},error:null});
 await oldRequest;
 assert.equal(receiptScope.reportScopedBookingsState.key,'new-scope');
 assert.equal(receiptScope.reportScopedBookingsState.receivedAt,undefined);
-const names=['reportDrilldownScope','openReportBookings','reportBookings','reportCompletedItems','reportRevenue','reportClientIdentity','reportClientMetrics','reportExportData','reportExportVisit','reportSessionKey','reportDataQueryRange',
+const names=['reportDrilldownScope','openReportBookings','reportBookings','reportCompletedItems','reportRevenue','reportClientIdentity','reportClientMetrics','reportExportData','reportExportClientMetrics','reportExportVisit','reportSessionKey','reportDataQueryRange',
   'setReportFiltersExpanded','reportHours','reportVisitWord','reportClientWord','renderReportTeamRows','reportFreshnessLabel','renderReportRetention','renderReportUtilization',
   'reportServiceValue','reportReceivedAmount','reportImportedValue','reportDebtAmount','reportEffectivePerformerId','reportReconciledTeamRows','reportExportValue','reportExportDuration',
   'reportExportSheets','reportExportCell','reportExportPhone','reportExportMaster','reportExportPerformers','reportExportCreator','reportCurrentTeamRows','reportCurrentEventRows','renderAnalytics',
@@ -144,7 +144,10 @@ try{
     assert.equal(await page.locator('#reportUtilizationPercent').textContent(),'—');
     await page.evaluate(()=>{availableMinutes=600;renderAnalytics();});
     assert.match(await page.locator('#reportPaymentUnknown').textContent(),/1 визит/);
-    assert.match(await page.locator('#reportUnpaid').textContent(),/2 визита.*подтверждённым долгом/);
+    assert.match(await page.locator('#reportUnpaid').textContent(),/2 визита.*неполной оплатой/);
+    const debtCard = await page.locator('#reportDebt').evaluate(node=>node.closest('button').textContent);
+    assert.match(debtCard,/Долг по отметкам.*Доплаты в журнале учитываются отдельно/);
+    assert.doesNotMatch(debtCard,/Отмечено «Не оплачено»/);
     assert.match(await page.locator('#reportPaymentEvidence').textContent(),/2 из 3/);
     assert.match(await page.locator('#reportPaymentEvidence').textContent(),/Оплата не указана/);
     assert.match(await page.locator('#reportTrendTitle').textContent(),/^Фактически получено/);
@@ -177,12 +180,37 @@ try{
     assert.equal(data.rows.reduce((sum,row)=>sum+Number(row[10]||0),0),700);
     assert.equal(data.rows.reduce((sum,row)=>sum+Number(row[11]||0),0),600);
     assert.equal(data.team[0][6],-321);assert.equal(data.clientRows[0][4],3);
+    const filteredTeam=await page.evaluate(()=>{
+      const state=reportTeamAnalyticsState, original=state.rows, originalKey=state.key;
+      try {
+        state.rows=[...original,{performer_id:'master-B',performer_name:'Другой сотрудник',payroll_rub:555},
+          {performer_id:'absent',performer_name:'Без визитов',payroll_rub:999}];
+        const selected=[row('first'),row('second',{performer_id:'master-B'})];
+        const snapshot=scope=>{
+          const file=reportExportData('none',selected,{...range,...scope});
+          return {detail:file.rows.map(r=>r[6]),team:file.team.map(r=>[r[0],r[6]]),history:file.events.length};
+        };
+        const results=[snapshot({locationId:'all',segment:'new'}),snapshot({locationId:'branch',segment:'all'})];
+        state.key='stale';
+        results.push(snapshot({locationId:'branch',segment:'returning'}));
+        return results;
+      } finally {state.rows=original;state.key=originalKey;}
+    });
+    for (const [i,file] of filteredTeam.entries()) {
+      const labels=i===2?['Мастер','Мастер']:['Тестовый мастер','Другой сотрудник'];
+      assert.deepEqual(file.detail,labels);
+      assert.deepEqual(file.team,labels.map(label=>[label,'Не рассчитано']));
+      assert.equal(file.history,0);
+    }
     const history=data.rows.find(row=>row[12].includes('Нет данных'));assert.equal(history[10],null);assert.equal(history[11],null);
     await page.evaluate(async()=>{await exportBookingsCsv('full');await exportBookingsXlsx('full');await exportBookingsPdf();});
     const artifacts=await page.evaluate(async()=>{const csv=await exports[0].blob.text(),xlsx=new Uint8Array(await exports[1].blob.arrayBuffer()),pdf=await exports[2].blob.text();return {csv,zip:[...xlsx.slice(0,4)],pdf:pdf.slice(0,8),pdfText,xml:reportExportSheets(reportExportData()).map(sheet=>reportExportSheet(sheet.rows,sheet.options))};});
     assert.match(artifacts.csv,/Нет данных об оплате \(история\)/);assert.deepEqual(artifacts.zip,[80,75,3,4]);assert.match(artifacts.pdf,/^%PDF-1.4/);
     assert.ok(artifacts.pdfText.some(text=>text==='Нет данных'));assert.ok(artifacts.pdfText.some(text=>text.includes('Оплата не указана:')&&text.includes('визитов: 1 из 3')));
-    assert.ok(artifacts.xml[0].includes('Оплата не указана'));assert.ok(artifacts.xml[0].includes('Подтверждённый долг'));assert.ok(artifacts.xml[0].includes('Визиты с отметкой: 2 из 3'));
+    assert.ok(artifacts.xml[0].includes('Оплата не указана'));assert.ok(artifacts.xml[0].includes('Долг по отметкам'));
+    assert.ok(artifacts.csv.includes('Подтверждённый долг, ₽ (по отметкам визитов)'));
+    assert.ok(artifacts.xml.some(sheet=>sheet.includes('Подтверждённый долг, ₽ (по отметкам визитов)')));
+    assert.ok(artifacts.xml[0].includes('Визиты с отметкой: 2 из 3'));
     await page.evaluate(()=>{window.n21Imported=importedBookingHistory;previousReportRange=()=>({start:'2026-08-01',end:'2026-08-31',period:'previous'});renderAnalytics();});
     assert.match(await page.locator('#reportInsight').textContent(),/Сравнение полученного пока недоступно/);
     assert.doesNotMatch(await page.locator('#reportInsight').textContent(),/\d+%|Подтверждённый долг|Оплата не указана:/);

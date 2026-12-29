@@ -77,11 +77,17 @@
     return true;
   }
   async function scanFrame() {
+    const generation = cameraGeneration;
     const element = video();
     if (!stream || !detector || !element || dialog()?.open !== true) return;
     if (element.readyState >= 2) {
-      try { const codes = await detector.detect(element); if (codes?.[0]?.rawValue && applyCode(codes[0].rawValue)) return; } catch {}
+      try {
+        const codes = await detector.detect(element);
+        if (generation !== cameraGeneration || dialog()?.open !== true) return;
+        if (codes?.[0]?.rawValue && applyCode(codes[0].rawValue)) return;
+      } catch {}
     }
+    if (generation !== cameraGeneration || dialog()?.open !== true) return;
     frameHandle = requestAnimationFrame(scanFrame);
   }
   async function startCamera() {
@@ -108,7 +114,8 @@
       stream = acquired;
       video().srcObject = stream;
       await video().play();
-      if (generation !== cameraGeneration || dialog()?.open !== true) { stopCamera(); return; }
+      if (generation !== cameraGeneration) return;
+      if (dialog()?.open !== true) { stopCamera(); return; }
       state.textContent = 'Наведите камеру на QR-код или штрихкод.';
       frameHandle = requestAnimationFrame(scanFrame);
     } catch (error) {
@@ -142,7 +149,10 @@
       const holder = status(), previous = holder.textContent;
       if (!applyCode($('#codeScannerManual').value) && holder.textContent === previous) holder.textContent = 'Введите код или повторите сканирование.';
     });
-    dialog()?.addEventListener('close', stopCamera);
+    dialog()?.addEventListener('close', () => {
+      // A queued close may belong to the previous opening of this dialog.
+      if (!dialog()?.open) stopCamera();
+    });
     document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
   }
   global.MinutaCodeScanner = Object.freeze({ bind, cleanCode });

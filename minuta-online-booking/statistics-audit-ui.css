@@ -114,6 +114,25 @@ body.provider-body[data-provider-theme][data-provider-layout] #analyticsView[dat
 #analyticsView.finance-center-mounted[data-report-tab="money"][data-report-source="demo"] #financeCenterRoot:not([hidden]) {
   display:none!important;
 }
+/* Keep the visit breakdown reachable alongside the mounted cash ledger. */
+body:not(.report-scope-loading) #analyticsView.finance-center-mounted[data-report-tab="money"][data-report-source="own"][data-report-load-state="ready"][data-report-empty="false"]
+  > #financeCenterRoot:not([hidden]) ~ .report-decision-section[data-report-section="money"]:not([hidden]) {
+  display:block!important;
+}
+#analyticsView .report-decision-section .report-source-list span {
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+#analyticsView .report-decision-section :is(.report-source-list,.report-outcome-list) button { min-height:44px; }
+#analyticsView .report-decision-section :is(.report-source-list,.report-outcome-list) :is(span,strong,small),
+#analyticsView .report-decision-section :is(.report-source-note,.report-decision-insight,.report-donut small,.report-service-row small,.report-service-row b) {
+  font-size:calc(12px + var(--provider-text-step, 0px));
+}
+@media (max-width:480px) {
+  #analyticsView .report-decision-section .report-donut-layout { grid-template-columns:minmax(0,1fr); }
+  #analyticsView .report-decision-section .report-donut { justify-self:center; }
+  #analyticsView .report-decision-section .report-decision-card-head { flex-wrap:wrap; }
+}
 #analyticsView .report-money-demo-gate {
   max-width:640px;
   margin:18px auto;
@@ -421,4 +440,26 @@ body.provider-body[data-provider-layout] #analyticsView .report-clients {
     }
     & .report-segment-button:first-child strong {grid-area:1/2/3/3;}
   }
+}
+
+/* Keep the expanded report filters within the available content column. */
+@media(max-width:999px) {
+  #analyticsView #reportFilterContent {
+    grid-template-columns:minmax(0,1fr);
+  }
+  #analyticsView #reportFilterContent :is(.report-toolbar,.report-periods,.report-performer-filter,#reportCustomPeriod) {
+    min-width:0;
+    max-width:100%;
+    flex-wrap:wrap;
+  }
+  #analyticsView #reportCustomPeriod:not([hidden]) {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start;
+    width:100%;
+  }
+  #analyticsView #reportCustomPeriod :is(label,input) { min-width:0; width:100%; }
+  #analyticsView #reportCustomPeriod button { grid-column:1/-1; width:100%; }
+}
+@media(max-width:428px) {
+  #analyticsView #reportCustomPeriod:not([hidden]) { grid-template-columns:minmax(0,1fr); }
 }
