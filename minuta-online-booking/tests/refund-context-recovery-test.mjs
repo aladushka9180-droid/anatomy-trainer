@@ -95,7 +95,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
       };
       // The synthetic actors have IDs only. Their login forms and empty hint
       // list must not be counted as resets of the refund form.
-      if (selector === '#loginForm' || selector === '#providerPhoneLoginForm') element.reset = noOp;
+      if (selector === '#loginForm' || selector === '#providerPhoneLoginForm' || selector === '#dayOffForm') element.reset = noOp;
       if (selector === '#providerRecentLogins') Object.assign(element, {
         parentElement: { hidden: true }, childElementCount: 0, replaceChildren: noOp
       });
@@ -174,7 +174,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
     'renderOfflineBookingQueue', 'setSyncState', 'renderTopbarDateTime', 'renderDateStrip', 'renderNotificationTemplates',
     'renderBookingPolicyForm', 'renderVisitorNotificationForm', 'loadClientAppearanceSettings', 'flushOfflineBookings', 'startLiveUpdates',
     'setProviderView', 'syncScheduleContextHistory', 'renderReportDataSourceControl', 'updateProviderClientLinks',
-    'loadBookingSettings', 'renderWaitlist', 'loadWaitlist', 'prepareOrganizationFeatures']) ctx[name] = noOp;
+    'loadBookingSettings', 'renderWaitlist', 'loadWaitlist', 'prepareOrganizationFeatures', 'renderDaysOff']) ctx[name] = noOp;
   function payload(organization) {
     assert.ok([orgA, orgB].includes(organization));
     return { organization_id: organization, current_role: 'owner', settings: { enabled: true, environment: 'test' },

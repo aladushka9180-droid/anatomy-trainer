@@ -115,7 +115,7 @@ try {
   checks.push('keyboard edit; saved-only summary; read-after-write failure leaves editor and values visible');
   await page.evaluate(() => {
     window.testState.accounts=[{client_account_id:'client',progress:6,goal_visits:10}];
-    window.testState.rewards=[{id:'reward',client_account_id:'client',status:'pending',reward_kind:'percent',reward_value:1500,reward_title:'Спасибо за доверие',expires_at:'2026-12-20'}];
+    window.testState.rewards=[{id:'reward',client_account_id:'client',status:'pending',reward_kind:'percent',reward_value:1500,reward_title:'Спасибо за доверие',expires_at:new Date(Date.now()+7*86400000).toISOString()}];
     window.testState.stats={issued:1,redeemed:0};
     return window.testController.load();
   });
