@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
-import {startServer} from './certificate-designer-fixture-server.mjs';
+import {startServer,showOptions} from './certificate-designer-fixture-server.mjs';
 
 const {chromium} = await import(process.env.MINUTA_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE) : 'playwright');
 const {server,url} = await startServer();
@@ -22,7 +22,18 @@ try {
   const rows = field('history').locator('article');
   const numbers = () => rows.locator('strong').evaluateAll(nodes => nodes.map(n => n.innerText.split(' ')[1]));
   await page.goto(url+'/fixture.html?store=cards');
-  await page.waitForFunction(() => window.certificateFixture && !document.querySelector('[data-download]').disabled);
+  const prepareCertificate = async number => {
+    await field('canvas').waitFor();
+    await field('service').selectOption({index:1});
+    await field('date').fill('2026-10-03');
+    await field('number').fill(number);
+    await showOptions(page);
+    await field('expiry').waitFor();
+    assert.ok(await field('expiry').inputValue());
+    await page.waitForFunction(() => !document.querySelector('[data-download]').disabled);
+  };
+  await page.waitForFunction(() => window.certificateFixture && !document.querySelector('[data-issue]').disabled);
+  await prepareCertificate('267');
   await field('issue').click();
   await field('new').waitFor();
   await page.evaluate(() => {
@@ -98,7 +109,7 @@ try {
   await tab('create');
   await field('new').click();
   await page.waitForFunction(() => !document.querySelector('[data-issue]').disabled);
-  await field('number').fill('777');
+  await prepareCertificate('777');
   await page.evaluate(() => {
     window.sends = 0;
     certificateFixture.repository.issue = async () => { sends++; throw new Error('unavailable'); };
