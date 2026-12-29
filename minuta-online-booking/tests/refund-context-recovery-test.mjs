@@ -84,6 +84,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
         },
         querySelector: () => null,
         querySelectorAll: () => controlIds.map($),
+        replaceChildren() { this.innerHTML = ''; this.textContent = ''; },
         addEventListener(name, callback) { handlers.set(`${selector}:${name}`, callback); },
         reset() {
           assert.equal(selector, '#paymentRefundForm'); formResets += 1;
@@ -112,6 +113,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
     providerLoginCodeRequested: false, resetProviderPhoneLogin: noOp, clearFormError: noOp, closeProviderMobileMore: noOp,
     DEFAULT_DISPLAY_PREFERENCES: {}, DEFAULT_TELEGRAM_CLIENT_SETTINGS: {},
     providerCacheMaintenance: Promise.resolve(), ownServices: [], allBookings: [],
+    providerBookingViewRevisions: new Map(), updateServiceCatalogState:noOp, maskAuthPasswords:noOp,
     bookingOutcomes: new Map(), bookingSessionItems: new Map(), bookingColors: new Map(), clientNotes: new Map(),
     navigator: { onLine: true }, writesAllowed: true,
     setTimeout: noOp, clearTimeout: noOp, setInterval: () => 1, clearInterval: noOp,
