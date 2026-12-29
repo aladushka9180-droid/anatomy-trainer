@@ -82,7 +82,8 @@
     const mins = Number(el.dataset.bookingDuration);
     if (mins<=1 || !row || isScheduleBlock(row) || row.is_imported_history || el.querySelector('.md-visit')) return;
     const {start,range,name,service} = visit(row,mins);
-    const tiny = mins < 30, small = mins <= 40;
+    const split = Boolean(el.style.right);
+    const tiny = mins < 30 && !(split && parseFloat(el.style.height) >= 60), small = mins <= 40;
     const spacious = small && !tiny && parseFloat(el.style.height) >= 51;
     const wrap = node('span','md-visit '+(tiny?'md-tiny':small?'md-short':'md-long'));
     if (spacious) wrap.classList.add('md-roomy');

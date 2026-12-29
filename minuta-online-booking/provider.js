@@ -7336,22 +7336,15 @@ function runIosTransition({ update }) {
   update();
   return null;
 }
-function setAuthTabImmediate(tab) {
-  recoveryMode = false;
-  recoverySessionVerified = false;
-  $('#authTabs').hidden = false;
-  $('#recoveryForm').hidden = true;
-  $('#resetPasswordForm').hidden = true;
-  $('#recoverySent').hidden = true;
-  $('#providerPhoneLoginForm').hidden = true;
-  $$('[data-auth-tab]').forEach(button => button.classList.toggle('active', button.dataset.authTab === tab));
-  $('#loginForm').hidden = tab !== 'login';
-  $('#signupForm').hidden = tab !== 'signup';
-  $('#authBadge').innerHTML = '<i></i> Личный кабинет';
-  $('#authTitle').textContent = tab === 'login' ? 'С возвращением!' : 'Создание аккаунта';
-  $('#authDescription').textContent = tab === 'login'
-    ? 'Управляйте расписанием, записями и услугами.'
-    : 'Управляйте расписанием, записями и услугами.';
+function setAuthTabImmediate(tab,badge,title,description) {
+  recoveryMode=recoverySessionVerified=false;
+  $('#authTabs').hidden=!!badge;
+  $('#recoverySent').hidden=true;
+  $$('#authCard form').forEach(f=>f.hidden=f.id!==tab+'Form');
+  if (!badge) $$('[data-auth-tab]').forEach(b=>b.classList.toggle('active',b.dataset.authTab===tab));
+  $('#authBadge').innerHTML='<i></i> '+(badge||'Личный кабинет');
+  $('#authTitle').textContent=title||(tab==='login'?'С возвращением!':'Создание аккаунта');
+  $('#authDescription').textContent=description||'Управляйте расписанием, записями и услугами.';
 }
 function setAuthTab(tab) {
   const previousTab = $('[data-auth-tab].active')?.dataset.authTab;
@@ -7367,22 +7360,14 @@ function setAuthTab(tab) {
   }
   update();
 }
-function showRecoveryRequest() {
-  recoveryMode = false;
-  recoverySessionVerified = false;
-  $('#authCard').hidden = false;
-  $('#dashboard').hidden = true;
-  $('#authTabs').hidden = true;
-  $('#loginForm').hidden = true;
-  $('#signupForm').hidden = true;
-  $('#resetPasswordForm').hidden = true;
-  $('#recoverySent').hidden = true;
-  $('#providerPhoneLoginForm').hidden = true;
-  $('#recoveryForm').hidden = false;
-  $('#authBadge').innerHTML = '<i></i> Восстановление доступа';
-  $('#authTitle').textContent = 'Восстановите доступ.';
-  $('#authDescription').textContent = 'Введите email, с которым зарегистрирован кабинет исполнителя.';
-  $('#recoveryEmail').value = $('#loginEmail').value.trim();
+function showRecoveryRequest(event) {
+  $('#authCard').hidden=false;
+  $('#dashboard').hidden=true;
+  setAuthTabImmediate('recovery','Восстановление доступа','Восстановите доступ.',
+    'Введите email, с которым зарегистрирован кабинет исполнителя.');
+  $('#recoveryError').hidden=true;
+  showRecoveryRequest.attempt={};
+  $('#recoveryEmail').value=event?.target?.id==='retryPasswordRecovery'?$('#recoverySentAddress').textContent:$('#loginEmail').value.trim();
   setTimeout(() => $('#recoveryEmail').focus(), 0);
 }
 async function showRecoveryReset() {
@@ -7396,28 +7381,19 @@ async function showRecoveryReset() {
     finishProviderBoot();
     return;
   }
+  $('#authCard').hidden=false;
+  $('#dashboard').hidden=true;
+  setAuthTabImmediate('resetPassword','Новый пароль','Придумайте новый пароль.',
+    'Ссылка подтверждена. Осталось сохранить новый пароль для кабинета.');
   recoverySessionVerified = true;
   recoveryMode = true;
-  $('#authCard').hidden = false;
-  $('#dashboard').hidden = true;
-  $('#authTabs').hidden = true;
-  $('#loginForm').hidden = true;
-  $('#signupForm').hidden = true;
-  $('#recoveryForm').hidden = true;
-  $('#recoverySent').hidden = true;
-  $('#providerPhoneLoginForm').hidden = true;
-  $('#resetPasswordForm').hidden = false;
-  $('#authBadge').innerHTML = '<i></i> Новый пароль';
-  $('#authTitle').textContent = 'Придумайте новый пароль.';
-  $('#authDescription').textContent = 'Ссылка подтверждена. Осталось сохранить новый пароль для кабинета.';
   finishProviderBoot();
   setTimeout(() => $('#recoveryNewPassword').focus(), 0);
 }
-function showRecoverySent() {
+function showRecoverySent(email) {
   $('#recoveryForm').hidden = true;
   $('#recoverySent').hidden = false;
-  const address = $('#recoverySentAddress');
-  if (address) address.textContent = $('#recoveryEmail').value.trim().toLowerCase();
+  $('#recoverySentAddress').textContent=email;
   $('#authTitle').textContent = 'Проверьте почту.';
   $('#authDescription').textContent = 'Ссылка для восстановления доступа уже отправлена.';
 }
@@ -7928,7 +7904,8 @@ function bindDateStripResizeCentering(dateStrip) {
   let previousWidth = dateStrip.clientWidth;
   const recenterForWidth = widthValue => {
     const width = Math.round(widthValue || dateStrip.clientWidth);
-    if (!width || Math.abs(width - previousWidth) < 1) return;
+    if (width === previousWidth) return;
+    if (!width) { previousWidth = 0; return; }
     previousWidth = width;
     requestAnimationFrame(() => centerDateStripSelection(dateStrip));
     window.setTimeout(() => centerDateStripSelection(dateStrip), 220);
@@ -9540,6 +9517,7 @@ function renderTimeline(sourceItems) {
     return { item, index, duration, top, visualTop:top, height, minuteOnly };
   });
   stackMinuteTimelineItems(timelineItems);
+  window.PrimeTimeScheduleGrid?.splitOverlaps?.(timelineItems);
   const nextTimelineBookingId = currentClock
     ? timelineItems
       .filter(({ item }) => !item.automatic_break && item.status !== 'cancelled' && minutesFromTime(item.booking_time) > currentClock.minutes)
@@ -9555,7 +9533,7 @@ function renderTimeline(sourceItems) {
     if (minute + 30 < end) labels.push(`<span class="timeline-hour timeline-half-hour" style="top:${y(minute+30)}px">${String(Math.floor(minute / 60)).padStart(2, '0')}:30</span>`);
     lines.push(`<i class="timeline-grid-line" style="top:${top}px" aria-hidden="true"></i>`);
   }
-  const cards = timelineItems.map(({ item, duration, top, visualTop, height, minuteOnly }) => {
+  const cards = timelineItems.map(({ item, duration, top, visualTop, height, minuteOnly, laneStyle = '' }) => {
     const startTime = String(item.booking_time).slice(0, 5);
     const endTime = timeFromMinutes(minutesFromTime(item.booking_time) + duration);
     const timeRangeMarkup = `${startTime}<span class="timeline-range-separator">–</span>${endTime}`;
@@ -9630,7 +9608,7 @@ function renderTimeline(sourceItems) {
     const tight = (tightMobile ? ' timeline-tight' : '') + (mobileTimeline && !block && duration > 1 && duration <= 30 ? ' timeline-short-visit' : '');
     const className = `timeline-booking status-${statusClass} color-${bookingColor(item)}${compact}${tight}${minuteOnly ? ' minute-only' : ''}${item.automatic_break ? ` automatic-break${item.automatic_break_theme_color ? ' automatic-break-theme-color' : ''}` : ''}${imported ? ' is-imported-history' : ''}${notePresence ? ' has-note' : ''}${highlightClasses}${temporalClass}${item.id === recentlyCreatedBookingId ? ' booking-created-highlight' : ''}`;
     const ariaLabel = `${escapeHtml(block ? (item.client_name || 'Занятое время') : serviceName(item.services?.name || 'Услуга'))}, с ${startTime} до ${endTime}, ${escapeHtml(ariaDetails)}${badgeDetails ? `, метки клиента: ${escapeHtml(badgeDetails)}` : ''}, статус: ${escapeHtml(item.automatic_break ? 'автоматический перерыв' : statusText)}`;
-    const timelineStyle = `top:${visualTop + 2}px;height:${height}px${block && duration === 30 ? ';overflow:hidden!important' : tightMobile ? ';padding:5px 9px!important;overflow:hidden!important' : ''}`;
+    const timelineStyle = `${laneStyle}top:${visualTop + 2}px;height:${height}px${block && duration === 30 ? ';overflow:hidden!important' : tightMobile ? ';padding:5px 9px!important;overflow:hidden!important' : ''}`;
     return item.automatic_break
       ? `<button class="${className}" type="button" data-open-automatic-break data-automatic-break-date="${escapeHtml(item.booking_date)}" data-automatic-break-start="${startTime}" data-automatic-break-end="${endTime}" data-automatic-break-color="${escapeHtml(item.automatic_break_color || 'neutral')}" data-automatic-break-source-count="${Number(item.automatic_break_source_count) || 1}" data-automatic-break-fingerprint="${escapeHtml(item.automatic_break_fingerprint || '')}" data-booking-duration="${duration}" data-mobile-timeline-top="${top + 2}" style="${timelineStyle}" aria-haspopup="dialog" aria-controls="bookingSheet" aria-label="${ariaLabel}. Открыть управление перерывом" title="Открыть управление автоматическим перерывом">${cardContent}</button>`
       : `<button class="${className}" type="button" data-open-booking="${item.id}" ${imported ? 'data-imported-history' : ''} ${movable ? 'data-timeline-movable aria-describedby="timelineMoveInstruction" aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"' : ''} data-booking-duration="${duration}" data-mobile-timeline-top="${top + 2}" style="${timelineStyle}" aria-label="${ariaLabel}" title="${imported ? 'Импортированная запись · только просмотр' : moveRestriction || 'Перетащите или нажмите Shift и стрелку, чтобы изменить время'}">${cardContent}${dragHandle}</button>`;
@@ -9930,6 +9908,7 @@ function attachHistoryView(panel,key,bookingId='') {
 }
 
 function openBookingSheet(id) {
+  const openingSheet = $('#bookingSheet').hidden;
   window.PrimeTimeBookingDetailCard?.reset?.();
   closeHistoryView('visit');
   closeHistoryView('materials');
@@ -10042,6 +10021,10 @@ function openBookingSheet(id) {
     batchBookingsController?.attachLinks?.(item,root);
     clientFieldsController?.attachVisit?.(item,root);
     window.PrimeTimeBookingDetailCard?.visit?.(root,item,db,organizationController.getActiveOrganization(),()=>writesAllowed&&!bookingsSnapshotFromCache);
+  }
+  if (openingSheet) {
+    $('#bookingSheet .booking-sheet-panel').scrollTop = 0;
+    $('#bookingSheet .booking-sheet-close').focus({preventScroll:true});
   }
   void providerFour('bookingView',item);
   clientResultsController.mount({ form:$('#bookingVisitResultForm'), booking:item, expandEditor:true });
@@ -16118,6 +16101,16 @@ async function handleSession(session) {
     return;
   }
   const previousUserId = currentUser?.id;
+  if (previousUserId && !sameUser) {
+    $('#dashboard').hidden = true;
+    ownServices = [];
+    allBookings = [];
+    providerBookingViewRevisions.clear();
+    $('#serviceManageList').replaceChildren();
+    $('#providerBookings').replaceChildren();
+    $$('#accountEmail,#sidebarName,#welcomeName,#userAvatar,#servicesCount,#servicesBadge').forEach(e=>e.textContent='');
+    updateServiceCatalogState();
+  }
   lastProviderVerificationAt = 0;
   portfolioSyncLoaded = false;
   portfolioSyncDirty = true;
@@ -16173,6 +16166,7 @@ async function handleSession(session) {
   currentUser = session?.user || null;
   if (previousUserId && currentUser?.id !== previousUserId) connectionGuidanceOutageObserved = !navigator.onLine;
   const accessState = !currentUser ? false : cachedOnly ? null : accessVerified ? true : navigator.onLine ? await providerAccessAllowed(currentUser.id) : null;
+  if (generation !== sessionGeneration) return;
   const social = window.MinutaSocialAuth, flow = social?.flow();
   if (currentUser && accessState === false) {
     providerSessionTrust = 'none';
@@ -16254,18 +16248,16 @@ async function handleSession(session) {
   if (!currentUser) {
     closeProviderMobileMore({ historyMode:'replace' });
     if (previousUserId) {
-      $('#loginForm').reset();
-      $('#providerPhoneLoginForm').reset();
+      $$('#authCard form').forEach(f=>f.reset());
+      maskAuthPasswords();
       resetProviderPhoneLogin();
       clearFormError('#loginError');
       window.scrollTo(0, 0);
     }
     renderProviderRecentLogins();
     closeBookingSheet();
-    allBookings = [];
     waitlistRequests = [];
     waitlistRemoteAvailable = false;
-    ownServices = [];
     servicePublicDetails = new Map();
     servicePublicDetailsReady = false;
     portfolioItems = [];
@@ -16410,6 +16402,7 @@ async function startProviderSocialLogin(button, chosen=false) {
     if (key==='telegram' && !chosen) {
       const access = await telegramAccess();
       renderProviderSocialState();
+      button.focus();
       return access.choose(()=>startProviderSocialLogin(button,true));
     }
     await auth.start(db,key,'provider-login','provider.html');
@@ -16440,32 +16433,18 @@ renderProviderSocialState();
 }
 
 function showProviderPhoneLogin() {
-  recoveryMode = false;
-  $('#authTabs').hidden = true;
-  $('#loginForm').hidden = true;
-  $('#signupForm').hidden = true;
-  $('#recoveryForm').hidden = true;
-  $('#resetPasswordForm').hidden = true;
-  $('#recoverySent').hidden = true;
-  $('#providerPhoneLoginForm').hidden = false;
-  $('#authBadge').innerHTML = '<i></i> Вход по телефону';
-  $('#authTitle').textContent = 'Код вместо пароля.';
-  $('#authDescription').textContent = 'Доступ откроется только для телефона, заранее подтверждённого в кабинете исполнителя.';
+  setAuthTabImmediate('providerPhoneLogin','Вход по телефону','Код вместо пароля.',
+    'Доступ откроется только для телефона, заранее подтверждённого в кабинете исполнителя.');
   setTimeout(() => $('#providerLoginPhone').focus(), 0);
 }
 
+let phoneAttempt = 0;
 function resetProviderPhoneLogin() {
-  providerLoginPhone = '';
-  providerLoginCodeRequested = false;
-  $('#providerLoginPhone').readOnly = false;
-  $('#providerLoginCode').value = '';
-  $('#providerLoginCodeStep').hidden = true;
-  $('#providerPhoneLoginError').hidden = true;
-  $('#providerPhoneLoginSubmit').textContent = 'Получить код';
+  changeProviderLoginPhone(false);
   setAuthTab('login');
 }
-
-function changeProviderLoginPhone() {
+function changeProviderLoginPhone(focus=true) {
+  phoneAttempt++;
   providerLoginPhone = '';
   providerLoginCodeRequested = false;
   $('#providerLoginPhone').readOnly = false;
@@ -16473,18 +16452,18 @@ function changeProviderLoginPhone() {
   $('#providerLoginCodeStep').hidden = true;
   $('#providerPhoneLoginError').hidden = true;
   $('#providerPhoneLoginSubmit').textContent = 'Получить код';
-  $('#providerLoginPhone').focus();
+  if (focus) $('#providerLoginPhone').focus();
 }
 
 async function resendProviderLoginCode() {
-  const button = $('#providerLoginResend');
+  const attempt = phoneAttempt, button = $('#providerLoginResend');
   button.disabled = true;
   $('#providerPhoneLoginError').hidden = true;
   try {
     await window.MinutaPhoneAuth.request(db, providerLoginPhone, { shouldCreateUser:false });
-    notify('Новый код отправлен');
+    if (attempt === phoneAttempt) notify('Новый код отправлен');
   } catch (error) {
-    showFormError('#providerPhoneLoginError', window.MinutaPhoneAuth.message(error, 'request'));
+    if (attempt === phoneAttempt) showFormError('#providerPhoneLoginError', window.MinutaPhoneAuth.message(error, 'request'));
   } finally {
     button.disabled = false;
   }
@@ -16493,15 +16472,18 @@ async function resendProviderLoginCode() {
 async function submitProviderPhoneLogin(event) {
   event.preventDefault();
   const auth = window.MinutaPhoneAuth;
-  const button = $('#providerPhoneLoginSubmit');
+  const attempt = phoneAttempt, input = $('#providerLoginPhone'), button = $('#providerPhoneLoginSubmit');
   $('#providerPhoneLoginError').hidden = true;
   button.disabled = true;
   try {
     if (!providerLoginCodeRequested) {
       button.textContent = 'Отправляем…';
-      providerLoginPhone = await auth.request(db, $('#providerLoginPhone').value, { shouldCreateUser:false });
+      input.readOnly = true;
+      const number = await auth.request(db, input.value, { shouldCreateUser:false });
+      if (attempt !== phoneAttempt) return;
+      providerLoginPhone = number;
+      input.value = auth.formatPhone(number);
       providerLoginCodeRequested = true;
-      $('#providerLoginPhone').readOnly = true;
       $('#providerLoginCodeStep').hidden = false;
       $('#providerLoginSentTo').textContent = `Код отправлен на ${auth.formatPhone(providerLoginPhone)}`;
       setTimeout(() => $('#providerLoginCode').focus(), 0);
@@ -16511,6 +16493,8 @@ async function submitProviderPhoneLogin(event) {
       await auth.verify(db, providerLoginPhone, $('#providerLoginCode').value, 'sms');
     }
   } catch (error) {
+    if (attempt !== phoneAttempt) return;
+    if (!providerLoginCodeRequested) input.readOnly = false;
     showFormError('#providerPhoneLoginError', auth.message(error, providerLoginCodeRequested ? 'verify' : 'request'));
   } finally {
     button.disabled = false;
@@ -16718,6 +16702,9 @@ async function login(event) {
   if (error) showFormError('#loginError', authConnectionFailed(error) ? 'Нет связи с сервером. Проверьте интернет и попробуйте снова.' : error.code === 'invalid_credentials' || /invalid login credentials/i.test(error.message || '') ? 'Неверный email или пароль.' : error.code === 'email_not_confirmed' ? 'Подтвердите email по ссылке из письма.' : 'Не удалось войти. Повторите попытку позже.');
 }
 
+function maskAuthPasswords() {
+  $$('[data-auth-password-toggle][aria-pressed=true]').forEach(b=>b.click());
+}
 async function signup(event) {
   event.preventDefault();
   clearFormError('#signupError');
@@ -16727,7 +16714,8 @@ async function signup(event) {
   const button = event.submitter;
   button.disabled = true;
   button.textContent = 'Создаём…';
-  const { data, error } = await db.auth.signUp({
+  let data, error;
+  try { ({ data, error } = await db.auth.signUp({
     email: $('#signupEmail').value.trim(),
     password: $('#signupPassword').value,
     options: {
@@ -16738,19 +16726,26 @@ async function signup(event) {
       },
       emailRedirectTo: new URL('provider.html', location.href).href
     }
-  });
-  button.disabled = false;
-  button.textContent = 'Создать кабинет';
-  if (error) {
-    showFormError('#signupError', error.message.includes('already') ? 'Этот email уже зарегистрирован.' : 'Не удалось создать кабинет. Проверьте данные.');
+  })); }
+  catch {
+    return showFormError('#signupError','Регистрация не подтверждена. Проверьте почту и связь.');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Создать аккаунт';
+  }
+  if (error || !data) {
+    showFormError('#signupError', error?.message?.includes('already') ? 'Этот email уже зарегистрирован.' : 'Не удалось создать кабинет. Проверьте данные.');
     return;
   }
+  $('#signupForm').reset();
+  maskAuthPasswords();
   if (!data.session) { notify('Проверьте почту и подтвердите регистрацию'); setAuthTab('login'); }
 }
 
 async function requestPasswordReset(event) {
   event.preventDefault();
   clearFormError('#recoveryError');
+  const attempt = showRecoveryRequest.attempt;
   const email = $('#recoveryEmail').value.trim().toLowerCase();
   $('#recoveryEmail').value = email;
   const button = event.submitter;
@@ -16762,12 +16757,13 @@ async function requestPasswordReset(event) {
   })); } catch (failure) { error = failure; }
   button.disabled = false;
   button.textContent = 'Отправить ссылку';
+  if (attempt !== showRecoveryRequest.attempt || $('#recoveryForm').hidden || currentUser) return;
   if (error) {
     const limited = error?.status === 429 || /rate|limit|security purposes/i.test(`${error?.message || ''}`);
     showFormError('#recoveryError', authConnectionFailed(error) ? 'Нет связи с сервером. Проверьте интернет и отправьте запрос снова.' : limited ? 'Слишком много запросов. Подождите минуту и попробуйте снова.' : 'Не удалось отправить письмо. Проверьте адрес и попробуйте снова.');
     return;
   }
-  showRecoverySent();
+  showRecoverySent(email);
 }
 
 async function completePasswordRecovery(event) {
@@ -16796,6 +16792,7 @@ async function completePasswordRecovery(event) {
     showFormError('#resetPasswordError', authConnectionFailed(error) ? 'Сохранение не подтверждено: нет связи с сервером. Поля сохранены — подключитесь к интернету и повторите.' : 'Ссылка устарела или пароль не удалось сохранить. Запросите новое письмо.');
     return;
   }
+  $('#resetPasswordForm').reset();
   recoveryMode = false;
   await clearProviderDeviceData(currentUser?.id);
   providerAuthStorage.forget();
@@ -19829,7 +19826,7 @@ const clientImportController = window.MinutaClientImport?.createController ? win
   }
 }) : { bind() {}, load() { return Promise.resolve({ ok:true,optional:true }); }, setOrganization() {} };
 clientImportController.bind();
-const dataGovernanceController = window.MinutaDataGovernance?.createController({ db, $, escapeHtml, notify }) || { bind() {}, setOrganization() {} };
+const dataGovernanceController = window.MinutaDataGovernance?.createController({ db, $, escapeHtml, notify, canWrite:()=>writesAllowed&&navigator.onLine }) || { bind() {}, setOrganization() {} };
 
 const organizationFlowController = window.MinutaOrganizationFlow?.createController({
   db, notify, requireWrites,
@@ -19953,6 +19950,11 @@ window.MinutaClientMessaging?.configure({
   requireWrites
 });
 dataGovernanceController.bind();
+window.addEventListener('minuta:provider-session-reset',()=>{
+  dataGovernanceController.setOrganization(null);
+  $('#passwordForm').reset();
+  clearFormError('#passwordError');
+});
 providerFeedbackController = window.MinutaProviderFeedback?.createController ? window.MinutaProviderFeedback.createController({
   db,
   $,
@@ -20911,7 +20913,7 @@ $('#clientsList').addEventListener('click', event => {
 $('#scheduleDatePicker').addEventListener('change', event => selectScheduleDate(event.target.value));
 $('#scheduleDatePicker').addEventListener('input', syncScheduleDateDisplay);
 $('#forgotPasswordButton').addEventListener('click', showRecoveryRequest);
-$('#retryPasswordRecovery').addEventListener('click', showRecoveryRequest);
+$('#retryPasswordRecovery').onclick=showRecoveryRequest;
 $$('[data-back-to-login]').forEach(button => button.addEventListener('click', () => setAuthTab('login')));
 $('#logoutButton').addEventListener('click', logout);
 $('#mobileLogoutButton').addEventListener('click', logout);
@@ -21125,7 +21127,10 @@ db.auth.onAuthStateChange((event, session) => {
   }
   setTimeout(() => {
     if (!session && !currentUser) return;
-    void handleSession(session);
+    const draft = !session && providerSessionTrust !== 'none' && readNewBookingDraft();
+    void handleSession(session).then(()=>{
+      if (draft && !currentUser) showFormError('#loginError','Сеанс завершён. Черновик остался в этой вкладке. Войдите снова в тот же аккаунт.');
+    });
   }, 0);
 });
 window.addEventListener('beforeinstallprompt', event => {
@@ -21182,7 +21187,7 @@ window.addEventListener('popstate', event => {
   updateCalendarViewControls();
   renderDateStrip();
   renderBookings();
-  if (preserveMobileMoreScroll) requestAnimationFrame(() => window.scrollTo({ top:providerMobileMoreScrollTop, left:0, behavior:'auto' }));
+  if (preserveMobileMoreScroll) requestAnimationFrame(() => window.scrollTo({ top:providerMobileMoreScrollTop, left:0, behavior:'instant' }));
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'open-provider-view' && PROVIDER_VIEW_ORDER.includes(event.data.view) && currentUser) setProviderView(event.data.view);

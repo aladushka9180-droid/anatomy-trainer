@@ -95,7 +95,7 @@ async function fixture() {
   await page.goto(fixtureUrl);
   await page.evaluate(({html,ids}) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog']) {
+    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog', 'passwordForm']) {
       const element = parsed.getElementById(id);
       if (!element) throw new Error(`Missing actual provider #${id}`);
       document.body.append(document.importNode(element, true));
@@ -120,6 +120,7 @@ async function fixture() {
     var businessTodayIso=()=> '2099-09-05', uiIcon=()=>'', applyClientHighlightClasses=()=>{}, resetServicePublicCardPhotoPreview=()=>{}, updateScheduleSaveState=()=>{};
     var resetEffects=[], providerReadFetch={cancelPendingReads(){resetEffects.push('reads');}}, REPORT_DEMO_SLUG='demo';
     var freeSlotsController={invalidateScope(){resetEffects.push('free-slots');}};
+    var governanceScopes=[], dataGovernanceController={setOrganization(value){governanceScopes.push(structuredClone(value));if(value===null)resetEffects.push('data-governance');}};
     var calls=[], notices=[], telegram=[], refreshes=0, holds=[], refreshHolds=[], holdRefresh=false;
     var notify=text=>notices.push(text), notifyTelegramClient=(id,event)=>telegram.push({id,event});
     var refreshAfterWrite=()=>{refreshes++;return holdRefresh?new Promise((resolve,reject)=>refreshHolds.push({resolve,reject})):Promise.resolve();};
@@ -196,6 +197,7 @@ cases.push(['close and reopen same booking ID must create a new form incarnation
 cases.push(['actual organization callback A → B → A invalidates a pending cancellation', async page => {
   await pendingA(page);
   await page.evaluate(() => { changeOrganization('org-B'); changeOrganization('org-A'); });
+  assert.deepEqual(await page.evaluate(() => governanceScopes), [{id:'org-B'}, {id:'org-A'}]);
   const before = await page.locator('#bookingSeriesCancelForm').innerHTML();
   await settle(page);
   assert.equal(await page.locator('#bookingSheet').evaluate(el => el.hidden), false);
@@ -207,6 +209,7 @@ cases.push(['same form success retains close, refresh and confirmation behavior'
   await pendingA(page);
   // A routine same-organization callback must not invalidate a live form.
   await page.evaluate(() => changeOrganization('org-A'));
+  assert.deepEqual(await page.evaluate(() => governanceScopes), [{id:'org-A'}]);
   await settle(page);
   assert.equal(await page.locator('#bookingSheet').evaluate(el => el.hidden), true);
   assert.deepEqual(await page.evaluate(() => ({ refreshes, telegram, notices })),
@@ -225,12 +228,13 @@ cases.push(['all real session-reset callbacks invalidate series even with unchan
   await pendingA(page);
   const before = await page.locator('#bookingSeriesCancelForm').innerHTML();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('minuta:provider-session-reset')));
+  assert.deepEqual(await page.evaluate(() => governanceScopes), resetHooks.some(hook => hook.includes('dataGovernanceController')) ? [null] : []);
   await settle(page);
   assert.equal(await page.locator('#bookingSheet').evaluate(el => el.hidden), false);
   assert.equal(await page.locator('#bookingSeriesCancelForm').innerHTML(), before);
   assert.deepEqual(await page.evaluate(() => ({refreshes,telegram,notices})), {refreshes:0,telegram:[],notices:[]});
   assert.deepEqual(await page.evaluate(() => resetEffects.sort()),
-    resetHooks.some(hook => hook.includes('freeSlotsController')) ? ['free-slots','reads'] : ['reads']);
+    ['reads', ...(resetHooks.some(hook => hook.includes('freeSlotsController')) ? ['free-slots'] : []), ...(resetHooks.some(hook => hook.includes('dataGovernanceController')) ? ['data-governance'] : [])].sort());
 }]);
 for (const [label, reply] of [
   ['null successful envelope', {data:null,error:null}],

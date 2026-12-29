@@ -279,6 +279,27 @@
     return y;
   }
   if(window.PrimeTimeScheduleGrid)window.PrimeTimeScheduleGrid.axis=axis;
+  // Split only intersecting cards. Keep the time axis and existing minute offsets.
+  if(window.PrimeTimeScheduleGrid)window.PrimeTimeScheduleGrid.splitOverlaps = entries => {
+    const ends = [], group = [];
+    function finish() {
+      const count = ends.length;
+      if (count > 1) for (const [entry, column] of group) {
+        const left = 100 * column / count;
+        const right = 100 * (count - column - 1) / count;
+        entry.laneStyle = 'left:calc(' + left + '% + 4px)!important;right:calc(' + right + '% + 3px)!important;width:auto!important;';
+      }
+      group.length = ends.length = 0;
+    }
+    for (const entry of [...entries].sort((a,b) => a.visualTop - b.visualTop || a.index - b.index)) {
+      if (ends.every(end => end <= entry.visualTop)) finish();
+      const available = ends.findIndex(end => end <= entry.visualTop);
+      const column = available < 0 ? ends.length : available;
+      ends[column] = entry.visualTop + entry.height;
+      group.push([entry, column]);
+    }
+    finish();
+  };
   function sizeDay(){
     const week=calendarView==='week';
     const stage=week?one('.calendar-week-axis',three?threeGrid:board):one('.timeline-stage',board);
@@ -728,6 +749,11 @@
     });
     more.className='bpp-more';
     more.visit=el;
+    if (el.style.right) {
+      more.style.right = el.style.right;
+      el.style.setProperty('grid-template-columns','minmax(58px, 28%) minmax(0, 1fr) minmax(50px, 20%) minmax(16px, 8%)','important');
+      el.style.setProperty('column-gap','4px','important');
+    }
     more.style.top=(parseFloat(el.style.top)+parseFloat(el.style.height)/2)+'px';
     more.setAttribute('aria-expanded','false');
     el.after(more);

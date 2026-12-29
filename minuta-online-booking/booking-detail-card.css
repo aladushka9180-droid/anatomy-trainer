@@ -23,6 +23,10 @@
   border:0!important; border-radius:50%; background:var(--theme-surface-alt,#f5f5f7)!important; color:var(--detail-ink)!important;
   box-shadow:none; font-size:27px; font-weight:400;
 }
+#bookingSheet.booking-sheet-reference #bookingSheetContent > p[role="status"]:first-child {
+  padding-inline-end:48px;
+  overflow-wrap:anywhere;
+}
 #bookingSheet.booking-sheet-reference:has(.booking-repeat-actions) .booking-detail-heading {
   display:flex; flex-direction:column; align-items:flex-start; gap:8px;
   margin:0 0 16px; padding:0 42px 0 0;

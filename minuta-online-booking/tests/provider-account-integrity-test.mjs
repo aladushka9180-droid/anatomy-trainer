@@ -74,7 +74,7 @@ for(const mode of ['success','second-upload','reject','unknown','lost-confirmed'
 for(const mode of ['db-refused','zero-row','deleted','cleanup-failed']) test(`portfolio delete ${mode} removes DB references first`,async()=>{
   const actions=[],notices=[];
   const query={delete(){actions.push('db-delete');return this;},eq(){return this;},select(){return this;},then(resolve){resolve(mode==='deleted'||mode==='cleanup-failed'?{data:[{id:'item'}]}:{data:[],error:mode==='db-refused'?{code:'42501'}:null});},maybeSingle:async()=>({data:{id:'item'}})};
-  const box=context(['deletePortfolioItem'],{requireWrites:()=>true,portfolioItems:[{id:'item',photos:[{storage_path:'original'}]}],currentUser:{id:'owner'},confirm:()=>true,db:{from:()=>query},removePortfolioStorage:async()=>{actions.push('storage-delete');return mode!=='cleanup-failed';},notify:m=>notices.push(m),loadPortfolio:async()=>actions.push('reload')});
+  const box=context(['deletePortfolioItem'],{sessionGeneration:1,sessionIsCurrent:(user,generation)=>user==='owner'&&generation===1,requireWrites:()=>true,portfolioItems:[{id:'item',photos:[{storage_path:'original'}]}],currentUser:{id:'owner'},confirm:()=>true,db:{from:()=>query},removePortfolioStorage:async()=>{actions.push('storage-delete');return mode!=='cleanup-failed';},notify:m=>notices.push(m),loadPortfolio:async()=>actions.push('reload')});
   await box.deletePortfolioItem('item');
   if(['db-refused','zero-row'].includes(mode)){assert.deepEqual(actions,['db-delete']);assert.match(notices[0],/не подтверждено/);}
   else{assert.deepEqual(actions,['db-delete','storage-delete','reload']);if(mode==='cleanup-failed')assert.match(notices[0],/пока остались/);}
@@ -91,7 +91,7 @@ for(const mode of ['offline','invalid','other']) test(`login error classificatio
 for(const mode of ['missing','expired','verified','offline']) test(`recovery screen requires verified session ${mode}`,async()=>{
   const nodes=new Map(),errors=[];let finished=0;
   const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
-  const box=context(['showRecoveryReset','showRecoveryRequest','authConnectionFailed'],{recoveryMode:true,recoverySessionVerified:false,navigator:{onLine:mode!=='offline'},URLSearchParams,location:{hash:mode==='expired'?'#error_code=otp_expired':'#type=recovery'},db:{auth:{getUser:async()=>mode==='verified'?{data:{user:{id:'owner'}}}:{error:mode==='offline'?{name:'AuthRetryableFetchError'}:null,data:{user:null}}}},$,setTimeout:fn=>fn(),showFormError:(_id,m)=>errors.push(m),finishProviderBoot:()=>finished++});
+  const box=context(['setAuthTabImmediate','showRecoveryReset','showRecoveryRequest','authConnectionFailed'],{$$:()=>['loginForm','signupForm','providerPhoneLoginForm','recoveryForm','resetPasswordForm'].map(id=>Object.assign($('#'+id),{id})),recoveryMode:true,recoverySessionVerified:false,navigator:{onLine:mode!=='offline'},URLSearchParams,location:{hash:mode==='expired'?'#error_code=otp_expired':'#type=recovery'},db:{auth:{getUser:async()=>mode==='verified'?{data:{user:{id:'owner'}}}:{error:mode==='offline'?{name:'AuthRetryableFetchError'}:null,data:{user:null}}}},$,setTimeout:fn=>fn(),showFormError:(_id,m)=>errors.push(m),finishProviderBoot:()=>finished++});
   await box.showRecoveryReset();
   assert.equal(box.recoverySessionVerified,mode==='verified');assert.equal(finished,1);
   if(mode!=='verified'){assert.equal($('#resetPasswordForm').hidden,true);assert.doesNotMatch($('#authDescription').textContent,/Ссылка подтверждена/);assert.match(errors[0],mode==='offline'?/интернету/:/устарела/);}
