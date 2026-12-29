@@ -211,7 +211,7 @@ function providerStatusThemeRequests(release) {
     {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1199", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
     {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1199", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
     { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1199',
-      bytes:28712, sha256:'dc27404429308fa843e3e8ec387df558c19d4dd1507db19218dd8b7e101af7c9', core:true },
+      bytes:28858, sha256:'20b4f048cbc770b5ca2dd6814454fdba0a3ac080dabdf528497b33c43862f2ad', core:true },
       {
         "file": "client-profile-card.js",
         "request": "client-profile-card.js?v=1199",
