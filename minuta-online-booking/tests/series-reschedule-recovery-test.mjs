@@ -26,7 +26,7 @@ const lifecycleDeclarations = ['bookingEditorRevision', 'bookingSeriesCancellati
   }).join('\n');
 const resetHooks = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]
   .map(match => match[0]).join('\n');
-const orgHook = between('  onActiveOrganizationChange: organization => {', '    if (clientOrganizationChanged) {')
+const orgHook = between('  onActiveOrganizationChange: organization => {', "    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();")
   .replace('  onActiveOrganizationChange: organization => {', 'function changeOrganization(organization) {') + '\n}';
 const ids = { A:'11111111-1111-4111-8111-111111111111', B:'22222222-2222-4222-8222-222222222222' };
 const seriesIds = { A:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
@@ -83,6 +83,7 @@ function harness(pendingStage = null) {
     localStorage:{setItem(){},getItem:()=>null},
     editingOfflineBookingId:'', newBookingHistoricalMode:false,
     window:{ addEventListener:(name, callback) => { if (name === 'minuta:provider-session-reset') resetListeners.push(callback); } },
+    resetVisits(){}, // Adjacent visitor renderer is outside this fixture.
     resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} }, providerReadFetch:{ cancelPendingReads(){} },
     allBookings:['A', 'B'].map(label => ({ id:ids[label], series_id:seriesIds[label], service_id:serviceId,

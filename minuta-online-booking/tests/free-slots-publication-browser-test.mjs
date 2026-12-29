@@ -9,7 +9,7 @@ const dialog=html.slice(start,html.indexOf('</dialog>',start)+9);
 const script=readFileSync(new URL('../free-slots-share.js',import.meta.url),'utf8');
 const providerSource=readFileSync(process.env.MINUTA_PROVIDER_SOURCE || new URL('../provider.js',import.meta.url),'utf8');
 const orgHookStart=providerSource.indexOf('  onActiveOrganizationChange: organization => {');
-const orgHookEnd=providerSource.indexOf('    if (clientOrganizationChanged) {',orgHookStart);
+const orgHookEnd=providerSource.indexOf("    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();",orgHookStart);
 assert.ok(orgHookStart>=0 && orgHookEnd>orgHookStart,'Actual organization callback must be available');
 const orgHook=providerSource.slice(orgHookStart,orgHookEnd)
   .replace('  onActiveOrganizationChange: organization => {','window.emitTestOrganization = organization => {')+'\n};';
@@ -50,6 +50,7 @@ try {
   // Execute the production callback prefix, not a reimplementation of its guard.
   await page.evaluate(`(() => {
     const $=selector=>document.querySelector(selector);
+    const resetVisits=()=>{}; // Adjacent visitor renderer is outside this fixture.
     const resetClientCertificates=()=>{},certificateController=null;
     const organizationFlowController=null;
     const freeSlotsController=window.controller;
