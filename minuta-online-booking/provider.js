@@ -881,7 +881,8 @@ function applyProviderOfflineSnapshot(offlineSnapshot, userId = currentUser?.id,
   applyWriteAvailability();
   return true;
 }
-async function saveProviderOfflineSnapshot(userId = currentUser?.id, generation = sessionGeneration) {
+async function saveProviderOfflineSnapshot(userId = currentUser?.id, generation = sessionGeneration, refresh = false) {
+  if (refresh && (scheduleDirty || !offlineBookingInputsReady)) return null;
   if (!userId || providerSessionTrust !== 'verified' || !navigator.onLine || !sessionIsCurrent(userId, generation)) return null;
   const payload = {
     version:PROVIDER_OFFLINE_SNAPSHOT_VERSION,
@@ -7860,7 +7861,7 @@ function selectScheduleDate(value) {
     if (userId) void loadAutomaticBookingBreaks(nextDate, userId, generation, current).then(result => {
       if (!result.ok || !result.changed || !current()) return;
       if (bookingPolicy.booking_buffer_enabled && calendarView === 'day' && currentFilter === 'day') renderBookings();
-      void saveProviderOfflineSnapshot(userId, generation);
+      void saveProviderOfflineSnapshot(userId, generation, true);
     });
   });
 }
@@ -15395,7 +15396,7 @@ async function loadBookingSettings() {
   renderVisitorVisits();
   renderNotificationTemplates();
   renderNotifications();
-  if (!policyResult.error) await saveProviderOfflineSnapshot(userId, generation);
+  if (!policyResult.error) await saveProviderOfflineSnapshot(userId, generation, true);
   if (!document.querySelector('[data-provider-panel="notifications"]')?.hidden) void loadImportantNotificationEvents();
   return { ok: notificationSettingsRemoteAvailable, optional: true };
 }
@@ -15447,7 +15448,7 @@ bookingPolicy = record;
 localStorage.setItem(autoCompleteStorageKey(userId), String(record.auto_complete_visits));
 renderBookingPolicyForm();
 renderBookings();
-await saveProviderOfflineSnapshot(userId, generation);
+await saveProviderOfflineSnapshot(userId, generation, true);
 if (!sessionIsCurrent(userId, generation)) return;
 await applyAutomaticVisitOutcomes();
 if (!sessionIsCurrent(userId, generation)) return;
@@ -15803,8 +15804,6 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
       offlineBookingAccessReady = Boolean(offlineSnapshot);
       offlineBookingInputsReady = bookingReady;
     } else if (primaryResults[2]?.skipped) {
-      // A dirty or newer week skipped the read. Keep this live set intact,
-      // but never promote a partial refresh to a verified offline snapshot.
       offlineBookingAccessReady = false;
       offlineBookingInputsReady = false;
     } else {
