@@ -357,6 +357,7 @@ padding:0 12px;border:0!important;border-radius:22px;background:transparent!impo
 display:grid!important;align-items:center;grid-template-columns:44px minmax(0,1fr) var(--s-ops);
 padding:0 12px;min-height:79px;border:0!important;border-top:1px solid var(--rule,var(--s-line))!important;border-radius:0!important;background:transparent!important;
 transition:background .18s;content-visibility:visible;
+@media screen{&:nth-child(n+12):not(:focus-within,.service-drag) .manage-actions{content-visibility:auto;contain-intrinsic-block-size:auto 44px}}
 &:last-child{border-radius:0 0 20px 20px!important}
 &:hover,&:focus-within,&.sig-selected,&.service-drag{background:var(--s-soft)!important}
 &.sig-selected{box-shadow:inset 3px 0 var(--mark,var(--s-on))}

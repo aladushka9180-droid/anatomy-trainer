@@ -141,7 +141,7 @@ for (const storage of ['available','quota','mismatch']) for (const mode of ['ret
     const box=context(['saveBookingOutcome','persistBookingOutcome','cleanOutcomeRecord','pendingOutcomeRecord','writeLocalOutcomes','quickCompleteBookingOutcome','applyAutomaticVisitOutcomes','syncPendingBookingOutcomes','completedOutcomeDraft','bookingOutcome'],{
       crypto:webcrypto,requireOutcomeWrites:()=>true,currentUser:{id:actor},sessionGeneration:1,sessionIsCurrent:()=>true,navigator:{onLine:true},
       allBookings:[{...booking,id,performer_id:actor}],$:selector=>fields[selector],isPerMinuteBooking:()=>false,bookingMinuteRate:()=>0,
-      captureBookingMetadataContext:()=>()=>true,organizationController:{getActiveOrganization:()=>active},outcomesRemoteAvailable:false,
+      captureBookingMetadataContext:()=>()=>true,organizationController:{getActiveOrganization:()=>active},outcomesRemoteAvailable:false,outcomesIncomplete:false,sessionItemsIncomplete:false,
       requireWrites:()=>true,writesAllowed:true,isScheduleBlock:()=>false,bookingSessionEnd:()=>new Date('2020-01-01'),bookingCalculatedValue:()=>1000,autoCompletePaymentMethod:()=> 'cash',bookingPolicy:{auto_complete_visits:true},
       setSyncState(){},bookingOutcomes:new Map([[id,old]]),outcomeStorageKey:()=>`outcomes-${actor}`,notify:message=>notices.push(message),
       localStorage:{setItem(_key,value){if(storage==='quota')throw new DOMException('Quota','QuotaExceededError');serialized=value;},getItem(){return storage==='mismatch'?'{}':serialized;}},

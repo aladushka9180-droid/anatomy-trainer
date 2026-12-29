@@ -23,7 +23,7 @@ const handler = source => {
   assert.ok(start > 0);
   const body = source.slice(start, source.indexOf('  if (removeDayOff)', start));
   return new (Object.getPrototypeOf(async function() {}).constructor)(
-    'remove','confirm','db','notify','saveServiceScheduleName','refreshAfterWrite','servicePublicDetails','SERVICE_IMAGE_BUCKET','currentUser',body);
+    'remove','confirm','db','notify','saveServiceScheduleName','refreshAfterWrite','servicePublicDetails','SERVICE_IMAGE_BUCKET','currentUser','sessionGeneration','sessionIsCurrent',body);
 };
 export const candidateBody = candidateSource.slice(candidateSource.indexOf("  if (remove && confirm('Удалить услугу?"),candidateSource.indexOf('  if (removeDayOff)',candidateSource.indexOf("  if (remove && confirm('Удалить услугу?")));
 const before = handler(original);
@@ -66,7 +66,7 @@ try {
       },
       storage:{from:()=>({remove:async()=>{calls.push('photo-removed');}})}
     };
-    await run({dataset:{deleteService:service}},()=>true,api,text=>messages.push(text),async()=>calls.push('short-name-removed'),async()=>calls.push('refresh'),new Map([[service,{photo_storage_path:'synthetic/photo.webp'}]]),'service-images',{id:userId});
+    await run({dataset:{deleteService:service}},()=>true,api,text=>messages.push(text),async()=>calls.push('short-name-removed'),async()=>calls.push('refresh'),new Map([[service,{photo_storage_path:'synthetic/photo.webp'}]]),'service-images',{id:userId},1,(id,g)=>id===userId&&g===1);
     return {calls,messages};
   };
   for(const [migration,relation] of relations){

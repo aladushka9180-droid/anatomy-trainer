@@ -56,3 +56,43 @@ for (const point of ['insert','rejected insert','image','upload','card','duratio
     assert.deepEqual(events,before);
   });
 }
+
+
+function photoLifecycleFixture() {
+  const map=new Map(),files={edit:[{name:'selected.png'}],create:[{name:'other.png'}]},replies=[],revoked=[];
+  for(const prefix of ['edit','create']) {
+    for(const suffix of ['', 'Preview','PreviewImage','Remove'])map.set('#'+prefix+'ServicePhoto'+suffix,{isConnected:true,dataset:{},hidden:false,checked:false,removeAttribute(k){delete this[k];}});
+    Object.defineProperties(map.get('#'+prefix+'ServicePhoto'),{files:{get:()=>files[prefix]},value:{set:value=>{assert.equal(value,'');files[prefix]=[];}}});
+  }
+  const ctx={currentUser:{id:'A'},sessionGeneration:7,$:id=>map.get(id),SERVICE_IMAGE_BUCKET:'fixture',
+    URL:{revokeObjectURL:url=>revoked.push(url),createObjectURL:file=>'blob:'+file.name},
+    db:{storage:{from:()=>({createSignedUrl:()=>new Promise(resolve=>replies.push(resolve))})}}};
+  const functions=['sessionIsCurrent','bindServicePublicCardEditor','resetServicePublicCardPhotoPreview'].map(name=>{
+    const start=provider.indexOf('function '+name+'('),end=provider.indexOf('\n}',start);
+    assert(start>=0&&end>start,name);return provider.slice(start,end+2);
+  }).join('\n');
+  runInNewContext(functions,ctx);
+  return {ctx,map,files,replies,revoked,image:map.get('#editServicePhotoPreviewImage'),input:map.get('#editServicePhoto')};
+}
+const photoTick=()=>new Promise(resolve=>setImmediate(resolve));
+test('closing a photo editor clears only its connected FileList and cancels the late preview',async()=>{
+  const f=photoLifecycleFixture();f.ctx.bindServicePublicCardEditor('edit',{photo_storage_path:'saved'});f.input.onchange();
+  f.ctx.resetServicePublicCardPhotoPreview('edit');f.ctx.resetServicePublicCardPhotoPreview('edit');
+  f.replies[0]({data:{signedUrl:'late'}});await photoTick();
+  assert.equal(f.input.isConnected,true);assert.equal(f.files.edit.length,0);assert.equal(f.files.create.length,1);
+  assert.equal(f.image.src,undefined);assert.equal(f.image.dataset.objectUrl,undefined);assert.deepEqual(f.revoked,['blob:selected.png']);
+  assert.equal(f.map.get('#editServicePhotoPreview').hidden,true);
+});
+test('a new photo binding wins over the older response while local selection and undo remain usable',async()=>{
+  const f=photoLifecycleFixture();f.ctx.bindServicePublicCardEditor('edit',{photo_storage_path:'old'});
+  f.ctx.resetServicePublicCardPhotoPreview('edit');f.ctx.bindServicePublicCardEditor('edit',{photo_storage_path:'new'});
+  f.replies[1]({data:{signedUrl:'new'}});await photoTick();f.replies[0]({data:{signedUrl:'old'}});await photoTick();assert.equal(f.image.src,'new');
+  f.files.edit=[{name:'current.png'}];f.input.onchange();const remove=f.map.get('#editServicePhotoRemove');remove.checked=true;remove.onchange();
+  assert.equal(f.map.get('#editServicePhotoPreview').hidden,true);remove.checked=false;remove.onchange();
+  assert.equal(f.image.src,'blob:current.png');assert.equal(f.files.edit.length,1);
+});
+for(const changed of ['owner','generation','detached'])test('a delayed photo URL is ignored after '+changed,async()=>{
+  const f=photoLifecycleFixture();f.ctx.bindServicePublicCardEditor('edit',{photo_storage_path:'saved'});
+  if(changed==='owner')f.ctx.currentUser={id:'B'};else if(changed==='generation')f.ctx.sessionGeneration++;else f.image.isConnected=false;
+  f.replies[0]({data:{signedUrl:'stale'}});await photoTick();assert.equal(f.image.src,undefined);
+});

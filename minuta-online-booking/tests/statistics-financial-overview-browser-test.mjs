@@ -34,6 +34,7 @@ try {
     await page.addScriptTag({ content:`
       let sessionGeneration=1, reportScopedBookingsState={status:'ready',rows:[]}, reportDataSource='own', reportPeriod='month';
       let reportPerformerFilter='all', importedBookingHistory=[], allBookings=[];
+      let outcomesIncomplete=false, sessionItemsIncomplete=false, bookingsSnapshotFromCache=false;
       let fixtureRows=[], fixtureMode='empty';
       function reportTodayIso(){return '2026-10-02';}
       function reportRange(){return {start:'2026-10-01',end:'2026-10-02',period:reportPeriod};}

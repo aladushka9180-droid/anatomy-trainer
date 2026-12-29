@@ -67,7 +67,7 @@ const script=`
   var audit=MinutaStatisticsAuditUI.create({document,
     getScope:()=>({source:reportDataSource,organization:reportOrganizationId(),session:sessionGeneration,role:reportOrganization().current_role}),
     getSegments:()=>null,getRetentionSegments,download(){}});
-  var bookingsSnapshotSavedAt='2026-09-30T08:15:00Z',bookingsSnapshotFromCache=false;
+  var bookingsSnapshotSavedAt='2026-09-30T08:15:00Z',bookingsSnapshotFromCache=false;var outcomesIncomplete=false,sessionItemsIncomplete=false;
   window.MinutaStatisticsAuditProvider={freshnessLabel:reportFreshnessLabel,refresh(){},
     team:${declaration('renderReportTeamRows',binding.replace(/^  /gm,''))},
     retention:${declaration('renderReportRetention',binding.replace(/^  /gm,''))},
