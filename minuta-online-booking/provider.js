@@ -390,6 +390,7 @@ let pendingBookingColors = new Set();
 let bookingNotes = new Map();
 let pendingBookingNotes = new Set();
 let outcomesRemoteAvailable = false;
+let outcomesIncomplete = false, sessionItemsIncomplete = false;
 let bookingPolicy = { cancel_cutoff_hours: 12, reschedule_cutoff_hours: 12, max_reschedules: 2, deposit_enabled: false, deposit_amount_rub: 0, payment_url_template: '', auto_complete_visits: false, auto_complete_payment_method: 'cash', visitor_notifications_enabled: false, booking_buffer_enabled: false, booking_buffer_minutes: 60 };
 let automaticBookingBreakSegments = new Map();
 let automaticBookingBreaksRemoteAvailable = false;
@@ -5520,7 +5521,8 @@ function renderAnalytics() {
   const range = reportRange();
   const analyticsPanel = $('[data-provider-panel="analytics"]');
   const loadState = $('#reportLoadState');
-  const scopedStatus = reportUsesScopedBookings() ? reportScopedBookingsState.status : 'ready';
+  const scopedStatus = reportUsesScopedBookings() ? reportScopedBookingsState.status
+    : outcomesIncomplete || sessionItemsIncomplete || bookingsSnapshotFromCache ? 'partial' : 'ready';
   if (analyticsPanel) {
     analyticsPanel.dataset.reportLoadState = scopedStatus;
     analyticsPanel.setAttribute('aria-busy', String(scopedStatus === 'loading'));
@@ -5528,7 +5530,8 @@ function renderAnalytics() {
   if (loadState) {
     loadState.hidden = scopedStatus === 'ready';
     loadState.className = `report-load-state is-${scopedStatus}`;
-    if (scopedStatus === 'failed') loadState.innerHTML = '<span>Не удалось обновить статистику.</span><button type="button" class="secondary-button" data-report-retry>Повторить</button>';
+    if (scopedStatus === 'partial') loadState.textContent = 'Данные визитов неполные. Обновите страницу перед сверкой итогов.';
+    else if (scopedStatus === 'failed') loadState.innerHTML = '<span>Не удалось обновить статистику.</span><button type="button" class="secondary-button" data-report-retry>Повторить</button>';
     else loadState.textContent = scopedStatus === 'loading' ? 'Обновляем статистику…' : 'Статистика ещё не загружена.';
   }
   const items = reportBookings(range);
@@ -10637,28 +10640,27 @@ function servicePublicCardEditorMarkup(prefix, details = {}) {
 }
 
 function bindServicePublicCardEditor(prefix, details = {}) {
-  const input = $(`#${prefix}ServicePhoto`);
-  const preview = $(`#${prefix}ServicePhotoPreview`);
-  const image = $(`#${prefix}ServicePhotoPreviewImage`);
-  if (input) input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file || !preview || !image) return;
-    if (image.dataset.objectUrl) URL.revokeObjectURL(image.dataset.objectUrl);
-    image.dataset.objectUrl = URL.createObjectURL(file);
-    image.src = image.dataset.objectUrl;
-    preview.hidden = false;
-    const remove = $(`#${prefix}ServicePhotoRemove`);
-    if (remove) remove.checked = false;
+  const field=k=>$('#'+prefix+'ServicePhoto'+k);
+  const input=field(''),preview=field('Preview'),image=field('PreviewImage'),remove=field('Remove');
+  if(!image||!preview)return;
+  let signed;
+  function show(){
+    const src=image.dataset.objectUrl||signed;
+    preview.hidden=!!remove?.checked||!src;
+    if(!preview.hidden)image.src=src;
+  }
+  if(input)input.onchange=()=>{
+    const file=input.files?.[0];
+    if(!file)return;
+    if(image.dataset.objectUrl)URL.revokeObjectURL(image.dataset.objectUrl);
+    image.dataset.objectUrl=URL.createObjectURL(file);
+    if(remove)remove.checked=false;
+    show();
   };
-  const removePhoto = $(`#${prefix}ServicePhotoRemove`);
-  if (removePhoto) removePhoto.onchange = event => {
-    if (!preview) return;
-    preview.hidden = event.currentTarget.checked;
-    if (!event.currentTarget.checked && image?.src) preview.hidden = false;
-  };
-  if (details.photo_storage_path && image) {
-    void db.storage.from(SERVICE_IMAGE_BUCKET).createSignedUrl(details.photo_storage_path, 900).then(({ data }) => {
-      if(data?.signedUrl&&image.isConnected&&!image.dataset.objectUrl&&!removePhoto?.checked) { image.src = data.signedUrl; preview.hidden = false; }
+  if(remove)remove.onchange=show;
+  if(details.photo_storage_path){
+    void db.storage.from(SERVICE_IMAGE_BUCKET).createSignedUrl(details.photo_storage_path,900).then(({data})=>{
+      if(image.isConnected&&data?.signedUrl){signed=data.signedUrl;show();}
     });
   }
 }
@@ -10746,7 +10748,9 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
   return true;
 }
 
+const pendingServiceEdits=new Set();
 function openServiceEditor(id) {
+  if(pendingServiceEdits.has(sessionGeneration+':'+id))return notify('Дождитесь сохранения услуги');
   const item = ownServices.find(service => service.id === id);
   if (!item) return;
   if (!servicePublicDetailsReady) {
@@ -15192,6 +15196,7 @@ async function loadBookingSessionItems() {
   const local = readLocalSessionItems(userId);
   const { data, error } = await queryAllProviderRows('booking_session_items', 'id,booking_id,position,item_kind,service_id,title,duration_minutes,price_rub,extends_duration', userId, ['booking_id','position','id'], 100000);
   if (!sessionIsCurrent(userId, generation)) return { ok:false, stale:true, optional:true };
+  sessionItemsIncomplete = !!error;
   sessionItemsRemoteAvailable = !error;
   if (error) bookingSessionItems = new Map(Object.entries(local));
   else {
@@ -15214,10 +15219,11 @@ async function loadBookingOutcomes({ deferSync = false } = {}) {
   const generation = sessionGeneration;
   if (!userId) return { ok: false, optional: true };
   let { data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,actual_duration_minutes,calculated_amount_rub,completion_source,updated_at', userId, ['booking_id']);
-  if (error) ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,completion_source,updated_at', userId, ['booking_id']));
-  if (error) ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,updated_at', userId, ['booking_id']));
+  if (error && error.code !== 'MINUTA_BOOKING_PAGE_INVALID') ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,completion_source,updated_at', userId, ['booking_id']));
+  if (error && error.code !== 'MINUTA_BOOKING_PAGE_INVALID') ({ data, error } = await queryAllProviderRows('booking_outcomes', 'booking_id,visit_status,payment_method,amount_rub,updated_at', userId, ['booking_id']));
   if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true, optional: true };
   const local = readLocalOutcomes();
+  outcomesIncomplete = !!error;
   outcomesRemoteAvailable = !error;
   if (error) bookingOutcomes = new Map(Object.entries(local));
   else {
@@ -15302,7 +15308,7 @@ async function syncPendingBookingOutcomes(userId = currentUser?.id, generation =
 }
 
 async function applyAutomaticVisitOutcomes() {
-  if (!currentUser || !writesAllowed) return 0;
+  if (!currentUser || !writesAllowed || outcomesIncomplete || sessionItemsIncomplete) return 0;
   const now = new Date();
   const items = allBookings.filter(item => {
     if (isScheduleBlock(item) || item.status === 'cancelled') return false;
@@ -16321,6 +16327,7 @@ async function handleSession(session) {
     bookingOutcomes = new Map();
     bookingSessionItems = new Map();
     sessionItemsRemoteAvailable = false;
+    outcomesIncomplete = sessionItemsIncomplete = false;
     bookingPolicy = { cancel_cutoff_hours: 12, reschedule_cutoff_hours: 12, max_reschedules: 2, deposit_enabled: false, deposit_amount_rub: 0, payment_url_template: '', auto_complete_visits: false, auto_complete_payment_method: 'cash', visitor_notifications_enabled: false, booking_buffer_enabled: false, booking_buffer_minutes: 60 };
     serverNotificationTemplates = {};
     serverNotificationMarks = {};
@@ -16895,6 +16902,10 @@ async function saveServiceForm(event,edit) {
     return fail('Проверьте название, длительность и цену.');
   if(enabled&&label.length<2)return fail('Укажите короткое название для расписания.');
   const generation=edit&&sessionGeneration;
+  const key=edit&&generation+':'+id;
+  if(edit&&pendingServiceEdits.has(key))return;
+  const controls=edit&&Array.from(form.elements||[],el=>[el,el.value,el.checked,el.files?.[0]]);
+  if(edit)pendingServiceEdits.add(key);
   const ok=edit?()=>sessionIsCurrent(owner,generation):presets.setCustomSaving(true);
   button.disabled=true;
   if(edit){form.dataset.saving='1';button.textContent='Сохраняем…';}
@@ -16914,7 +16925,7 @@ async function saveServiceForm(event,edit) {
     } catch {
       if(!ok())return;
       if(edit){
-        if(form.isConnected)fail('Не удалось подтвердить сохранение. Проверьте услугу.');
+        (form.isConnected&&!$('#bookingSheet')?.hidden?fail:notify)('Не удалось подтвердить сохранение. Проверьте услугу.');
         return;
       }
       message='Сохранение не подтверждено. Проверьте список, включая скрытые услуги. Завершите настройку в карточке.';
@@ -16927,7 +16938,10 @@ async function saveServiceForm(event,edit) {
       if((edit||enabled)&&!await saveServiceScheduleName(id,enabled,label,ok).catch(()=>false))message+=' · название не синхронизировано';
       if(!ok())return;
       if(edit){
-        if(form.isConnected)closeBookingSheet();
+        if(form.isConnected&&!$('#bookingSheet')?.hidden){
+          if(controls.some(([e,v,c,f])=>e.value!==v||e.checked!==c||e.files?.[0]!==f))message+=' · новые правки не сохранены';
+          else closeBookingSheet();
+        }
       }else{
         form.reset();
         $('#serviceDuration').value = '60';
@@ -16940,6 +16954,7 @@ async function saveServiceForm(event,edit) {
     if(!edit)presets.close();
     notify(message+(fresh===false?' · обновите страницу':''));
   } finally {
+    if(edit)pendingServiceEdits.delete(key);
     if(ok()){
       button.disabled=false;
       if(edit){delete form.dataset.saving;button.textContent='Сохранить изменения';}
@@ -18052,42 +18067,51 @@ async function loadOwnServices(options = {}) {
 }
 
 async function queryAllProviderRows(table, selection, userId, orderColumns, maxRows = 50000) {
-  const pageSize = 1000;
-  const rows = [];
-  for (let from = 0; from <= maxRows; from += pageSize) {
-    let query = db.from(table).select(selection).eq('performer_id', userId);
+  const rows = [], seen = new Set();
+  const key = table === 'booking_outcomes' ? 'booking_id' : 'id';
+  const invalid = { data:null, error:{ code:'MINUTA_BOOKING_PAGE_INVALID', message:'Неполные данные визитов' } };
+  let total;
+  while (rows.length < maxRows) {
+    const from = rows.length;
+    let query = db.from(table).select(selection, from ? {} : { count:'exact' }).eq('performer_id', userId);
     orderColumns.forEach(column => { query = query.order(column, { ascending:true }); });
-    const result = await query.range(from, from === maxRows ? from : from + pageSize - 1);
+    const result = await query.range(from, from + 999);
     if (result.error) return result;
-    if (from === maxRows) return (result.data || []).length
-      ? { data:null, error:new Error('Слишком большой объём данных для безопасной загрузки') }
-      : { data:rows, error:null };
-    rows.push(...(result.data || []));
-    if ((result.data || []).length < pageSize) return { data:rows, error:null };
+    if (!from) total = result.count;
+    const page = result.data;
+    if (!Number.isSafeInteger(total) || total > maxRows || !Array.isArray(page)
+        || page.length > 1000 || from + page.length > total || (!page.length && from < total)) return invalid;
+    for (const row of page) {
+      if (!row?.[key] || seen.has(row[key])) return invalid;
+      seen.add(row[key]);
+      rows.push(row);
+    }
+    if (rows.length === total) return { data:rows, error:null };
   }
-  return { data:null, error:new Error('Слишком большой объём данных для безопасной загрузки') };
+  return invalid;
 }
 
 async function queryAllProviderBookings(userId, selection) {
-  // Page by the immutable UUID so rescheduling or deleting a visit cannot shift the next page.
+  // Count the first page only and continue by immutable UUID, even under a smaller server cap.
   const rows = [];
-  let lastId = '';
+  let lastId = '', total;
   const invalid = message => ({ data:null, error:{ code:'MINUTA_BOOKING_PAGE_INVALID', message } });
   for (;;) {
-    const limit = rows.length === 50000 ? 1 : 1000;
-    let query = db.from('bookings').select(selection).eq('performer_id', userId).order('id', { ascending:true });
+    let query = db.from('bookings').select(selection, lastId ? {} : { count:'exact' }).eq('performer_id', userId).order('id', { ascending:true });
     if (lastId) query = query.gt('id', lastId);
-    const result = await query.range(0, limit - 1);
+    const result = await query.range(0, 999);
     if (result.error) return result;
+    if (!lastId) total = result.count;
     const page = result.data;
-    if (!Array.isArray(page) || page.length > limit) return invalid('Некорректная страница записей');
-    if (rows.length === 50000 && page.length) return invalid('Слишком большой объём данных для безопасной загрузки');
+    if (!Number.isSafeInteger(total) || total > 50000 || !Array.isArray(page)
+        || page.length > 1000 || rows.length + page.length > total || (!page.length && rows.length < total))
+      return invalid('Неполная страница записей');
     for (const row of page) {
       if (typeof row?.id !== 'string' || row.id <= lastId) return invalid('Нарушен порядок записей');
       lastId = row.id;
       rows.push(row);
     }
-    if (page.length < limit) break;
+    if (rows.length === total) break;
   }
   // Restore the journal's original date, time and UUID order only after a complete read.
   const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -18998,20 +19022,27 @@ document.addEventListener('click', async event => {
     await toggleServiceVisibility(toggle);
   }
   if (remove && confirm('Удалить услугу? Отменённые тестовые записи будут очищены.')) {
-    const id=remove.dataset.deleteService;
+    const id=remove.dataset.deleteService,user=currentUser?.id,g=sessionGeneration;
+    const ok=()=>sessionIsCurrent(user,g);
+    if(!user)return;
     const photoPath=servicePublicDetails.get(id)?.photo_storage_path||'';
     let {data,error}=await db.rpc('provider_delete_service',{p_service:id});
+    if(!ok())return;
     const fk=/update or delete on table "services" violates (RESTRICT setting of )?foreign key constraint/i.exec(error?.message);
     if(error?.code==='23001'&&fk?.[1]||error?.code==='23503'&&(fk||/organization_waitlist_requests/.test(`${error.message} ${error.details}`))){
-      const hidden=await db.from('services').update({active:false}).eq('id',id).eq('performer_id',currentUser.id).select('id,active').maybeSingle();
+      const hidden=await db.from('services').update({active:false}).eq('id',id).eq('performer_id',user).select('id,active').maybeSingle();
+      if(!ok())return;
       error=hidden.error || (hidden.data?.id===id && hidden.data.active===false ? null : new Error('service_not_archived'));
-      data='archived';
+      data='hidden_has_bookings';
     }
     if (error) notify('Не удалось удалить услугу');
+    else if(data!=='deleted'&&data!=='hidden_has_bookings')notify('Нет подтверждения. Проверьте список услуг.');
     else {
       if (data==='deleted') {
-        await saveServiceScheduleName(id,false,'');
+        await saveServiceScheduleName(id,false,'',ok);
+        if(!ok())return;
         if (photoPath) await db.storage.from(SERVICE_IMAGE_BUCKET).remove([photoPath]);
+        if(!ok())return;
       }
       notify(data==='deleted' ? 'Услуга удалена' : 'Услуга скрыта: сохранена история клиентов');
     }

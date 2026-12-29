@@ -547,12 +547,13 @@ let shown=0;
 for(const row of manual){
 const item=byRow.get(row);
 const group=archived(row)?'archive':item.active?'on':'off';
-row.hidden=!(state.filter===group||(state.filter==='all'&&group!=='archive'))
+const hide=!(state.filter===group||(state.filter==='all'&&group!=='archive'))
 ||!row.querySelector('strong').textContent.toLowerCase().includes(query);
-if(!row.hidden)shown++;
+if(row.hidden!==hide)row.hidden=hide;
+if(!hide)shown++;
 row.classList.toggle('sig-archived',archived(row));
 const grip=row.querySelector('.service-grip');
-if(grip)grip.disabled=filtered();
+if(grip&&grip.disabled!==filtered())grip.disabled=filtered();
 }
 list.nextElementSibling.hidden=shown!==0;
 panel.classList.toggle('sig-filtered',filtered());

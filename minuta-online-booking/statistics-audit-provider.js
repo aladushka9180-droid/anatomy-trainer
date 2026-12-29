@@ -658,6 +658,7 @@ async function loadReportEvents(range) {
     const snapshot = { known:false, source:'own', organizationId, masterId, bounds:{ ...bounds },
       contextToken:financialContext(selected.end), performerName:reportPerformerName(), rows:[] };
     if (contextToken && snapshot.contextToken !== contextToken) return null;
+    if (!reportUsesScopedBookings() && (outcomesIncomplete || sessionItemsIncomplete || bookingsSnapshotFromCache)) return snapshot;
     if (reportUsesScopedBookings()) {
       const state = reportScopedBookingsState;
       // Dates are in fixed positions. Rebuild the entire key, including any branch token
