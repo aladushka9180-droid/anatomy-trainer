@@ -6298,7 +6298,7 @@ function renderAutomaticNotifications() {
     const error = item.status === 'failed'
       ? `<details class="notification-preview"><summary>Причина ошибки</summary><blockquote>${escapeHtml(item.last_error_code || 'delivery_failed')}${item.last_error ? `<br>${escapeHtml(item.last_error)}` : ''}</blockquote></details>`
       : '';
-    const retry = item.status === 'failed'
+    const retry = item.status === 'failed' && !item.last_error_code?.includes('delivery_unknown')
       ? `<button class="notification-restore-button" type="button" data-retry-notification-outbox="${escapeHtml(item.id)}">Повторить</button>`
       : '';
     return `<article class="notification-card status-${escapeHtml(item.status)}">
@@ -6310,22 +6310,21 @@ function renderAutomaticNotifications() {
 }
 async function retryAutomaticNotification(id, button) {
   if (!requireWrites()) return;
-  if (!notificationOutboxRemoteAvailable || !currentUser) return;
+  if (!notificationOutboxRemoteAvailable || !currentUser || button.disabled) return;
+  const row=notificationOutbox.find(entry=>entry.id===id);
+  if(row?.status!=='failed'||row.last_error_code?.includes('delivery_unknown'))return;
   button.disabled = true;
   button.textContent = 'Ставим в очередь…';
-  const { error } = await db.rpc('retry_notification_outbox', { p_outbox: id });
-  if (error) {
+  let result;
+  try { result=await db.rpc('retry_notification_outbox', { p_outbox: id }); } catch {}
+  if (!notificationOutbox.includes(row)) return;
+  if (result?.error || result?.data!=='pending') {
     button.disabled = false;
     button.textContent = 'Повторить';
     notify('Не удалось повторить отправку');
     return;
   }
-  const item = notificationOutbox.find(entry => entry.id === id);
-  if (item) {
-    item.status = 'pending';
-    item.last_error_code = null;
-    item.last_error = null;
-  }
+  Object.assign(row,{status:'pending',last_error_code:null,last_error:null});
   renderAutomaticNotifications();
   notify('Уведомление возвращено в серверную очередь');
   await loadBookingSettings();
@@ -20016,8 +20015,8 @@ const organizationController = window.MinutaOrganization.createController({
     if ($('#dashboard')?.dataset.activeView === 'analytics') renderAnalytics();
   }
 });
-visitOrganization=()=>organizationController?.getActiveOrganization?.();
 organizationController.bind();
+visitOrganization=()=>organizationController?.getActiveOrganization?.();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
  today:businessTodayIso,render:renderBookingData,refresh:refreshAfterWrite,

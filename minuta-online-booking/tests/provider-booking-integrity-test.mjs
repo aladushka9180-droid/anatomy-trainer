@@ -354,7 +354,7 @@ test('move content puts time before optional metadata and labels the slot group'
 
 test('slot cutoff uses Samara clock, not browser timezone',()=>{
   class FixedDate extends Date { constructor(...args){super(...(args.length?args:['2026-09-08T06:10:20Z']));} }
-  const box=context(['bookingMoveTimeIsPast'],{Date:FixedDate,businessTodayIso:()=> '2026-09-08'});
+  const box=context(['visitFormat','visitWall','visitZone','bookingMoveTimeIsPast'],{visitOrganization:null,Date:FixedDate,businessTodayIso:()=> '2026-09-08'});
   assert.equal(box.bookingMoveTimeIsPast('2026-09-08','10:05'),true);
   assert.equal(box.bookingMoveTimeIsPast('2026-09-08','10:10'),true);
   assert.equal(box.bookingMoveTimeIsPast('2026-09-08','10:15'),false);

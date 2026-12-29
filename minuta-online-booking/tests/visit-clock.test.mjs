@@ -29,3 +29,20 @@ const dst=booking_date=>clock.bookingStart({booking_date,booking_time:'02:30',lo
 assert.ok(Number.isNaN(+dst('2026-03-29')));
 assert.equal(dst('2026-10-25').toISOString(),'2026-10-25T01:30:00.000Z');
 console.log('Branch switching, mixed history order, midnight, missing and repeated hours PASS');
+const window={bookingStart:clock.bookingStart};
+runInNewContext(read('client-directory.js'),{window});
+const facts=window.MinutaClientDirectory.facts({bookings:rows},()=>({visit_status:'scheduled'}),[],String,now);
+assert.equal(facts.next,clock.bookingStart(rows[2]).toISOString());
+let attempts=0;
+const failed={id:'demo',status:'failed',last_error_code:'telegram_delivery_unknown'};
+const retry=runInNewContext(part(provider,'async function retryAutomaticNotification(', 'function bookingStart(')+'retryAutomaticNotification',{
+  currentUser:{},notificationOutboxRemoteAvailable:true,notificationOutbox:[failed],requireWrites:()=>true,
+  db:{rpc:async()=>{attempts++;return {data:'pending'}}},renderAutomaticNotifications(){},notify(){},loadBookingSettings(){}
+});
+await retry(failed.id,{});
+assert.equal(attempts,0);
+failed.last_error_code='temporary_failure';
+const button={};
+await Promise.all([retry(failed.id,button),retry(failed.id,button)]);
+assert.equal(attempts,1);
+assert.equal(failed.status,'pending');
