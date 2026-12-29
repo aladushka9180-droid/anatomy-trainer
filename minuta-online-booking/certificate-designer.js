@@ -102,9 +102,18 @@
         <div class="certificate-buttons certificate-export"><button type="button" data-download disabled>Скачать PNG</button><button type="button" data-share disabled>Поделиться</button><button type="button" data-print disabled>Печать</button></div>
         </form>
         <figure class="certificate-preview">
-          <figcaption>Предпросмотр<button type="button" data-zoom aria-label="Увеличить сертификат">${icon('M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6')}</button></figcaption>
+          <figcaption><span data-preview-heading>Предпросмотр</span>
+            <button type="button" data-guide-start hidden>Три касания</button>
+            <button type="button" data-guide-back aria-label="На шаг назад" hidden>←</button>
+            <strong data-guide-step aria-live="polite" hidden></strong>
+            <button type="button" data-guide-exit aria-label="Отменить расстановку" hidden>×</button>
+            <button type="button" data-zoom aria-label="Увеличить сертификат">${icon('M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6')}</button></figcaption>
           <div class="certificate-preview-empty" data-certificate-empty>Загрузи макет, чтобы увидеть сертификат</div>
-          <div data-paper-view><div data-paper-wrap><canvas data-canvas hidden role="img" aria-label="Предпросмотр подарочного сертификата"></canvas><div data-marks></div></div></div>
+          <div data-paper-view><div data-paper-wrap><canvas data-canvas hidden role="img" aria-label="Предпросмотр подарочного сертификата"></canvas><div data-marks></div>
+            <button type="button" data-placement hidden><img alt=""><span></span></button>
+          </div></div>
+          <div data-guide-note role="status" hidden></div>
+          <div data-guide-result hidden><span>Поля расставлены</span><button type="button" data-guide-save>Сохранить макет</button></div>
           <small data-paper-caption></small>
         </figure>
       </div></div>
@@ -163,7 +172,150 @@
     }
     // The form owns all certificate data. The studio only edits the current template's layout.
     let studioSession = null, metrics = {};
+    // Keep unconfirmed taps outside the template, draft, renderer and export.
+    const fieldKeys = ['procedure','date','number'];
+    const fieldNames = ['Услуга','Дата выдачи','Номер'];
+    const surface = $('[data-placement]'), guideNote = $('[data-guide-note]');
+    let placement = null, guided = false, suggestions = {};
+    const canPlace = () => image && template && workspace && !busy && !viewing && !intent && !draftIntent;
+    function guideControls() {
+      const active = !!placement;
+      const ready = !!canPlace();
+      $('[data-guide-start]').hidden = !ready || active;
+      $('[data-preview-heading]').hidden = active;
+      $('[data-zoom]').hidden = active;
+      $('[data-paper-caption]').hidden = active;
+      $('[data-guide-result]').hidden = !guided || !ready || template.saved;
+      $('[data-paper-view]').toggleAttribute('data-placing',active);
+      surface.hidden = !active;
+      for (const key of ['step','back','exit']) $('[data-guide-'+key+']').hidden = !active;
+      if (!active) return;
+      const i = placement.steps.length, key = fieldKeys[i];
+      const label = (i+1)+' из 3 · '+fieldNames[i];
+      $('[data-guide-step]').textContent = label;
+      $('[data-guide-back]').disabled = !i;
+      surface.setAttribute('aria-label',label+'. Укажи место на бланке. Стрелки для перемещения, Enter для выбора.');
+      surface.firstElementChild.src = image.src;
+      const hint = placement.cursor || placement.hints[key];
+      const pins = surface.lastElementChild;
+      pins.replaceChildren();
+      for (const [j,point] of [...placement.steps,hint].entries()) {
+        if (!point) continue;
+        const mark = document.createElement('i');
+        mark.dataset.stepLabel = String(j+1);
+        mark.toggleAttribute('data-hint',j===i);
+        mark.style.left = point.x*100+'%';
+        mark.style.top = point.y*100+'%';
+        mark.style.width = point.width*100+'%';
+        pins.append(mark);
+      }
+      guideNote.hidden = false;
+      guideNote.textContent = hint ? 'Нажми на подсказку или выбери другое место' : 'Нажми там, где будет центр строки';
+    }
+    function stopPlacement() {
+      placement = null;
+      surface.firstElementChild.removeAttribute('src');
+      surface.lastElementChild.replaceChildren();
+      guideNote.hidden = true;
+      guideControls();
+    }
+    function startPlacement(hints) {
+      if (!canPlace() || $('[data-panel="create"]').hidden) return;
+      placement = {steps:[], hints, cursor:null};
+      $('[data-template-settings]').open = false;
+      $('[data-design]').inert = true;
+      $('[data-marks]').inert = true;
+      guideControls();
+      surface.focus({preventScroll:true});
+      surface.closest('figure').scrollIntoView({block:'center',behavior:'instant'});
+    }
+    function leavePlacement() {
+      stopPlacement();
+      studioControls();
+      $('[data-guide-start]').focus({preventScroll:true});
+    }
+    function placePoint(x,y) {
+      if (!placement || !canPlace() || $('[data-panel="create"]').hidden) return;
+      const i = placement.steps.length, key = fieldKeys[i];
+      const old = template.layout[key], hint = placement.hints[key];
+      const rect = surface.getBoundingClientRect();
+      const snap = hint && !placement.cursor && Math.abs(y-hint.y)*rect.height<=17 &&
+        Math.abs(x-hint.x)*rect.width<=Math.min(26, hint.width*rect.width/2);
+      const point = {...old};
+      if (snap) Object.assign(point,{x:hint.x,y:hint.y,width:hint.width});
+      else {
+        point.x = Math.max(.04,Math.min(.96,x));
+        point.y = Math.min(.975, Math.max(.03, old.size*1.15,y));
+        point.width = Math.min(old.width,1.96*Math.min(point.x,1-point.x));
+      }
+      // Adjacent short fields may share a row even when the default boxes overlap.
+      const steps = placement.steps.map(p=>({...p}));
+      for (const [j,other] of steps.entries()) {
+        if (Math.abs(other.y-point.y)>=Math.max(other.size,point.size)) continue;
+        const room = Math.abs(other.x-point.x)*2-.015;
+        if (room>=other.width+point.width) continue;
+        const limit = (field,index) => Math.min(field.width,Math.max(.05,
+          field.size*image.height/image.width*[12,5.5,4][index]));
+        const left = limit(other,j), right = limit(point,i);
+        if (room<left+right) {
+          guideNote.textContent = 'Поля пересекаются. Выбери свободное место.';
+          return;
+        }
+        other.width = Math.min(other.width,Math.max(left,room*.55),room-right);
+        point.width = Math.min(point.width,room-other.width);
+      }
+      placement.steps = [...steps,point];
+      placement.cursor = null;
+      if (i<2) { guideControls(); return; }
+      const next = Object.fromEntries(fieldKeys.map((k,j)=>[k,placement.steps[j]]));
+      draftTemplate();
+      template.layout = next;
+      guided = true;
+      suggestions = {};
+      stopPlacement();
+      fieldInputs();
+      $('[data-issue]').disabled = true;
+      message('Проверь поля. Для точной настройки перетащи рамку.');
+      void preview();
+      $('[data-guide-save]').focus({preventScroll:true});
+    }
+    $('[data-guide-start]').addEventListener('click',()=>startPlacement(guided || template?.saved ? template.layout : suggestions));
+    $('[data-guide-exit]').addEventListener('click',leavePlacement);
+    $('[data-guide-back]').addEventListener('click',()=>{
+      if (!placement) return;
+      placement.steps.pop(); placement.cursor = null; guideControls();
+      surface.focus({preventScroll:true});
+    });
+    $('[data-guide-save]').addEventListener('click',saveTemplate);
+    surface.addEventListener('click',event=>{
+      if (!placement) return;
+      const key = fieldKeys[placement.steps.length];
+      if (!event.detail) {
+        const p = placement.cursor || placement.hints[key] || template.layout[key];
+        placePoint(p.x,p.y);
+      } else {
+        const box = surface.getBoundingClientRect();
+        placePoint((event.clientX-box.left)/box.width,(event.clientY-box.top)/box.height);
+      }
+    });
+    surface.addEventListener('keydown',event=>{
+      if (!placement) return;
+      if (event.key==='Escape') { leavePlacement(); return; }
+      const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      const key = fieldKeys[placement.steps.length], p = placement.cursor || placement.hints[key] || template.layout[key];
+      const step = event.shiftKey ? .05 : .005;
+      const x = Math.max(.04,Math.min(.96,p.x+step*delta[0]));
+      placement.cursor = {x,y:Math.max(.03,Math.min(.975,p.y+step*delta[1])),width:Math.min(p.width,1.96*Math.min(x,1-x))};
+      guideControls();
+    });
+    $('[data-template-settings]').addEventListener('toggle',()=>{
+      if (placement && $('[data-template-settings]').open) leavePlacement();
+    });
     function closeStudio() {
+      guided = false; suggestions = {};
+      stopPlacement();
       studioSession?.abort();
       studioSession = null;
       metrics = {};
@@ -186,10 +338,11 @@
       $('[data-studio-save]').disabled = !writable;
       if (studioSession && (studioSession.image !== image || viewing || !workspace)) closeStudio();
       if (image) $('[data-paper-view]').style.setProperty('--ratio',image.width/image.height);
+      guideControls();
       if (!image || !workspace || viewing) return;
       if (!studioSession && !intent && !draftIntent) void mountStudio();
-      $('[data-design]').inert = !writable;
-      $('[data-marks]').inert = !writable;
+      $('[data-design]').inert = !writable || !!placement;
+      $('[data-marks]').inert = !writable || !!placement;
     }
     async function mountStudio() {
       const session = new AbortController(), scope = capture(), original = template;
@@ -272,6 +425,7 @@
       input.dispatchEvent(new Event('input',{bubbles:true}));
     });
     function lock(value) {
+      if (value && placement) stopPlacement();
       busy = value;
       $('[data-form]').querySelectorAll('input,select,textarea,button').forEach(node => { node.disabled = value || viewing || Boolean(intent) || Boolean(draftIntent); });
       studioControls();
@@ -477,20 +631,22 @@
         $('[data-issue]').disabled = true; message('Макет загружен. Проверь места для текста и сохрани настройки.'); await preview();uploaded=true;
       } catch (reason) { if (current(scope)) fail(reason); }
       finally{if(current(scope))lock(false);}
-      if(uploaded&&current(scope))await detectLayout();
+      if(uploaded&&current(scope))await detectLayout(upload instanceof File);
     }
     function cancelDetection(){
       ++detectionRevision;detectionJob?.cancel();detectionJob=null;
       if(detecting){detecting=false;$('[data-cancel-detect]').hidden=true;lock(false);}
     }
-    async function detectLayout(){
+    async function detectLayout(guide=false){
       if(busy||viewing||intent||!image||!template)return;
       const scope=capture(),ticket=++detectionRevision;
+      suggestions={}; guided=false;
       detecting=true;lock(true);$('[data-cancel-detect]').hidden=false;$('[data-detection]').textContent='Определяем места для текста…';
       try{
         const D=await loadDetector();if(!current(scope)||ticket!==detectionRevision)return;
         detectionJob=D.createJob(image);const fields=await detectionJob.promise;
         if(!current(scope)||ticket!==detectionRevision)return;
+        suggestions=fields;
         const names={procedure:'процедура',date:'дата выдачи',number:'номер'},found=Object.keys(fields);
         if(found.length){draftTemplate();for(const key of found)template.layout[key]={...template.layout[key],...fields[key]};template.saved=false;fieldInputs();}
         const missing=Object.keys(names).filter(key=>!fields[key]);
@@ -498,9 +654,13 @@
           `Найдено полей: ${found.length} из 3. Укажи вручную: ${missing.map(key=>names[key]).join(', ')}.`;
         await preview();
       }catch(reason){if(current(scope)&&ticket===detectionRevision)$('[data-detection]').textContent='Не удалось определить места. Выбери поле и нажми на макет или задай координаты вручную.';}
-      finally{if(current(scope)&&ticket===detectionRevision){detectionJob=null;detecting=false;$('[data-cancel-detect]').hidden=true;lock(false);}}
+      finally{if(current(scope)&&ticket===detectionRevision){
+        detectionJob=null;detecting=false;$('[data-cancel-detect]').hidden=true;lock(false);
+        if(guide===true)startPlacement(suggestions);
+      }}
     }
     async function saveTemplate() {
+      if (placement) { surface.focus(); return; }
       if (busy || viewing || intent || !template || !writesAllowed()) return;
       const scope = capture(); lock(true); clearError();
       try {
@@ -530,7 +690,9 @@
       intent=next;
     }
     async function issue(event) {
-      event.preventDefault(); if (busy || viewing || draftIntent || !writesAllowed()) return;
+      event.preventDefault();
+      if (placement) { surface.focus(); return; }
+      if (busy || viewing || draftIntent || !writesAllowed()) return;
       const scope = capture(); clearError();
       // Legacy pending requests may already have committed. An authorization denial cannot disprove that.
       let previouslyDispatched=true, ownsLock=false;
@@ -653,6 +815,7 @@
       return {manual_expiry:manualExpiry,form:Object.fromEntries(draftFields.map(key=>[key,$(`[data-${key}]`).value])),template:template?structuredClone(template):null,client:selectedClient?{phone:selectedClient.phone,name:selectedClient.name,account_id:selectedClient.account_id||null}:null,copy_validity:copyValidity?structuredClone(copyValidity):null};
     }
     async function saveDraft() {
+      if (placement) { surface.focus(); return; }
       if (busy||viewing||intent||!writesAllowed()||!repository.saveDraft)return;
       const scope=capture(); clearError(); lock(true);
       try {
@@ -728,7 +891,7 @@
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
-      if (name !== 'create') enlarged.close();
+      if (name !== 'create') { enlarged.close(); if (placement) leavePlacement(); }
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
       root.querySelectorAll('[data-tab]').forEach(node => node.setAttribute('aria-selected', String(node.dataset.tab === name)));
       if (name === 'history') history(false);

@@ -357,7 +357,21 @@ assert.match(provider, /preparePortfolioImage/, 'Фотографии портф
 assert.match(provider, /canvas\.toBlob\(resolve, 'image\/webp'/, 'Фотографии портфолио не преобразуются в WebP без EXIF');
 assert.match(provider, /reorder_portfolio_items/, 'Порядок портфолио не синхронизируется с сервером');
 assert.match(provider, /data-portfolio-card/, 'Карточки портфолио нельзя перетаскивать на ПК');
-assert.match(provider, /data-portfolio-move="up"/, 'Для мобильного нет кнопок изменения порядка портфолио');
+const portfolioActionStart = provider.indexOf('function portfolioActionMarkup(');
+const portfolioActionEnd = provider.indexOf('function positionPortfolioActionDialog(', portfolioActionStart);
+assert.ok(portfolioActionStart >= 0 && portfolioActionEnd > portfolioActionStart, 'Не найдена разметка действий портфолио');
+const portfolioActions = {
+  portfolioItems: [{ id: 'first' }, { id: 'middle' }, { id: 'last' }],
+  escapeHtml: value => value,
+  uiIcon: () => '',
+};
+vm.runInNewContext(provider.slice(portfolioActionStart, portfolioActionEnd), portfolioActions);
+for (const [index, item] of portfolioActions.portfolioItems.entries()) {
+  const markup = portfolioActions.portfolioActionMarkup(item);
+  assert.equal(markup.includes('data-portfolio-move="up"'), index > 0, 'Кнопка перемещения вверх не соответствует позиции работы');
+  assert.equal(markup.includes('data-portfolio-move="down"'), index < 2, 'Кнопка перемещения вниз не соответствует позиции работы');
+  assert.ok(markup.includes('data-portfolio-id="' + item.id + '"'), 'Действия портфолио потеряли идентификатор работы');
+}
 assert.match(provider, /consent_confirmed_at/, 'Согласие клиента не сохраняется для портфолио');
 assert.match(provider, /data-create-booking-at/, 'Клик по свободному месту расписания не создаёт запись');
 assert.match(provider, /id="bookingSheetNoteForm"/, 'Заметка о клиенте недоступна из основной карточки записи');

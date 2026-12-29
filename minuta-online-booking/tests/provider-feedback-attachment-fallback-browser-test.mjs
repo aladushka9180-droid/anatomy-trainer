@@ -18,6 +18,16 @@ const dialog = html.slice(dialogStart, dialogEnd);
 const browser = await chromium.launch({ headless:true });
 const page = await browser.newPage({ viewport:{ width:390, height:844 } });
 
+let acceptWithoutPhoto = true;
+let prompts = 0;
+page.on('dialog', async dialog => {
+  prompts++;
+  assert.equal(dialog.type(), 'confirm');
+  assert.match(dialog.message(), /Отправить только текст/);
+  if (acceptWithoutPhoto) await dialog.accept();
+  else await dialog.dismiss();
+});
+
 async function setup(mode) {
   await page.setContent(`<!doctype html><html lang="ru"><head><link href="https://fixture.invalid/styles.css?v=test"></head><body><button id="open" data-open-product-feedback hidden>Обратная связь</button>${dialog}</body></html>`);
   await page.addStyleTag({ content:styles });
@@ -69,6 +79,15 @@ async function attachAndSubmit() {
 }
 
 try {
+  acceptWithoutPhoto = false;
+  await setup('upload-fails');
+  await attachAndSubmit();
+  await page.locator('#productFeedbackError').waitFor({ state:'visible' });
+  assert.equal(await page.evaluate(() => window.effects.creates.length), 0);
+  assert.ok(await page.locator('#productFeedbackMessage').inputValue());
+  assert.equal(prompts, 1);
+
+  acceptWithoutPhoto = true;
   await setup('upload-fails');
   await attachAndSubmit();
   await page.locator('#productFeedbackSuccess').waitFor({ state:'visible' });
@@ -106,7 +125,8 @@ try {
   await attachAndSubmit();
   await page.locator('#productFeedbackError').waitFor({ state:'visible' });
   effects = await page.evaluate(() => window.effects);
-  assert.equal(effects.creates.length, 2);
+  assert.equal(effects.creates.length, 1, 'unrelated rejection never retries the text');
+  assert.equal(prompts, 3);
   assert.equal(effects.removes.length, 1, 'definitive rejection cleans the uploaded image');
   assert.match(await page.locator('#productFeedbackError').innerText(), /сервер отклонил данные/i);
 

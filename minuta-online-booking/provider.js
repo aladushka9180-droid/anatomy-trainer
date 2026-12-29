@@ -429,7 +429,7 @@ let serviceDurationDefaults = {};
 let serviceScheduleNames = {};
 let serviceScheduleNamesUpdatedAt = 0;
 let serviceScheduleNamesPending = false;
-let portfolioItems = [];
+let portfolioItems = [], portfolioLoadRevision = 0;
 let providerReviews = [];
 let providerReviewsState = 'idle';
 let portfolioRemoteAvailable = false;
@@ -2210,10 +2210,11 @@ async function saveServiceDefaultDuration(serviceId,duration,ok=()=>true) {
   serviceDurationDefaults[String(serviceId)] = normalizePerMinuteDuration(duration, 60);
   try { localStorage.setItem(serviceDurationDefaultsStorageKey(), JSON.stringify(serviceDurationDefaults)); } catch {}
   if (!navigator.onLine) return false;
-  const snapshot = { version:1, values:serviceDurationDefaults, updated_at:Date.now() };
+  const snapshot = { version:1, values:{...serviceDurationDefaults}, updated_at:Date.now() };
   const { data, error } = await db.auth.updateUser({ data:{ provider_service_duration_defaults:snapshot } });
-  if (ok() && data?.user) currentUser = data.user;
-  return !error;
+  if(!ok()||error||!data?.user||data.user.id!==currentUser?.id)return false;
+  currentUser=data.user;
+  return true;
 }
 function normalizeServiceScheduleNames(value = {}) {
   const source = value?.values && typeof value.values === 'object' ? value.values : value;
@@ -2290,8 +2291,8 @@ async function syncServiceScheduleNames(ok=()=>true) {
   const snapshot = { version:1, values:serviceScheduleNames, updated_at:serviceScheduleNamesUpdatedAt };
   const { data, error } = await db.auth.updateUser({ data:{ provider_service_schedule_names:snapshot } });
   if (!ok() || currentUser?.id !== userId) return false;
-  if (data?.user) currentUser = data.user;
-  if (error) return false;
+  if(error||data?.user?.id!==userId)return false;
+  currentUser=data.user;
   if (serviceScheduleNamesUpdatedAt === snapshot.updated_at && JSON.stringify(serviceScheduleNames) === JSON.stringify(snapshot.values)) {
     serviceScheduleNamesPending = false;
     persistLocalServiceScheduleNames(userId);
@@ -6857,6 +6858,12 @@ function buildProviderClientUrl(organization = null) {
   }
   return url;
 }
+function masterBookingUrl(organization, userId) {
+  if (!organization?.public_booking_enabled || !organization.public_slug || !userId) return '';
+  const url = buildProviderClientUrl(organization);
+  url.searchParams.set('provider', userId);
+  return url.href;
+}
 function updateProviderClientLinks(organization = null) {
   const url = buildProviderClientUrl(organization);
   $$('.provider-client-link').forEach(link => { link.href = url.href; });
@@ -7093,6 +7100,7 @@ async function saveClientAppearanceSettings(event) {
   await enqueueClientAppearanceServerSave(organization,stored);
 }
 window.addEventListener('online', () => {
+  if ($('#clientAppearanceSettingsCard')?.dataset.legacyClientEditor === 'retired') return;
   const organization = organizationController?.getActiveOrganization?.() || null;
   const pending = organization?.id ? readLocalClientPageSettings(organization.id) : null;
   if (organization?.current_role === 'owner' && pending && pending.sync_status !== 'confirmed') {
@@ -7521,6 +7529,7 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   if (focusHeading) focusProviderViewHeading(view);
 }
 let scheduleScroll = null;
+let feedbackMobileReturn = null;
 function scheduleReturnTop(previous, next, navigation) {
   if (previous !== 'bookings' && next !== 'bookings') return 0;
   const saved = scheduleScroll;
@@ -7548,6 +7557,24 @@ function setProviderView(view, { historyMode = 'push', focusHeading = true, retu
   const previousView = currentPanel?.dataset.providerPanel;
   const changed = previousView !== nextView;
   const returnTop = scheduleReturnTop(previousView, nextView, returnToSchedule);
+  // The mobile sheet fixes the body before pushState, so Back may restore zero.
+  if (changed) {
+    const saved = feedbackMobileReturn;
+    feedbackMobileReturn = null;
+    if (providerSectionMobileQuery.matches && (nextView === 'feedback-inbox' || previousView === 'feedback-inbox')) {
+      const context = () => [sessionGeneration, currentUser?.id, organizationController?.getActiveOrganization?.()?.id, innerWidth];
+      if (replacedMobileMore && historyMode === 'push' && providerMobileMoreScrollTop > 0) {
+        feedbackMobileReturn = { from:previousView, to:nextView, top:providerMobileMoreScrollTop, context:context() };
+      } else if (historyMode === 'none' && returnToSchedule && saved?.from === nextView && saved.to === previousView) {
+        requestAnimationFrame(() => {
+          if ($('#dashboard').dataset.activeView !== nextView || providerMobileMoreIsOpen()) return;
+          if (context().every((value, index) => value === saved.context[index])) {
+            window.scrollTo({ top:saved.top, left:0, behavior:'instant' });
+          }
+        });
+      }
+    }
+  }
   const update = () => setProviderViewImmediate(nextView, focusHeading && changed, returnTop);
   if (changed || effectiveHistoryMode === 'replace' || providerViewFromLocation() !== nextView) syncProviderViewHistory(nextView, effectiveHistoryMode);
   if (previousView && changed && !$('#dashboard').hidden) {
@@ -10593,7 +10620,7 @@ function bindServicePublicCardEditor(prefix, details = {}) {
   };
   if (details.photo_storage_path && image) {
     void db.storage.from(SERVICE_IMAGE_BUCKET).createSignedUrl(details.photo_storage_path, 900).then(({ data }) => {
-      if (data?.signedUrl && image.isConnected) { image.src = data.signedUrl; preview.hidden = false; }
+      if(data?.signedUrl&&image.isConnected&&!image.dataset.objectUrl&&!removePhoto?.checked) { image.src = data.signedUrl; preview.hidden = false; }
     });
   }
 }
@@ -10638,7 +10665,7 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
   let photoWidth = fields.removePhoto ? null : (existing.photo_width || null);
   let photoHeight = fields.removePhoto ? null : (existing.photo_height || null);
   let uploadedPath = '';
-  if (fields.file) {
+  if (fields.file&&!fields.removePhoto) {
     const prepared = await prepareServiceImage(fields.file);
     if(!ok())return;
     uploadedPath = `${currentUser.id}/services/${serviceId}/${createPortfolioPhotoId()}.webp`;
@@ -10659,7 +10686,8 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
       db.from('services').select('name,duration_minutes,price_rub,active').eq('id',serviceId).eq('performer_id',currentUser.id).maybeSingle()
     ]);
     if(!ok())return;
-    const reconciled = detailsCheck.data?.[0] || {};
+    if(detailsCheck.error||!Array.isArray(detailsCheck.data))throw result.error;
+    const reconciled=detailsCheck.data[0]||{};
     const detailSaved = (reconciled.short_description || '') === fields.shortDescription
       && JSON.stringify(reconciled.highlights || []) === JSON.stringify(fields.highlights)
       && (reconciled.important_note || '') === fields.importantNote
@@ -10674,7 +10702,8 @@ async function persistServiceWithPublicCard({ serviceId,name,duration,price,acti
     }
     result.data = { saved:true,retired_path:existing.photo_storage_path && existing.photo_storage_path !== photoPath ? existing.photo_storage_path : '' };
   }
-  const retiredPath = result.data?.retired_path || '';
+  if(result.data?.saved!==true)throw Error('service_save_unconfirmed');
+  const retiredPath = result.data.retired_path || '';
   if (retiredPath && retiredPath !== photoPath) await db.storage.from(SERVICE_IMAGE_BUCKET).remove([retiredPath]);
   return true;
 }
@@ -10710,43 +10739,7 @@ function openServiceEditor(id) {
   setTimeout(() => $('#editServiceName')?.focus(), 0);
 }
 
-async function saveServiceChanges(event) {
-  event.preventDefault();
-  if (!requireWrites()) return;
-  clearFormError('#serviceEditError');
-  const id = event.currentTarget.dataset.serviceId;
-  const name = $('#editServiceName').value.trim();
-  const duration = Number($('#editServiceDuration').value);
-  const defaultDuration = normalizePerMinuteDuration($('#editServiceDefaultDuration')?.value, serviceDefaultDuration(id));
-  const price = Number($('#editServicePrice').value);
-  const active = $('#editServiceActive').checked;
-  const scheduleNameEnabled = $('#editServiceScheduleNameEnabled')?.checked === true;
-  const scheduleName = $('#editServiceScheduleName')?.value.trim() || '';
-  if (name.length < 2 || !Number.isFinite(duration) || duration < 1 || duration > 480 || !Number.isFinite(price) || price < 0) {
-    showFormError('#serviceEditError', 'Проверьте название, длительность и цену.');
-    return;
-  }
-  if (scheduleNameEnabled && scheduleName.length < 2) {
-    showFormError('#serviceEditError', 'Укажите короткое название для расписания.');
-    return;
-  }
-  const button = event.submitter;
-  button.disabled = true;
-  button.textContent = 'Сохраняем…';
-  try {
-    await persistServiceWithPublicCard({ serviceId:id,name,duration,price,active,prefix:'edit',existing:servicePublicDetails.get(id) || {} });
-  } catch {
-    button.disabled = false;
-    button.textContent = 'Сохранить изменения';
-    showFormError('#serviceEditError', 'Не удалось сохранить услугу и карточку. Проверьте фото и попробуйте ещё раз.');
-    return;
-  }
-  if (duration === 1) await saveServiceDefaultDuration(id, defaultDuration);
-  const scheduleNameSynced = await saveServiceScheduleName(id, scheduleNameEnabled, scheduleName);
-  closeBookingSheet();
-  await refreshAfterWrite();
-  notify(scheduleNameSynced ? 'Услуга обновлена' : 'Услуга обновлена · короткое название синхронизируется');
-}
+async function saveServiceChanges(event) { return saveServiceForm(event,true); }
 
 async function loadBookingEditSlots(id, preserveCurrent = false) {
   const form = $('#bookingEditForm');
@@ -16821,57 +16814,82 @@ function prepareServiceCreator() {
 }
 
 async function addService(event) {
+  return saveServiceForm(event,false);
+}
+async function saveServiceForm(event,edit) {
   event.preventDefault();
   const presets=window.MinutaServicePresets;
-  if (!requireWrites() || !presets || presets.isCustomSaving()) return;
-  clearFormError('#serviceError');
-  if ($('#serviceForm').dataset.ownerId !== currentUser?.id) {
-    showFormError('#serviceError', 'Аккаунт изменился. Закройте окно и откройте добавление заново.');
-    return;
-  }
-  const name = $('#serviceName').value.trim();
-  const price = Number($('#servicePrice').value);
-  const duration = Number($('#serviceDuration').value);
-  const defaultDuration = normalizePerMinuteDuration($('#serviceDefaultDuration')?.value, 60);
-  const useShortName = $('#createServiceScheduleNameEnabled')?.checked === true;
-  const scheduleName = $('#createServiceScheduleName')?.value.trim() || '';
-  if (name.length < 2 || !Number.isFinite(duration) || duration < 1 || duration > 480 || !Number.isFinite(price) || price < 0) {
-    showFormError('#serviceError', 'Укажите название, длительность и корректную цену.');
-    return;
-  }
-  if (useShortName && scheduleName.length < 2) {
-    showFormError('#serviceError', 'Укажите короткое название для расписания.');
-    return;
-  }
-  const button = event.submitter;
-  button.disabled = true;
-  const ok=presets.setCustomSaving(true);
+  if(!requireWrites()||(!edit&&(!presets||presets.isCustomSaving())))return;
+  const form=edit?event.currentTarget:$('#serviceForm');
+  const button=event.submitter||(edit?form.querySelector('[type=submit]'):$('button[form=serviceForm][type=submit]'));
+  if(!button||button.disabled||(edit&&form.dataset.saving))return;
+  const errorId=edit?'#serviceEditError':'#serviceError';
+  const fail=message=>showFormError(errorId,message);
+  clearFormError(errorId);
+  const owner=currentUser?.id;
+  if(!owner)return;
+  if(!edit&&form.dataset.ownerId!==owner)return fail('Аккаунт изменился. Откройте добавление заново.');
+  const prefix=edit?'edit':'create';
+  const field=k=>$((edit?'#editService':'#service')+k);
+  let id=edit&&form.dataset.serviceId;
+  const name=field('Name').value.trim(),price=Number(field('Price').value),duration=Number(field('Duration').value);
+  const minutes=normalizePerMinuteDuration(field('DefaultDuration')?.value,edit?serviceDefaultDuration(id):60);
+  const short='#'+prefix+'ServiceScheduleName';
+  const enabled=$(short+'Enabled')?.checked===true,label=$(short)?.value.trim()||'';
+  if(name.length<2||!Number.isFinite(duration)||duration<1||duration>480||!Number.isFinite(price)||price<0)
+    return fail('Проверьте название, длительность и цену.');
+  if(enabled&&label.length<2)return fail('Укажите короткое название для расписания.');
+  const generation=edit&&sessionGeneration;
+  const ok=edit?()=>sessionIsCurrent(owner,generation):presets.setCustomSaving(true);
+  button.disabled=true;
+  if(edit){form.dataset.saving='1';button.textContent='Сохраняем…';}
   try {
-    const {data:createdService,error}=await db.from('services').insert({ performer_id: currentUser.id, name, price_rub: Math.round(price), duration_minutes: duration, active: true }).select('id').single();
-    if(!ok())return;
-    if (error) return showFormError('#serviceError', serviceCreateErrorMessage(error));
+    let message=edit?'Услуга обновлена':'Услуга добавлена';
     try {
-      await persistServiceWithPublicCard({ serviceId:createdService.id,name,duration,price,active:true,prefix:'create',ok });
+      if(!edit){
+        // Publish only with the confirmed public card. Never delete on lost acknowledgement.
+        const {data,error}=await db.from('services').insert({performer_id:owner,name,price_rub:Math.round(price),duration_minutes:duration,active:false}).select('id').single();
+        if(!ok())return;
+        if(error&&(/^(22|23|42)/.test(error.code)||error.message==='duplicate_service_name'))
+          return showFormError('#serviceError', serviceCreateErrorMessage(error));
+        if(error||!data?.id)throw error;
+        id=data.id;
+      }
+      await persistServiceWithPublicCard({serviceId:id,name,duration,price,active:!edit||field('Active').checked,prefix,existing:edit?servicePublicDetails.get(id):undefined,ok});
     } catch {
       if(!ok())return;
-      await db.from('services').delete().eq('id', createdService.id).eq('performer_id', currentUser.id);
-      if(ok())showFormError('#serviceError', 'Не удалось сохранить карточку услуги. Проверьте фото и попробуйте ещё раз.');
-      return;
+      if(edit){
+        if(form.isConnected)fail('Не удалось подтвердить сохранение. Проверьте услугу.');
+        return;
+      }
+      message='Сохранение не подтверждено. Проверьте список, включая скрытые услуги. Завершите настройку в карточке.';
+      id=null;
     }
     if(!ok())return;
-    if (duration === 1 && createdService?.id) await saveServiceDefaultDuration(createdService.id,defaultDuration,ok);
+    if(id){
+      if(duration===1&&!await saveServiceDefaultDuration(id,minutes,ok).catch(()=>false))message+=' · длительность не синхронизирована';
+      if(!ok())return;
+      if((edit||enabled)&&!await saveServiceScheduleName(id,enabled,label,ok).catch(()=>false))message+=' · название не синхронизировано';
+      if(!ok())return;
+      if(edit){
+        if(form.isConnected)closeBookingSheet();
+      }else{
+        form.reset();
+        $('#serviceDuration').value = '60';
+        $('#serviceDefaultDuration').value = '60';
+        updateServiceDefaultDurationField('#serviceDuration', '#serviceDefaultDurationField', '#serviceDefaultDuration');
+      }
+    }
+    const fresh=await refreshAfterWrite().catch(()=>false);
     if(!ok())return;
-    const synced = createdService?.id && useShortName ? await saveServiceScheduleName(createdService.id,true,scheduleName,ok) : true;
-    if(!ok())return;
-    event.target.reset();
-    $('#serviceDuration').value = '60';
-    $('#serviceDefaultDuration').value = '60';
-    updateServiceDefaultDurationField('#serviceDuration', '#serviceDefaultDurationField', '#serviceDefaultDuration');
-    presets.close();
-    notify(synced ? 'Услуга добавлена' : 'Услуга добавлена · короткое название синхронизируется');
-    await refreshAfterWrite();
+    if(!edit)presets.close();
+    notify(message+(fresh===false?' · обновите страницу':''));
   } finally {
-    if(ok()){button.disabled=false;presets.setCustomSaving(false);}
+    if(ok()){
+      button.disabled=false;
+      if(edit){delete form.dataset.saving;button.textContent='Сохранить изменения';}
+      else presets.setCustomSaving(false);
+    }
   }
 }
 
@@ -17398,9 +17416,12 @@ await refreshAfterWrite();
 }
 
 function portfolioPhoto(item, type) { return (item.photos || []).find(photo => photo.photo_type === type); }
-function portfolioCountLabel(value, one, few, many) { const number = Math.abs(Number(value)); return number % 10 === 1 && number % 100 !== 11 ? one : number % 10 >= 2 && number % 10 <= 4 && (number % 100 < 12 || number % 100 > 14) ? few : many; }
-function portfolioSessionWord(value) { const number = Math.abs(Number(value)); return number % 10 === 1 && number % 100 !== 11 ? 'сеанс' : number % 10 >= 2 && number % 10 <= 4 && (number % 100 < 12 || number % 100 > 14) ? 'сеанса' : 'сеансов'; }
-function portfolioAfterSessionWord(value) { const number = Math.abs(Number(value)); return number % 10 === 1 && number % 100 !== 11 ? 'сеанса' : 'сеансов'; }
+function portfolioCountLabel(value, one, few, many) {
+  const n = Math.abs(value) % 100, d = n % 10;
+  return n >= 11 && n <= 14 ? many : d === 1 ? one : d >= 2 && d <= 4 ? few : many;
+}
+function portfolioSessionWord(n) { return portfolioCountLabel(n, 'сеанс', 'сеанса', 'сеансов'); }
+function portfolioAfterSessionWord(n) { return portfolioCountLabel(n, 'сеанса', 'сеансов', 'сеансов'); }
 function portfolioAfterLabel(item) { return item.session_count ? `После ${item.session_count} ${portfolioAfterSessionWord(item.session_count)}` : 'После'; }
 function portfolioPhotoMarkup(item, type) {
   const photo = portfolioPhoto(item, type);
@@ -17409,13 +17430,24 @@ function portfolioPhotoMarkup(item, type) {
   return `<figure class="portfolio-photo"><img src="${escapeHtml(photo.signed_url)}" alt="${escapeHtml(photo.alt_text || `${item.procedure_name} — ${label.toLowerCase()}`)}" loading="lazy"><span>${label}</span></figure>`;
 }
 
-function renderPortfolio() {
+function renderPortfolio(changed) {
   const list = $('#portfolioManageList');
   if (!list) return;
   if ($('#portfolioActionDialog')?.open) closePortfolioActions({ restoreFocus:false });
-  const publishedCount = portfolioItems.filter(item => item.published).length;
-  $('#portfolioCount').textContent = `${portfolioItems.length} ${portfolioCountLabel(portfolioItems.length, 'работа', 'работы', 'работ')}`;
-  if ($('#portfolioBadge')) $('#portfolioBadge').textContent = String(portfolioItems.length);
+  const n = portfolioItems.length;
+  const count = n + ' ' + portfolioCountLabel(n, 'работа', 'работы', 'работ');
+  if (n && portfolioRemoteAvailable) {
+    $('#portfolioOrderStatus').textContent = count + ', опубликовано ' + portfolioItems.filter(i => i.published).length;
+    const card = changed && list.children[portfolioItems.indexOf(changed)];
+    const status = card && card.dataset.portfolioCard === changed.id && card.querySelector('.portfolio-card-status');
+    if (status) {
+      status.classList.toggle('published', changed.published);
+      status.innerHTML = changed.published ? uiIcon('check') + 'Опубликовано' : uiIcon('edit') + 'Черновик';
+      return;
+    }
+  }
+  $('#portfolioCount').textContent = count;
+  if ($('#portfolioBadge')) $('#portfolioBadge').textContent = String(n);
   const availability = $('#portfolioAvailability');
   availability.hidden = portfolioRemoteAvailable;
   availability.textContent = portfolioRemoteAvailable ? '' : 'Портфолио пока недоступно: серверная часть ещё не подключена или связь прервана.';
@@ -17431,18 +17463,19 @@ function renderPortfolio() {
     <div class="portfolio-card-photos">${portfolioPhotoMarkup(item, 'before')}${portfolioPhotoMarkup(item, 'after')}</div>
     <div class="portfolio-card-body"><div class="portfolio-card-copy"><div class="portfolio-card-heading"><h3>${escapeHtml(item.procedure_name)}</h3><span class="portfolio-card-status ${item.published ? 'published' : ''}">${item.published ? 'Опубликовано' : 'Черновик'}</span></div><small>${escapeHtml(item.body_area || 'Зона не указана')}${item.session_count ? ` · ${item.session_count} ${portfolioSessionWord(item.session_count)}` : ''}</small>${item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}</div><button class="portfolio-card-menu-trigger" type="button" data-portfolio-actions="${escapeHtml(item.id)}" aria-label="Действия с работой «${escapeHtml(item.procedure_name)}»" aria-haspopup="dialog" aria-controls="portfolioActionDialog" aria-expanded="false">${uiIcon('more')}</button></div>
   </article>`).join('');
-  $('#portfolioOrderStatus').textContent = `${portfolioItems.length} ${portfolioCountLabel(portfolioItems.length, 'работа', 'работы', 'работ')}, опубликовано ${publishedCount}`;
   applyWriteAvailability();
 }
 
 function portfolioActionMarkup(item) {
   const index = portfolioItems.findIndex(entry => entry.id === item.id);
+  const id = escapeHtml(item.id);
+  const move = (dir, arrow, where) => `<button type="button" data-portfolio-move="${dir}" data-portfolio-id="${id}"><span class="portfolio-action-arrow" aria-hidden="true">${arrow}</span><span><strong>Переместить ${where}</strong></span></button>`;
   const publishHelp = !item.published && !item.consent_confirmed_at ? '<small>Сначала подтвердите согласие клиента</small>' : '';
-  return `<button type="button" data-edit-portfolio="${escapeHtml(item.id)}">${uiIcon('edit')}<span><strong>Изменить</strong></span></button>
-    ${index > 0 ? `<button type="button" data-portfolio-move="up" data-portfolio-id="${escapeHtml(item.id)}"><span class="portfolio-action-arrow" aria-hidden="true">↑</span><span><strong>Переместить выше</strong></span></button>` : ''}
-    ${index >= 0 && index < portfolioItems.length - 1 ? `<button type="button" data-portfolio-move="down" data-portfolio-id="${escapeHtml(item.id)}"><span class="portfolio-action-arrow" aria-hidden="true">↓</span><span><strong>Переместить ниже</strong></span></button>` : ''}
-    <button type="button" data-portfolio-published="${item.published ? 'false' : 'true'}" data-portfolio-id="${escapeHtml(item.id)}">${uiIcon(item.published ? 'lock' : 'check')}<span><strong>${item.published ? 'Снять с публикации' : 'Опубликовать'}</strong>${publishHelp}</span></button>
-    <button class="danger" type="button" data-delete-portfolio="${escapeHtml(item.id)}">${uiIcon('trash')}<span><strong>Удалить</strong></span></button>`;
+  return `<button type="button" data-edit-portfolio="${id}">${uiIcon('edit')}<span><strong>Изменить</strong></span></button>
+    ${index > 0 ? move('up', '↑', 'выше') : ''}
+    ${index >= 0 && index < portfolioItems.length - 1 ? move('down', '↓', 'ниже') : ''}
+    <button type="button" data-portfolio-published="${item.published ? 'false' : 'true'}" data-portfolio-id="${id}">${uiIcon(item.published ? 'lock' : 'check')}<span><strong>${item.published ? 'Снять с публикации' : 'Опубликовать'}</strong>${publishHelp}</span></button>
+    <button class="danger" type="button" data-delete-portfolio="${id}">${uiIcon('trash')}<span><strong>Удалить</strong></span></button>`;
 }
 
 function positionPortfolioActionDialog() {
@@ -17535,13 +17568,13 @@ async function signedPortfolioUrl(path) {
 
 async function loadPortfolio() {
   const userId = currentUser?.id;
-  const generation = sessionGeneration;
+  const generation = sessionGeneration, revision = ++portfolioLoadRevision;
   if (!userId) return { ok: false, optional: true };
   const [{ data: items, error: itemsError }, { data: photos, error: photosError }] = await Promise.all([
     db.from('portfolio_items').select('*').eq('performer_id', userId).order('sort_order', { ascending: true }).order('created_at', { ascending: true }),
     db.from('portfolio_photos').select('*').eq('performer_id', userId).order('created_at', { ascending: true })
   ]);
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, optional: true, stale: true };
+  if (revision !== portfolioLoadRevision || !sessionIsCurrent(userId, generation)) return { ok: false, optional: true, stale: true };
   if (itemsError || photosError) {
     portfolioRemoteAvailable = false;
     portfolioItems = [];
@@ -17549,7 +17582,7 @@ async function loadPortfolio() {
     return { ok: false, optional: true };
   }
   const signedPhotos = await Promise.all((photos || []).map(async photo => ({ ...photo, signed_url: await signedPortfolioUrl(photo.storage_path) })));
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, optional: true, stale: true };
+  if (revision !== portfolioLoadRevision || !sessionIsCurrent(userId, generation)) return { ok: false, optional: true, stale: true };
   portfolioItems = (items || []).map(item => ({ ...item, photos: signedPhotos.filter(photo => photo.portfolio_item_id === item.id) }));
   portfolioRemoteAvailable = true;
   delete $('#portfolioForm').dataset.saveUncertain;
@@ -17667,6 +17700,11 @@ function openPortfolioEditor(id = '') {
   const item = portfolioItems.find(entry => entry.id === id);
   clearPortfolioPreviews();
   $('#portfolioForm').reset();
+  const submit = $('#portfolioForm button[type="submit"]');
+  submit.textContent = 'Сохранить работу';
+  submit.disabled = !writesAllowed;
+  if (writesAllowed) delete submit.dataset.reliabilityDisabled;
+  else submit.dataset.reliabilityDisabled = 'true';
   $('#portfolioItemId').value = item?.id || '';
   $('#portfolioProcedure').value = item?.procedure_name || '';
   $('#portfolioArea').value = item?.body_area || '';
@@ -17959,7 +17997,7 @@ async function setPortfolioPublished(id, published) {
       return;
     }
     Object.assign(item, confirmed);
-    renderPortfolio();
+    renderPortfolio(item);
     notify(published ? 'Работа опубликована' : 'Работа снята с публикации');
   } finally {
     portfolioPublicationPending.delete(id);
@@ -18051,11 +18089,17 @@ async function openPriceList() {
   let items;
   let organization;
   try {
-    const result = await loadOwnServices({ silent:true });
+    const result = await loadOwnServices({silent:true,priceList:true});
     if (!result.ok) throw new Error('services unavailable');
     organization = organizationController.getActiveOrganization();
+    const url = masterBookingUrl(organization, userId);
     const published = await publishedPriceListServices(organization);
     if (!sessionIsCurrent(userId, generation)) return;
+    const active = organizationController.getActiveOrganization();
+    if (active?.id !== organization?.id || masterBookingUrl(active, userId) !== url) {
+      notify('Организация изменилась. Откройте прайс заново.');
+      return;
+    }
     items = window.PrimeTimePriceList.eligible(published).map(item => ({
       ...item, name:serviceName(item.name),
       ...(Number(item.duration_minutes) === 1 ? { default_duration_minutes:serviceDefaultDuration(item.id) } : {})
@@ -18066,7 +18110,7 @@ async function openPriceList() {
   } finally { button.disabled = false; }
   if (!items.length) { notify('Нет опубликованных услуг с заполненной ценой и длительностью.'); return; }
   priceListItems = items;
-  const url = buildProviderClientUrl(organization).href;
+  const url = masterBookingUrl(organization, userId);
   const dialog = $('#priceListDialog');
   clearPriceListImages();
   $('#priceListItems').replaceChildren(...items.map(item => {
@@ -18077,8 +18121,12 @@ async function openPriceList() {
     row.append(name, detail);
     return row;
   }));
-  $('#priceListBookingLink').href = url;
-  $('#priceListStatus').textContent = `${items.length} услуг в прайсе`;
+  const link = $('#priceListBookingLink');
+  link.parentElement.hidden = !url;
+  $('#copyPriceListLink').disabled = !url;
+  if (url) link.href = url;
+  else link.removeAttribute('href');
+  $('#priceListStatus').textContent = url ? `${items.length} услуг в прайсе` : 'Прайс без ссылки. Для онлайн-записи выберите организацию с публичной записью.';
   $('#priceListFallback').hidden = true;
   dialog.dataset.priceListUrl = url;
   dialog.showModal();
@@ -18093,7 +18141,7 @@ async function sharePriceListText() {
   }
   try {
     await navigator.clipboard.writeText(message);
-    $('#priceListStatus').textContent = 'Прайс и ссылка скопированы. Вставьте их в сообщение клиенту.';
+    $('#priceListStatus').textContent = dialog.dataset.priceListUrl ? 'Прайс и ссылка скопированы. Вставьте их в сообщение клиенту.' : 'Прайс скопирован без ссылки.';
   } catch {
     $('#priceListStatus').textContent = 'Скопируйте текст ниже и отправьте клиенту.';
     const fallback = $('#priceListFallback');
@@ -18116,14 +18164,16 @@ async function sharePriceListImage() {
       ['line', '--theme-line'], ['accent', '--theme-accent']
     ].map(([name, variable]) => [name, styles.getPropertyValue(variable).trim()]));
     const files = await window.PrimeTimePriceList.imageFiles(items, url, theme);
-    const payload = { title:'Прайс услуг', text:`Онлайн-запись: ${url}`, files };
+    if (!dialog.open || items !== priceListItems) return;
+    const payload = { title:'Прайс услуг', files };
+    if (url) payload.text = `Онлайн-запись: ${url}`;
     if (navigator.share && navigator.canShare?.(payload)) {
       try { await navigator.share(payload); $('#priceListStatus').textContent = 'Меню отправки закрыто.'; return; }
       catch (error) { if (error?.name === 'AbortError') { $('#priceListStatus').textContent = 'Отправка отменена.'; return; } }
     }
     clearPriceListImages();
     const status = $('#priceListStatus');
-    status.replaceChildren(document.createTextNode('Сохраните изображение и отправьте его вместе со ссылкой на запись. '));
+    status.replaceChildren(document.createTextNode(url ? 'Сохраните изображение и отправьте его вместе со ссылкой на запись. ' : 'Сохраните изображение прайса. '));
     files.forEach((file, index) => {
       const fileUrl = URL.createObjectURL(file);
       priceListImageUrls.push(fileUrl);
@@ -18131,7 +18181,7 @@ async function sharePriceListImage() {
       link.href = fileUrl; link.download = file.name; link.textContent = `Страница ${index + 1}${index + 1 < files.length ? ', ' : ''}`;
       status.append(link);
     });
-    status.append(document.createTextNode(' · Ссылку можно скопировать выше.'));
+    if (url) status.append(document.createTextNode(' · Ссылку можно скопировать выше.'));
   } catch { $('#priceListStatus').textContent = 'Не удалось создать изображение. Можно поделиться текстом.'; }
   finally { button.disabled = false; }
 }
@@ -18200,13 +18250,17 @@ async function loadOwnServices(options = {}) {
   if (!currentRead()) return { ok:false,stale:true };
   await saveProviderCache('services', received, userId);
   if (!currentRead()) return { ok: false, stale: true };
-  // Publish the same snapshot we saved. An overlapping fallback cannot replace it.
+  const same=options.priceList&&writesAllowed&&servicePublicDetailsReady&&!detailsResult.error
+    &&list.querySelectorAll('.service-card').length===received.length
+    &&!list.querySelector('[aria-busy=true],[data-reliability-disabled]')
+    &&JSON.stringify(received)===JSON.stringify(ownServices)
+    &&JSON.stringify(detailsResult.data||[])===JSON.stringify([...servicePublicDetails.values()]);
   servicePublication++;
   ownServices = received;
   servicePublicDetailsReady = !detailsResult.error;
   if (servicePublicDetailsReady) servicePublicDetails = new Map((detailsResult.data || []).map(item => [item.service_id,item]));
   check?.confirm();
-  renderOwnServices();
+  if(!same)renderOwnServices();
   return { ok: true };
 }
 
@@ -19160,7 +19214,8 @@ document.addEventListener('click', async event => {
     const id=remove.dataset.deleteService;
     const photoPath=servicePublicDetails.get(id)?.photo_storage_path||'';
     let {data,error}=await db.rpc('provider_delete_service',{p_service:id});
-    if (error?.code==='23503' && (/organization_waitlist_requests/.test(`${error.message || ''} ${error.details || ''}`) || /update or delete on table "services" violates foreign key constraint/i.test(error.message || ''))) {
+    const fk=/update or delete on table "services" violates (RESTRICT setting of )?foreign key constraint/i.exec(error?.message);
+    if(error?.code==='23001'&&fk?.[1]||error?.code==='23503'&&(fk||/organization_waitlist_requests/.test(`${error.message} ${error.details}`))){
       const hidden=await db.from('services').update({active:false}).eq('id',id).eq('performer_id',currentUser.id).select('id,active').maybeSingle();
       error=hidden.error || (hidden.data?.id===id && hidden.data.active===false ? null : new Error('service_not_archived'));
       data='archived';
@@ -19876,6 +19931,7 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) bookingMetadataRevision += 1;
     $('#newBookingRecentClients')?.refreshAvailability?.();
     if (clientOrganizationChanged) {
+      $('#priceListDialog')?.close();
       if (typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
       importedClients = [];
       importedBookingHistory = [];
@@ -19980,11 +20036,10 @@ freeSlotsController = window.MinutaFreeSlots.createController({
   loadWindows:getFreeSlotsGeneralAvailability,
   getData: () => {
     const organization = organizationController.getActiveOrganization();
-    const bookingUrl = buildProviderClientUrl(organization);
     return {
       selectedDate,
       today: businessTodayIso(),
-      bookingUrl: bookingUrl.href,
+      bookingUrl: masterBookingUrl(organization, currentUser?.id),
       userId: currentUser?.id || '',
       organizationId: organization?.id || '', sessionGeneration
     };
@@ -20584,6 +20639,7 @@ $('#sharePriceListText').addEventListener('click', sharePriceListText);
 $('#sharePriceListImage').addEventListener('click', sharePriceListImage);
 $('#copyPriceListLink').addEventListener('click', async () => {
   const url = $('#priceListDialog').dataset.priceListUrl;
+  if (!url) return;
   try { await navigator.clipboard.writeText(url); $('#priceListStatus').textContent = 'Ссылка на онлайн-запись скопирована.'; }
   catch { $('#priceListStatus').textContent = `Скопируйте ссылку: ${url}`; }
 });
@@ -20617,22 +20673,18 @@ $('#providerPhoneLinkForm').addEventListener('submit', submitProviderPhoneLink);
 $('#providerPhoneLinkInput').addEventListener('input', event => { event.target.value = window.MinutaPhoneAuth?.formatPhone(event.target.value) || event.target.value; });
 $('#providerPhoneLinkCode').addEventListener('input', event => { event.target.value = window.MinutaPhoneAuth?.formatCode(event.target.value) || event.target.value.replace(/\D/g, '').slice(0, 6); });
 $('#bookingPolicyForm').addEventListener('submit', saveBookingPolicy);
-const clientAppearanceForm = $('#clientAppearanceForm');
-clientAppearanceForm?.addEventListener('submit', saveClientAppearanceSettings);
-clientAppearanceForm?.addEventListener('click', event => {
-  if (event.target.closest('#resetPorcelainTheme')) {
-    renderClientAppearanceForm();
-    return;
+// Retire the editor even when the profile script fails to load.
+{
+  const host = $('#clientAppearanceSettingsCard');
+  if (host && !$('#eldionConnection')) {
+    host.dataset.legacyClientEditor = 'retired';
+    host.classList.remove('client-appearance-settings-card');
+    host.setAttribute('aria-labelledby', 'eldionProfileFallbackTitle');
+    host.innerHTML = '<div class="settings-heading" style="grid-column:1/-1"><h3 id="eldionProfileFallbackTitle">Профиль в Eldion</h3><p role="status">Если профиль не загрузился, проверьте соединение и обновите страницу.</p></div>';
+    $$('.provider-client-link, #shareProviderClientPage, #bookingWidgetsDialog').forEach(el => el.remove());
+    $$('.provider-section-nav [data-section-target="clientAppearanceSettingsCard"]').forEach(el => { el.textContent = 'Профиль в Eldion'; });
   }
-  const filter = event.target.closest('[data-client-theme-filter]');
-  if (!filter) return;
-  applyClientAppearanceThemeFilter(filter.dataset.clientThemeFilter, { focus:true });
-});
-clientAppearanceForm?.addEventListener('change', event => {
-  if (!event.target.matches('[name="providerClientTheme"],[name="providerClientHeadline"],[name="porcelainShade"],[name="porcelainCharacter"]')) return;
-  if (event.target.matches('[name="providerClientTheme"]') && event.target.value === 'pink-porcelain') $('#providerClientThemeChooser').open = false;
-  renderClientAppearancePreview(clientAppearanceDraftFromForm());
-});
+}
 $('#bookingBufferEnabled').addEventListener('change', event => { $('#bookingBufferDuration').hidden = !event.target.checked; });
 $('#autoCompleteVisits').addEventListener('change', renderAutoCompletePaymentField);
 $('#autoCompletePaymentMethod').addEventListener('change', renderAutoCompletePaymentField);

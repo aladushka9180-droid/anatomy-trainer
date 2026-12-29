@@ -34,14 +34,14 @@ for (const point of ['insert','rejected insert','image','upload','card','duratio
       db:{
         from:()=>({insert:()=>({select:()=>({single:()=>point==='rejected insert'?step(point,{error:'fail'}):step('insert',{data:{id:'service'}})})})}),
         storage:{from:()=>({upload:()=>step('upload',{})})},
-        rpc:()=>step('card',{data:{}}),
+        rpc:()=>step('card',{data:{saved:true}}),
         auth:{updateUser:({data})=>step(data.provider_service_duration_defaults?'duration':'short name',{data:{user:{id:'A'}}})}
       },
       window:{}
     };
     runInNewContext('let savingCustom=false;'+extract(presets,'setCustomSaving')+
       ';window.MinutaServicePresets={setCustomSaving,isCustomSaving:()=>!!savingCustom};'+
-      ['addService','persistServiceWithPublicCard','saveServiceDefaultDuration','saveServiceScheduleName','syncServiceScheduleNames'].map(n=>extract(provider,n)).join('\n'),ctx);
+      ['addService','saveServiceForm','persistServiceWithPublicCard','saveServiceDefaultDuration','saveServiceScheduleName','syncServiceScheduleNames'].map(n=>extract(provider,n)).join('\n'),ctx);
     const pending=ctx.addService({preventDefault(){},target:form,submitter:button});
     await Promise.race([signal,pending.then(()=>assert.fail('did not reach '+point))]);
     const before=events.slice();
