@@ -66,6 +66,7 @@ const { chromium } = playwrightModule.default || playwrightModule;
 const browser = await chromium.launch({ headless:true, channel:process.env.BROWSER_CHANNEL || 'chrome' });
 
 async function dragDateStrip(page, direction = 1) {
+  await page.locator('#dateStrip').scrollIntoViewIfNeeded();
   const box = await page.locator('#dateStrip').boundingBox();
   assert.ok(box, 'date strip is not visible for drag');
   const fromX = box.x + box.width * (direction > 0 ? .78 : .22);
@@ -115,7 +116,7 @@ try {
       await page.waitForTimeout(60);
 
       if (theme === 'sage') {
-        const interaction = await page.evaluate(() => {
+        const interaction = await page.evaluate(async () => {
           const strip = document.querySelector('#dateStrip');
           const buttons = [...strip.querySelectorAll('[data-booking-date]')];
           const activeIndex = buttons.findIndex(button => button.classList.contains('active'));
@@ -133,16 +134,20 @@ try {
           const first = buttons[activeIndex + 1];
           first.click();
           const tap = snapshot();
+          await new Promise(requestAnimationFrame);
+          tap.frameDelta = centerDelta();
           buttons[activeIndex + 2].click();
           buttons[activeIndex + 3].click();
           const rapid = snapshot();
+          await new Promise(requestAnimationFrame);
+          rapid.frameDelta = centerDelta();
           return { tap, rapid };
         });
         assert.equal(interaction.tap.active, interaction.tap.picker, `${width}px tap did not update the date field immediately: ${JSON.stringify(interaction)}`);
         assert.ok(interaction.tap.title, `${width}px tap did not update the date title immediately: ${JSON.stringify(interaction)}`);
-        assert.ok(interaction.tap.centerDelta <= 1, `${width}px tap did not center the selected date immediately: ${JSON.stringify(interaction)}`);
+        assert.ok(interaction.tap.frameDelta <= 1, `${width}px tap did not center the selected date before paint: ${JSON.stringify(interaction)}`);
         assert.equal(interaction.rapid.active, interaction.rapid.picker, `${width}px rapid taps restored an older date: ${JSON.stringify(interaction)}`);
-        assert.ok(interaction.rapid.centerDelta <= 1, `${width}px rapid taps left the newest date off-center: ${JSON.stringify(interaction)}`);
+        assert.ok(interaction.rapid.frameDelta <= 1, `${width}px rapid taps left the newest date off-center: ${JSON.stringify(interaction)}`);
 
         if (width === 390) {
           await page.emulateMedia({ reducedMotion:'reduce' });
@@ -237,7 +242,9 @@ try {
       assert.equal((await state(page)).open, false, 'Android/browser Back не закрыл меню');
 
       await page.locator('.provider-mobile-nav [data-provider-view="bookings"]').click();
-      await page.evaluate(() => window.scrollTo(0, 420));
+      await page.waitForFunction(() => document.querySelector('#dashboard').dataset.activeView === 'bookings');
+      await page.evaluate(() => window.scrollTo({top:420, behavior:'instant'}));
+      await page.waitForFunction(() => Math.abs(window.scrollY - 420) <= 2);
       const scrollBeforeDismiss = await page.evaluate(() => window.scrollY);
       await page.locator(moreButton).click();
       await page.keyboard.press('Escape');

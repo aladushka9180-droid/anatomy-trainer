@@ -1,360 +1,120 @@
-(function () {
-'use strict';
-const MAX_REPORT_DAYS = 31;
-const DAY_MS = 86400000;
-
-function localIsoDate(date) {
-const year = date.getFullYear();
-const month = String(date.getMonth() + 1).padStart(2, '0');
-const day = String(date.getDate()).padStart(2, '0');
-return `${year}-${month}-${day}`;
-  }
-
-function safeCell(value) {
-if (value == null) return '';
-const text = String(value);
-return /^[=+\-@]/.test(text) ? `'${text}` : text;
-  }
-
-function crc32(bytes) {
-let crc = 0xffffffff;
-for (const byte of bytes) {
-crc ^= byte;
-for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-    }
-return (crc ^ 0xffffffff) >>> 0;
-  }
-
-function zipStore(files) {
-const encoder = new TextEncoder();
-const chunks = [];
-const directory = [];
-let offset = 0;
-const u16 = value => [value & 255, (value >>> 8) & 255];
-const u32 = value => [value & 255, (value >>> 8) & 255, (value >>> 16) & 255, (value >>> 24) & 255];
-const append = bytes => { chunks.push(Uint8Array.from(bytes)); offset += bytes.length; };
-for (const file of files) {
-const name = encoder.encode(file.name);
-const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
-const checksum = crc32(data);
-const fileOffset = offset;
-append([0x50, 0x4b, 0x03, 0x04, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0), ...u32(checksum), ...u32(data.length), ...u32(data.length), ...u16(name.length), ...u16(0), ...name]);
-append(data);
-directory.push({ name, dataLength: data.length, checksum, fileOffset });
-    }
-const directoryOffset = offset;
-for (const entry of directory) {
-append([0x50, 0x4b, 0x01, 0x02, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0), ...u32(entry.checksum), ...u32(entry.dataLength), ...u32(entry.dataLength), ...u16(entry.name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(entry.fileOffset), ...entry.name]);
-    }
-const directoryLength = offset - directoryOffset;
-append([0x50, 0x4b, 0x05, 0x06, ...u16(0), ...u16(0), ...u16(directory.length), ...u16(directory.length), ...u32(directoryLength), ...u32(directoryOffset), ...u16(0)]);
-return new Blob(chunks, { type: 'application/zip' });
-  }
-
-function downloadBlob(blob, filename) {
-const url = URL.createObjectURL(blob);
-const link = document.createElement('a');
-link.href = url;
-link.download = filename;
-link.style.display = 'none';
-document.body.appendChild(link);
-link.click();
-link.remove();
-setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }
-
-async function ensureXlsx() {
-if (window.XLSX) return window.XLSX;
-await new Promise((resolve, reject) => {
-const script = document.createElement('script');
-script.src = new URL('vendor/xlsx-0.20.3.full.min.js', window.location.href).href;
-script.onload = resolve;
-script.onerror = () => reject(new Error('Не удалось загрузить модуль Excel.'));
-document.head.appendChild(script);
-    });
-if (!window.XLSX) throw new Error('Модуль Excel недоступен.');
-return window.XLSX;
-  }
-
-window.MinutaDataGovernance = {
-createController({ db, $, escapeHtml, notify }) {
-let organization = null;
-let workspace = null;
-let contextRevision = 0;
-let loadRevision = 0;
-const card = $('#dataGovernanceCard');
-if (!card) return { bind() {}, setOrganization() {} };
-const status = $('#dataGovernanceStatus');
-const exportFrom = $('#dataExportFrom');
-const exportTo = $('#dataExportTo');
-const rangeHint = $('#dataExportRangeHint');
-const exportDialog = $('#fullDataExportDialog');
-const exportConfirm = $('#fullDataExportConfirm');
-const fullExportButton = $('#exportOrganizationDataBtn');
-const excelExportButton = $('#exportBookingsExcelBtn');
-const history = $('[data-visit-report-history]');
-let historyRevision = 0, historyCursor = null, historyBusy = false;
-const setStatus = (message, tone = '') => { status.textContent = message; status.dataset.tone = tone; };
-const call = async (name, params) => { const { data, error } = await db.rpc(name, params); if (error) throw error; return data; };
-const requireOwner = () => { if (!organization?.id || workspace?.role !== 'owner') throw new Error('Экспорт доступен только владельцу организации.'); };
-const setBusy = (button, busy, busyText, readyText) => { if (!button) return; button.textContent = busy ? busyText : readyText; button.disabled = busy || (button === fullExportButton && !exportConfirm?.checked); };
-
-function setDefaultRange() {
-const to = new Date();
-const from = new Date(to);
-from.setDate(from.getDate() - (MAX_REPORT_DAYS - 1));
-exportFrom.value = localIsoDate(from);
-exportTo.value = localIsoDate(to);
-validateRange();
-      }
-
-function validateRange() {
-const from = exportFrom?.value;
-const to = exportTo?.value;
-if (!from || !to) {
-rangeHint.textContent = 'Укажите начало и конец периода.';
-rangeHint.dataset.tone = 'warning';
-excelExportButton.disabled = true;
-return null;
-        }
-const days = Math.round((Date.parse(`${to}T00:00:00`) - Date.parse(`${from}T00:00:00`)) / DAY_MS) + 1;
-const valid = days > 0 && days <= MAX_REPORT_DAYS;
-const dayWord = days % 100 >= 11 && days % 100 <= 14 ? 'дней' : days % 10 === 1 ? 'день' : days % 10 >= 2 && days % 10 <= 4 ? 'дня' : 'дней';
-rangeHint.textContent = days <= 0 ? 'Дата окончания должна быть не раньше начала.' : days > MAX_REPORT_DAYS ? `Выбрано ${days} дней. Максимум — ${MAX_REPORT_DAYS}.` : `Выбрано ${days} ${dayWord}.`;
-rangeHint.dataset.tone = valid ? 'success' : 'warning';
-excelExportButton.disabled = !valid || workspace?.role !== 'owner';
-return valid ? { from, to, days } : null;
-      }
-
-function renderLastExport() {
-const output = $('#dataLastExport');
-const items = workspace?.recent_access || [];
-const item = items.find(entry => String(entry.action_type || entry.action || '').toLowerCase().includes('export'));
-output.textContent = item?.created_at ? `Последняя выгрузка: ${new Date(item.created_at).toLocaleString('ru-RU')}.` : 'Последних выгрузок в журнале нет.';
-      }
-
-function historyAllowed() {
-  return Boolean(organization?.id && organization.current_role === 'owner' && workspace?.role === 'owner');
-}
-function clearHistory() {
-  if (!history) return;
-  ++historyRevision;
-  historyBusy = false;
-  historyCursor = null;
-  $('[data-visit-report-rows]').replaceChildren();
-  $('[data-visit-report-status]').textContent = '';
-  $('[data-visit-report-more]').hidden = true;
-  $('[data-visit-report-refresh]').disabled = false;
-}
-function historyRow(item) {
-  const f = item.filters;
-  const segment = { all:'Все клиенты', new:'Новые клиенты', returning:'Повторные клиенты' }[f.segment];
-  const phone = { none:'без телефонов', masked:'телефоны скрыты частично', full:'телефоны полностью' }[f.phone_mode];
-  const result = { requested:'Формируется', prepared:'Сформирован', failed:'Не сформирован', unconfirmed:'Результат не подтверждён' }[item.result];
-  if (!segment || !phone || !result || item.report !== 'visits' || !['csv','pdf','xlsx'].includes(f.format)) throw Error('invalid_report');
-  const branch = organization.locations?.find(row => row.id === f.location);
-  const member = organization.members?.find(row => row.user_id === f.performer);
-  const author = item.author || (item.actor ? 'Сотрудник · ' + item.actor.slice(-6) : 'Удалённый аккаунт');
-  const performer = !f.performer ? 'Все специалисты' : member?.display_name || member?.name || 'Специалист · ' + f.performer.slice(-6);
-  const location = !f.location ? 'Все филиалы' : branch?.name || 'Филиал · ' + f.location.slice(-6);
-  const date = value => new Date(value+'T12:00:00').toLocaleDateString('ru-RU');
-  const row = document.createElement('div'), label = document.createElement('span');
-  row.className = 'data-request-row';
-  label.style.overflowWrap = 'anywhere';
-  const heading = document.createElement('strong');
-  heading.textContent = 'Визиты · ' + f.format.toUpperCase() + ' · ' + result;
-  label.append(heading);
-  for (const text of [
-    new Date(item.created_at).toLocaleString('ru-RU') + ' · ' + author,
-    date(f.start) + ' — ' + date(f.end), location + ' · ' + performer, segment + ' · ' + phone
-  ]) {
-    const line = document.createElement('small');
-    line.textContent = text;
-    label.append(line);
-  }
-  row.append(label);
-  return row;
-}
-async function loadReportHistory(more = false) {
-  if (!history?.open || !historyAllowed() || historyBusy || (more && !historyCursor)) return;
-  const context = contextRevision, revision = ++historyRevision, id = organization.id;
-  const current = () => context === contextRevision && revision === historyRevision
-    && history.open && historyAllowed() && organization.id === id;
-  const target = $('[data-visit-report-rows]'), message = $('[data-visit-report-status]');
-  const next = $('[data-visit-report-more]'), refresh = $('[data-visit-report-refresh]');
-  const before = more ? historyCursor : null;
-  historyBusy = next.disabled = refresh.disabled = true;
-  message.textContent = 'Загружаем историю…';
-  try {
-    const data = await call('list_minuta_report_files', { p_organization:id, p_before:before });
-    if (!current()) return;
-    if (data?.organization_id !== id || !Array.isArray(data.items) || data.items.length > 21) throw Error('invalid_response');
-    let cursor = before;
-    for (const item of data.items) {
-      if (typeof item.id !== 'string' || !/^[1-9]\d*$/.test(item.id)
-        || (cursor && BigInt(item.id) >= BigInt(cursor))) throw Error('invalid_page');
-      cursor = item.id;
-    }
-    const rows = data.items.slice(0,20).map(historyRow);
-    if (more) target.append(...rows);
-    else target.replaceChildren(...rows);
-    historyCursor = data.items.length > 20 ? data.items[19].id : null;
-    next.hidden = !historyCursor;
-    message.textContent = target.childElementCount ? '' : 'Запросов пока нет.';
-  } catch {
-    if (!current()) return;
-    target.replaceChildren();
-    historyCursor = null;
-    next.hidden = true;
-    message.textContent = 'История недоступна. Проверьте права и обновите список.';
-  } finally {
-    if (revision === historyRevision) historyBusy = next.disabled = refresh.disabled = false;
-  }
-}
-
-const render = () => {
-const settings = workspace?.settings || {};
-['bookingRetentionMonths', 'visitorRetentionDays', 'auditRetentionMonths', 'deletionGraceDays'].forEach(id => {
-const element = $(`#${id}`);
-const key = id.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`);
-element.value = settings[key] ?? element.value;
-element.disabled = workspace?.role !== 'owner';
-        });
-card.dataset.owner = workspace?.role === 'owner' ? 'true' : 'false';
-if (history) {
-  history.hidden = !historyAllowed();
-  if (history.hidden) { history.open = false; clearHistory(); }
-}
-validateRange();
-renderLastExport();
-const list = $('#dataGovernanceRequests');
-const requests = workspace?.requests || [];
-list.innerHTML = requests.length ? requests.map(item => `<div class="data-request-row"><span><strong>${escapeHtml(item.request_type)}</strong><small>${escapeHtml(new Date(item.created_at).toLocaleString('ru-RU'))}</small></span><span class="data-request-status">${escapeHtml(item.status)}</span>${workspace.role === 'owner' && item.status === 'pending' ? `<button type="button" class="text-button" data-cancel-data-request="${escapeHtml(item.id)}">Отменить</button>` : ''}</div>`).join('') : '<p class="settings-hint">Активных запросов нет.</p>';
-      };
-
-const load = async () => {
-const organizationId = organization?.id;
-if (!organizationId) return;
-const role = organization.current_role;
-const context = contextRevision;
-const revision = ++loadRevision;
-const isCurrent = () => context === contextRevision && revision === loadRevision && organization?.id === organizationId && organization.current_role === role;
-setStatus('Загружаем настройки...');
-try {
-const nextWorkspace = await call('get_minuta_data_governance_workspace_v110', { p_organization: organizationId });
-if (!isCurrent()) return;
-workspace = nextWorkspace;
-render();
-setStatus(workspace?.role === 'owner' ? 'Настройки и журнал запросов загружены.' : 'Просмотр доступен. Экспортом и сроками управляет владелец.', 'success');
-        } catch (error) { if (isCurrent()) setStatus('Раздел станет доступен после обновления базы данных.', 'warning'); }
-      };
-
-const save = async () => {
-requireOwner();
-workspace.settings = await call('save_minuta_data_governance_v110', {
-          p_organization: organization.id,
-          p_booking_retention_months: Number($('#bookingRetentionMonths').value),
-          p_visitor_retention_days: Number($('#visitorRetentionDays').value),
-          p_audit_retention_months: Number($('#auditRetentionMonths').value),
-          p_deletion_grace_days: Number($('#deletionGraceDays').value)
-        });
-render();
-notify('Правила хранения сохранены.');
-      };
-
-const exportBookings = async () => {
-requireOwner();
-const range = validateRange();
-if (!range) throw new Error('Исправьте период выгрузки.');
-setBusy(excelExportButton, true, 'Готовим Excel...', 'Скачать Excel');
-try {
-const payload = await call('export_minuta_organization_data_v110', { p_organization: organization.id });
-const locations = new Map((payload.locations || []).map(item => [item.id, item.name]));
-const services = new Map((payload.services || []).map(item => [item.id, item.name]));
-const bookings = (payload.bookings || []).filter(item => item.booking_date >= range.from && item.booking_date <= range.to);
-const rows = bookings.map(item => ({
-            'Дата': safeCell(item.booking_date),
-            'Время': safeCell(item.booking_time || item.slot_start || ''),
-            'Клиент': safeCell(item.client_name || ''),
-            'Телефон': safeCell(item.client_phone || ''),
-            'Услуга': safeCell(services.get(item.service_id) || item.service_name || ''),
-            'Филиал': safeCell(locations.get(item.location_id) || item.location_name || ''),
-            'Статус': safeCell(item.status || ''),
-            'Стоимость': Number(item.final_price_rub ?? item.original_price_rub ?? item.price ?? 0),
-            'Комментарий': safeCell(item.client_note || item.provider_note || '')
-          }));
-const XLSX = await ensureXlsx();
-const workbook = XLSX.utils.book_new();
-const headers = ['Дата', 'Время', 'Клиент', 'Телефон', 'Услуга', 'Филиал', 'Статус', 'Стоимость', 'Комментарий'];
-const bookingsSheet = XLSX.utils.json_to_sheet(rows, { header: headers });
-bookingsSheet['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 24 }, { wch: 18 }, { wch: 32 }, { wch: 24 }, { wch: 16 }, { wch: 14 }, { wch: 38 }];
-const summarySheet = XLSX.utils.aoa_to_sheet([['Отчёт Eldion Pro', 'Записи'], ['Организация', safeCell(organization.name || '')], ['Период', `${range.from} — ${range.to}`], ['Количество записей', rows.length], ['Сформирован', new Date().toLocaleString('ru-RU')]]);
-XLSX.utils.book_append_sheet(workbook, bookingsSheet, 'Записи');
-XLSX.utils.book_append_sheet(workbook, summarySheet, 'Сводка');
-const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xlsx', compression: true });
-downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `eldion-pro-bookings-${range.from}-${range.to}.xlsx`);
-setStatus(`Excel готов: ${rows.length} записей за ${range.days} дней. Выгрузка добавлена в журнал.`, 'success');
-await load();
-        } finally { setBusy(excelExportButton, false, '', 'Скачать Excel'); }
-      };
-
-const exportFullBackup = async () => {
-requireOwner();
-if (!exportConfirm?.checked) throw new Error('Подтвердите безопасное хранение архива.');
-setBusy(fullExportButton, true, 'Готовим ZIP...', 'Скачать ZIP');
-try {
-const payload = await call('export_minuta_organization_data_v110', { p_organization: organization.id });
-const date = localIsoDate(new Date());
-const readme = `Выгрузка данных Eldion Pro\nОрганизация: ${organization.name || organization.id}\nСоздана: ${new Date().toLocaleString('ru-RU')}\n\nАрхив содержит персональные данные. Храните его в защищённом месте. Это выборочная выгрузка, а не резервная копия базы данных. Автоматического восстановления из ZIP в кабинете нет.\n`;
-const archive = zipStore([{ name: `eldion-pro-data-${date}.json`, data: JSON.stringify(payload, null, 2) }, { name: 'README.txt', data: readme }]);
-downloadBlob(archive, `eldion-pro-export-${date}.zip`);
-exportDialog.close();
-exportConfirm.checked = false;
-setStatus('Архив данных скачан. Выгрузка добавлена в журнал.', 'success');
-await load();
-        } finally { setBusy(fullExportButton, false, '', 'Скачать ZIP'); }
-      };
-
-function bind() {
-setDefaultRange();
-history?.addEventListener('toggle', () => history.open ? void loadReportHistory() : clearHistory());
-$('[data-visit-report-refresh]')?.addEventListener('click', () => void loadReportHistory());
-$('[data-visit-report-more]')?.addEventListener('click', () => void loadReportHistory(true));
-exportFrom?.addEventListener('change', validateRange);
-exportTo?.addEventListener('change', validateRange);
-excelExportButton?.addEventListener('click', () => exportBookings().catch(error => notify(error.message || 'Не удалось подготовить Excel.')));
-$('#openFullDataExportBtn')?.addEventListener('click', () => {
-try { requireOwner(); exportConfirm.checked = false; fullExportButton.disabled = true; exportDialog.showModal(); }
-catch (error) { notify(error.message); }
-        });
-exportConfirm?.addEventListener('change', () => { fullExportButton.disabled = !exportConfirm.checked; });
-fullExportButton?.addEventListener('click', () => exportFullBackup().catch(error => notify(error.message || 'Не удалось подготовить архив.')));
-$('#saveDataGovernanceBtn')?.addEventListener('click', () => save().catch(error => notify(error.message || 'Не удалось сохранить.')));
-$('#previewPrivacyCleanupBtn')?.addEventListener('click', async () => {
-try { requireOwner(); const data = await call('run_minuta_privacy_cleanup_v110', { p_organization: organization.id, p_execute: false }); setStatus(`К очистке: посещения ${data.visitor_events}, отменённые записи ${data.cancelled_bookings}, журнал ${data.access_log}.`, 'success'); }
-catch (error) { notify(error.message || 'Не удалось выполнить проверку.'); }
-        });
-$('#runPrivacyCleanupBtn')?.addEventListener('click', async () => {
-if (!confirm('Удалить устаревшие технические события и обезличить старые отменённые записи?')) return;
-try { requireOwner(); const data = await call('run_minuta_privacy_cleanup_v110', { p_organization: organization.id, p_execute: true }); setStatus(`Очищено: посещения ${data.visitor_events}, отменённые записи ${data.cancelled_bookings}, журнал ${data.access_log}.`, 'success'); }
-catch (error) { notify(error.message || 'Очистка не выполнена.'); }
-        });
-card.addEventListener('click', async event => {
-const request = event.target.closest('[data-data-request]');
-const cancel = event.target.closest('[data-cancel-data-request]');
-if (request) {
-if (!confirm('Создать запрос? Его можно отменить до даты исполнения.')) return;
-try { await call('request_minuta_data_action_v110', { p_organization: organization.id, p_request_type: request.dataset.dataRequest }); await load(); notify('Запрос создан.'); }
-catch (error) { notify(error.message || 'Не удалось создать запрос.'); }
-          }
-if (cancel) {
-try { await call('cancel_minuta_data_request_v110', { p_request: cancel.dataset.cancelDataRequest }); await load(); notify('Запрос отменён.'); }
-catch (error) { notify(error.message || 'Не удалось отменить запрос.'); }
-          }
-        });
-      }
-
-return { bind, setOrganization(next) { ++contextRevision; organization = next || null; workspace = null; render(); if (organization?.id) void load(); } };
-    }
-  };
-})();
+(function(){"use strict";const MAX_REPORT_DAYS = 31;const t=864e5;function e(t){const e=t.getFullYear();const n=String(t.getMonth()+1).padStart(2,"0")
+;const o=String(t.getDate()).padStart(2,"0");return`${e}-${n}-${o}`}function n(t){if(t==null)return"";const e=String(t)
+;return/^[=+\-@]/.test(e)?`'${e}`:e}function o(t){let e=4294967295;for(const n of t){e^=n;for(let t=0;t<8;t+=1)e=e>>>1^3988292384&-(e&1)}
+return(e^4294967295)>>>0}function a(t){const e=new TextEncoder;const n=[];const a=[];let r=0;const s=t=>[t&255,t>>>8&255]
+;const i=t=>[t&255,t>>>8&255,t>>>16&255,t>>>24&255];const c=t=>{n.push(Uint8Array.from(t));r+=t.length};for(const n of t){const t=e.encode(n.name)
+;const l=typeof n.data==="string"?e.encode(n.data):n.data;const d=o(l);const u=r
+;c([80,75,3,4,...s(20),...s(2048),...s(0),...s(0),...s(0),...i(d),...i(l.length),...i(l.length),...s(t.length),...s(0),...t]);c(l);a.push({name:t,
+dataLength:l.length,checksum:d,fileOffset:u})}const l=r;for(const t of a){
+c([80,75,1,2,...s(20),...s(20),...s(2048),...s(0),...s(0),...s(0),...i(t.checksum),...i(t.dataLength),...i(t.dataLength),...s(t.name.length),...s(0),...s(0),...s(0),...s(0),...i(0),...i(t.fileOffset),...t.name])
+}const d=r-l;c([80,75,5,6,...s(0),...s(0),...s(a.length),...s(a.length),...i(d),...i(l),...s(0)]);return new Blob(n,{type:"application/zip"})}
+function r(t,e){const n=URL.createObjectURL(t);const o=document.createElement("a");o.href=n;o.download=e;o.style.display="none"
+;document.body.appendChild(o);o.click();o.remove();setTimeout(()=>URL.revokeObjectURL(n),3e4)}async function s(){if(window.XLSX)return window.XLSX
+;await new Promise((t,e)=>{const n=document.createElement("script");n.src=new URL("vendor/xlsx-0.20.3.full.min.js",window.location.href).href
+;n.onload=t;n.onerror=()=>e(new Error("Не удалось загрузить модуль Excel."));document.head.appendChild(n)})
+;if(!window.XLSX)throw new Error("Модуль Excel недоступен.");return window.XLSX}window.MinutaDataGovernance={
+createController({db:db,$:o,escapeHtml:i,notify:notify,canWrite:canWrite=()=>navigator.onLine}){let organization=null;let workspace=null
+;let contextRevision=0;let c=0;let pending=new Set,consent=0
+;const l=["bookingRetentionMonths","visitorRetentionDays","auditRetentionMonths","deletionGraceDays"]
+;const d=id=>id.replace(/[A-Z]/g,t=>"_"+t.toLowerCase());const u=o("#dataGovernanceCard");if(!u)return{bind(){},setOrganization(){}}
+;const f=o("#dataGovernanceStatus");const p=o("#dataExportFrom");const g=o("#dataExportTo");const m=o("#dataExportRangeHint")
+;const _=o("#fullDataExportDialog");const w=o("#fullDataExportConfirm");const h=o("#exportOrganizationDataBtn");const v=o("#exportBookingsExcelBtn")
+;const y=o("[data-visit-report-history]");let x=0,E=null,b=false;const L=(t,e="")=>{f.textContent=t;f.dataset.tone=e};const k=async(t,e)=>{
+const{data:n,error:o}=await db.rpc(t,e);if(o)throw o;return n};const requireOwner=()=>{
+if(!S()||workspace.settings.organization_id!==organization.id||!canWrite())throw new Error("Проверьте соединение и права владельца.")}
+;const $=(t,e,n,o)=>{if(!t)return;t.textContent=e?n:o;t.disabled=e||t===h&&!w?.checked};function C(){const t=new Date;const n=new Date(t)
+;n.setDate(n.getDate()-(MAX_REPORT_DAYS-1));p.value=e(n);g.value=e(t);D()}function D(){const e=p?.value;const n=g?.value;if(!e||!n){
+m.textContent="Укажите начало и конец периода.";m.dataset.tone="warning";v.disabled=true;return null}
+const o=Math.round((Date.parse(`${n}T00:00:00`)-Date.parse(`${e}T00:00:00`))/t)+1;const valid=o>0&&o<=MAX_REPORT_DAYS
+;const a=o%100>=11&&o%100<=14?"дней":o%10===1?"день":o%10>=2&&o%10<=4?"дня":"дней"
+;m.textContent=o<=0?"Дата окончания должна быть не раньше начала.":o>MAX_REPORT_DAYS?`Выбрано ${o} ${a}. Максимум — ${MAX_REPORT_DAYS}.`:`Выбрано ${o} ${a}.`
+;m.dataset.tone=valid?"success":"warning";v.disabled=pending.has(v)||!valid||workspace?.role!=="owner";return valid?{from:e,to:n,days:o}:null}
+function z(){const t=o("#dataLastExport");const e=workspace?.recent_access||[]
+;const n=e.find(t=>String(t.action_type||t.action||"").toLowerCase().includes("export"))
+;t.textContent=n?.created_at?`Последняя выгрузка: ${new Date(n.created_at).toLocaleString("ru-RU")}.`:"Последних выгрузок в журнале нет."}
+function S(){return Boolean(organization?.id&&organization.current_role==="owner"&&workspace?.role==="owner")}function R(){if(!y)return;++x;b=false
+;E=null;o("[data-visit-report-rows]").replaceChildren();o("[data-visit-report-status]").textContent="";o("[data-visit-report-more]").hidden=true
+;o("[data-visit-report-refresh]").disabled=false}function q(t){const e=t.filters;const n={all:"Все клиенты",new:"Новые клиенты",
+returning:"Повторные клиенты"}[e.segment];const o={none:"без телефонов",masked:"телефоны скрыты частично",full:"телефоны полностью"}[e.phone_mode]
+;const a={requested:"Формируется",prepared:"Сформирован",failed:"Не сформирован",unconfirmed:"Результат не подтверждён"}[t.result]
+;if(!n||!o||!a||t.report!=="visits"||!["csv","pdf","xlsx"].includes(e.format))throw Error("invalid_report")
+;const r=organization.locations?.find(t=>t.id===e.location);const s=organization.members?.find(t=>t.user_id===e.performer)
+;const i=t.author||(t.actor?"Сотрудник · "+t.actor.slice(-6):"Удалённый аккаунт")
+;const c=!e.performer?"Все специалисты":s?.display_name||s?.name||"Специалист · "+e.performer.slice(-6)
+;const l=!e.location?"Все филиалы":r?.name||"Филиал · "+e.location.slice(-6);const d=t=>new Date(t+"T12:00:00").toLocaleDateString("ru-RU")
+;const u=document.createElement("div"),f=document.createElement("span");u.className="data-request-row";f.style.overflowWrap="anywhere"
+;const p=document.createElement("strong");p.textContent="Визиты · "+e.format.toUpperCase()+" · "+a;f.append(p)
+;for(const a of[new Date(t.created_at).toLocaleString("ru-RU")+" · "+i,d(e.start)+" — "+d(e.end),l+" · "+c,n+" · "+o]){
+const t=document.createElement("small");t.textContent=a;f.append(t)}u.append(f);return u}async function U(t=false){if(!y?.open||!S()||b||t&&!E)return
+;const e=contextRevision,n=++x,id=organization.id;const current=()=>e===contextRevision&&n===x&&y.open&&S()&&organization.id===id
+;const a=o("[data-visit-report-rows]"),r=o("[data-visit-report-status]");const s=o("[data-visit-report-more]"),i=o("[data-visit-report-refresh]")
+;const c=t?E:null;b=s.disabled=i.disabled=true;r.textContent="Загружаем историю…";try{const e=await k("list_minuta_report_files",{p_organization:id,
+p_before:c});if(!current())return;if(e?.organization_id!==id||!Array.isArray(e.items)||e.items.length>21)throw Error("invalid_response");let n=c
+;for(const t of e.items){if(typeof t.id!=="string"||!/^[1-9]\d*$/.test(t.id)||n&&BigInt(t.id)>=BigInt(n))throw Error("invalid_page");n=t.id}
+const o=e.items.slice(0,20).map(q);if(t)a.append(...o);else a.replaceChildren(...o);E=e.items.length>20?e.items[19].id:null;s.hidden=!E
+;r.textContent=a.childElementCount?"":"Запросов пока нет."}catch{if(!current())return;a.replaceChildren();E=null;s.hidden=true
+;r.textContent="История недоступна. Проверьте права и обновите список."}finally{if(n===x)b=s.disabled=i.disabled=false}}const render=()=>{
+const t=workspace?.settings||{};l.forEach(id=>{const e=o(`#${id}`);const n=d(id);e.value=t[n]??"";e.disabled=workspace?.role!=="owner"})
+;u.dataset.owner=workspace?.role==="owner"?"true":"false";if(y){y.hidden=!S();if(y.hidden){y.open=false;R()}}D();z()
+;const e=o("#dataGovernanceRequests");const n=workspace?.requests||[];const a={account_deletion:"Удаление аккаунта",
+organization_deletion:"Удаление организации",export:"Выгрузка",correction:"Исправление",restriction:"Ограничение",erasure:"Удаление данных",
+pending:"Ожидает",cancelled:"Отменён",completed:"Выполнен",in_progress:"В работе",rejected:"Отклонён"};const r=t=>i(a[t]||t)
+;e.innerHTML=n.length?n.map(t=>`<div class="data-request-row"><span><strong>${r(t.request_type)}</strong><small>Создан ${i(new Date(t.created_at).toLocaleString("ru-RU"))}</small>${t.execute_after&&t.status==="pending"?"<small>Исполнение с "+i(new Date(t.execute_after).toLocaleString("ru-RU"))+"</small>":""}</span><span class="data-request-status">${r(t.status)}</span>${workspace.role==="owner"&&t.status==="pending"?`<button type="button" class="text-button" data-cancel-data-request="${i(t.id)}">Отменить</button>`:""}</div>`).join(""):'<p class="settings-hint">Активных запросов нет.</p>'
+};const load=async(t=false)=>{const e=t&&workspace?.settings;const n=organization?.id;if(!n)return;const a=organization.current_role
+;const r=contextRevision;const s=++c;const i=()=>r===contextRevision&&s===c&&organization?.id===n&&organization.current_role===a
+;L("Загружаем настройки...");try{const t=await k("get_minuta_data_governance_workspace_v110",{p_organization:n});if(!i())return
+;if(!t?.settings||!Array.isArray(t.requests)||!Array.isArray(t.recent_access)||t.settings.organization_id!=null&&!l.every(e=>Number.isInteger(t.settings[d(e)]))||!t.role||t.role==="owner"&&a!=="owner"||t.settings.organization_id!=null&&t.settings.organization_id!==n)throw Error()
+;const r=e&&l.map(t=>o("#"+t).value);workspace=t;render();if(r&&S())l.forEach((t,n)=>{if(r[n]!==String(e[d(t)]))o("#"+t).value=r[n]})
+;L(workspace?.role==="owner"?"Настройки и журнал запросов загружены.":"Просмотр доступен. Экспортом и сроками управляет владелец.","success")
+}catch(t){if(i()){workspace=null;render();L("Настройки недоступны. Проверьте права и соединение, затем обновите страницу.","warning")}}}
+;const run=async(t,e,action)=>{if(pending.has(t))return;const n=pending,o=t.textContent,id=organization?.id
+;const current=()=>n===pending&&organization?.id===id&&S()&&canWrite();try{requireOwner()}catch(t){notify(t.message);return}n.add(t)
+;t.dataset.readyText=o;$(t,true,e);try{await action(id,current)}catch(e){if(n!==pending)return
+;if(t===A||t.matches("[data-data-request],[data-cancel-data-request],#runPrivacyCleanupBtn")){await load(true);if(n!==pending)return
+;notify("Результат не подтверждён. Проверьте данные перед повтором.")}else notify(e.message||"Результат не подтверждён. Обновите данные.")}finally{
+if(n===pending&&organization?.current_role!=="owner")setOrganization(organization);if(n===pending){n.delete(t);$(t,false,"",o);if(t===v)D()}}}
+;const A=o("#saveDataGovernanceBtn");const saveRules=async(id,current)=>{const t={p_organization:id};for(const e of l){const n=o("#"+e)
+;if(!n.value||!n.reportValidity()){n.focus();notify("Укажите целое число от 1 до "+n.max+".");return}t["p_"+d(e)]=Number(n.value)}
+const e=await k("save_minuta_data_governance_v110",t);if(!current())return
+;if(e?.organization_id!==id||l.some(n=>e[d(n)]!==t["p_"+d(n)]))throw Error("Сохранение не подтверждено. Обновите данные.");workspace.settings=e
+;notify("Правила хранения сохранены.")};const payloadFor=async(id,current)=>{const t=await k("export_minuta_organization_data_v110",{p_organization:id
+});if(!current())return
+;if(t?.organization?.id!==id||!Array.isArray(t.bookings)||Object.values(t).some(t=>Array.isArray(t)&&t.some(t=>!t||t.organization_id!=null&&t.organization_id!==id)))throw Error("Данные выгрузки не подтверждены.")
+;return t};const exportBookings=async(id,current)=>{const t=D();if(!t)throw new Error("Исправьте период выгрузки.")
+;const e=await payloadFor(id,current);if(!e||!current())return;const o=new Map((e.locations||[]).map(t=>[t.id,t.name]))
+;const a=new Map((e.services||[]).map(t=>[t.id,t.name]));const i=(e.bookings||[]).filter(e=>e.booking_date>=t.from&&e.booking_date<=t.to)
+;const c=i.map(t=>({"Дата":n(t.booking_date),"Время":n(t.booking_time||t.slot_start||""),"Клиент":n(t.client_name||""),
+"Телефон":n(t.client_phone||""),"Услуга":n(a.get(t.service_id)||t.service_name||""),"Филиал":n(o.get(t.location_id)||t.location_name||""),
+"Статус":n(t.status||""),"Стоимость":Number(t.final_price_rub??t.original_price_rub??t.price??0),"Комментарий":n(t.client_note||t.provider_note||"")
+}));const l=await s();if(!current())return;const d=l.utils.book_new()
+;const u=["Дата","Время","Клиент","Телефон","Услуга","Филиал","Статус","Стоимость","Комментарий"];const f=l.utils.json_to_sheet(c,{header:u})
+;f["!cols"]=[{wch:12},{wch:10},{wch:24},{wch:18},{wch:32},{wch:24},{wch:16},{wch:14},{wch:38}]
+;const p=l.utils.aoa_to_sheet([["Отчёт Eldion Pro","Записи"],["Организация",n(organization.name||"")],["Период",`${t.from} — ${t.to}`],["Количество записей",c.length],["Сформирован",(new Date).toLocaleString("ru-RU")]])
+;l.utils.book_append_sheet(d,f,"Записи");l.utils.book_append_sheet(d,p,"Сводка");const g=l.write(d,{type:"array",bookType:"xlsx",compression:true})
+;r(new Blob([g],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),`eldion-pro-bookings-${t.from}-${t.to}.xlsx`)
+;notify("Excel подготовлен. Проверьте загрузки браузера.");await load(true)};const exportFullBackup=async(id,current)=>{const t=consent
+;const valid=()=>current()&&t===consent&&_.open&&w.checked;if(!valid())return;const n=await payloadFor(id,valid);if(!n||!valid())return
+;const o=e(new Date)
+;const s=`Выгрузка данных Eldion Pro\nОрганизация: ${organization.name||id}\nСоздана: ${(new Date).toLocaleString("ru-RU")}\n\nАрхив содержит персональные данные. Храните его в защищённом месте. Это выборочная выгрузка, а не резервная копия базы данных. Автоматического восстановления из ZIP в кабинете нет.\n`
+;const i=a([{name:`eldion-pro-data-${o}.json`,data:JSON.stringify(n,null,2)},{name:"README.txt",data:s}]);r(i,`eldion-pro-export-${o}.zip`);_.close()
+;w.checked=false;notify("Архив подготовлен. Проверьте загрузки браузера.");await load(true)};function B(){C()
+;y?.addEventListener("toggle",()=>y.open?void U():R());o("[data-visit-report-refresh]")?.addEventListener("click",()=>void U())
+;o("[data-visit-report-more]")?.addEventListener("click",()=>void U(true));p?.addEventListener("change",D);g?.addEventListener("change",D)
+;v.addEventListener("click",()=>run(v,"Готовим Excel...",exportBookings));o("#openFullDataExportBtn").addEventListener("click",()=>{try{requireOwner()
+;++consent;w.checked=false;h.disabled=true;_.showModal()}catch(t){notify(t.message)}});w.addEventListener("change",()=>{
+h.disabled=!w.checked||pending.has(h)});h.addEventListener("click",()=>run(h,"Готовим ZIP...",exportFullBackup))
+;A.addEventListener("click",()=>run(A,"Сохраняем…",saveRules));const t=o("#previewPrivacyCleanupBtn"),e=o("#runPrivacyCleanupBtn")
+;for(const n of[t,e])n.addEventListener("click",()=>{const t=n===e
+;if(t&&!confirm("Удалить устаревшие технические события и обезличить старые отменённые записи?"))return;run(n,"Проверяем…",async(id,current)=>{
+const e=await k("run_minuta_privacy_cleanup_v110",{p_organization:id,p_execute:t});if(!current())return
+;if(e?.executed!==t||![e.visitor_events,e.cancelled_bookings,e.access_log].every(Number.isInteger))throw Error()
+;L(`${t?"Очищено":"К очистке"}: посещения ${e.visitor_events}, отменённые записи ${e.cancelled_bookings}, журнал ${e.access_log}.`,"success")})})
+;u.addEventListener("click",t=>{const e=t.target.closest("[data-data-request]");const n=t.target.closest("[data-cancel-data-request]")
+;if(!e&&!n)return;if(e&&!confirm(e.textContent+"? Запрос можно отменить до даты исполнения."))return;run(e||n,"Проверяем…",async(id,current)=>{
+const t=e?await k("request_minuta_data_action_v110",{p_organization:id,p_request_type:e.dataset.dataRequest
+}):await k("cancel_minuta_data_request_v110",{p_request:n.dataset.cancelDataRequest});if(!current())return
+;const o=e?t?.id?"Запрос создан.":"Создание не подтверждено.":t===true?"Запрос отменён.":"Отмена не подтверждена. Проверьте статус запроса."
+;await load(true);if(current())notify(o)})})}function setOrganization(t){++contextRevision;organization=t||null;workspace=null
+;for(const t of pending){t.textContent=t.dataset.readyText;t.disabled=false}pending=new Set;if(_?.open)_.close();if(w)w.checked=false
+;if(h)h.disabled=true;render();if(organization?.id)void load();else L("Выберите организацию для доступа к данным.")}return{bind:B,
+setOrganization:setOrganization}}}})();

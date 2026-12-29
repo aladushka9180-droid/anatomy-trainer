@@ -1,6 +1,38 @@
 /* Presentation only: keep the existing controls, form values and delegated actions. */
 (() => {
   'use strict';
+  const sharedSheet = document.getElementById('bookingSheet');
+  if (sharedSheet) {
+    let source, touch;
+    document.addEventListener('click', event => {
+      const trigger = event.target.closest?.('#newBookingButton,#mobileNewBookingButton,[data-edit-service],.sig-pencil,.profile-card-visit-open');
+      if (trigger && sharedSheet.hidden) {
+        source = trigger;
+        touch = event.pointerType === 'touch' && trigger.matches('#newBookingButton,#mobileNewBookingButton')
+          ? {x:event.clientX, y:event.clientY, time:event.timeStamp} : null;
+        setTimeout(() => { if (sharedSheet.hidden) source = touch = null; }, 0);
+      }
+    }, true);
+    sharedSheet.addEventListener('click', event => {
+      const first = touch;
+      touch = null;
+      if (first && event.pointerType === 'touch' && event.target.matches('.booking-sheet-backdrop')
+          && sharedSheet.classList.contains('new-booking-sheet')
+          && event.timeStamp - first.time < 350 && Math.hypot(event.clientX-first.x,event.clientY-first.y) < 24) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+    new MutationObserver(() => {
+      if (!sharedSheet.hidden) return;
+      const trigger = source;
+      source = touch = null;
+      if (trigger?.isConnected && !document.querySelector('dialog[open]')
+          && (document.activeElement === document.body || sharedSheet.contains(document.activeElement))) {
+        trigger.focus({preventScroll:true});
+      }
+    }).observe(sharedSheet, {attributes:true,attributeFilter:['hidden']});
+  }
   const paths = {
     send:'<path d="M21 3 3 10.5l7.5 3L13.5 21 21 3Zm0 0L10.5 13.5"/>',
     down:'<path d="m5 9 7 7 7-7"/>',

@@ -271,3 +271,19 @@
     padding-bottom:11px!important;
   }
 }
+/* Account data: available space varies with both navigation rails. */
+#dataGovernanceCard { container-type:inline-size; min-width:0; overflow-wrap:anywhere; }
+#dataGovernanceCard .data-governance-details { min-width:0; }
+#dataGovernanceRequests .data-request-row { grid-template-columns:minmax(0,1fr) auto; }
+#dataGovernanceRequests .data-request-row>span:first-child { grid-column:1/-1; }
+#dataGovernanceRequests button { min-height:42px; }
+#fullDataExportDialog small { padding-right:40px; }
+#fullDataExportDialog :focus-visible { outline:2px solid currentColor !important; outline-offset:2px; }
+@container (max-width:680px) {
+  #dataGovernanceCard .data-export-options { grid-template-columns:minmax(0,1fr); }
+}
+@container (max-width:440px) {
+  #dataGovernanceCard .data-export-period, #dataGovernanceCard .data-governance-grid { grid-template-columns:minmax(0,1fr); }
+  #dataGovernanceCard .data-governance-actions>* { width:100%; min-width:0; white-space:normal; }
+}
+[data-visit-report-rows]>.data-request-row { content-visibility:auto; contain-intrinsic-block-size:auto 155px; }
