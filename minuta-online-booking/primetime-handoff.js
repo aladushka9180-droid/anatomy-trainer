@@ -80,7 +80,7 @@
   function context() {
     const userId = typeof currentUser === 'undefined' ? '' : currentUser?.id || '';
     const org = typeof organizationController === 'undefined' ? null : organizationController?.getActiveOrganization?.();
-    return { userId, slug:org?.public_slug || '', enabled:org?.public_booking_enabled === true };
+    return { userId, hasOrganization:Boolean(org), online:navigator.onLine, slug:org?.public_slug || '', enabled:org?.public_booking_enabled === true };
   }
   function clear(message, disabled = false) {
     status.textContent = message;
@@ -94,13 +94,14 @@
   async function refresh({ force = false } = {}) {
     if (document.querySelector('[data-provider-panel="settings"]')?.hidden) return;
     const scope = context();
-    const key = `${scope.userId}:${scope.slug}:${scope.enabled}`;
+    const key = JSON.stringify(scope);
     if (!force && key === contextKey && (request || Date.now() - checkedAt < 15000)) return;
     request?.abort();
     request = null;
     contextKey = key;
     checkedAt = Date.now();
     if (!scope.userId) { clear('Войдите в свой кабинет, чтобы подключить профиль.', true); return; }
+    if (!scope.hasOrganization) { clear('Сначала выберите организацию для просмотра профиля.', true); return; }
     if (!scope.slug || !scope.enabled) { clear('Сначала включите публичную онлайн-запись в организации.', true); return; }
     if (!navigator.onLine) { clear('Нет соединения. Проверим подключение, когда интернет появится.', true); return; }
     clear('Проверяем подключение…', true);
@@ -117,7 +118,13 @@
       const profiles = Array.isArray(data.profiles) ? data.profiles.filter(profile => {
         try { const link = new URL(profile.url); return link.origin === clientOrigin && /^\/r\/[a-z0-9-]+\/?$/i.test(link.pathname) && !link.search && !link.hash; } catch { return false; }
       }) : [];
-      if (data.connected !== true || !profiles.length) { clear('Нет подтверждённого опубликованного профиля в Eldion.'); return; }
+      if (data.connected === false && Array.isArray(data.profiles) && !data.profiles.length) {
+        clear('Нет подтверждённого опубликованного профиля в Eldion.');
+        return;
+      }
+      if (data.connected !== true || !profiles.length || profiles.length !== data.profiles.length) {
+        throw new Error('connection_incomplete');
+      }
       status.textContent = 'Подключено к Eldion';
       connect.hidden = true;
       for (const profile of profiles) {

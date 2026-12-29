@@ -212,6 +212,7 @@
     }).join(rowBreak);
     const hasWindows = rows.some(row => row.windows.length);
     const intro = [data.showHeading === false ? '' : heading, target].filter(Boolean).join('\n');
+    if (!data.bookingUrl) return [intro, body].filter(Boolean).join('\n');
     if (compact && !hasWindows) return `${intro ? `${intro}\n` : ''}На выбранный период свободных окон нет.\n\nПосмотрите другие даты онлайн:\n${data.bookingUrl}`;
     return `${intro ? `${intro}\n` : ''}${hasWindows ? '' : 'На выбранный период свободных окон нет.\n'}${body}\n\n${hasWindows ? 'Выберите услугу и запишитесь по ссылке. Доступность проверим при выборе услуги.' : 'Посмотрите другие даты онлайн:'}\n${data.bookingUrl}`;
   }
@@ -251,6 +252,7 @@
       : 'На выбранный период свободных окон пока нет.';
     const invitation = rows.length ? 'Выбрать время и записаться:' : 'Посмотрите другие даты онлайн:';
     const intro = [data.showHeading === false ? '' : heading, target].filter(Boolean).join('\n');
+    if (!data.bookingUrl) return [intro, body].filter(Boolean).join('\n');
     return `${intro ? `${intro}\n` : ''}${body}\n\n${invitation}\n${data.bookingUrl}`;
   }
 
@@ -455,42 +457,43 @@
   function createController({ root, getData, loadContext, loadSlots, loadWindows, notify }) {
     if (!root) return { open() {}, refresh() {}, invalidateScope() {} };
     const dialog = root;
+    const field = name => dialog.querySelector('#freeSlots' + name);
     const modeControls = [...dialog.querySelectorAll('[name="freeSlotsPeriod"]')];
     const bookingModeControls = [...dialog.querySelectorAll('[name="freeSlotsBookingMode"]')];
     const formatControls = [...dialog.querySelectorAll('[name="freeSlotsTimeFormat"]')];
     const textLayoutControls = [...dialog.querySelectorAll('[name="freeSlotsTextLayout"]')];
-    const formatSettings = dialog.querySelector('#freeSlotsFormatSettings');
-    const formatHint = dialog.querySelector('#freeSlotsFormatHint');
-    const textSettingsHint = dialog.querySelector('#freeSlotsTextSettingsHint');
-    const blankLineControl = dialog.querySelector('#freeSlotsBlankLine');
-    const showHeadingControl = dialog.querySelector('#freeSlotsShowHeading');
-    const serviceSelect = dialog.querySelector('#freeSlotsService');
-    const locationField = dialog.querySelector('#freeSlotsLocationField');
-    const locationSelect = dialog.querySelector('#freeSlotsLocation');
-    const fromInput = dialog.querySelector('#freeSlotsFrom');
-    const toField = dialog.querySelector('#freeSlotsToField');
-    const toInput = dialog.querySelector('#freeSlotsTo');
-    const textArea = dialog.querySelector('#freeSlotsText');
-    const emptyPreview = dialog.querySelector('#freeSlotsEmpty');
-    const previewHint = dialog.querySelector('#freeSlotsPreviewHint');
-    const extraSummary = dialog.querySelector('#freeSlotsExtraSummary');
-    const qrCanvas = dialog.querySelector('#freeSlotsQr');
-    const bookingLink = dialog.querySelector('#freeSlotsBookingLink');
-    const status = dialog.querySelector('#freeSlotsShareStatus');
+    const formatSettings = field('FormatSettings');
+    const formatHint = field('FormatHint');
+    const textSettingsHint = field('TextSettingsHint');
+    const blankLineControl = field('BlankLine');
+    const showHeadingControl = field('ShowHeading');
+    const serviceSelect = field('Service');
+    const locationField = field('LocationField');
+    const locationSelect = field('Location');
+    const fromInput = field('From');
+    const toField = field('ToField');
+    const toInput = field('To');
+    const textArea = field('Text');
+    const emptyPreview = field('Empty');
+    const previewHint = field('PreviewHint');
+    const extraSummary = field('ExtraSummary');
+    const qrCanvas = field('Qr');
+    const bookingLink = field('BookingLink');
+    const status = field('ShareStatus');
     const sourceControls = [...dialog.querySelectorAll('[name="freeSlotsSource"]')];
     const copyButton = dialog.querySelector('#copyFreeSlots');
     const shareButton = dialog.querySelector('#shareFreeSlots');
     const copyLinkButton = dialog.querySelector('#copyFreeSlotsLink');
     const downloadQrButton = dialog.querySelector('#downloadFreeSlotsQr');
     const qrWrap = dialog.querySelector('.free-slots-qr-wrap');
-    const fromLabel = dialog.querySelector('#freeSlotsFromLabel');
-    const showServiceControl = dialog.querySelector('#freeSlotsShowService');
-    const timeChoices = dialog.querySelector('#freeSlotsTimeChoices');
-    const selectionSummary = dialog.querySelector('#freeSlotsSelectionSummary');
-    const clearSelectionButton = dialog.querySelector('#freeSlotsClearSelection');
-    const autoSelectionButton = dialog.querySelector('#freeSlotsAutoSelection');
+    const fromLabel = field('FromLabel');
+    const showServiceControl = field('ShowService');
+    const timeChoices = field('TimeChoices');
+    const selectionSummary = field('SelectionSummary');
+    const clearSelectionButton = field('ClearSelection');
+    const autoSelectionButton = field('AutoSelection');
     const resetTextButton = dialog.querySelector('#resetFreeSlotsText');
-    const manualNotice = dialog.querySelector('#freeSlotsManualNotice');
+    const manualNotice = field('ManualNotice');
     const updateTextButton = dialog.querySelector('#updateFreeSlotsText');
     const keepTextButton = dialog.querySelector('#keepFreeSlotsText');
     let serverContext = null;
@@ -738,6 +741,8 @@
     }
 
     async function resolvePublicationLink(sourceUrl) {
+      // The short-link service does not support a provider filter.
+      if (!sourceUrl || new URL(sourceUrl).searchParams.has('provider')) return sourceUrl;
       try {
         return await (await import('./free-slots-short-link.js?v=936')).resolveShortBookingLink(sourceUrl);
       } catch { return sourceUrl; }
@@ -751,9 +756,12 @@
       const targetUrl = new URL(data.bookingUrl, window.location.href);
       // A catalog link must never carry an old service/time preselection.
       for (const key of ['service', 'date', 'time', 'repeat']) targetUrl.searchParams.delete(key);
-      if (!generalMode() && service?.id) targetUrl.searchParams.set('service', service.id);
+      if (!generalMode() && service?.id) {
+        targetUrl.searchParams.delete('provider');
+        targetUrl.searchParams.set('service', service.id);
+      }
       if (serverContext?.mode === 'organization' && location?.id) targetUrl.searchParams.set('location', location.id);
-      const sourceUrl = trackedBookingUrl(targetUrl.href, sourceKey);
+      const sourceUrl = data.bookingUrl ? trackedBookingUrl(targetUrl.href, sourceKey) : '';
       const trackingUrl = publicationLinkSource === sourceUrl ? publicationLinkUrl : sourceUrl;
       return {
         from, to, service, location, sourceUrl, trackingUrl,
@@ -838,7 +846,7 @@
       if (empty) {
         emptyPreview.querySelector('strong').textContent = serverSlots.length ? 'Время не выбрано' : 'Свободных окон нет';
         emptyPreview.querySelector('#freeSlotsEmptyPeriod').textContent = serverSlots.length ? 'Отметьте подтверждённое свободное время в дополнительных настройках.' : formatEmptyPeriod(model.from, model.to);
-        dialog.querySelector('#freeSlotsChangeDates').textContent = serverSlots.length ? 'Выбрать время' : 'Изменить даты';
+        field('ChangeDates').textContent = serverSlots.length ? 'Выбрать время' : 'Изменить даты';
         emptyPreview.dataset.action = serverSlots.length ? 'select' : 'dates';
       }
       textArea.closest('.free-slots-text-label').hidden = empty;
@@ -847,39 +855,34 @@
       extraSummary.textContent = [generalMode() ? 'Все услуги' : 'Конкретная услуга', textLayout() === 'compact' ? 'компактный текст' : 'подробный текст', ({master:'обычная ссылка',telegram:'Telegram',whatsapp:'WhatsApp',vk:'ВКонтакте',qr:'QR-код'})[sourceControls.find(control => control.checked)?.value] || 'обычная ссылка'].join(' · ');
       selectionSummary.textContent = `${manualSelection ? 'Выбрано вручную' : 'Свободные начала сеанса'} · ${selectedTimes.size}`;
       const trackingUrl = model.trackingUrl;
-      bookingLink.href = trackingUrl;
-      bookingLink.textContent = 'Открыть страницу записи';
-      const showQr = sourceControls.some(control => control.checked && control.value === 'qr');
+      if (trackingUrl) bookingLink.href = trackingUrl;
+      else bookingLink.removeAttribute('href');
+      bookingLink.textContent = trackingUrl ? 'Открыть страницу записи' : '';
+      bookingLink.hidden = !trackingUrl;
+      const showQr = !previewChecking && trackingUrl && sourceControls.some(control => control.checked && control.value === 'qr');
       qrWrap.hidden = !showQr;
       qrCanvas.hidden = true;
       downloadQrButton.hidden = true;
-      dialog.querySelector('#freeSlotsQrError').hidden = true;
+      field('QrError').hidden = true;
       if (showQr) {
         try {
           drawQr(qrCanvas, trackingUrl);
           qrCanvas.hidden = false;
           downloadQrButton.hidden = false;
         } catch {
-          dialog.querySelector('#freeSlotsQrError').hidden = false;
+          field('QrError').hidden = false;
         }
       }
       status.textContent = !serverSlots.length
         ? 'На выбранный период свободных окон нет.'
-        : publicationLinkUrl === publicationLinkSource ? 'Короткая ссылка временно недоступна. Используется прежний адрес записи.' : '';
+        : !trackingUrl ? 'Текст без ссылки и QR-кода. Для онлайн-записи выберите организацию с публичной записью.'
+        : publicationLinkUrl === publicationLinkSource && !new URL(trackingUrl).searchParams.has('provider') ? 'Короткая ссылка временно недоступна. Используется прежний адрес записи.' : '';
       copyButton.disabled = !hasSelection;
       shareButton.disabled = copyButton.disabled;
-      copyLinkButton.disabled = false;
+      copyLinkButton.disabled = !trackingUrl;
       if (previewChecking) {
         status.textContent = 'Проверяем актуальность свободных окон…';
-        copyButton.disabled = true;
-        shareButton.disabled = true;
-        copyLinkButton.disabled = true;
-        clearSelectionButton.disabled = true;
-        if (autoSelectionButton) autoSelectionButton.disabled = true;
-        timeChoices.querySelectorAll('input').forEach(input => { input.disabled = true; });
-        bookingLink.removeAttribute('href');
-        qrCanvas.hidden = true;
-        downloadQrButton.hidden = true;
+        lockPublication();
       } else {
         const hasChoices = !generalMode() && timeChoices.querySelectorAll('input').length > 0;
         clearSelectionButton.disabled = !hasChoices;
@@ -889,56 +892,35 @@
       }
     }
 
-    function showUnavailable(message) {
-      publicationReady = false;
-      previewChecking = false;
-      serverSlots = [];
-      serverDays = [];
-      applyGeneratedText('Свободное время не опубликовано: сервер не подтвердил доступные слоты.');
-      emptyPreview.hidden = false;
-      emptyPreview.querySelector('strong').textContent = 'Не удалось проверить время';
-      emptyPreview.querySelector('#freeSlotsEmptyPeriod').textContent = message;
-      dialog.querySelector('#freeSlotsChangeDates').textContent = 'Повторить проверку';
-      emptyPreview.dataset.action = 'retry';
-      textArea.closest('.free-slots-text-label').hidden = true;
-      previewHint.hidden = true;
-      bookingLink.removeAttribute('href');
-      bookingLink.textContent = '';
-      qrCanvas.hidden = true;
-      qrWrap.hidden = true;
-      downloadQrButton.hidden = true;
-      dialog.querySelector('#freeSlotsQrError').hidden = true;
-      status.textContent = message;
-      copyButton.disabled = true;
-      shareButton.disabled = true;
-      copyLinkButton.disabled = true;
-      clearSelectionButton.disabled = true;
-      if (autoSelectionButton) autoSelectionButton.disabled = true;
-      timeChoices.replaceChildren();
-      selectionSummary.textContent = 'Время пока недоступно';
-      dialog.removeAttribute('aria-busy');
-    }
-
-    function showUnverifiedPreview(message) {
-      publicationReady = false;
-      previewChecking = true;
-      emptyPreview.hidden = false;
-      emptyPreview.querySelector('strong').textContent = 'Актуальность не подтверждена';
-      emptyPreview.querySelector('#freeSlotsEmptyPeriod').textContent = message;
-      dialog.querySelector('#freeSlotsChangeDates').textContent = 'Повторить проверку';
-      emptyPreview.dataset.action = 'retry';
-      status.textContent = message;
-      copyButton.disabled = true;
-      shareButton.disabled = true;
-      copyLinkButton.disabled = true;
-      clearSelectionButton.disabled = true;
+    function lockPublication() {
+      copyButton.disabled = shareButton.disabled = copyLinkButton.disabled = clearSelectionButton.disabled = true;
       if (autoSelectionButton) autoSelectionButton.disabled = true;
       timeChoices.querySelectorAll('input').forEach(input => { input.disabled = true; });
       bookingLink.removeAttribute('href');
-      qrCanvas.hidden = true;
-      qrWrap.hidden = true;
-      downloadQrButton.hidden = true;
+      qrCanvas.hidden = qrWrap.hidden = downloadQrButton.hidden = true;
+    }
+
+    function showUnavailable(message, keepPreview = false) {
+      publicationReady = false;
+      previewChecking = keepPreview;
+      lockPublication();
+      emptyPreview.hidden = false;
+      emptyPreview.querySelector('strong').textContent = keepPreview ? 'Актуальность не подтверждена' : 'Не удалось проверить время';
+      emptyPreview.querySelector('#freeSlotsEmptyPeriod').textContent = message;
+      field('ChangeDates').textContent = 'Повторить проверку';
+      emptyPreview.dataset.action = 'retry';
+      status.textContent = message;
       dialog.removeAttribute('aria-busy');
+      if (keepPreview) return;
+      serverSlots = [];
+      serverDays = [];
+      applyGeneratedText('Свободное время не опубликовано: сервер не подтвердил доступные слоты.');
+      textArea.closest('.free-slots-text-label').hidden = true;
+      previewHint.hidden = true;
+      bookingLink.textContent = '';
+      field('QrError').hidden = true;
+      timeChoices.replaceChildren();
+      selectionSummary.textContent = 'Время пока недоступно';
     }
 
     async function refreshFromServer({ reloadContext = false, useCachedPreview = true } = {}) {
@@ -956,14 +938,7 @@
         emptyPreview.hidden = true;
         textArea.closest('.free-slots-text-label').hidden = false;
         previewHint.hidden = false;
-        copyButton.disabled = true;
-        shareButton.disabled = true;
-        copyLinkButton.disabled = true;
-        bookingLink.removeAttribute('href');
-        qrWrap.hidden = true;
-        clearSelectionButton.disabled = true;
-        if (autoSelectionButton) autoSelectionButton.disabled = true;
-        timeChoices.querySelectorAll('input').forEach(input => { input.disabled = true; });
+        lockPublication();
         status.textContent = 'Проверяем свободное время на сервере…';
         if (!manualTextDirty) textArea.value = 'Проверяем свободное время…';
       }
@@ -1032,8 +1007,7 @@
           : error?.message === 'schedule_not_configured' ? 'Сначала сохраните рабочий график в расписании.' : navigator.onLine
           ? 'Не удалось проверить свободное время. Повторите попытку позже.'
           : 'Нет соединения. Для публикации нужна свежая проверка сервера.';
-        if (cachedPreview) showUnverifiedPreview(message);
-        else showUnavailable(message);
+        showUnavailable(message, cachedPreview);
       }
     }
 
@@ -1163,7 +1137,7 @@
       void refreshFromServer({ reloadContext:true, useCachedPreview:false });
     });
     fromInput.addEventListener('change', () => { void refreshFromServer(); });
-    dialog.querySelector('#freeSlotsChangeDates').addEventListener('click', () => {
+    field('ChangeDates').addEventListener('click', () => {
       if (emptyPreview.dataset.action === 'retry') { void refreshFromServer({ reloadContext:true }); return; }
       const target = emptyPreview.dataset.action === 'select' ? selectionSummary : fromInput;
       if (emptyPreview.dataset.action === 'select') { dialog.querySelector('.free-slots-extra').open = true; timeChoices.closest('details').open = true; }
@@ -1214,7 +1188,7 @@
       notify(copied ? 'Текст скопирован — вставьте его в нужное приложение' : 'Выделите и скопируйте текст вручную');
     });
     copyLinkButton.addEventListener('click', async () => {
-      if (!publicationIsCurrent()) return;
+      if (!publicationIsCurrent() || !bookingLink.hasAttribute('href')) return;
       const revision = requestRevision;
       const isCurrent = () => revision === requestRevision && publicationIsCurrent();
       const copied = await copyText(bookingLink.href, isCurrent);

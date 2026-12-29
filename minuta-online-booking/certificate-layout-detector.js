@@ -17,7 +17,7 @@
   function horizontalLines(data, width, height) {
     const ink = (x,y) => {
       const i = (y * width + x) * 4;
-      return data[i+3] > 180 && data[i]*.299 + data[i+1]*.587 + data[i+2]*.114 < 145;
+      return data[i+3] > 180 && data[i]*.299 + data[i+1]*.587 + data[i+2]*.114 < 185;
     };
     const rows = [], minimum = Math.max(30, Math.round(width * .12));
     for (let y=0; y<height; y++) {
@@ -37,8 +37,33 @@
     }
     return groups.filter(line=>line.y1-line.y0<=Math.max(4,height*.007));
   }
+  // Some printers use a dotted rule. Only consider regular runs close to a label.
+  function dottedRule(data,width,height,box) {
+    const start=Math.max(0,Math.floor(box.x1)), stop=Math.min(width,Math.ceil(start+width*.055));
+    const radius=Math.max(3,Math.round(height*.012));
+    const ink=(x,y)=>{
+      const i=(y*width+x)*4;
+      return data[i+3]>180 && data[i]+data[i+1]+data[i+2]<540;
+    };
+    let best;
+    for(let y=Math.max(0,Math.floor(box.y1-radius));y<Math.min(height,box.y1+radius);y++){
+      let first=-1,last=-1,dots=0,period=0;
+      for(let x=start;x<width;x++){
+        if(first<0 ? x>stop : x-last>Math.max(10,width*.012))break;
+        if(!ink(x,y)||(x>0&&ink(x-1,y)))continue;
+        if(first<0)first=x;
+        else if(!period)period=x-last;
+        else if(Math.abs(x-last-period)>Math.max(1,period*.3))break;
+        last=x;dots++;
+      }
+      if(dots>=10 && last-first>width*.12 && (!best||last-first>best.x1-best.x0))
+        best={x0:first,x1:last,y0:y,y1:y};
+    }
+    return best;
+  }
   function labelKind(value) {
     const text = String(value).toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/\s+/g,' ').trim();
+    if (/^дата[:.]?$/.test(text)) return 'date';
     if (/дата\s*(выдач|выпуск)|выдан|issue[d]?\s*date|date\s*issued/.test(text)) return 'date';
     if (/номер|certificate\s*(no|number)|^(№|n[oº°]?\.?|n[23])$/.test(text)) return 'number';
     if (/процедур|услуг|вид\s*массаж|название\s*массаж|подарен|treatment|service/.test(text)) return 'procedure';
@@ -49,16 +74,30 @@
     for(const key of ['procedure','date','number']){
       const anchors=labels.filter(label=>labelKind(label.text)===key && label.confidence>=35);
       const candidates=[];
-      for(const anchor of anchors)for(const line of lines){
+      for(const anchor of anchors){
+        const box=anchor.bbox;
+        if(key==='date' && /^дата[:.]?$/i.test(anchor.text.trim()) &&
+            labels.some(l=>/дата\s+(оконч|покуп|запис|действ|визита|рожд)/i.test(l.text)&&l.bbox.y0<=box.y1&&l.bbox.y1>=box.y0))continue;
+        const dotted=dottedRule(data,width,height,box);
+        for(const line of dotted?[...lines,dotted]:lines){
         const center=(anchor.bbox.x0+anchor.bbox.x1)/2, delta=(line.y0-(anchor.bbox.y0+anchor.bbox.y1)/2)/height;
-        if(Math.abs(delta)>.12 || center<line.x0-width*.02 || center>line.x1+width*.02)continue;
-        const distance=Math.abs(delta)+Math.abs(center-(line.x0+line.x1)/2)/width*.25;
+        const gap=(line.x0-box.x1)/width;
+        const beside=gap>=-.007 && gap<.065 && Math.abs(line.y0-box.y1)<height*.024;
+        if(!beside && (Math.abs(delta)>.12 || center<line.x0-width*.02 || center>line.x1+width*.02))continue;
+        // A money amount can be directly under a printed serial number.
+        if(key==='number' && labels.some(l=>/сумм|номинал|amount/i.test(l.text) &&
+            l.bbox.y1<=line.y0 && line.y0-l.bbox.y1<height*.1 &&
+            l.bbox.x1>=line.x0 && l.bbox.x0<=line.x1))continue;
+        const distance=beside ? Math.abs(line.y0-box.y1)/height+Math.abs(gap)*.15 :
+          Math.abs(delta)+Math.abs(center-(line.x0+line.x1)/2)/width*.25;
         candidates.push({line,distance});
+        }
       }
       candidates.sort((a,b)=>a.distance-b.distance);
       if(!candidates.length)continue;
       // Two equally plausible places remain a manual choice.
-      if(candidates[1] && candidates[1].line!==candidates[0].line && candidates[1].distance-candidates[0].distance<.01)continue;
+      if(candidates.some(c=>c.line!==candidates[0].line && c.distance-candidates[0].distance<.01 &&
+        (Math.abs(c.line.y0-candidates[0].line.y0)>3 || Math.abs(c.line.x0-candidates[0].line.x0)>4)))continue;
       const line=candidates[0].line, size=key==='procedure'?.0315:.023;
       const field={x:(line.x0+line.x1)/2/width,y:(line.y0-Math.max(3,height*.002))/height,width:(line.x1-line.x0)/width*.94,size,italic:key==='procedure'};
       const top=Math.max(0,Math.floor(field.y*height-size*height*1.25));

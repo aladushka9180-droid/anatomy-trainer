@@ -48,14 +48,13 @@
   }
 
   function clientVersion() {
-    const asset = document.querySelector('link[href*="styles.css?v="]')?.getAttribute('href') || '';
+    const asset = document.querySelector('script[src^="provider.js?v="]')?.getAttribute('src') || '';
+    if (!asset) return 'unknown';
     return new URL(asset, location.href).searchParams.get('v') || 'unknown';
   }
 
   function deviceSummary() {
-    const device = matchMedia('(max-width: 760px)').matches ? 'mobile' : 'desktop';
-    const platform = navigator.userAgentData?.platform || navigator.platform || 'unknown';
-    return `${device}; ${String(platform).slice(0, 80)}; ${innerWidth}x${innerHeight}`.slice(0, 300);
+    return matchMedia('(max-width: 760px)').matches ? 'mobile' : 'desktop';
   }
 
   function createController({ db, $, notify, requireWrites, getCurrentUser, getOrganization }) {
@@ -64,6 +63,22 @@
     let submitting = false;
     let submissionUnresolved = false;
     let availabilityRevision = 0;
+    let sessionRevision = 0;
+    let draftOwner = '';
+
+    function currentScope() {
+      return [getCurrentUser()?.id, getOrganization?.()?.id].join(':');
+    }
+
+    function clearDraft() {
+      submissionUnresolved = false;
+      submitting = false;
+      draftOwner = '';
+      $('#productFeedbackSubmit').disabled = false;
+      $('#productFeedbackSubmit').textContent = 'Отправить';
+      $('#productFeedbackRequestNumber').textContent = '—';
+      resetForm();
+    }
 
     function setAvailable(value) {
       available = Boolean(value);
@@ -105,8 +120,13 @@
     }
 
     function open() {
-      if (!available || !getCurrentUser()) return;
-      resetForm();
+      if (!available || !getCurrentUser() || $('#productFeedbackDialog').open) return;
+      if (draftOwner && draftOwner !== currentScope()) {
+        ++sessionRevision;
+        clearDraft();
+      }
+      draftOwner = currentScope();
+      if (!submitting) resetForm();
       $('#productFeedbackDialog').showModal();
       setTimeout(() => $('#productFeedbackMessage').focus(), 0);
     }
@@ -126,11 +146,24 @@
     async function submit(event) {
       event.preventDefault();
       if (submitting || submissionUnresolved || !available || !getCurrentUser() || !requireWrites()) return;
+      if (draftOwner !== currentScope()) {
+        clearDraft();
+        close();
+        return;
+      }
+      const revision = sessionRevision;
+      const actor = getCurrentUser().id;
+      const organization = getOrganization?.();
+      const current = () => revision === sessionRevision && draftOwner === currentScope();
       const kind = $('#productFeedbackKindProblem').checked ? 'problem' : 'suggestion';
       const message = $('#productFeedbackMessage').value.trim();
       const expected = kind === 'problem' ? $('#productFeedbackExpected').value.trim() : '';
       const file = $('#productFeedbackScreenshot').files?.[0] || null;
-      if (message.length < 10) { setError('Добавьте немного подробностей — хотя бы 10 символов.'); return; }
+      if ([...message].length < 10) {
+        setError('Поле «' + $('#productFeedbackMessageLabel').textContent + '» — минимум 10 символов без пробелов по краям.');
+        $('#productFeedbackMessage').focus();
+        return;
+      }
       if (file && (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > INPUT_LIMIT)) {
         setError('Выберите PNG, JPEG или WebP размером до 12 МБ.');
         return;
@@ -141,6 +174,12 @@
       let screenshotPath = '';
       let attachmentSkipped = false;
       let feedbackRejected = false;
+      function sendWithoutScreenshot() {
+        if (!current() || !$('#productFeedbackDialog').open) return false;
+        if (global.confirm('Не удалось приложить снимок. Отправить только текст? Нажмите «Отмена», чтобы вернуться к форме и повторить загрузку.')) return true;
+        setError('Снимок не приложен. Повторите загрузку или выберите другой файл.');
+        return false;
+      }
       let feedbackRequestStarted = false;
       submitting = true;
       button.disabled = true;
@@ -150,16 +189,18 @@
         if (file) {
           try {
             const blob = await prepareScreenshot(file);
-            screenshotPath = `${getCurrentUser().id}/${createId()}.webp`;
+            if (!current()) return;
+            screenshotPath = `${actor}/${createId()}.webp`;
             const { error } = await db.storage.from(BUCKET).upload(screenshotPath, blob, { contentType:'image/webp', cacheControl:'31536000', upsert:false });
             if (error) throw error;
           } catch (error) {
             console.warn('product_feedback_attachment_skipped', error?.code || error?.statusCode || 'unavailable');
+            if (!sendWithoutScreenshot()) return;
             screenshotPath = '';
             attachmentSkipped = true;
           }
         }
-        const organization = getOrganization?.();
+        if (!current() || !requireWrites()) return;
         const payload = {
           p_organization:organization?.id || null,
           p_kind:kind,
@@ -172,13 +213,23 @@
         };
         feedbackRequestStarted = true;
         let { data, error } = await db.rpc('create_minuta_feedback', payload);
-        if (error && screenshotPath) {
+        if (!current()) return;
+        // A transport error may arrive after the server committed the request.
+        if (error && screenshotPath && ['22023', '42501'].includes(error.code)) {
           try { await db.storage.from(BUCKET).remove([screenshotPath]); } catch {}
+          if (!current()) return;
           screenshotPath = '';
-          attachmentSkipped = true;
-          ({ data, error } = await db.rpc('create_minuta_feedback', { ...payload, p_screenshot_path:null }));
+          if (error.code === '22023' && /^(invalid_feedback_screenshot|invalid_screenshot)$/.test(error.message)) {
+            if (!sendWithoutScreenshot() || !requireWrites()) return;
+            attachmentSkipped = true;
+            ({ data, error } = await db.rpc('create_minuta_feedback', { ...payload, p_screenshot_path:null }));
+            if (!current()) return;
+          }
         }
-        if (error) { feedbackRejected = true; throw error; }
+        if (error) {
+          feedbackRejected = ['22023', '42501'].includes(error.code);
+          throw error;
+        }
         const requestNumber = data?.request_number;
         if (!/^[1-9][0-9]*$/.test(String(requestNumber || ''))) throw new Error('feedback_ack_invalid');
         $('#productFeedbackRequestNumber').textContent = String(requestNumber);
@@ -189,9 +240,10 @@
         attachmentNotice.textContent = attachmentSkipped
           ? 'Сообщение отправлено без снимка: файл не удалось загрузить. Сам текст обращения уже получен.'
           : '';
+        $('#productFeedbackSuccess [data-close-product-feedback]')?.focus();
         notify(attachmentSkipped ? 'Сообщение отправлено без снимка' : 'Сообщение отправлено');
       } catch (error) {
-        if (screenshotPath && feedbackRejected) await db.storage.from(BUCKET).remove([screenshotPath]);
+        if (!current()) return;
         const code = `${error?.code || ''} ${error?.message || ''}`;
         const unconfirmed = feedbackRequestStarted && !feedbackRejected;
         if (unconfirmed) submissionUnresolved = true;
@@ -205,9 +257,16 @@
                 ? 'Нет подключения к интернету. Текст сохранён в форме — отправьте его после восстановления связи.'
                 : 'Сервис обратной связи временно не принял сообщение. Текст сохранён в форме — попробуйте ещё раз позже.');
       } finally {
-        submitting = false;
-        button.disabled = submissionUnresolved;
-        button.textContent = original;
+        if (revision === sessionRevision) {
+          if (!current()) {
+            clearDraft();
+            close();
+          } else {
+            submitting = false;
+            button.disabled = submissionUnresolved;
+            button.textContent = original;
+          }
+        }
       }
     }
 
@@ -217,13 +276,19 @@
       document.addEventListener('click', event => {
         if (event.target.closest('[data-open-product-feedback]')) open();
         if (event.target.closest('[data-close-product-feedback]')) close();
-        if (event.target.closest('[data-new-product-feedback]')) resetForm();
+        if (event.target.closest('[data-new-product-feedback]')) {
+          resetForm();
+          $('#productFeedbackMessage').focus();
+        }
       });
       document.querySelectorAll('input[name="productFeedbackKind"]').forEach(input => input.addEventListener('change', updateType));
       $('#productFeedbackScreenshot').addEventListener('change', event => {
         const file = event.target.files?.[0];
         $('#productFeedbackFileStatus').textContent = file ? file.name : 'Необязательно · PNG, JPEG или WebP до 12 МБ';
         setError();
+      });
+      $('#productFeedbackMessage').addEventListener('input', () => {
+        if (!submissionUnresolved) setError();
       });
       $('#productFeedbackForm').addEventListener('submit', submit);
       $('#productFeedbackDialog').addEventListener('click', event => {
@@ -238,6 +303,8 @@
       refreshAvailability,
       reset() {
         ++availabilityRevision;
+        ++sessionRevision;
+        clearDraft();
         setAvailable(false);
         if ($('#productFeedbackDialog').open) close();
       }

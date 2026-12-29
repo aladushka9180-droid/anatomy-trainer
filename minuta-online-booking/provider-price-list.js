@@ -16,7 +16,7 @@
   const price = item => Number(item.duration_minutes) === 1
     ? `${formatPrice(Number(item.price_rub))}/мин`
     : formatPrice(Number(item.price_rub));
-  const textFor = (items, url) => `Прайс услуг\n\n${items.map(item => `${item.name.trim()} — ${price(item)} · ${duration(item)}`).join('\n')}\n\nОнлайн-запись: ${url}`;
+  const textFor = (items, url) => `Прайс услуг\n\n${items.map(item => `${item.name.trim()} — ${price(item)} · ${duration(item)}`).join('\n')}` + (url ? `\n\nОнлайн-запись: ${url}` : '');
 
   function wrap(ctx, value, width) {
     const words = String(value).split(/\s+/).flatMap(word => {

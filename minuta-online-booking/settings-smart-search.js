@@ -250,6 +250,7 @@
       for (const root of roots) {
         for (const element of root.querySelectorAll('h3,legend,label,summary,button,a.settings-help-link')) {
           if (element.matches('[data-section-target]')) continue;
+          if (element.id === 'eldionConnectButton' && (element.hidden || element.disabled)) continue;
           const label = directText(element).slice(0, 100);
           const normalizedLabel = normalize(label);
           if (label.length < 3 || seen.has(normalizedLabel)) continue;
@@ -409,6 +410,9 @@
     const requestedTarget = params.get(SETTINGS_ROUTE.target);
     const requestedSection = params.get(SETTINGS_ROUTE.section);
     if (!requestedTarget && !requestedSection) return false;
+    // The section navigation already selects the profile during sign-in.
+    // A hidden dashboard is not a permission failure.
+    if (!requestedTarget && requestedSection === 'clientAppearanceSettingsCard' && panel.closest('#dashboard[hidden]')) return false;
     const records = buildIndex();
     const record = requestedTarget
       ? records.find(item => item.settingsTarget === requestedTarget)

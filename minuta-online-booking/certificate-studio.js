@@ -1,5 +1,8 @@
 // Formatting lives inside the certificate form. Only the renderer paints the export canvas.
 const markup = `
+<div id="follow" aria-hidden="true" hidden>
+  <canvas></canvas><div><strong></strong><small></small></div><canvas></canvas>
+</div>
 <div class="heading"><strong>Оформление</strong>
   <button id="undo" aria-label="Отменить" data-i="undo"></button>
   <button id="redo" aria-label="Повторить" data-i="redo"></button>
@@ -39,6 +42,126 @@ const markup = `
   <p>Перетащи поле на бланке или передвинь его стрелками клавиатуры.</p>
 </details>
 <button id="recover" hidden>Восстановить несохранённое оформление</button>`;
+
+// Project the rendered certificate only while the main preview is out of reach.
+// No second renderer, text state or changes to the export canvas.
+function followField({panel, shadow, view, hits, tabs, signal, selection, fieldInfo}) {
+  const media = matchMedia('(max-width:600px)');
+  const page = panel.closest('.certificate-layout');
+  const paper = view.querySelector('[data-canvas]');
+  const card = shadow.getElementById('follow');
+  const [mini, detail] = card.querySelectorAll('canvas');
+  const title = card.querySelector('strong');
+  const nav = panel.closest('#organizationWorkspace')?.querySelector('.organization-group-navigation');
+  const footer = document.querySelector('.provider-mobile-nav');
+  const viewport = window.visualViewport;
+  let frame = 0, dirty = true, lastKey;
+
+  function paint(canvas, x, y, w, h) {
+    const scale = Math.min(3,devicePixelRatio);
+    canvas.width = Math.round(canvas.clientWidth * scale);
+    canvas.height = Math.round(canvas.clientHeight * scale);
+    const fit = Math.min(canvas.width / w,canvas.height / h);
+    const left = (canvas.width-w*fit)/2, top = (canvas.height-h*fit)/2;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(paper,x,y,w,h,left,top,w*fit,h*fit);
+    return {ctx,left,top,fit};
+  }
+  function draw(index) {
+    const hit = hits[index];
+    const W = paper.width, H = paper.height;
+    const x = parseFloat(hit.style.left)*W/100, y = parseFloat(hit.style.top)*H/100;
+    const w = parseFloat(hit.style.width)*W/100, h = parseFloat(hit.style.height)*H/100;
+    title.textContent = tabs[index].textContent;
+    card.querySelector('small').textContent = fieldInfo(index);
+    card.classList.toggle('wide',w > W/2 && card.clientHeight >= 90);
+    const {ctx,left,top,fit} = paint(mini,0,0,W,H);
+    ctx.strokeStyle = getComputedStyle(title).color;
+    ctx.lineWidth = Math.max(1,devicePixelRatio);
+    ctx.strokeRect(left+(x-w/2)*fit,top+(y-h/2)*fit,w*fit,Math.max(4,h*fit));
+    const dw = Math.min(W,w*1.03), dh = Math.min(H,h*1.04);
+    paint(detail,Math.max(0,Math.min(W-dw,x-dw/2)),Math.max(0,Math.min(H-dh,y-dh/2)),dw,dh);
+  }
+  function position() {
+    frame = 0;
+    if (!media.matches || paper.hidden || view.hasAttribute('data-placing') || !panel.getClientRects().length) {
+      card.hidden = true;
+      return;
+    }
+    const box = panel.getBoundingClientRect();
+    const start = viewport?.offsetTop || 0;
+    const top = Math.max(start,nav?.getBoundingClientRect().bottom || 0) + 5;
+    const end = start + (viewport?.height || innerHeight);
+    const bottom = Math.min(end,footer?.getBoundingClientRect().top || end)-5;
+    const focus = document.activeElement;
+    const typing = page.contains(focus) && focus.matches('[data-custom-text],[data-number],[data-date],[data-sessions]');
+    const index = typing ? (focus.matches('[data-number]') ? 2 : focus.matches('[data-date]') ? 1 : 0) : selection();
+    const room = bottom - top;
+    let height = Math.min(160,Math.round(room*.27));
+    let y = top;
+    if (typing) {
+      const input = focus.getBoundingClientRect();
+      const above = input.top-top-8, below = bottom-input.bottom-8;
+      height = Math.min(height,Math.max(above,below));
+      if (below >= height) y = bottom-height;
+      if (input.bottom < top || input.top > bottom) height = 0;
+    } else {
+      const area = paper.getBoundingClientRect();
+      // Keep the same preview when switching tabs, until every field is back in view.
+      const clipped = hits.some(({style}) =>
+        area.top + area.height * (parseFloat(style.top)-parseFloat(style.height)/2)/100 < top);
+      if (!clipped || box.top > bottom-48 || box.bottom <= top+60) {
+        card.hidden = true;
+        return;
+      }
+      // Release the preview with the last row of controls, before the issuance actions.
+      height = Math.min(height,box.bottom-top-50);
+      if (box.top > top+92) height = Math.min(height,box.top-top-6);
+      const input = shadow.activeElement;
+      if (input?.matches('input,select')) {
+        const rect = input.getBoundingClientRect();
+        if (rect.top < y+height+6 && rect.bottom > y) {
+          height = Math.min(height,bottom-rect.bottom-8);
+          y = bottom-height;
+        }
+      }
+    }
+    if (height < 56) { card.hidden = true; return; }
+    const repaint = dirty || card.hidden || lastKey !== index || card.offsetHeight !== Math.round(height);
+    card.hidden = false;
+    card.style.top = Math.round(y-box.top)+'px';
+    card.style.height = height+'px';
+    if (repaint) {
+      draw(index);
+      lastKey = index;
+      dirty = false;
+    }
+  }
+  function schedule() {
+    if (!frame && !signal.aborted && (media.matches || !card.hidden)) frame = requestAnimationFrame(position);
+  }
+  function invalidate() { dirty = true; schedule(); }
+  const resize = new ResizeObserver(invalidate);
+  resize.observe(panel);
+  if (nav) resize.observe(nav);
+  const changes = new MutationObserver(invalidate);
+  changes.observe(view,{attributes:true,attributeFilter:['data-placing']});
+  changes.observe(paper,{attributes:true,attributeFilter:['hidden']});
+  for (const target of [window,viewport]) {
+    target?.addEventListener('scroll',schedule,{passive:true,signal});
+    target?.addEventListener('resize',invalidate,{passive:true,signal});
+  }
+  view.addEventListener('scroll',schedule,{passive:true,signal});
+  for (const event of ['focusin','focusout']) page.addEventListener(event,invalidate,{signal});
+  media.addEventListener('change',invalidate,{signal});
+  signal.addEventListener('abort',()=>{
+    cancelAnimationFrame(frame);
+    resize.disconnect();
+    changes.disconnect();
+  },{once:true});
+  return invalidate;
+}
 
 export async function openStudio({ host, view, marks, height, signal, editable, recoveryKey, layout, family, apply }) {
   const R = window.MinutaCertificateRenderer;
@@ -205,7 +328,16 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     hit.ondblclick = () => scale(zoom === 1 ? 2 : 1);
     return hit;
   });
+  const refreshPreview = followField({
+    panel, shadow, view, hits, tabs, signal, selection:()=>keys.indexOf(current),
+    fieldInfo(index) {
+      const key = keys[index], field = layout()[key];
+      const size = Math.round(metrics[key]?.size || field.size*height);
+      return (field.font || family())+' · '+size+' px';
+    }
+  });
   function sync(info = {}) {
+    refreshPreview();
     metrics = info;
     const fields = layout(), a = fields[current];
     const pressed = (b, value) => b.setAttribute('aria-pressed',String(!!value));

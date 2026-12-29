@@ -77,8 +77,8 @@ try {
     await db.exec(`create table public.${relation}(id integer primary key, ${reference}); insert into public.${relation}(id,service_id) values(1,'${service}'); update public.services set active=true; set role authenticated;`);
     let dependency;
     try {await db.query('delete from public.services where id=$1',[service]);} catch(error) {dependency=error;}
-    assert.equal(dependency?.code,'23503');
-    assert.match(dependency.message,/update or delete on table "services" violates foreign key constraint/i);
+    assert.ok(dependency?.code === '23503' || (dependency?.code === '23001' && /on delete restrict/i.test(reference)));
+    assert.match(dependency.message,/update or delete on table "services" violates (?:RESTRICT setting of )?foreign key constraint/i);
     if(relation !== 'organization_waitlist_requests' && !process.argv.includes('--integrated')) {
       const baseline = await execute(before,dependency);
       assert.match(baseline.messages[0],/Не удалось удалить/);
@@ -95,7 +95,7 @@ try {
     proofs.push(relation+': dependency failure -> hide; service/photo/reference retained');
   }
   await db.exec('set role authenticated');
-  for(const error of [{code:'23503',message:'other_relation'},{code:'42501',message:'service_access_denied'},{code:'PGRST202',message:'missing_rpc'},{code:'23505',message:'duplicate'},{message:'network_failure'}]){
+  for(const error of [{code:'23001',message:'other_relation'},{code:'23503',message:'other_relation'},{code:'42501',message:'service_access_denied'},{code:'PGRST202',message:'missing_rpc'},{code:'23505',message:'duplicate'},{message:'network_failure'}]){
     const result=await execute(after,error);
     assert.deepEqual(result.calls,['refresh']);
     assert.match(result.messages[0],/Не удалось удалить/);

@@ -8,8 +8,9 @@ const ux = read('./provider-ux.css');
 
 assert.match(provider, /const duration = button\.dataset\.serviceDefaultDuration \?\? button\.dataset\.editServiceDefaultDuration;/, 'Пресеты редактора должны читать собственный data-атрибут');
 assert.match(provider, /#editServiceActive'\)\.addEventListener\('change', updateEditServiceVisibilityHint\)/, 'Подсказка видимости должна обновляться вместе с checkbox');
-assert.match(provider, /async function toggleServiceVisibility[\s\S]*button\.disabled = true;[\s\S]*aria-busy[\s\S]*\.eq\('id', id\)\.eq\('performer_id', userId\)\.select\('id,active'\)\.maybeSingle\(\)/, 'Переключение видимости должно блокировать повторный клик и иметь tenant guard');
-assert.match(provider, /if \(error \|\| !data\) \{[\s\S]*Не удалось изменить видимость услуги[\s\S]*return false;[\s\S]*Услуга доступна клиентам[\s\S]*await refreshAfterWrite\(\)/, 'Ошибка видимости не должна выглядеть как успешное сохранение');
+const actions = read('./provider-service-actions.js');
+assert.match(provider, /beginVisibility[\s\S]*?\.eq\('id', id\)\.eq\('performer_id', userId\)\.select\('id,active'\)\.maybeSingle\(\)/);
+assert.match(actions, /function reflectVisibility[\s\S]*?button.disabled=true[\s\S]*?aria-busy/);
 
 assert.match(html, /id="organizationSectionSelect" data-provider-section-selector="organizationSectionNav"/, 'У мобильного выбора организации нет связи с desktop-навигацией');
 assert.match(html, /class="provider-section-nav" aria-label="Разделы организации" id="organizationSectionNav"/, 'Desktop-навигация организации должна сохраняться');
@@ -49,7 +50,13 @@ const makeToggle = ({ result, messages, refreshes, queryCalls }) => {
     async maybeSingle() { return result; }
   };
   const db = { from(table) { queryCalls.push(['from', table]); return { update(values) { queryCalls.push(['update', values]); return query; } }; } };
-  return new Function('db','currentUser','notify','refreshAfterWrite', `${provider.slice(toggleStart, toggleEnd)}; return toggleServiceVisibility;`)(db, { id:'provider-a' }, message => messages.push(message), async () => refreshes.push('refresh'));
+  const guards = actions.slice(actions.indexOf('const visibilityByAccount='), actions.indexOf('// Reorder only'));
+  const body = guards + '\nconst window={MinutaServiceActions:{ beginVisibility,visibilityRead }};\n'
+    + provider.slice(toggleStart, toggleEnd) + ';return toggleServiceVisibility;';
+  return new Function('db','currentUser','notify','refreshAfterWrite','loadOwnServices','sessionGeneration','sessionIsCurrent','requireWrites',body)(
+    db, { id:'provider-a' }, message => messages.push(message), async () => refreshes.push('refresh'),
+    async () => refreshes.push('read'), 1, () => true, () => true);
+
 };
 const button = () => {
   const label = { textContent:'Доступна' };
@@ -60,8 +67,8 @@ const button = () => {
   const toggle = makeToggle({ result:{ data:{ id:'service-a', active:false }, error:null }, messages, refreshes, queryCalls });
   const target = button();
   assert.equal(await toggle(target), true);
-  assert.equal(target.disabled, false);
-  assert.equal(target.label.textContent, 'Доступна');
+  assert.equal(target.disabled, true);
+  assert.equal(target.label.textContent, 'Сохраняем…');
   assert.deepEqual(queryCalls.slice(0,4), [['from','services'],['update',{ active:false }],['eq','id','service-a'],['eq','performer_id','provider-a']]);
   assert.deepEqual(refreshes, ['refresh']);
   assert.deepEqual(messages, ['Услуга скрыта от клиентов']);
@@ -71,10 +78,10 @@ const button = () => {
   const toggle = makeToggle({ result:{ data:null, error:{ message:'denied' } }, messages, refreshes, queryCalls });
   const target = button();
   assert.equal(await toggle(target), false);
-  assert.equal(target.disabled, false);
-  assert.equal(target.label.textContent, 'Доступна');
-  assert.deepEqual(refreshes, []);
-  assert.deepEqual(messages, ['Не удалось изменить видимость услуги']);
+  assert.equal(target.disabled, true);
+  assert.equal(target.label.textContent, 'Сохраняем…');
+  assert.deepEqual(refreshes, ['read']);
+  assert.deepEqual(messages, ['Ответ не получен. Проверяем видимость услуги.']);
 }
 
 console.log('provider services + organization contract test passed');

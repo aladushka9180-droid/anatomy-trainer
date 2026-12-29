@@ -16,7 +16,7 @@
   const requestId = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const selectedDrafts = () => [...state.drafts.values()];
   const existingByName = () => new Map((context?.existingServices || []).map(item => [catalog.normalizeName(item.name), item]));
-  const existingFor = name => existingByName().get(catalog.normalizeName(name)) || null;
+  const existingFor = (name, index = existingByName()) => index.get(catalog.normalizeName(name)) || null;
   const rubles = value => `${Number(value || 0).toLocaleString('ru-RU')} ₽`;
   const customSaving = () => state?.custom && savingCustom;
 
@@ -120,8 +120,8 @@
       </fieldset>${matches.length ? '' : '<p class="service-presets-empty">Профессия не найдена. Можно создать свою услугу выше.</p>'}`;
   }
 
-  function presetButton(item) {
-    const existing = existingFor(item.name);
+  function presetButton(item, index) {
+    const existing = existingFor(item.name, index);
     const selected = state.drafts.has(item.id);
     const status = existing ? 'Уже добавлено' : selected ? 'Выбрано' : `${item.defaultDuration} мин`;
     return `<button class="service-preset-option${selected ? ' is-selected' : ''}${existing ? ' is-existing' : ''}" type="button" data-service-preset="${item.id}" aria-pressed="${selected}" ${existing ? `data-existing-service="${escapeHtml(existing.id)}"` : ''}>
@@ -129,22 +129,23 @@
     </button>`;
   }
 
-  function presetGroups() {
+  function presetGroups(index = existingByName()) {
+    const button = item => presetButton(item, index);
     const search = state.search.trim();
     if (search) {
       const results = catalog.search(search, state.professionIds);
-      return `<section class="service-preset-group"><div class="service-preset-group-head"><h3>Результаты</h3><span>${results.length}</span></div><div class="service-preset-options">${results.length ? results.map(presetButton).join('') : '<p class="service-presets-empty">Ничего не найдено. Добавьте свою услугу.</p>'}</div></section>`;
+      return `<section class="service-preset-group"><div class="service-preset-group-head"><h3>Результаты</h3><span>${results.length}</span></div><div class="service-preset-options">${results.length ? results.map(button).join('') : '<p class="service-presets-empty">Ничего не найдено. Добавьте свою услугу.</p>'}</div></section>`;
     }
     return state.professionIds.map(id => {
       const profession = catalog.profession(id);
       const expanded = state.expanded.has(id);
       const visible = expanded ? profession.services : profession.services.slice(0, 6);
-      return `<section class="service-preset-group"><div class="service-preset-group-head"><h3>${escapeHtml(profession.label)}</h3><span>${profession.services.length}</span></div><div class="service-preset-options">${visible.map(presetButton).join('')}</div>${profession.services.length > 6 ? `<button class="service-presets-more" type="button" data-service-presets-more="${id}" aria-expanded="${expanded}">${expanded ? 'Скрыть дополнительные' : `Показать ещё · ${profession.services.length - 6}`}</button>` : ''}</section>`;
+      return `<section class="service-preset-group"><div class="service-preset-group-head"><h3>${escapeHtml(profession.label)}</h3><span>${profession.services.length}</span></div><div class="service-preset-options">${visible.map(button).join('')}</div>${profession.services.length > 6 ? `<button class="service-presets-more" type="button" data-service-presets-more="${id}" aria-expanded="${expanded}">${expanded ? 'Скрыть дополнительные' : `Показать ещё · ${profession.services.length - 6}`}</button>` : ''}</section>`;
     }).join('');
   }
 
-  function draftCard(item) {
-    const existing = existingFor(item.name);
+  function draftCard(item, index) {
+    const existing = existingFor(item.name, index);
     return `<article class="service-preset-draft" data-service-draft="${escapeHtml(item.itemId)}">
       <div class="service-preset-draft-head"><strong>${item.presetId ? 'Черновик услуги' : 'Своя услуга'}</strong><button type="button" data-remove-service-draft="${escapeHtml(item.itemId)}" aria-label="Убрать услугу">Убрать</button></div>
       <label><span>Название</span><input maxlength="120" value="${escapeHtml(item.name)}" data-draft-name required></label>
@@ -154,6 +155,7 @@
   }
 
   function serviceStep() {
+    const index = existingByName();
     const drafts = selectedDrafts();
     return `
       <div class="service-presets-heading compact">
@@ -162,17 +164,23 @@
         <p>Одно нажатие добавляет черновик. Название и длительность можно изменить, цену укажите свою.</p>
       </div>
       <label class="service-presets-search"><span class="sr-only">Поиск услуг</span><input type="search" value="${escapeHtml(state.search)}" placeholder="Найти услугу" data-service-presets-search></label>
-      <div class="service-preset-groups">${presetGroups()}</div>
+      <div class="service-preset-groups">${presetGroups(index)}</div>
       <button class="service-presets-own" type="button" data-add-custom-service>+ Своя услуга</button>
-      <section class="service-preset-drafts" aria-live="polite"><div class="service-preset-drafts-title"><h3>Выбрано</h3><span>${drafts.length}</span></div>${drafts.length ? drafts.map(draftCard).join('') : '<p class="service-presets-empty">Выберите одну или несколько услуг выше.</p>'}</section>`;
+      <section class="service-preset-drafts" aria-live="polite"><div class="service-preset-drafts-title"><h3>Выбрано</h3><span>${drafts.length}</span></div>${drafts.length ? drafts.map(item => draftCard(item, index)).join('') : '<p class="service-presets-empty">Выберите одну или несколько услуг выше.</p>'}</section>`;
+  }
+
+  function serviceCount(count) {
+    const form = new Intl.PluralRules('ru').select(count);
+    return count + ' ' + (form === 'one' ? 'услугу' : form === 'few' ? 'услуги' : 'услуг');
   }
 
   function reviewStep() {
+    if (state.saved) return '<div class="service-presets-heading compact"><h2 id="servicePresetsTitle">Услуги сохранены</h2></div>';
     const drafts = selectedDrafts();
     return `
       <div class="service-presets-heading compact">
         <small>Проверка</small>
-        <h2 id="servicePresetsTitle">Добавить ${drafts.length} ${drafts.length === 1 ? 'услугу' : drafts.length < 5 ? 'услуги' : 'услуг'}?</h2>
+        <h2 id="servicePresetsTitle">Добавить ${serviceCount(drafts.length)}?</h2>
         <p>Они появятся у клиентов только после нажатия кнопки. Существующие услуги не изменятся.</p>
       </div>
       <div class="service-preset-review">${drafts.map(item => `<article><div><strong>${escapeHtml(item.name)}</strong><small>${item.duration} мин</small></div><b>${rubles(item.price)}</b></article>`).join('')}</div>`;
@@ -181,10 +189,12 @@
   function validationMessage() {
     const drafts = selectedDrafts();
     if (!drafts.length) return 'Выберите хотя бы одну услугу или добавьте свою.';
+    if (drafts.length > 100) return 'За один раз можно добавить до 100 услуг. Уберите лишние строки.';
     const names = drafts.map(item => catalog.normalizeName(item.name));
     if (names.some(name => name.length < 2)) return 'Укажите название каждой услуги.';
     if (new Set(names).size !== names.length) return 'Названия выбранных услуг должны различаться.';
-    if (drafts.some(item => existingFor(item.name))) return 'Одна из услуг уже добавлена. Уберите её или измените название.';
+    const index = existingByName();
+    if (drafts.some(item => existingFor(item.name, index))) return 'Одна из услуг уже добавлена. Уберите её или измените название.';
     if (drafts.some(item => !Number.isInteger(Number(item.duration)) || Number(item.duration) < 5 || Number(item.duration) > 480)) return 'Длительность должна быть от 5 до 480 минут.';
     if (drafts.some(item => item.price === '' || !Number.isInteger(Number(item.price)) || Number(item.price) < 0 || Number(item.price) > 1000000)) return 'Укажите свою цену в целых рублях для каждой услуги.';
     return '';
@@ -198,7 +208,7 @@
     if (customForm && dialog.contains(customForm)) document.querySelector('#serviceCreatorContent').append(customForm);
     const first = state.step === 1 && !state.custom;
     const last = state.step === 3;
-    const nextLabel = last ? 'Добавить услуги' : 'Продолжить';
+    const nextLabel = state.saved ? 'Закрыть' : last ? 'Добавить услуги' : 'Продолжить';
     dialog.classList.toggle("profession-picker", first);
     const studio = state.custom && customForm && customSubmit && window.MinutaServiceStudio;
     dialog.classList.toggle('service-studio', Boolean(studio));
@@ -211,7 +221,7 @@
         <strong>Добавить услугу</strong>
         <ol aria-label="Этапы добавления"><li aria-current="step">Профессия</li><li>Услуги</li><li>Проверка</li></ol>
         <button type="button" data-close-service-presets aria-label="Закрыть">${pickerIcon('M6 6l12 12M18 6 6 18')}</button>
-      </header>` : `<header class="service-presets-top"><button type="button" data-service-presets-back ${first ? 'hidden' : ''} aria-label="Назад">←</button><span>${state.custom ? 'Своя услуга' : `Шаг ${state.step} из 3`}</span><button type="button" data-close-service-presets aria-label="Закрыть">×</button></header>`}
+      </header>` : `<header class="service-presets-top"><button type="button" data-service-presets-back ${first || state.saved ? 'hidden' : ''} aria-label="Назад">←</button><span>${state.custom ? 'Своя услуга' : `Шаг ${state.step} из 3`}</span><button type="button" data-close-service-presets aria-label="Закрыть">×</button></header>`}
       <main>${state.custom ? '<div class="service-presets-heading compact"><h2 id="servicePresetsTitle">Своя услуга</h2><p>Укажите название, длительность и цену. Дополнения к карточке — по желанию.</p></div><div data-custom-service-slot></div>' : first ? professionStep() : state.step === 2 ? serviceStep() : reviewStep()}</main>
       ${state.custom ? '<footer data-custom-service-footer><span></span></footer>' : `<footer>${state.error ? `<p role="alert" tabindex="-1">${escapeHtml(state.error)}</p>` : first ? `<span aria-live="polite" data-profession-count>Выбрано: ${state.professionIds.length}</span>` : '<span></span>'}<button class="primary" type="button" data-service-presets-next ${busy ? 'disabled' : ''}>${busy ? 'Добавляем…' : nextLabel}${first ? pickerIcon('M3 12h17m-7-7 7 7-7 7') : ''}</button></footer>`}
     </div>`;
@@ -271,13 +281,17 @@
         p_services:payload
       });
       if (state !== owner) return;
+      if (context.isCurrentUser && !context.isCurrentUser()) { busy = false; dialog.close(); return; }
       if (result.error) throw result.error;
       try {
-        await context.onSaved?.(result.data);
+        const refreshed = await context.onSaved?.(result.data);
+        if (state !== owner) return;
+        if (refreshed === false) throw new Error('service_refresh_unconfirmed');
       } catch {
         if (state !== owner) return;
         busy = false;
-        state.error = 'Услуги сохранены, но список не обновился. Закройте окно и обновите страницу.';
+        state.saved = true;
+        state.error = 'Не удалось подтвердить обновление списка. Обновите страницу.';
         render('[role="alert"]');
         return;
       }
@@ -296,7 +310,7 @@
             ? 'Каталог обновился. Закройте окно, обновите страницу и выберите услуги снова.'
             : /42501|permission|auth/i.test(message)
               ? 'Недостаточно прав. Войдите в кабинет заново.'
-              : 'Не удалось добавить услуги. Данные не изменены — можно безопасно повторить.';
+              : 'Результат не подтверждён. Повторите без изменения списка или обновите страницу.';
       render('[role="alert"]');
     }
   }
@@ -304,7 +318,7 @@
   function handleClick(event) {
     const button = event.target.closest('button');
     if (!button || busy || customSaving()) return;
-    if (button.matches('[data-close-service-presets]')) { dialog.close(); return; }
+    if (state.saved || button.matches('[data-close-service-presets]')) { dialog.close(); return; }
     if (button.matches('[data-service-presets-back]')) { if (state.custom) state.custom = false; else state.step = Math.max(1, state.step - 1); state.error = ''; render(); return; }
     if (button.matches('[data-start-custom-service]')) {
       if (context.prepareCustom && document.querySelector('#serviceForm')) {
@@ -421,8 +435,8 @@
       prepareCustom:typeof prepareServiceCreator === 'function' ? prepareServiceCreator : null,
       onCustomClose:() => { if (typeof resetServicePublicCardPhotoPreview === 'function') resetServicePublicCardPhotoPreview('create'); },
       onSaved:async result => {
-        if (typeof refreshAfterWrite === 'function') await refreshAfterWrite();
-        if (context?.user !== user) return;
+        if (typeof refreshAfterWrite === 'function' && await refreshAfterWrite() === false) return false;
+        if (context?.user !== user || typeof currentUser === 'undefined' || currentUser?.id !== user.id) return;
         if (typeof notify === 'function') notify(result?.created_count ? `Добавлено услуг: ${result.created_count}` : 'Услуги уже были добавлены');
       },
       onExisting:item => {

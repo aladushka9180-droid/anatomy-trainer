@@ -100,6 +100,14 @@ const hostServer = createServer((request, response) => {
 await new Promise(resolveReady => hostServer.listen(0, '127.0.0.1', resolveReady));
 hostOrigin = `http://127.0.0.1:${hostServer.address().port}`;
 
+async function gotoTrackedPage(page, url) {
+  const tracked = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/rest/v1/rpc/track_public_booking_funnel_event'
+    && response.request().postDataJSON()?.p_event === 'page_opened');
+  const [, response] = await Promise.all([page.goto(url), tracked]);
+  assert.equal(response.status(), 200);
+}
+
 let browser;
 try {
   browser = await chromium.launch({ headless:true });
@@ -115,7 +123,7 @@ try {
   page.on('pageerror', error => pageErrors.push(error.message));
   page.setDefaultTimeout(15000);
 
-  await page.goto(`${appOrigin}/minuta-online-booking/index.html?org=studio-one&service=${ids.service}&utm_source=primetime&utm_medium=shared_link&utm_campaign=booking_link&utm_content=service`);
+  await gotoTrackedPage(page, `${appOrigin}/minuta-online-booking/index.html?org=studio-one&service=${ids.service}&utm_source=primetime&utm_medium=shared_link&utm_campaign=booking_link&utm_content=service`);
   await page.locator('.step[data-step="2"].active').waitFor();
   assert.equal(await page.locator(`[data-service="${ids.service}"]`).getAttribute('aria-pressed'), 'true');
   const serviceTrack = calls.find(call => call.name === 'track_public_booking_funnel_event' && call.args.p_event === 'page_opened');
@@ -123,7 +131,7 @@ try {
   assert.equal(serviceTrack?.args.p_utm_content, 'service');
   for (const source of ['yandex','google']) {
     const beforeCalls = calls.length;
-    await page.goto(`${appOrigin}/minuta-online-booking/index.html?org=studio-one&utm_source=${source}&utm_medium=maps&utm_campaign=maps_booking_general&utm_content=general`);
+    await gotoTrackedPage(page, `${appOrigin}/minuta-online-booking/index.html?org=studio-one&utm_source=${source}&utm_medium=maps&utm_campaign=maps_booking_general&utm_content=general`);
     await page.locator('[data-service]').first().waitFor();
     const mapTrack = calls.slice(beforeCalls).find(call => call.name === 'track_public_booking_funnel_event' && call.args.p_event === 'page_opened');
     assert.equal(mapTrack?.args.p_source_kind, 'search');
