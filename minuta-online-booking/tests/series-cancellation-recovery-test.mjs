@@ -20,7 +20,7 @@ const controller = between('function openBookingSeriesCancellation(', 'async fun
 const resetHook = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]
   .map(match => match[0]).find(binding => binding.includes('providerReadFetch.cancelPendingReads()'));
 assert.ok(resetHook, 'Actual read-reset callback including series invalidation');
-const orgHook = between('  onActiveOrganizationChange: organization => {', '    if (clientOrganizationChanged) {')
+const orgHook = between('  onActiveOrganizationChange: organization => {', "    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();")
   .replace('  onActiveOrganizationChange: organization => {', 'function changeOrganization(organization) {') + '\n}';
 const revisionDeclaration = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision']
   .map(name => {
@@ -63,6 +63,7 @@ function harness() {
     window:{ addEventListener:(name, callback) => hooks.set(name, [...(hooks.get(name) || []), callback]) },
     document:{ body:{ classList:{ add(){}, remove(){} } } },
     providerReadFetch:{ cancelPendingReads:() => effects.push(['cancelReads']) },
+    resetVisits(){}, // Visitor panel projection is outside the cancellation fixture.
     resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} },
     applyWriteAvailability(){}, applyClientHighlightClasses(){}, requireWrites:() => true,

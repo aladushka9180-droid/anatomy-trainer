@@ -204,7 +204,7 @@ function providerStatusThemeRequests(release) {
     {"core": true, "file": "batch-bookings.js", "request": "batch-bookings.js?v=1200", "bytes": 29333, "sha256": "9012b6750a948cf2ca791533d2f9dbe34579c7f644b99d45022c7b9d217cbeed"},
     {"file": "client-records.css", "request": "client-records.css?v=1200", "bytes": 38961, "sha256": "1d1160e39d317c8bdc9b9c23eb5dd22acc0090a807c0724c4c62b73fad26e9d2"},
     {"file": "client-records.js", "request": "client-records.js?v=1200", "bytes": 31070, "sha256": "56c8c08edb0c043a7c2cd2d92e3dfdf95886b1097b56aeb2faa66a21103ad6c0"},
-    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1200", "bytes": 22625, "sha256": "39c5000d5bfc3918164abce216ec0587b28e701616467667035e1e01907f7b0d"},
+    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1200", "bytes": 23140, "sha256": "59723619a6d15fa9c7b1ec01ce3057f45bfe635e8d267c59e261c17c186d31f6"},
     {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1200", "bytes": 28942, "sha256": "e644fc87264c1be8d6c5796c50e49c4d11f8f831e55c1c94af7ce7763f63561c"},
     {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1200", "bytes": 22669, "sha256": "984308df2959b27496d6a3143fa97c0389328a046b09d1771d09813e9556037a"},
     {"file": "service-presets.js", "request": "service-presets.js?v=1200", "bytes": 28002, "sha256": "fc1971992c0168e515989a5101fa1136a8a4eed8f1c477bb7ac9a7026c0a5f9c"},
@@ -221,8 +221,8 @@ function providerStatusThemeRequests(release) {
       {
         "file": "client-profile-card.css",
         "request": "client-profile-card.css?v=1200",
-        "bytes": 48826,
-        "sha256": "587a1c8f46dd2c0a6156f8a50cf1c858502f6831d74384b5f4c9ea5d2cb35f90"
+        "bytes": 48952,
+        "sha256": "535a8d2ed02a56a8ab927ea705c5117c7d532287b25d27cf8076551556216ad2"
       },
       {
         "file": "client-directory-soft.js",

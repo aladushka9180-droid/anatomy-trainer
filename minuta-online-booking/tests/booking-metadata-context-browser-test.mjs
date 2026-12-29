@@ -31,7 +31,7 @@ const revisions=['bookingSeriesCancellationRevision','bookingEditorRevision','bo
   source.match(new RegExp(`^let ${name} = .*;$`,'m'))?.[0]||'').join('\n');
 const resets=[...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)].map(m=>m[0]).join('\n');
 const orgStart=source.indexOf('  onActiveOrganizationChange: organization => {');
-const orgEnd=source.indexOf('    if (clientOrganizationChanged) {',orgStart);
+const orgEnd=source.indexOf("    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();",orgStart);
 assert.ok(orgStart>=0&&orgEnd>orgStart,'Actual org identity/epoch prefix');
 const orgHook=source.slice(orgStart,orgEnd).replace('  onActiveOrganizationChange: organization => {','function changeOrganization(organization) {')+'\n}';
 const functions=['openBookingSheet','bookingReviewLink','closeBookingSheet','saveBookingBlockNote','saveBookingColor','saveBookingNote',
@@ -80,6 +80,7 @@ async function fixture(){
     var ids=${JSON.stringify(ids)},currentUser={id:'actor-A'},sessionGeneration=7,activeClientOrganizationId='org-A',providerFourController=null;
     var $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
     var organizationFlowController=null;
+    var resetVisits=()=>{}; // Visitor panel projection is outside the metadata fixture.
     var resetClientCertificates=()=>{},certificateController=null;
     var freeSlotsController={invalidateScope(){}},providerReadFetch={cancelPendingReads(){}};
     var gestureClickSuppressedUntil=0,writesAllowed=true,editingOfflineBookingId='',newBookingHistoricalMode=false;

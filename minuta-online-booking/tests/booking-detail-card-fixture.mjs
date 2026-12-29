@@ -16,7 +16,7 @@ const functions=['clientIdentityLock','refreshClientIdentityControls','openBooki
   'bookingClientProfileActionMarkup','bookingDetailSeriesMarkup','bookingClientOverviewMarkup',
   'clientCompletedVisits','clientNextBookingAfter','reportVisitWord','bookingSessionMarkup',
   'bookingClientLabelsMarkup','compactBookingColorPicker','bookingColorPicker','bookingClientResultMarkup',
-  'clientMessageButtonMarkup','providerConversationButtonMarkup','trapBookingSheetFocus','clientFramedAvatarMarkup','clientAvatarEditorMarkup'];
+  'addressForNotification','clientMessageButtonMarkup','providerConversationButtonMarkup','trapBookingSheetFocus','clientFramedAvatarMarkup','clientAvatarEditorMarkup'];
 function fixture(){
   const styles=[...providerHtml.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+)"[^>]*>/g)]
     .map(match=>`<link rel="stylesheet" href="/${match[1]}">`).join('\n');
