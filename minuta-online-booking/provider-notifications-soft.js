@@ -12,6 +12,8 @@
   let scheduled = false;
 
   root.classList.add('notification-soft');
+  // The provider may defer hidden cards only while this control is available.
+  if (manual) manual.dataset.softLimit = '4';
   const layout = document.createElement('div');
   layout.className = 'notification-workspace';
   const main = document.createElement('div');
@@ -129,7 +131,8 @@
     if (!holder) return;
     const rows = [...holder.querySelectorAll(selector)];
     let button = holder.querySelector(':scope > .notification-show-more');
-    if (rows.length <= limit) {
+    const total = holder === manual ? Math.max(rows.length, Number(holder.dataset.manualTotal) || 0) : rows.length;
+    if (total <= limit) {
       rows.forEach(row => { row.hidden = false; });
       button?.remove();
       return;
@@ -145,7 +148,7 @@
       button.dataset.notificationMoreLabel = label;
       holder.append(button);
     }
-    button.textContent = expanded ? 'Свернуть список' : `${label} · ${rows.length - limit}`;
+    button.textContent = expanded ? 'Свернуть список' : `${label} · ${total - limit}`;
     button.setAttribute('aria-expanded', String(expanded));
   }
   function arrangeAutomatic() {
@@ -231,6 +234,14 @@
     if (more) {
       const holder = more.parentElement;
       holder.dataset.softExpanded = String(holder.dataset.softExpanded !== 'true');
+      if (holder === manual && holder.dataset.softExpanded === 'true'
+        && Number(holder.dataset.manualTotal) > holder.querySelectorAll(':scope > .notification-card').length
+        && typeof renderNotifications === 'function') {
+        renderNotifications();
+        refresh();
+        holder.querySelector(':scope > .notification-show-more')?.focus({ preventScroll:true });
+        return;
+      }
       refresh();
     }
   });

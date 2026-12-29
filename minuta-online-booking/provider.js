@@ -420,7 +420,7 @@ let visitorVisits = [];
 let visitorVisitsRemoteAvailable = false;
 let visitorVisitsInitialized = false;
 let announcedVisitorVisitIds = new Set();
-let visitorNotificationSaving = false;
+let visitorNotificationSaving=null,vSeq=0,vHtml='',vTest=null;const vFlag='visitor_notifications_enabled',vErr='#visitorNotificationError';
 let visitorNotificationAudioContext = null;
 let visitorPresenceTimer = null;
 let ownServices = [];
@@ -433,7 +433,7 @@ let serviceScheduleNamesPending = false;
 let portfolioItems = [], portfolioLoadRevision = 0;
 let providerReviews = [];
 let providerReviewsState = 'idle';
-let portfolioRemoteAvailable = false;
+let portfolioRemoteAvailable = null;
 let portfolioDraggedId = '';
 let portfolioActionTrigger = null;
 let portfolioActionReturnFocus = true;
@@ -688,81 +688,20 @@ const DEFAULT_TELEGRAM_CLIENT_SETTINGS = Object.freeze({
 });
 let telegramClientSettings = { ...DEFAULT_TELEGRAM_CLIENT_SETTINGS };
 
-function normalizeTelegramContactUsername(value) {
-  const username = String(value || '').trim()
-    .replace(/^https?:\/\/(?:www\.)?t\.me\//i, '')
-    .replace(/^@/, '')
-    .split(/[/?#]/, 1)[0];
-  return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(username) ? username : '';
-}
+function normalizeTelegramContactUsername(t){const e=String(t||'').trim().replace(/^https?:\/\/(?:www\.)?t\.me\//i,'').replace(/^@/,'').split(/[/?#]/,1)[0];return/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(e)?e:''}
 
-function normalizeTelegramClientSettings(value = {}) {
-  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  return {
-    contact_username:normalizeTelegramContactUsername(source.contact_username ?? source.contactUsername),
-    confirmation:source.confirmation !== false,
-    reminder:source.reminder !== false,
-    rescheduled:source.rescheduled !== false,
-    cancelled:source.cancelled !== false
-  };
-}
+function normalizeTelegramClientSettings(e={}){const n=e&&'object'==typeof e&&!Array.isArray(e)?e:{};return{contact_username:normalizeTelegramContactUsername(n.contact_username??n.contactUsername),confirmation:!1!==n.confirmation,reminder:!1!==n.reminder,rescheduled:!1!==n.rescheduled,cancelled:!1!==n.cancelled}}
 
-function restoreTelegramClientSettings(user = currentUser) {
-  telegramClientSettings = normalizeTelegramClientSettings(user?.user_metadata?.telegram_client_settings);
-}
+function restoreTelegramClientSettings(e=currentUser){telegramClientSettings=normalizeTelegramClientSettings(e?.user_metadata?.telegram_client_settings)}
 
-function renderTelegramClientSettings() {
-  const input = $('#telegramContactUsername');
-  if (!input) return;
-  input.value = telegramClientSettings.contact_username ? `@${telegramClientSettings.contact_username}` : '';
-  $('#telegramNotifyConfirmation').checked = telegramClientSettings.confirmation;
-  $('#telegramNotifyReminder').checked = telegramClientSettings.reminder;
-  $('#telegramNotifyRescheduled').checked = telegramClientSettings.rescheduled;
-  $('#telegramNotifyCancelled').checked = telegramClientSettings.cancelled;
-  const status = $('#telegramClientSettingsStatus');
-  if (status) status.textContent = telegramClientSettings.contact_username
-    ? `Кнопка «Написать мастеру» откроет @${telegramClientSettings.contact_username}`
-    : 'Уведомления будут работать без кнопки «Написать мастеру»';
-}
+function telegramClientDraft(e){const t={contact_username:e?'':$('#telegramContactUsername').value.trim()};for(const c of['confirmation','reminder','rescheduled','cancelled']){const n=$('#telegramNotify'+c[0].toUpperCase()+c.slice(1));e?n.checked=e[c]:t[c]=n.checked}return t}
+function sameTelegramChoice(e,n){return e&&n&&['contact_username','confirmation','reminder','rescheduled','cancelled'].every((r=>e[r]===n[r]))}
 
-async function saveTelegramClientSettings(event) {
-event.preventDefault();
-clearFormError('#telegramClientSettingsError');
-if (!currentUser?.id) return;
-const userId = currentUser.id, generation = sessionGeneration;
-const rawUsername = $('#telegramContactUsername').value.trim();
-const contactUsername = normalizeTelegramContactUsername(rawUsername);
-if (rawUsername && !contactUsername) {
-showFormError('#telegramClientSettingsError', 'Укажите Telegram в формате @username: от 5 до 32 латинских букв, цифр или символов _.');
-$('#telegramContactUsername').focus();
-return;
-  }
-const next = {
-    contact_username:contactUsername,
-    confirmation:$('#telegramNotifyConfirmation').checked,
-    reminder:$('#telegramNotifyReminder').checked,
-    rescheduled:$('#telegramNotifyRescheduled').checked,
-    cancelled:$('#telegramNotifyCancelled').checked,
-    version:1,
-    updated_at:Date.now()
-  };
-const button = event.submitter || $('#telegramClientSettingsForm button[type="submit"]');
-const status = $('#telegramClientSettingsStatus');
-const operation = button ? beginClientProfileWrite(button) : null;
-if (status) status.textContent = 'Сохраняем…';
-const { data, error } = await db.auth.updateUser({ data:{ telegram_client_settings:next } });
-if (button && !releaseClientProfileWrite(button, operation)) return;
-if (!sessionIsCurrent(userId, generation)) return;
-if (error) {
-showFormError('#telegramClientSettingsError', 'Не удалось сохранить настройки Telegram. Повторите позже.');
-if (status) status.textContent = 'Изменения не сохранены';
-return;
-  }
-if (data?.user) currentUser = data.user;
-telegramClientSettings = normalizeTelegramClientSettings(next);
-renderTelegramClientSettings();
-notify('Настройки Telegram сохранены');
-}
+function applyTg(e){const t=telegramClientSettings,n=e?.user_metadata?.telegram_client_settings;if(!n||sameTelegramChoice(n,t))return;const a=normalizeTelegramClientSettings(n);if(!sameTelegramChoice(n,a))return;const r=telegramClientDraft(),i=sameTelegramChoice(r,{...t,contact_username:t.contact_username?'@'+t.contact_username:''});telegramClientSettings=a,i||sameTelegramChoice(normalizeTelegramClientSettings(r),a)?renderTelegramClientSettings():$('#telegramClientSettingsStatus').textContent='Настройки изменены в другом окне. Здесь остались ваши несохранённые изменения.'}
+
+function renderTelegramClientSettings(){const t=$('#telegramContactUsername');if(!t)return;clearFormError('#telegramClientSettingsError'),$('#telegramClientSettingsError').textContent='';const e=telegramClientSettings.contact_username;t.value=e?`@${e}`:'',telegramClientDraft(telegramClientSettings);const n=$('#telegramClientSettingsStatus');n&&(n.textContent=e?`Кнопка «Написать мастеру» откроет @${e}`:'Уведомления будут работать без кнопки «Написать мастеру»')}
+
+async function saveTelegramClientSettings(e){const t='#telegramClientSettingsError';if(e.preventDefault(),!currentUser?.id)return;const r=currentUser.id,n=sessionGeneration,a=e.submitter||$('#telegramClientSettingsForm button[type="submit"]');if(a&&clientProfileWriteOwners.get(a)?.generation===n)return;clearFormError(t);const i=telegramClientDraft(),l=normalizeTelegramContactUsername(i.contact_username);if(i.contact_username&&!l)return showFormError(t,'Укажите Telegram в формате @username: от 5 до 32 латинских букв, цифр или символов _.'),void $('#telegramContactUsername').focus();const s={...i,contact_username:l,version:1,updated_at:Date.now()},o=$('#telegramClientSettingsStatus'),m=a?beginClientProfileWrite(a):null;m&&(m.generation=n),o&&(o.textContent='Сохраняем…');try{let e;for(let t=0;t<2;t++){let a;t&&o&&(o.textContent='Проверяем сохранение…');try{a=await(t?db.auth.getUser():db.auth.updateUser({data:{telegram_client_settings:s}}))}catch{}if(!sessionIsCurrent(r,n))return;if(g=a,e=!g?.error&&g?.data?.user?.id===r&&g.data.user.user_metadata?.telegram_client_settings,sameTelegramChoice(e,s))break}if(!sameTelegramChoice(e,s))return e&&(telegramClientSettings=normalizeTelegramClientSettings(e)),showFormError(t,e?'В аккаунте другие настройки. Ваш выбор остался в форме.':'Не удалось проверить сохранение. Проверьте подключение и настройки в аккаунте.'),void(o&&(o.textContent=e?'Выбор не сохранён':'Сохранение не подтверждено'));if(telegramClientSettings=normalizeTelegramClientSettings(s),!sameTelegramChoice(i,telegramClientDraft()))return void(o&&(o.textContent='Предыдущий выбор сохранён. В форме есть новые несохранённые изменения.'));renderTelegramClientSettings(),notify('Настройки Telegram сохранены')}finally{a&&releaseClientProfileWrite(a,m)}var g}
 
 function providerCacheKey(name, userId = currentUser?.id) { return `provider:${userId || 'anonymous'}:${name === 'bookings' ? 'bookings-v3' : name}`; }
 function providerOfflineSnapshotKey(userId = currentUser?.id) { return providerCacheKey('offline-booking-snapshot-v1', userId); }
@@ -1273,7 +1212,7 @@ function offlineBookingStatusText() {
   if (!ownServices.some(item => item.active)) return 'Нет активных услуг · только чтение';
   return 'Офлайн · только чтение';
 }
-async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = sessionGeneration, verify = false } = {}) {
+async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = sessionGeneration, verify = false, requiredItem } = {}) {
   if (!userId || !reliability?.put || !reliability?.get || !sessionIsCurrent(userId, generation)) return false;
   const key = offlineBookingQueueKey(userId);
   // Freeze membership now so a later draft cannot ride along with this write.
@@ -1289,10 +1228,15 @@ async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = 
         else if (prior.previousItem?.userId === userId) payload.push(prior.previousItem);
       }
       if (!sessionIsCurrent(userId, generation)) return false;
+      if (requiredItem && !payload.includes(requiredItem)) return false;
       if (reliability.changeQueue) {
         const next=structuredClone(payload);
         if (!await reliability.changeQueue(key,offlineBookingBase,next) || !sessionIsCurrent(userId,generation)) return false;
         offlineBookingBase=next;
+        if (requiredItem) {
+          const saved=await reliability.get(key);
+          return sessionIsCurrent(userId,generation) && JSON.stringify(saved?.data?.find(i=>i.id===requiredItem.id))===JSON.stringify(requiredItem);
+        }
         return true;
       } else if (typeof indexedDB!=='undefined') return false;
       else await reliability.put(key, payload);
@@ -1319,6 +1263,7 @@ async function loadOfflineBookingQueue(userId = currentUser?.id, generation = se
     const saved = await reliability?.get(offlineBookingQueueKey(userId));
     const now = Date.now();
     const nextQueue = Array.isArray(saved?.data) ? saved.data.filter(item => item?.userId === userId).map(item => {
+      if (item.notificationDispatchStarted) return {...item,status:'server_check_pending',step:item.step || 'подтверждение'};
       if (now - Number(item.createdAt || 0) <= OFFLINE_BOOKING_MAX_AGE || item.attempts || item.reason==='unexpected_error' || !['pending','conflict'].includes(item.status) || item.serverBookingId || item.step) return item;
       return { ...item, status:'conflict', reason:'queue_expired' };
     }) : [];
@@ -1342,7 +1287,18 @@ function offlineBookingConflictText(reason) {
   return ({ slot_unavailable:'Выбранное время уже занято', no_slot_in_range:'В указанном диапазоне нет свободного времени', booking_buffer_conflict:'Время попадает в перерыв рядом с другой записью', service_unavailable:'Услуга больше недоступна', booking_deleted:'Прежняя запись удалена. Исправьте запрос для новой попытки', date_expired:'Дата записи уже прошла', queue_expired:'Прошло 7 дней — подтвердите отправку вручную', invalid_client_data:'Нужно проверить имя или телефон клиента' })[reason] || 'Нужно проверить запись вручную';
 }
 function showOfflineBookingCompletion(item, booking, notification) {
-  if (!item || item.bookingCreationConfirmed) return false;
+  if (!item) return false;
+  if (item.bookingCreationConfirmed) {
+    const n=notification;
+    if(!n?.needsReview||!n.detail)return false;
+    offlineBookingCompletion = {
+      reviewOnly:true, notification:n.detail,
+      date:String(booking?.booking_date || item.date || ''),
+      service:serviceName(booking?.services?.name || offlineBookingServiceName(item))
+    };
+    renderOfflineBookingQueue();
+    return true;
+  }
   const start = String(booking?.booking_time || item.time || '').slice(0, 5);
   const duration = Math.max(1, Number(booking?.duration_minutes || booking?.services?.duration_minutes || item.durationMinutes || 60));
   offlineBookingCompletion = {
@@ -1351,11 +1307,11 @@ function showOfflineBookingCompletion(item, booking, notification) {
     service:serviceName(booking?.services?.name || offlineBookingServiceName(item)),
     date:String(booking?.booking_date || item.date || ''),
     time:`${start}–${timeFromMinutes(minutesFromTime(start) + duration)}`,
-    notification:notification?.reason === 'not_connected'
+    notification:notification?.detail || (notification?.reason === 'not_connected'
       ? 'Уведомление клиенту не отправлено — Telegram не подключён'
       : notification?.retryable
         ? 'Уведомление клиенту пока не отправлено — повторим автоматически'
-        : ''
+        : '')
   };
   item.bookingCreationConfirmed = true;
   if (typeof connectionGuidanceTracker !== 'undefined' && connectionGuidanceTracker?.active) {
@@ -1372,7 +1328,7 @@ function dismissOfflineBookingCompletion() {
 }
 function openAnotherOfflineBooking() {
   const completion = offlineBookingCompletion;
-  if (!completion) return false;
+  if (!completion || completion.reviewOnly) return false;
   dismissOfflineBookingCompletion();
   openNewBookingSheet('', { clientName:completion.client, clientPhone:completion.clientPhone });
   return true;
@@ -1381,33 +1337,41 @@ window.addEventListener('minuta:provider-session-reset', () => {
   if (typeof dismissOfflineBookingCompletion === 'function') dismissOfflineBookingCompletion();
   if (typeof resetConnectionGuidance === 'function') resetConnectionGuidance();
 });
-function stageOfflineBookingProviderNotice(item, outcome, { clientNotified = false } = {}) {
+function stageOfflineBookingProviderNotice(item, outcome, { clientNotified = false, notification = null } = {}) {
   const reason = item.reason || '';
   const noticeKey = `${outcome}:${reason}`;
   if (item.providerNoticeKey === noticeKey) return null;
   item.providerNoticeKey = noticeKey;
-  const client = item.clientName && item.clientName !== 'Клиент' ? item.clientName : 'Клиент';
-  const appointment = `${client} · ${item.date} ${item.time}`;
-  if (outcome === 'created') {
-    const detail = clientNotified ? 'Клиент получил подтверждение.' : 'Клиент пока не подключил Telegram.';
-    return { key:`offline-${item.id}-created-${clientNotified ? 'notified' : 'without-client-telegram'}`, title:'Отложенная запись создана', body:`${appointment}. ${detail}`, toast:`Запись ${client} создана · ${clientNotified ? 'уведомление клиенту отправлено' : 'клиент ещё не подключил Telegram'}`, kind:'online' };
+  const slot=item.date+' '+item.time, name=item.clientName||'Клиент';
+  const make=(key,title,detail,toast,code,kind='warning')=>({
+    key:'offline-'+item.id+'-'+key,title,body:name+' · '+slot+'. '+detail,toast:'Запись '+name+toast,kind,slot,code
+  });
+  if (outcome==='created') {
+    const text=notification?.detail;
+    const detail=text||(clientNotified?'Доставка подтверждена каналом.':'Клиент пока не подключил Telegram.');
+    const toast=text||(clientNotified?'уведомление клиенту отправлено':'клиент ещё не подключил Telegram');
+    const key=text?'created':'created-'+(clientNotified?'notified':'without-client-telegram');
+    const code=clientNotified===true?0:notification?.sent===true?1:
+      3+['not_connected','queued','sending','event_disabled','connected_disabled'].indexOf(notification?.reason);
+    return make(key,'Отложенная запись создана',detail,' создана · '+toast,code,text&&notification.needsReview?'warning':'online');
   }
-  if (outcome === 'client_notification_pending') {
-    return { key:`offline-${item.id}-client-notification-pending`, title:'Запись создана', body:`${appointment}. Отправку подтверждения клиенту повторим автоматически.`, toast:`Запись ${client} создана · уведомление клиенту повторим автоматически`, kind:'warning' };
-  }
-  const detail = offlineBookingConflictText(reason);
-  return { key:`offline-${item.id}-conflict-${reason || 'unknown'}`, title:'Отложенная запись не создана', body:`${appointment}. ${detail}.`, toast:`Запись ${client} не создана · ${detail.toLocaleLowerCase('ru-RU')}`, kind:'warning' };
+  if (outcome==='client_notification_pending') return make('client-notification-pending','Запись создана','Отправку подтверждения клиенту повторим автоматически.',' создана · уведомление клиенту повторим автоматически',8);
+  const detail=offlineBookingConflictText(reason);
+  return make('conflict-'+(reason||'unknown'),'Отложенная запись не создана',detail+'.',' не создана · '+detail.toLocaleLowerCase('ru-RU'),String(reason));
 }
 function deliverOfflineBookingProviderNotice(notice) {
   if (!notice) return false;
-  recordConnectionEvent(notice.kind, notice.body);
+  const {slot,code,...msg}=notice;
+  const result=typeof code==='number'?
+    ['Доставлено','Передано','Создана','Клиент пока не подключил Telegram.','В очереди','Передаётся','Отключено','Отключено','Повтор'][code]||'Сверьте запись':offlineBookingConflictText(code);
+  recordConnectionEvent(notice.kind,(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(slot)?slot+' · ':'')+result);
   if (typeof connectionGuidanceTracker !== 'undefined' && connectionGuidanceTracker?.active) {
     connectionGuidanceTracker.snapshot(currentUser?.id, offlineBookingQueue);
     return true;
   }
   if (!document.hidden) notifyForDuration(notice.toast, 6000);
   if ('Notification' in window && Notification.permission === 'granted') {
-    void showProviderSystemNotification({ ...notice, view:'bookings' });
+    void showProviderSystemNotification({ ...msg, view:'bookings' });
   }
   return true;
 }
@@ -1425,9 +1389,12 @@ function renderOfflineBookingQueue() {
   if (offlineBookingCompletion) {
     if (head) head.hidden = false;
     if (title) title.textContent = 'Офлайн-запись';
-    status.textContent = 'Когда интернет вернётся, Eldion Pro проверит выбранное время и создаст запись';
-    const notification = offlineBookingCompletion.notification ? `<small>${escapeHtml(offlineBookingCompletion.notification)}</small>` : '';
-    list.innerHTML = `<article class="offline-booking-item is-created"><div><strong>Запись создана</strong><b>${escapeHtml(offlineBookingCompletion.client)}</b><span>${escapeHtml(offlineBookingCompletion.service)}</span><span>${escapeHtml(bookingDateLabel(offlineBookingCompletion.date))} · ${escapeHtml(offlineBookingCompletion.time)}</span>${notification}</div><div class="offline-booking-actions offline-booking-created-actions"><button class="offline-booking-create-more" type="button" data-create-more-offline-booking>Создать ещё запись</button><button class="offline-booking-dismiss" type="button" data-dismiss-offline-booking-completion aria-label="Закрыть подтверждение">×</button></div></article>`;
+    const c=offlineBookingCompletion,r=c.reviewOnly;
+    status.textContent=r?'':'Когда интернет вернётся, Eldion Pro проверит выбранное время и создаст запись';
+    const notification=c.notification?`<small>${escapeHtml(c.notification)}</small>`:'';
+    const content=r?`Уведомление клиенту</strong><span>${escapeHtml(c.service)} · ${escapeHtml(bookingDateLabel(c.date))}</span>${notification}`
+      :`Запись создана</strong><b>${escapeHtml(c.client)}</b><span>${escapeHtml(c.service)}</span><span>${escapeHtml(bookingDateLabel(c.date))} · ${escapeHtml(c.time)}</span>${notification}`;
+    list.innerHTML=`<article class="offline-booking-item is-created"><div><strong>${content}</div><div class="offline-booking-actions offline-booking-created-actions">${r?'':'<button class="offline-booking-create-more" type="button" data-create-more-offline-booking>Создать ещё запись</button>'}<button class="offline-booking-dismiss" type="button" data-dismiss-offline-booking-completion aria-label="Закрыть ${r?'предупреждение':'подтверждение'}">×</button></div></article>`;
     if (details) details.hidden = true;
     if (retry) retry.hidden = true;
     return;
@@ -1448,7 +1415,7 @@ function renderOfflineBookingQueue() {
     const dateLabel = date ? date.toLocaleDateString('ru-RU', { day:'numeric', month:'short' }) : item.date;
     const end = item.latestTime || timeFromMinutes(minutesFromTime(item.time) + Math.max(1, Number(item.durationMinutes || 60)));
     const s = item.status;
-    const state = s === 'conflict' ? `<small class="offline-booking-conflict" role="alert">${escapeHtml(offlineBookingConflictText(item.reason))}</small>` : s === 'syncing' ? '<small>Проверяем запись · при обрыве сверьте расписание</small>' : s === 'server_check_pending' ? `<small>Нужна сверка · ${escapeHtml(item.step || 'запись')}</small>` : s === 'notification_pending' ? '<small>Запись создана · повторим уведомление клиенту</small>' : '<small>Ожидает подключения</small>';
+    const state = s === 'conflict' ? `<small class="offline-booking-conflict" role="alert">${escapeHtml(offlineBookingConflictText(item.reason))}</small>` : s === 'syncing' ? '<small>Проверяем запись · при обрыве сверьте расписание</small>' : s === 'server_check_pending' ? `<small>Нужна сверка · ${escapeHtml(item.step || 'запись')}${item.step === 'подтверждение' || item.notificationDispatchStarted ? '. Проверьте журнал.' : ''}</small>` : s === 'notification_pending' ? '<small>Запись создана · повторим уведомление клиенту</small>' : '<small>Ожидает подключения</small>';
     const notificationOnly = s === 'notification_pending';
     const label = notificationOnly ? `Не повторять уведомление о записи на ${dateLabel} в ${item.time}` : `Удалить отложенную запись ${item.clientName} на ${dateLabel} в ${item.time}`;
     const removalLocked = s === 'syncing' || s === 'server_check_pending';
@@ -1513,11 +1480,16 @@ async function finalizeQueuedBooking(item, booking, userId, generation, mark, cu
     if (item.note && (!await mark('заметка') || !await saveClientNoteValue(item.clientPhone, item.note, { isCurrent:current, once:true }))) return false;
     if (!await mark('цвет') || !await saveBookingColor(booking.id, item.color, { rerender:false, isCurrent:current, once:true })) return false;
   }
-  if (!await mark('подтверждение')) return false;
-  const notification = await deliverTelegramClientNotification(booking.id, 'confirmation', current);
-  if (!current()) return false;
+  if (item.notificationDispatchStarted || !await mark('подтверждение')) return false;
+  const notification = await deliverTelegramClientNotification(booking.id, 'confirmation', current, {item,userId,generation});
+  if (!current() || !sessionIsCurrent(userId,generation) || notification.reason === 'queue_changed') return false;
+  if (notification.needsReview) {
+    if (item.bookingCreationConfirmed) showOfflineBookingCompletion(item, booking, notification);
+    return false;
+  }
   if (notification.retryable) {
     if (!notification.unsent) return false;
+    delete item.notificationDispatchStarted;
     item.step = 'unsent';
     const n = item.notificationAttempts = (item.notificationAttempts || 0) + 1;
     item.status = 'notification_pending';
@@ -1535,7 +1507,7 @@ async function finalizeQueuedBooking(item, booking, userId, generation, mark, cu
     deliverOfflineBookingProviderNotice(providerNotice);
     return false;
   }
-  const providerNotice = stageOfflineBookingProviderNotice(item, 'created', { clientNotified:notification.delivered });
+  const providerNotice = stageOfflineBookingProviderNotice(item, 'created', { clientNotified:notification.delivered, notification });
   offlineBookingQueue = offlineBookingQueue.filter(entry => entry !== item);
   const saved = await saveOfflineBookingQueue(userId, { generation });
   if (!current(false)) return false;
@@ -1584,6 +1556,7 @@ async function flushOfflineBookings({ retryConflicts = false } = {}) {
     item.step = step;
     return await saveOfflineBookingQueue(userId, { generation }) && current();
    };
+   if (item.notificationDispatchStarted) continue;
    const existing = queuedBookingMatch(item);
    if (item.status === 'notification_pending' && item.step === 'unsent') {
     if (existing && item.serverBookingId === existing.id && (retryConflicts || Date.now() >= item.notificationNextAttemptAt))
@@ -1647,7 +1620,7 @@ async function flushOfflineBookings({ retryConflicts = false } = {}) {
    const booking = queuedBookingMatch(item);
    const service = ownServices.find(service => service.id === item.serviceId);
    if (!fresh(refreshed) || !booking?.id || !service || item.latestTime && flexibleResult.booking_id !== booking.id) {
-    if (await mark('данные записи')) deliverOfflineBookingProviderNotice({key:'offline-'+item.id+'-server-check-pending',title:'Запрос принят',body:item.date+' '+item.time,toast:'Сверьте запись',kind:'warning'});
+    if (await mark('данные записи')) deliverOfflineBookingProviderNotice({key:'offline-'+item.id+'-server-check-pending',title:'Запрос принят',body:item.date+' '+item.time,slot:item.date+' '+item.time,code:9,toast:'Сверьте запись',kind:'warning'});
     continue;
    }
    item.serverBookingId = booking.id;
@@ -1775,21 +1748,16 @@ function requireBookingWrites() {
   }
   return false;
 }
-async function deliverTelegramClientNotification(bookingId, event, current = () => true) {
-  try {
-    const { data } = await db.auth.getSession();
-    const accessToken = data.session?.access_token;
-    if (!accessToken || !current()) return { delivered:false, retryable:true, unsent:true, reason:'session_unavailable' };
+async function deliverTelegramClientNotification(bookingId, event, current = () => true, queued = null) {
+  let requested=false;const e=e=>({delivered:false,retryable:true,unsent:true,reason:e});const r=(e,r)=>({delivered:false,retryable:false,reason:e,detail:r});try{const{data:n}=await db.auth.getSession();const accessToken=n.session?.access_token;if(!accessToken||!current())return e('session_unavailable');if(queued){const{item:r,userId:n,generation:t}=queued;const s=()=>current()&&r.serverBookingId===bookingId&&r.step==='подтверждение'&&sessionIsCurrent(n,t)&&r.userId===n&&offlineBookingQueue.includes(r);if(!s()||r.notificationDispatchStarted)return{delivered:false,retryable:false,reason:'queue_changed',needsReview:true,detail:'Проверьте журнал уведомлений.'};r.notificationDispatchStarted=bookingId;const a=await saveOfflineBookingQueue(n,{generation:t,verify:true,requiredItem:r});if(!s()||r.notificationDispatchStarted!==bookingId)return{reason:'queue_changed',needsReview:true};if(!a)return e('checkpoint_unavailable');}
+    requested = true;
     const response = await fetch(`${telegramClientEndpoint}/event`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: window.MINUTA_CONFIG.supabaseKey, authorization: `Bearer ${accessToken}` },
       body: JSON.stringify({ event, booking_id: bookingId })
     });
     const result = await response.json().catch(() => ({}));
-    if (response.ok && (result.delivered || result.reason === 'already_sent')) return { delivered:true, retryable:false, reason:String(result.reason || 'delivered') };
-    if (response.ok && result.reason === 'not_connected') return { delivered:false, retryable:false, reason:'not_connected' };
-    return { delivered:false, retryable:true, reason:String(result.reason || `http_${response.status}`) };
-  } catch { return { delivered:false, retryable:true, reason:'network_error' }; }
+  const t=String(result?.reason||(response.ok&&result?.delivered===true?'legacy_delivered':null)||(response.ok?'unknown':'http_'+response.status));if(response.ok&&t==='delivered'&&result?.delivered===true)return{delivered:true,retryable:false,reason:t,detail:'Доставка подтверждена каналом.'};if(response.ok&&['already_sent','sent','legacy_delivered'].includes(t))return{delivered:false,sent:true,retryable:false,reason:t,detail:'Передано Telegram. Подтверждения доставки нет.'};if(response.ok&&['queued','sending'].includes(t))return r(t,t==='queued'?'Подтверждение в серверной очереди.':'Подтверждение передаётся каналу.');if(response.ok&&t==='not_connected')return r(t,'Клиент пока не подключил Telegram.');if(response.ok&&['event_disabled','connected_disabled'].includes(t))return r(t,'Уведомления отключены.');if(response.ok&&t==='notification_route_unavailable')return e(t);return{delivered:false,retryable:false,reason:t,detail:'Результат уведомления не подтверждён. Проверьте журнал.',needsReview:true}}catch{if(!requested)return e('session_unavailable');return{delivered:false,retryable:false,reason:'network_error',detail:'Результат уведомления неизвестен. Проверьте журнал.',needsReview:true}}
 }
 async function notifyTelegramClient(bookingId, event) {
   const result = await deliverTelegramClientNotification(bookingId, event);
@@ -3624,20 +3592,25 @@ function readNotificationStorage(name, fallback) {
   catch { return fallback; }
 }
 function writeNotificationStorage(name, value) {
-  try { localStorage.setItem(notificationStorageKey(name), JSON.stringify(value)); }
-  catch { notify('Не удалось сохранить изменения в браузере'); }
+  try { localStorage.setItem(notificationStorageKey(name), JSON.stringify(value)); return true; }
+  catch { notify('Не удалось сохранить изменения в браузере'); return false; }
 }
-function notificationTemplates() { return { ...defaultNotificationTemplates, ...readNotificationStorage('templates', {}), ...serverNotificationTemplates }; }
+let notificationMarksScope = '';
+let ignoredNotificationTemplatesScope = '';
+function notificationReadScope() {
+  return currentUser?.id?currentUser.id+':'+sessionGeneration:''
+}
+function notificationTemplateVersion(value) {
+  return JSON.stringify(['confirmation','reminder','cancellation'].map((n=>value?.[n]??null)))
+}
+function notificationTemplates() {
+  const t=readNotificationStorage('templates',{});const{localAgainst:e,localUpdatedAt:i,...a}=t;if(ignoredNotificationTemplatesScope&&ignoredNotificationTemplatesScope===notificationReadScope()){return{...defaultNotificationTemplates,...serverNotificationTemplates}}const o=!i||!serverNotificationTemplates.updated_at||i===serverNotificationTemplates.updated_at;if(o&&e&&e===notificationTemplateVersion(serverNotificationTemplates))return{...defaultNotificationTemplates,...a};return{...defaultNotificationTemplates,...a,...serverNotificationTemplates}
+}
+function addressForNotification(item) {
+  if(!item.location_id)return notificationAddress;const i=organizationController?.getActiveOrganization?.();if(!i||item.organization_id&&item.organization_id!==i.id)return'';return String(i.locations?.find((i=>i.id===item.location_id))?.address||'').trim()
+}
 function composeNotificationMessage(type, item) {
-  const date = new Date(`${item.booking_date}T12:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-  const tokens = {
-    '{имя}': item.client_name || 'клиент',
-    '{услуга}': serviceName(item.services?.name || 'Услуга'),
-    '{дата}': date,
-    '{время}': String(item.booking_time).slice(0, 5),
-    '{адрес}': notificationAddress
-  };
-  return Object.entries(tokens).reduce((text, [token, value]) => text.split(token).join(value), notificationTemplates()[type] || defaultNotificationTemplates.reminder);
+  const e=new Date(`${item.booking_date}T12:00:00`).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});const i={'{имя}':item.client_name||'клиент','{услуга}':serviceName(item.services?.name||'Услуга'),'{дата}':e,'{время}':String(item.booking_time).slice(0,5),'{адрес}':addressForNotification(item)};return Object.entries(i).reduce(((e,[i,t])=>e.split(i).join(t)),notificationTemplates()[type]||defaultNotificationTemplates.reminder)
 }
 function whatsappLink(item, type = 'reminder') {
   if (isScheduleBlock(item)) return '';
@@ -3646,10 +3619,7 @@ function whatsappLink(item, type = 'reminder') {
   return `https://wa.me/${phone}?text=${encodeURIComponent(composeNotificationMessage(type, item))}`;
 }
 function clientMessageButtonMarkup(item, label = 'Написать клиенту') {
-  if (isScheduleBlock(item) || !normalizePhone(item.client_phone)) return '';
-  const name = item.client_name || 'Клиент';
-  const date = new Date(`${item.booking_date}T12:00:00`).toLocaleDateString('ru-RU', { day:'numeric', month:'long', year:'numeric' });
-  return `<button class="secondary-button client-message-action" type="button" data-message-client data-client-phone="${escapeHtml(item.client_phone)}" data-client-name="${escapeHtml(name)}" data-message-service="${escapeHtml(serviceName(item.services?.name || 'Услуга'))}" data-message-date="${escapeHtml(date)}" data-message-time="${escapeHtml(String(item.booking_time || '').slice(0,5))}" data-message-address="${escapeHtml(notificationAddress)}">${escapeHtml(label)}</button>`;
+  if(isScheduleBlock(item)||!normalizePhone(item.client_phone))return'';const e=item.client_name||'Клиент';const t=new Date(`${item.booking_date}T12:00:00`).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});return`<button class="secondary-button client-message-action" type="button" data-message-client data-client-phone="${escapeHtml(item.client_phone)}" data-client-name="${escapeHtml(e)}" data-message-service="${escapeHtml(serviceName(item.services?.name||'Услуга'))}" data-message-date="${escapeHtml(t)}" data-message-time="${escapeHtml(String(item.booking_time||'').slice(0,5))}" data-message-address="${escapeHtml(addressForNotification(item))}">${escapeHtml(label)}</button>`
 }
 function providerConversationButtonMarkup(item) {
   if (isScheduleBlock(item) || item?.is_imported_history || !/^[0-9a-f-]{36}$/i.test(String(item?.id || ''))) return '';
@@ -6127,23 +6097,11 @@ function reportExportSheets(data) {
 function reportExportFilename(range,extension){return `Отчёт_Eldion_Pro_${reportExportDate(range.start).replaceAll('.','-')}_${reportExportDate(range.end).replaceAll('.','-')}.${extension}`;}
 function reportExportDownload(blob,filename){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;link.hidden=true;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 function notificationTaskKey(item, type) { return `${item.id}|${type}|${item.booking_date}|${String(item.booking_time).slice(0, 5)}`; }
-function notificationMarks() { return { ...readNotificationStorage('marks', {}), ...serverNotificationMarks }; }
+function notificationMarks() {
+  if(notificationMarksScope&&notificationMarksScope===notificationReadScope())return{...serverNotificationMarks};return{...readNotificationStorage('marks',{}),...notificationMarksScope?{}:serverNotificationMarks}
+}
 async function setNotificationMark(key, status) {
-  if (!notificationSettingsRemoteAvailable || !currentUser) return false;
-  const [bookingId, kind] = key.split('|');
-  let error = null;
-  if (status) {
-    ({ error } = await db.from('notification_marks').upsert({ performer_id: currentUser.id, booking_id: bookingId, task_key: key, kind, status }, { onConflict: 'performer_id,task_key' }));
-    if (!error) serverNotificationMarks[key] = status;
-  } else {
-    ({ error } = await db.from('notification_marks').delete().eq('performer_id', currentUser.id).eq('task_key', key));
-    if (!error) delete serverNotificationMarks[key];
-  }
-  if (error) return false;
-  const local = readNotificationStorage('marks', {});
-  if (status) local[key] = status; else delete local[key];
-  writeNotificationStorage('marks', local);
-  return true;
+  if(!notificationSettingsRemoteAvailable||!currentUser)return false;const e=currentUser.id,r=sessionGeneration;const[t,i]=key.split('|');let s=null;if(status){({error:s}=await db.from('notification_marks').upsert({performer_id:currentUser.id,booking_id:t,task_key:key,kind:i,status:status},{onConflict:'performer_id,task_key'}));if(!sessionIsCurrent(e,r))return false;if(!s)serverNotificationMarks[key]=status}else{({error:s}=await db.from('notification_marks').delete().eq('performer_id',currentUser.id).eq('task_key',key));if(!sessionIsCurrent(e,r))return false;if(!s)delete serverNotificationMarks[key]}if(s)return false;const n=readNotificationStorage('marks',{});if(status)n[key]=status;else delete n[key];writeNotificationStorage('marks',n);return true
 }
 const IMPORTANT_NOTIFICATION_EVENT_TYPES = new Set([
   'booking_created_online','booking_created_manual','booking_created_admin','booking_rescheduled','booking_cancelled',
@@ -6225,6 +6183,9 @@ function openImportantNotificationContact(id) {
   markImportantNotificationRead(event.id);
   renderNotifications();
 }
+function importantNotificationDay(event) {
+  const t=new Date(event.occurred_at);return Number.isFinite(t.getTime())?businessTodayIso(t):''
+}
 function importantNotificationGroupMarkup(label, rows, readIds) {
   if (!rows.length) return '';
   return `<section class="important-notification-group"><h4>${escapeHtml(label)}</h4>${rows.map(event => {
@@ -6233,46 +6194,10 @@ function importantNotificationGroupMarkup(label, rows, readIds) {
   }).join('')}</section>`;
 }
 function renderImportantNotifications() {
-  const holder=$('#importantNotificationList'),markAll=$('#markImportantEventsRead');
-  if (!holder) return;
-  if (importantNotificationState.status === 'loading' || importantNotificationState.status === 'idle') {
-    holder.innerHTML='<div class="loading-state compact"><i></i><span>Загружаем события…</span></div>';
-    if (markAll) markAll.hidden=true;
-    return;
-  }
-  if (importantNotificationState.status === 'failed') {
-    holder.innerHTML='<div class="provider-empty notification-empty"><span class="provider-empty-icon">!</span><strong>События временно недоступны</strong><small>Полный журнал по-прежнему доступен в «Статистика» → «Деньги».</small></div>';
-    if (markAll) markAll.hidden=true;
-    return;
-  }
-  const rows=importantNotificationRows(),readIds=new Set(importantNotificationReadState().ids),today=businessTodayIso();
-  const sorted=[...rows].sort((a,b)=>Number(readIds.has(String(a.id)))-Number(readIds.has(String(b.id)))||new Date(b.occurred_at)-new Date(a.occurred_at));
-  const todayRows=sorted.filter(event=>localIsoDate(new Date(event.occurred_at))===today);
-  const earlierRows=sorted.filter(event=>localIsoDate(new Date(event.occurred_at))!==today);
-  if (markAll) {
-    const unread=rows.filter(event=>!readIds.has(String(event.id))).length;
-    markAll.hidden=unread===0;
-    markAll.textContent=unread?`Прочитать все · ${unread}`:'Прочитать все';
-  }
-  holder.innerHTML=rows.length
-    ? importantNotificationGroupMarkup('Сегодня',todayRows,readIds)+importantNotificationGroupMarkup('Ранее',earlierRows,readIds)
-    : '<div class="provider-empty notification-empty"><span class="provider-empty-icon">✓</span><strong>Важных событий пока нет</strong><small>Здесь появятся новые действия клиентов и команды. Полная история остаётся в статистике.</small></div>';
+  const t=$('#importantNotificationList'),i=$('#markImportantEventsRead');if(!t)return;const empty='<div class="provider-empty notification-empty"><span class="provider-empty-icon">✓</span><strong>Важных событий пока нет</strong><small>Здесь появятся новые действия клиентов и команды. Полная история остаётся в статистике.</small></div>';if(importantNotificationState.status==='loading'||importantNotificationState.status==='idle'){t.innerHTML='<div class="loading-state compact"><i></i><span>Загружаем события…</span></div>'+empty.replace('<div','<div aria-hidden="true"');if(i)i.hidden=true;return}if(importantNotificationState.status==='failed'){t.innerHTML='<div class="provider-empty notification-empty"><span class="provider-empty-icon">!</span><strong>События временно недоступны</strong><small>Полный журнал по-прежнему доступен в «Статистика» → «Деньги».</small></div>';if(i)i.hidden=true;return}const n=importantNotificationRows(),a=new Set(importantNotificationReadState().ids),o=businessTodayIso();const e=[...n].sort(((t,i)=>Number(a.has(String(t.id)))-Number(a.has(String(i.id)))||new Date(i.occurred_at)-new Date(t.occurred_at)));const r=e.filter((t=>importantNotificationDay(t)===o));const s=e.filter((t=>importantNotificationDay(t)!==o));if(i){const t=n.filter((t=>!a.has(String(t.id)))).length;i.hidden=t===0;i.textContent=t?`Прочитать все · ${t}`:'Прочитать все'}t.innerHTML=n.length?importantNotificationGroupMarkup('Сегодня',r,a)+importantNotificationGroupMarkup('Ранее',s,a):empty;if(importantNotificationState.partial){if(!n.length)t.replaceChildren();const i=document.createElement('small');i.textContent='Показана часть истории. Полный журнал — в разделе «Статистика» → «Деньги».';t.append(i)}
 }
 async function loadImportantNotificationEvents({ force=false }={}) {
-  const userId=currentUser?.id||'',generation=sessionGeneration,organizationId=reportOrganizationId();
-  const key=`${organizationId}:${userId}`;
-  if (!organizationId||!currentUser||!navigator.onLine) { renderImportantNotifications(); return; }
-  if (!force&&importantNotificationState.key===key&&['loading','ready'].includes(importantNotificationState.status)) { renderImportantNotifications(); return; }
-  importantNotificationState={key,rows:[],status:'loading'};
-  renderImportantNotifications();
-  const end=parseLocalIsoDate(businessTodayIso()),start=new Date(end);start.setDate(start.getDate()-89);
-  let response=await db.rpc('get_minuta_booking_events_v97',{p_organization:organizationId,p_start:localIsoDate(start),p_end:localIsoDate(end),p_limit:100,p_offset:0});
-  if (response.error&&(response.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(response.error.message||''))) response=await db.rpc('get_minuta_booking_events',{p_organization:organizationId,p_start:localIsoDate(start),p_end:localIsoDate(end),p_limit:100});
-  if (!sessionIsCurrent(userId,generation)||importantNotificationState.key!==key) return;
-  const rows=Array.isArray(response.data?.events)?response.data.events:[];
-  importantNotificationState=response.error?{key,rows:[],status:'failed'}:{key,rows,status:'ready'};
-  if (!response.error) initializeImportantNotificationReads(importantNotificationRows());
-  renderNotifications();
+  const t=currentUser?.id||'',e=sessionGeneration,n=reportOrganizationId();const i=`${n}:${t}`;if(!n||!currentUser||!navigator.onLine){renderImportantNotifications();return}if(!force&&importantNotificationState.key===i&&['loading','ready'].includes(importantNotificationState.status)){renderImportantNotifications();return}const a={key:i,rows:[],status:'loading'};importantNotificationState=a;const o=()=>sessionIsCurrent(t,e)&&importantNotificationState===a&&reportOrganizationId()===n;renderImportantNotifications();const r=parseLocalIsoDate(businessTodayIso()),s=new Date(r);s.setDate(s.getDate()-89);const c={p_organization:n,p_start:localIsoDate(s),p_end:localIsoDate(r)};const f=new Set,d=[];let l=false,u=0,p=false;try{for(let t=0;t<5;t++){const e=t?500:100;let n=await db.rpc('get_minuta_booking_events_v97',{...c,p_limit:e,p_offset:u});if(!o())return;const i=!t&&n.error&&(n.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(n.error.message||''));if(i)n=await db.rpc('get_minuta_booking_events',{...c,p_limit:500});if(!o())return;if(n.error||!Array.isArray(n.data?.events)){p=true;break}for(const t of n.data.events){if(!importantNotificationEventIsRelevant(t)||f.has(String(t.id)))continue;f.add(String(t.id));d.push(t);if(d.length===100)break}l=i?n.data.events.length>=500:n.data.has_more===true;if(i||!l||d.length===100)break;const a=n.data.next_offset;if(!Number.isSafeInteger(a)||a<=u)break;u=a}}catch{p=true}if(!o())return;importantNotificationState={key:i,rows:d,status:p&&!d.length?'failed':'ready',partial:(p||l)&&d.length<100};if(!p)initializeImportantNotificationReads(d);renderNotifications()
 }
 async function openImportantNotificationEvent(id) {
   const event=importantNotificationState.rows.find(item=>String(item.id)===String(id));
@@ -6297,63 +6222,10 @@ async function openImportantNotificationEvent(id) {
   $('#reportLastChange')?.scrollIntoView({block:'center'});
 }
 function renderAutomaticNotifications() {
-  const panel = $('#automaticNotificationPanel');
-  const holder = $('#automaticNotificationList');
-  if (!panel || !holder) return;
-  panel.hidden = !notificationOutboxRemoteAvailable;
-  if (!notificationOutboxRemoteAvailable) return;
-  const statusLabels = {
-    pending: 'Ожидает отправки',
-    sending: 'Отправляется',
-    sent: 'Передано каналу',
-    failed: 'Ошибка'
-  };
-  const activeCount = notificationOutbox.filter(item => item.status === 'pending' || item.status === 'sending').length;
-  const failedCount = notificationOutbox.filter(item => item.status === 'failed').length;
-  $('#automaticNotificationCount').textContent = failedCount ? `${failedCount} с ошибкой` : activeCount ? `${activeCount} в очереди` : 'Очередь обработана';
-  if (!notificationOutbox.length) {
-    holder.innerHTML = '<div class="provider-empty notification-empty"><span>↗</span><strong>Автоматических событий пока нет</strong><small>После новой записи здесь появится результат отправки сообщения мастеру.</small></div>';
-    return;
-  }
-  holder.innerHTML = notificationOutbox.map(item => {
-    const booking = allBookings.find(entry => entry.id === item.booking_id);
-    const client = booking?.client_name || 'Новая запись';
-    const service = booking ? serviceName(booking.services?.name || 'Услуга') : 'Уведомление о записи';
-    const time = booking ? `${parseLocalIsoDate(booking.booking_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })} в ${String(booking.booking_time).slice(0, 5)}` : '';
-    const error = item.status === 'failed'
-      ? `<details class="notification-preview"><summary>Причина ошибки</summary><blockquote>${escapeHtml(item.last_error_code || 'delivery_failed')}${item.last_error ? `<br>${escapeHtml(item.last_error)}` : ''}</blockquote></details>`
-      : '';
-    const retry = item.status === 'failed'
-      ? `<button class="notification-restore-button" type="button" data-retry-notification-outbox="${escapeHtml(item.id)}">Повторить</button>`
-      : '';
-    return `<article class="notification-card status-${escapeHtml(item.status)}">
-      <span class="notification-card-icon">↗</span>
-      <div class="notification-card-main"><div class="notification-card-head"><span>Telegram мастеру</span><b>${statusLabels[item.status] || escapeHtml(item.status)}</b></div><h3>${escapeHtml(client)}</h3><p>${escapeHtml(service)}${time ? ` · ${escapeHtml(time)}` : ''} · попыток: ${Number(item.attempts) || 0}</p>${error}</div>
-      <div class="notification-card-actions">${retry}</div>
-    </article>`;
-  }).join('');
+  const t=$('#automaticNotificationPanel');const i=$('#automaticNotificationList');if(!t||!i)return;t.hidden=!notificationOutboxRemoteAvailable;if(!notificationOutboxRemoteAvailable)return;const n={pending:'Ожидает отправки',sending:'Отправляется',sent:'Передано каналу',failed:'Ошибка'};const a=notificationOutbox.filter((t=>t.status==='pending'||t.status==='sending')).length;const e=notificationOutbox.filter((t=>t.status==='failed')).length;$('#automaticNotificationCount').textContent=e?`${e} с ошибкой`:a?`${a} в очереди`:'Очередь обработана';if(!notificationOutbox.length){i.innerHTML='<div class="provider-empty notification-empty"><span>↗</span><strong>Автоматических событий пока нет</strong><small>После новой записи здесь появится результат отправки сообщения мастеру.</small></div>';return}i.innerHTML=notificationOutbox.map((t=>{const i=allBookings.find((i=>i.id===t.booking_id));const a=i?.client_name||'Новая запись';const e=i?serviceName(i.services?.name||'Услуга'):'Уведомление о записи';const o=i?`${parseLocalIsoDate(i.booking_date).toLocaleDateString('ru-RU',{day:'numeric',month:'short'})} в ${String(i.booking_time).slice(0,5)}`:'';const s=t.status==='failed'?`<details class="notification-preview"><summary>Причина ошибки</summary><blockquote>${escapeHtml(t.last_error_code||'delivery_failed')}${t.last_error?`<br>${escapeHtml(t.last_error)}`:''}</blockquote></details>`:'';const c=t.status==='failed'&&String(t.last_error_code||'').includes('delivery_unknown');const l={telegram:'Telegram',email:'Email',sms:'SMS',max:'MAX',vk:'VK',push:'Push',whatsapp:'WhatsApp'}[t.channel]||'Автодоставка';const r=t.audience==='client'?' клиенту':t.audience==='provider'?' команде':'';const d=t.status==='failed'&&!c?`<button class="notification-restore-button" type="button" data-retry-notification-outbox="${escapeHtml(t.id)}">Повторить</button>`:'';return`<article class="notification-card status-${escapeHtml(t.status)}">\n      <span class="notification-card-icon">↗</span>\n      <div class="notification-card-main"><div class="notification-card-head"><span>${escapeHtml(l+r)}</span><b>${c?'Нужна проверка':n[t.status]||escapeHtml(t.status)}</b></div><h3>${escapeHtml(a)}</h3><p>${escapeHtml(e)}${o?` · ${escapeHtml(o)}`:''} · попыток: ${Number(t.attempts)||0}</p>${s}</div>\n      <div class="notification-card-actions">${d}</div>\n    </article>`})).join('')
 }
 async function retryAutomaticNotification(id, button) {
-  if (!requireWrites()) return;
-  if (!notificationOutboxRemoteAvailable || !currentUser) return;
-  button.disabled = true;
-  button.textContent = 'Ставим в очередь…';
-  const { error } = await db.rpc('retry_notification_outbox', { p_outbox: id });
-  if (error) {
-    button.disabled = false;
-    button.textContent = 'Повторить';
-    notify('Не удалось повторить отправку');
-    return;
-  }
-  const item = notificationOutbox.find(entry => entry.id === id);
-  if (item) {
-    item.status = 'pending';
-    item.last_error_code = null;
-    item.last_error = null;
-  }
-  renderAutomaticNotifications();
-  notify('Уведомление возвращено в серверную очередь');
-  await loadBookingSettings();
+  if(!requireWrites())return;if(!notificationOutboxRemoteAvailable||!currentUser||button.disabled)return;const t=notificationOutbox.find((t=>t.id===id));if(!t||t.status!=='failed'||String(t.last_error_code||'').includes('delivery_unknown'))return;const i=currentUser.id,n=sessionGeneration;const e=organizationController?.getActiveOrganization?.()?.id;const r=retryAutomaticNotification.pending??=new Set;if(r.has(id))return;r.add(id);button.disabled=true;button.textContent='Ставим в очередь…';let o;try{o=await db.rpc('retry_notification_outbox',{p_outbox:id})}catch{o=null}finally{r.delete(id)}if(!sessionIsCurrent(i,n)||organizationController?.getActiveOrganization?.()?.id!==e)return;if(o?.error||o?.data!=='pending'){button.disabled=false;button.textContent='Повторить';notify(o?.error?'Не удалось повторить отправку':'Сервер не подтвердил повтор уведомления. Проверьте журнал.');return}if(notificationOutbox.includes(t)){t.status='pending';t.last_error_code=null;t.last_error=null}renderNotifications();notify('Уведомление возвращено в серверную очередь');await loadBookingSettings()
 }
 function bookingStart(item) { return new Date(`${item.booking_date}T${String(item.booking_time).slice(0, 5)}:00+04:00`); }
 function buildNotificationTasks() {
@@ -6379,100 +6251,16 @@ function notificationDueLabel(task) {
   return `${task.dueAt.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day: 'numeric', month: 'short' })}, ${task.dueAt.toLocaleTimeString('ru-RU', { timeZone:'Europe/Samara', hour: '2-digit', minute: '2-digit' })}`;
 }
 function renderNotificationTemplates() {
-  const templates = notificationTemplates();
-  if ($('#templateConfirmation')) $('#templateConfirmation').value = templates.confirmation;
-  if ($('#templateReminder')) $('#templateReminder').value = templates.reminder;
-  if ($('#templateCancellation')) $('#templateCancellation').value = templates.cancellation;
+  if($('#notificationTemplatesDialog')?.open)return;const e=notificationTemplates();if($('#templateConfirmation'))$('#templateConfirmation').value=e.confirmation;if($('#templateReminder'))$('#templateReminder').value=e.reminder;if($('#templateCancellation'))$('#templateCancellation').value=e.cancellation
 }
 function renderNotifications() {
-  const holder = $('#notificationList');
-  if (!holder || !currentUser) return;
-  renderImportantNotifications();
-  renderAutomaticNotifications();
-  const now = new Date();
-  const marks = notificationMarks();
-  const tasks = buildNotificationTasks().map(task => ({ ...task, mark: marks[task.key] || '', isDue: task.dueAt <= now }));
-  const pending = tasks.filter(task => task.isDue && task.mark !== 'sent').length;
-  holder.dataset.pendingCount=pending;
-  const importantRows=importantNotificationRows(),importantUnread=importantNotificationUnreadRows().length;
-  const importantToday=importantRows.filter(event=>localIsoDate(new Date(event.occurred_at))===businessTodayIso()).length;
-  const failedDeliveries=notificationOutbox.filter(item=>item.status==='failed').length;
-  const attentionCount=pending+importantUnread+failedDeliveries;
-  $('#notificationPendingCount').textContent = String(importantUnread);
-  $('#notificationSoonCount').textContent = String(importantToday);
-  $('#notificationSentCount').textContent = String(failedDeliveries);
-  $('#notificationCount').textContent = String(attentionCount);
-  $('#notificationBadge').textContent = attentionCount > 9 ? '9+' : String(attentionCount);
-  $('#notificationBadge').hidden = attentionCount === 0;
-  $$('[data-mobile-notification-badge]').forEach(badge => {
-    badge.textContent = attentionCount > 9 ? '9+' : String(attentionCount);
-    badge.hidden = attentionCount === 0;
-  });
-  const markAllButton = $('#markAllNotificationsSent');
-  if (markAllButton) {
-    markAllButton.hidden = pending === 0 || notificationFilter === 'sent';
-    markAllButton.textContent = pending ? `Отметить все · ${pending}` : 'Отметить все';
-  }
-  const filtered = tasks.filter(task => {
-    if (notificationFilter === 'sent') return task.mark === 'sent';
-    if (notificationFilter === 'pending') return task.isDue && task.mark !== 'sent';
-    return true;
-  });
-  if (!filtered.length) {
-    holder.innerHTML = `<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('check')}</span><strong>${notificationFilter === 'sent' ? 'Отправленных пока нет' : notificationFilter === 'all' ? 'Уведомлений пока нет' : 'Всё отправлено'}</strong><small>${notificationFilter === 'pending' ? 'Новых сообщений, требующих внимания, сейчас нет.' : 'Здесь появятся сообщения по записям клиентов.'}</small></div>`;
-    return;
-  }
-  const typeLabels = { confirmation: 'Подтверждение', reminder: 'Напоминание', cancellation: 'Отмена' };
-  holder.innerHTML = filtered.map(task => {
-    const item = task.item;
-    const start = bookingStart(item);
-    const message = composeNotificationMessage(task.type, item);
-    const link = escapeHtml(whatsappLink(item, task.type));
-    const status = task.mark === 'sent' ? 'Отмечено отправленным' : task.isDue ? 'К отправке' : 'Позже';
-    return `<article class="notification-card notification-${task.type} status-${task.mark || (task.isDue ? 'due' : 'scheduled')}">
-      <span class="notification-card-icon">${uiIcon(task.type === 'cancellation' ? 'close' : task.type === 'reminder' ? 'clock' : 'check')}</span>
-      <div class="notification-card-main"><div class="notification-card-head"><span>${typeLabels[task.type]}</span><b>${status}</b></div><h3>${escapeHtml(item.client_name)}</h3><p>${escapeHtml(serviceName(item.services?.name || 'Услуга'))} · ${start.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day: 'numeric', month: 'short' })} в ${String(item.booking_time).slice(0, 5)} · ${notificationDueLabel(task)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(message).replace(/\n/g, '<br>')}</blockquote></details></div>
-      <div class="notification-card-actions">${link ? `<a class="whatsapp-action" href="${link}" target="_blank" rel="noopener noreferrer" data-open-notification="${escapeHtml(task.key)}">Открыть WhatsApp</a>` : '<span class="notification-phone-error">Проверьте телефон</span>'}${task.mark === 'sent' ? `<button class="notification-restore-button" type="button" data-restore-notification="${escapeHtml(task.key)}">Вернуть</button>` : `<button class="notification-done-button" type="button" data-sent-notification="${escapeHtml(task.key)}" aria-label="Отметить отправленным" title="Отметить отправленным">${uiIcon('check')}</button>`}</div>
-    </article>`;
-  }).join('');
+  const t=$('#notificationList');if(!t||!currentUser)return;renderImportantNotifications();renderAutomaticNotifications();const n=new Date;const i=notificationMarks();const e=buildNotificationTasks().map((t=>({...t,mark:i[t.key]||'',isDue:t.dueAt<=n})));const o=e.filter((t=>t.isDue&&t.mark!=='sent')).length;t.dataset.pendingCount=o;const a=importantNotificationRows(),c=importantNotificationUnreadRows().length;const s=a.filter((t=>importantNotificationDay(t)===businessTodayIso())).length;const r=notificationOutbox.filter((t=>t.status==='failed')).length;const l=o+c+r;$('#notificationPendingCount').textContent=String(c);$('#notificationSoonCount').textContent=String(s);$('#notificationSentCount').textContent=String(r);$('#notificationCount').textContent=String(l);$('#notificationBadge').textContent=l>9?'9+':String(l);$('#notificationBadge').hidden=l===0;$$('[data-mobile-notification-badge]').forEach((t=>{t.textContent=l>9?'9+':String(l);t.hidden=l===0}));const f=$('#markAllNotificationsSent');if(f){f.hidden=o===0||notificationFilter==='sent';f.textContent=o?`Отметить все · ${o}`:'Отметить все'}const d=e.filter((t=>{if(notificationFilter==='sent')return t.mark==='sent';if(notificationFilter==='pending')return t.isDue&&t.mark!=='sent';return true}));const p=t.dataset.softLimit==='4';t.dataset.manualTotal=String(d.length);const u=p&&t.dataset.softExpanded!=='true'?d.slice(0,4):d;if(!d.length){t.innerHTML=`<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('check')}</span><strong>${notificationFilter==='sent'?'Отправленных пока нет':notificationFilter==='all'?'Уведомлений пока нет':'Всё отправлено'}</strong><small>${notificationFilter==='pending'?'Новых сообщений, требующих внимания, сейчас нет.':'Здесь появятся сообщения по записям клиентов.'}</small></div>`;return}const m={confirmation:'Подтверждение',reminder:'Напоминание',cancellation:'Отмена'};t.innerHTML=u.map((t=>{const n=t.item;const i=bookingStart(n);const e=composeNotificationMessage(t.type,n);const o=escapeHtml(whatsappLink(n,t.type));const a=t.mark==='sent'?'Отмечено отправленным':t.isDue?'К отправке':'Позже';return`<article class="notification-card notification-${t.type} status-${t.mark||(t.isDue?'due':'scheduled')}">\n      <span class="notification-card-icon">${uiIcon(t.type==='cancellation'?'close':t.type==='reminder'?'clock':'check')}</span>\n      <div class="notification-card-main"><div class="notification-card-head"><span>${m[t.type]}</span><b>${a}</b></div><h3>${escapeHtml(n.client_name)}</h3><p>${escapeHtml(serviceName(n.services?.name||'Услуга'))} · ${i.toLocaleDateString('ru-RU',{timeZone:'Europe/Samara',day:'numeric',month:'short'})} в ${String(n.booking_time).slice(0,5)} · ${notificationDueLabel(t)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(e).replace(/\n/g,'<br>')}</blockquote></details></div>\n      <div class="notification-card-actions">${o?`<a class="whatsapp-action" href="${o}" target="_blank" rel="noopener noreferrer" data-open-notification="${escapeHtml(t.key)}">Открыть WhatsApp</a>`:'<span class="notification-phone-error">Проверьте телефон</span>'}${t.mark==='sent'?`<button class="notification-restore-button" type="button" data-restore-notification="${escapeHtml(t.key)}">Вернуть</button>`:`<button class="notification-done-button" type="button" data-sent-notification="${escapeHtml(t.key)}" aria-label="Отметить отправленным" title="Отметить отправленным">${uiIcon('check')}</button>`}</div>\n    </article>`})).join('')
 }
 async function markAllDueNotificationsSent(button) {
-  if (!requireWrites()) return;
-  const marks = notificationMarks();
-  const tasks = buildNotificationTasks().filter(task => task.dueAt <= new Date() && marks[task.key] !== 'sent');
-  if (!tasks.length) return;
-  button.disabled = true;
-  const originalText = button.textContent;
-  button.textContent = 'Отмечаем…';
-  try {
-    const results = await Promise.allSettled(tasks.map(task => setNotificationMark(task.key, 'sent')));
-    const confirmed = results.filter(result => result.status === 'fulfilled' && result.value === true).length;
-    renderNotifications();
-    notify(confirmed === tasks.length ? `Отмечено отправленными: ${confirmed}` : `Сохранено отметок: ${confirmed} из ${tasks.length}. Неотмеченные сообщения остались в списке — повторите попытку.`);
-  } finally {
-    button.disabled = false;
-    if (button.isConnected && !button.hidden) button.textContent = originalText;
-  }
+  if(button.disabled||!requireWrites())return;const t=notificationMarks();const e=buildNotificationTasks().filter((e=>e.dueAt<=new Date&&t[e.key]!=='sent'));if(!e.length)return;button.disabled=true;const n=button.textContent;button.textContent='Отмечаем…';try{const t=await Promise.allSettled(e.map((t=>setNotificationMark(t.key,'sent'))));const n=t.filter((t=>t.status==='fulfilled'&&t.value===true)).length;renderNotifications();notify(n===e.length?`Отмечено отправленными: ${n}`:`Сохранено отметок: ${n} из ${e.length}. Неотмеченные сообщения остались в списке — повторите попытку.`)}finally{button.disabled=false;if(button.isConnected&&!button.hidden&&button.textContent==='Отмечаем…')button.textContent=n}
 }
 async function saveNotificationTemplates(event) {
-  event.preventDefault();
-  if (!requireWrites()) return;
-  const templates = {
-    confirmation: $('#templateConfirmation').value.trim() || defaultNotificationTemplates.confirmation,
-    reminder: $('#templateReminder').value.trim() || defaultNotificationTemplates.reminder,
-    cancellation: $('#templateCancellation').value.trim() || defaultNotificationTemplates.cancellation
-  };
-  writeNotificationStorage('templates', templates);
-  let remoteSaved = false;
-  if (notificationSettingsRemoteAvailable) {
-    const { error } = await db.from('notification_templates').upsert({ performer_id: currentUser.id, ...templates }, { onConflict: 'performer_id' });
-    remoteSaved = !error;
-    if (remoteSaved) serverNotificationTemplates = templates;
-  }
-  renderNotificationTemplates();
-  renderNotifications();
-  $('#notificationTemplatesDialog').close();
-  notify(remoteSaved ? 'Шаблоны сохранены на всех устройствах' : 'Шаблоны сохранены на этом устройстве');
+  event.preventDefault();if(!requireWrites())return;const t={confirmation:$('#templateConfirmation').value.trim()||defaultNotificationTemplates.confirmation,reminder:$('#templateReminder').value.trim()||defaultNotificationTemplates.reminder,cancellation:$('#templateCancellation').value.trim()||defaultNotificationTemplates.cancellation};const e=currentUser.id,i=sessionGeneration;const a=$('#notificationTemplatesForm');if(a.dataset.saving)return;const o=$('#notificationTemplatesDialog');const n=[$('#templateConfirmation'),$('#templateReminder'),$('#templateCancellation')];const r=n.map((t=>t.value));const l=()=>a===$('#notificationTemplatesForm')&&o===$('#notificationTemplatesDialog')&&n.every(((t,e)=>t.value===r[e]));a.dataset.saving='1';let s=false;try{if(notificationSettingsRemoteAvailable){const i=await db.from('notification_templates').upsert({performer_id:e,...t},{onConflict:'performer_id'});s=i?.error===null}}catch{}finally{delete a.dataset.saving}if(!sessionIsCurrent(e,i))return;if(s)serverNotificationTemplates=t;const c=writeNotificationStorage('templates',s?t:{...t,localAgainst:notificationTemplateVersion(serverNotificationTemplates),localUpdatedAt:serverNotificationTemplates.updated_at||null});if(c)ignoredNotificationTemplatesScope='';else if(s){ignoredNotificationTemplatesScope=notificationReadScope();try{localStorage.removeItem(notificationStorageKey('templates'))}catch{}}if(!s&&!c){notify('Шаблоны не сохранены. Повторите попытку.');return}renderNotifications();const f=s?c?'Шаблоны сохранены на всех устройствах':'Сохранено на сервере. Локальная копия не обновлена.':'Шаблоны сохранены на этом устройстве';if(!l()){notify(f+' Новые изменения ещё не сохранены.');return}o.close();renderNotificationTemplates();notify(f)
 }
 function showFormError(id, message) { const element = $(id); element.hidden = false; element.textContent = message; }
 function clearFormError(id) {
@@ -6514,128 +6302,19 @@ function requestProviderConfirmation({ title = 'Подтвердите дейс�
       : $('#providerConfirmSubmit'))?.focus());
   });
 }
-function visitorVisitTimeLabel(value) {
-  const createdAt = new Date(value);
-  const seconds = Math.max(0, Math.round((Date.now() - createdAt.getTime()) / 1000));
-  if (seconds < 60) return 'Только что';
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} мин назад`;
-  if (minutes < 1440) return createdAt.toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' });
-  return createdAt.toLocaleDateString('ru-RU', { day:'numeric', month:'short' });
-}
-function visitorPresenceOnline(visit) {
-  const lastSeen = new Date(visit.last_seen_at || '').getTime();
-  return Boolean(visit.session_id) && Number.isFinite(lastSeen) && Date.now() - lastSeen < 90000;
-}
-function visitorPresencePage(value) {
-  return ({ services:'выбирает услугу', date:'выбирает дату и время', details:'заполняет контакты', success:'завершил запись' })[value] || 'смотрит страницу записи';
-}
-function visitorPresenceSource(visit) {
-  const fallback = ({ direct:'Прямой переход или источник скрыт', search:'Поиск', social:'Социальная сеть', referral:'Другой сайт', campaign:'Рекламная ссылка', qr:'QR-код' })[visit.source_kind] || 'Источник не определён';
-  return visit.source_label || fallback;
-}
-function visitorPresencePhone(value) {
-  if (!value) return '';
-  return window.MinutaPhoneAuth?.formatPhone(value) || String(value);
-}
-function renderVisitorVisits() {
-  const panel = $('#visitorNotificationPanel');
-  const holder = $('#visitorNotificationList');
-  if (!panel || !holder) return;
-  panel.hidden = !visitorVisitsRemoteAvailable || !bookingPolicy.visitor_notifications_enabled;
-  if (panel.hidden) return;
-  const ordered = [...visitorVisits].sort((left, right) => new Date(right.last_seen_at || right.created_at) - new Date(left.last_seen_at || left.created_at));
-  const online = ordered.filter(visitorPresenceOnline);
-  $('#visitorNotificationCount').textContent = `${online.length} онлайн`;
-  if (!visitorVisits.length) {
-    holder.innerHTML = `<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('users')}</span><strong>Сейчас никого нет</strong><small>Здесь появятся посетители страницы онлайн-записи, их источник и текущий шаг.</small></div>`;
-    return;
-  }
-  holder.innerHTML = ordered.slice(0, 20).map(visit => {
-    const isOnline = visitorPresenceOnline(visit);
-    const phone = visitorPresencePhone(visit.client_phone);
-    const digits = String(visit.client_phone || '').replace(/\D/g, '');
-    const name = visit.client_name || 'Анонимный посетитель';
-    const source = visitorPresenceSource(visit);
-    const firstSource = visit.first_source_label && visit.first_source_label !== source ? `<small>Первый источник: ${escapeHtml(visit.first_source_label)}</small>` : '';
-    return `<article class="notification-card visitor-notification-card ${isOnline ? 'is-online' : 'is-recent'}"><span class="notification-card-icon">${uiIcon('users')}</span><div class="notification-card-main"><div class="notification-card-head"><span><i></i>${isOnline ? 'Сейчас на сайте' : 'Недавно заходил'}</span><b>${escapeHtml(isOnline ? 'Сейчас' : visitorVisitTimeLabel(visit.last_seen_at || visit.created_at))}</b></div><h3>${escapeHtml(name)}</h3><div class="visitor-presence-contact">${phone ? `<a href="tel:+${escapeHtml(digits)}">${escapeHtml(phone)}</a>` : '<span>Телефон пока не указан</span>'}</div><p>${escapeHtml(visitorPresencePage(visit.page_name))} · ${escapeHtml(source)}</p>${firstSource}</div></article>`;
-  }).join('');
-}
-async function unlockVisitorNotificationSound() {
-  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContextClass) return false;
-  try {
-    visitorNotificationAudioContext ||= new AudioContextClass();
-    if (visitorNotificationAudioContext.state === 'suspended') await visitorNotificationAudioContext.resume();
-    return visitorNotificationAudioContext.state === 'running';
-  } catch { return false; }
-}
-async function playVisitorNotificationSound() {
-  if (!await unlockVisitorNotificationSound()) return false;
-  try {
-    const context = visitorNotificationAudioContext;
-    const start = context.currentTime + 0.01;
-    [784, 1046].forEach((frequency, index) => {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const toneStart = start + index * 0.13;
-      oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(frequency, toneStart);
-      gain.gain.setValueAtTime(0.0001, toneStart);
-      gain.gain.exponentialRampToValueAtTime(0.12, toneStart + 0.018);
-      gain.gain.exponentialRampToValueAtTime(0.0001, toneStart + 0.11);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start(toneStart);
-      oscillator.stop(toneStart + 0.12);
-    });
-    return true;
-  } catch { return false; }
-}
-function renderVisitorNotificationForm() {
-  const card = $('#visitorAlertSettingsCard');
-  const checkbox = $('#visitorNotificationsEnabled');
-  const status = $('#visitorNotificationPermission');
-  if (card) card.hidden = !visitorVisitsRemoteAvailable;
-  if (!checkbox || !status) return;
-  checkbox.checked = Boolean(bookingPolicy.visitor_notifications_enabled);
-  if (!('Notification' in window)) status.textContent = 'В кабинете будут работать встроенные уведомления.';
-  else if (Notification.permission === 'granted') status.textContent = 'Системные уведомления разрешены. Нажмите «Проверить уведомление и звук», чтобы активировать сигнал кабинета.';
-  else if (Notification.permission === 'denied') status.textContent = 'Системные уведомления заблокированы браузером; уведомления внутри кабинета продолжат работать.';
-  else status.textContent = 'После включения браузер может предложить разрешить системные уведомления.';
-}
-async function saveVisitorNotificationSettings(event) {
-  event?.preventDefault();
-  const checkbox = $('#visitorNotificationsEnabled');
-  const saveStatus = $('#visitorNotificationSaveStatus');
-  if (visitorNotificationSaving) return;
-  if (!requireWrites()) { renderVisitorNotificationForm(); return; }
-  const enabled = checkbox.checked;
-  if (enabled) void unlockVisitorNotificationSound();
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  const permissionRequest = enabled && 'Notification' in window && Notification.permission === 'default' ? Promise.resolve(Notification.requestPermission()).catch(() => 'default') : Promise.resolve('unchanged');
-  visitorNotificationSaving = true;
-  checkbox.disabled = true;
-  if (saveStatus) saveStatus.textContent = 'Сохраняем…';
-  const { error } = await db.from('booking_policies').update({ visitor_notifications_enabled:enabled }).eq('performer_id', userId);
-  await permissionRequest;
-  visitorNotificationSaving = false;
-  if (!sessionIsCurrent(userId, generation)) return;
-  checkbox.disabled = false;
-  applyWriteAvailability();
-  if (error) {
-    showFormError('#visitorNotificationError', 'Не удалось сохранить настройку посетителей.');
-    renderVisitorNotificationForm();
-    if (saveStatus) saveStatus.textContent = 'Не удалось сохранить — повторите изменение';
-    return;
-  }
-  clearFormError('#visitorNotificationError');
-  bookingPolicy.visitor_notifications_enabled = enabled;
-  renderVisitorNotificationForm();
-  renderVisitorVisits();
-  if (saveStatus) saveStatus.textContent = enabled ? 'Уведомления включены · сохранено' : 'Уведомления выключены · сохранено';
-}
+function visitorVisitTimeLabel(t){const i=new Date(t),e=Math.max(0,Math.round((Date.now()-i.getTime())/1e3));if(e<60)return'Только что';const o=Math.floor(e/60);return o<60?`${o} мин назад`:o<1440?i.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):i.toLocaleDateString('ru-RU',{day:'numeric',month:'short'})}
+function visitorPresenceOnline(e){const n=new Date(e.last_seen_at||'').getTime();return Boolean(e.session_id)&&Number.isFinite(n)&&Date.now()-n<9e4}
+function visitorPresencePage(e){return{services:'выбирает услугу',date:'выбирает дату и время',details:'заполняет контакты',success:'завершил запись'}[e]||'смотрит страницу записи'}
+function visitorPresenceSource(r){const e={direct:'Прямой переход или источник скрыт',search:'Поиск',social:'Социальная сеть',referral:'Другой сайт',campaign:'Рекламная ссылка',qr:'QR-код'}[r.source_kind]||'Источник не определён';return r.source_label||e}
+function visitorPresencePhone(n){return n?window.MinutaPhoneAuth?.formatPhone(n)||String(n):''}
+function vEl(i){return $('#visitorNotification'+i)}
+function resetVisits(){visitorVisits=[],visitorVisitsRemoteAvailable=!1,visitorVisitsInitialized=!1,announcedVisitorVisitIds=new Set,vHtml='',vEl('List').replaceChildren(),vEl('Panel').hidden=!0,$('#visitorAlertSettingsCard').hidden=!0,vEl('Count').textContent='0 онлайн'}
+
+function renderVisitorVisits(){const e=vEl('Panel'),i=vEl('List');if(!e||!i)return;if(e.hidden=!visitorVisitsRemoteAvailable||!bookingPolicy[vFlag],e.hidden)return;const t=[...visitorVisits].sort(((e,i)=>new Date(i.last_seen_at||i.created_at)-new Date(e.last_seen_at||e.created_at))),s=t.filter(visitorPresenceOnline),n=vEl('Count'),a=s.length+' онлайн';function r(e){vHtml===e&&i.firstElementChild||(i.innerHTML=e,vHtml=e)}n.textContent!==a&&(n.textContent=a),visitorVisits.length?r(t.slice(0,20).map((e=>{const i=visitorPresenceOnline(e),t=visitorPresencePhone(e.client_phone),s=String(e.client_phone||'').replace(/\D/g,''),n=e.client_name||'Анонимный посетитель',a=visitorPresenceSource(e),r=e.first_source_label&&e.first_source_label!==a?`<small>Первый источник: ${escapeHtml(e.first_source_label)}</small>`:'';return`<article class="notification-card visitor-notification-card ${i?'is-online':'is-recent'}"><span class="notification-card-icon">${uiIcon('users')}</span><div class="notification-card-main"><div class="notification-card-head"><span><i></i>${i?'Сейчас на сайте':'Недавно заходил'}</span><b>${escapeHtml(i?'Сейчас':visitorVisitTimeLabel(e.last_seen_at||e.created_at))}</b></div><h3>${escapeHtml(n)}</h3><div class="visitor-presence-contact">${t?`<a href="tel:+${escapeHtml(s)}">${escapeHtml(t)}</a>`:'<span>Телефон пока не указан</span>'}</div><p>${escapeHtml(visitorPresencePage(e.page_name))} · ${escapeHtml(a)}</p>${r}</div></article>`})).join('')):r(`<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('users')}</span><strong>Сейчас никого нет</strong><small>Здесь появятся посетители страницы онлайн-записи, их источник и текущий шаг.</small></div>`)}
+async function unlockVisitorNotificationSound(){const t=window.AudioContext||window.webkitAudioContext;if(!t)return!1;try{return visitorNotificationAudioContext||=new t,'suspended'===visitorNotificationAudioContext.state&&await visitorNotificationAudioContext.resume(),'running'===visitorNotificationAudioContext.state}catch{return!1}}
+async function playVisitorNotificationSound(){if(!await unlockVisitorNotificationSound())return!1;try{const t=visitorNotificationAudioContext,i=t.currentTime+.01;return[784,1046].forEach(((e,n)=>{const o=t.createOscillator(),a=t.createGain(),c=i+.13*n;o.type='sine',o.frequency.setValueAtTime(e,c),a.gain.setValueAtTime(1e-4,c),a.gain.exponentialRampToValueAtTime(.12,c+.018),a.gain.exponentialRampToValueAtTime(1e-4,c+.11),o.connect(a),a.connect(t.destination),o.start(c),o.stop(c+.12)})),!0}catch{return!1}}
+function renderVisitorNotificationForm(){const i=$('#visitorAlertSettingsCard'),t=vEl('sEnabled'),o=vEl('Permission');i&&(i.hidden=!visitorVisitsRemoteAvailable),t&&o&&(visitorNotificationSaving||(t.checked=Boolean(bookingPolicy[vFlag])),'Notification'in window?'granted'===Notification.permission?o.textContent='Системные уведомления разрешены. Нажмите «Проверить уведомление и звук», чтобы активировать сигнал кабинета.':'denied'===Notification.permission?o.textContent='Системные уведомления заблокированы браузером; уведомления внутри кабинета продолжат работать.':o.textContent='После включения браузер может предложить разрешить системные уведомления.':o.textContent='В кабинете будут работать встроенные уведомления.')}
+async function saveVisitorNotificationSettings(i){i?.preventDefault();const t=vEl('sEnabled'),o=vEl('SaveStatus');if(visitorNotificationSaving)return;if(!requireWrites())return void renderVisitorNotificationForm();const e=t.checked;e&&unlockVisitorNotificationSound();const userId=currentUser?.id,generation=sessionGeneration,r=visitorNotificationSaving={};vSeq++;const n=()=>visitorNotificationSaving===r&&sessionIsCurrent(userId, generation);if(t.disabled=!0,o&&(o.textContent='Сохраняем…'),clearFormError(vErr),e&&'Notification'in window&&'default'===Notification.permission)try{Promise.resolve(Notification.requestPermission()).then((()=>{sessionIsCurrent(userId, generation)&&!vTest&&renderVisitorNotificationForm()})).catch((()=>{}))}catch{}const a='performer_id,'+vFlag,s=i=>!i?.error&&i?.data?.performer_id===userId&&'boolean'==typeof i.data[vFlag];let c;try{c=await db.from('booking_policies').update({[vFlag]:e}).eq('performer_id',userId).select(a).maybeSingle()}catch{}if(n()){if(!s(c)||c.data[vFlag]!==e){try{c=await db.from('booking_policies').select(a).eq('performer_id',userId).maybeSingle()}catch{c=null}if(!n())return}if(visitorNotificationSaving=null,vSeq++,t.disabled=!1,applyWriteAvailability(),s(c)&&(bookingPolicy[vFlag]=c.data[vFlag]),renderVisitorNotificationForm(),renderVisitorVisits(),!s(c)||bookingPolicy[vFlag]!==e)return showFormError(vErr,s(c)?'Не удалось сохранить настройку посетителей.':'Не удалось проверить настройку посетителей. Обновите данные.'),void(o&&(o.textContent=s(c)?'Не удалось сохранить — повторите изменение':'Сохранение не подтверждено'));o&&(o.textContent=e?'Уведомления включены · сохранено':'Уведомления выключены · сохранено')}}
 async function showVisitorSystemNotification(visit) {
   return showProviderSystemNotification({ key:`visitor-${visit.id}`, title:'Eldion Pro · новый посетитель', body:'Кто-то сейчас смотрит услуги и свободное время.', view:'notifications' });
 }
@@ -6660,54 +6339,10 @@ async function showProviderSystemNotification({ key, title, body, view = 'bookin
     return true;
   } catch { return false; }
 }
-function announceVisitorVisit(visit) {
-  if (!visit || visit.performer_id !== currentUser?.id || !bookingPolicy.visitor_notifications_enabled) return;
-  const visitId = String(visit.id);
-  if (announcedVisitorVisitIds.has(visitId)) return;
-  announcedVisitorVisitIds.add(visitId);
-  if (!document.hidden) notify('Новый посетитель смотрит страницу онлайн-записи');
-  void playVisitorNotificationSound();
-  if ('Notification' in window && Notification.permission === 'granted') void showVisitorSystemNotification(visit);
-}
-function handleVisitorVisit(payload) {
-  const visit = payload?.new;
-  if (!visit || visit.performer_id !== currentUser?.id || !bookingPolicy.visitor_notifications_enabled) return;
-  const visitId = String(visit.id);
-  const existingIndex = visitorVisits.findIndex(item => String(item.id) === visitId);
-  if (existingIndex >= 0) visitorVisits.splice(existingIndex, 1, visit);
-  else visitorVisits.unshift(visit);
-  visitorVisits = visitorVisits.slice(0, 20);
-  visitorVisitsRemoteAvailable = true;
-  renderVisitorVisits();
-  if (payload?.eventType === 'INSERT') announceVisitorVisit(visit);
-}
-async function testVisitorSystemNotification() {
-  const button = $('#visitorNotificationTestButton');
-  const status = $('#visitorNotificationPermission');
-  if (!button || !status) return;
-  const soundReady = await unlockVisitorNotificationSound();
-  if (!('Notification' in window)) {
-    status.textContent = 'Этот браузер не поддерживает системные уведомления. Встроенные уведомления кабинета продолжат работать.';
-    notify('Системные уведомления недоступны в этом браузере');
-    return;
-  }
-  button.disabled = true;
-  let permission = Notification.permission;
-  if (permission === 'default') {
-    try { permission = await Notification.requestPermission(); } catch { permission = Notification.permission; }
-  }
-  if (permission !== 'granted') {
-    button.disabled = false;
-    status.textContent = 'Уведомления заблокированы. Разрешите их в настройках сайта браузера и повторите проверку.';
-    notify('Браузер не разрешил системные уведомления');
-    return;
-  }
-  const delivered = await showVisitorSystemNotification({ id:`test-${Date.now()}` });
-  const soundPlayed = soundReady && await playVisitorNotificationSound();
-  button.disabled = false;
-  status.textContent = delivered && soundPlayed ? 'Проверочное уведомление и звуковой сигнал отправлены.' : delivered ? 'Уведомление показано, но браузер заблокировал звук. Нажмите кнопку ещё раз и проверьте громкость вкладки.' : 'Не удалось показать уведомление. Проверьте разрешения сайта в браузере.';
-  notify(delivered && soundPlayed ? 'Уведомление и звук работают' : delivered ? 'Уведомление работает, звук заблокирован браузером' : 'Не удалось показать системное уведомление');
-}
+function skipVisit(i){return!i?.organization_id||i.organization_id!==organizationController.getActiveOrganization()?.id||i.performer_id!==currentUser?.id||!bookingPolicy[vFlag]}
+function announceVisitorVisit(visit){if(skipVisit(visit))return;const i=String(visit.id);if(announcedVisitorVisitIds.has(i))return;announcedVisitorVisitIds.add(i);if(!document.hidden)notify('Новый посетитель смотрит страницу онлайн-записи');void playVisitorNotificationSound();if('Notification'in window&&Notification.permission === 'granted') void showVisitorSystemNotification(visit)}
+function handleVisitorVisit(i){const s=i?.new;if(skipVisit(s))return;const t=String(s.id),n=visitorVisits.findIndex((i=>String(i.id)===t));n>=0?visitorVisits.splice(n,1,s):visitorVisits.unshift(s),visitorVisits=visitorVisits.slice(0,20),visitorVisitsRemoteAvailable=!0,renderVisitorVisits(),'INSERT'===i?.eventType&&announceVisitorVisit(s)}
+async function testVisitorSystemNotification(){const t=vEl('TestButton'),i=vEl('Permission');if(!t||!i||vTest)return;const n=vTest={};t.disabled=!0;try{const t=await unlockVisitorNotificationSound();if(vTest!==n)return;if(!('Notification'in window))return i.textContent='Этот браузер не поддерживает системные уведомления. Встроенные уведомления кабинета продолжат работать.',void notify('Системные уведомления недоступны в этом браузере');let o=Notification.permission;if('default'===o)try{o=await Notification.requestPermission()}catch{o=Notification.permission}if(vTest!==n)return;if('default'===o)return void(i.textContent='Разрешение пока не выбрано. Нажмите кнопку ещё раз, чтобы повторить проверку.');if('granted'!==o)return i.textContent='Уведомления заблокированы. Разрешите их в настройках сайта браузера и повторите проверку.',void notify('Браузер не разрешил системные уведомления');const e=await showVisitorSystemNotification({id:`test-${Date.now()}`});if(vTest!==n)return;const s=t&&await playVisitorNotificationSound();if(vTest!==n)return;i.textContent=e&&s?'Проверочное уведомление и звуковой сигнал отправлены.':e?'Уведомление показано, но браузер заблокировал звук. Нажмите кнопку ещё раз и проверьте громкость вкладки.':'Не удалось показать уведомление. Проверьте разрешения сайта в браузере.',notify(e&&s?'Уведомление и звук работают':e?'Уведомление работает, звук заблокирован браузером':'Не удалось показать системное уведомление')}finally{vTest===n&&(vTest=null,t.disabled=!1)}}
 
 const PROVIDER_VIEW_ORDER = ['bookings', 'clients', 'messages', 'notifications', 'waitlist', 'analytics', 'schedule', 'services', 'organization', 'portfolio', 'feedback-inbox', 'settings', 'more'];
 let providerMobileMoreReturnView = 'bookings';
@@ -7550,7 +7185,10 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   }
   if (view === 'settings') void window.MinutaEldionConnection?.refresh();
   if (view === 'feedback-inbox') void feedbackInboxController.load();
-  if (view === 'portfolio' && currentUser && navigator.onLine && portfolioSyncDirty) scheduleBookingsReload('portfolio_items');
+  if (view === 'portfolio' && currentUser && navigator.onLine && portfolioSyncDirty && providerSessionTrust === 'verified') {
+    portfolioSyncDirty = false;
+    void synchronizePortfolio();
+  }
   if (view === 'waitlist') {
     renderWaitlist();
     if (currentUser && navigator.onLine && !waitlistLoaded) void loadWaitlist();
@@ -13292,11 +12930,7 @@ async function createNewBooking(event) {
   }
   notify(block
     ? 'Время занято'
-    : clientTelegramResult?.delivered
-      ? 'Новая запись создана · клиент получил подтверждение в Telegram'
-      : clientTelegramResult?.reason === 'not_connected'
-        ? 'Новая запись создана · клиент ещё не подключил Telegram'
-        : 'Новая запись создана · подтверждение в Telegram не отправлено');
+    : 'Новая запись создана · ' + (clientTelegramResult?.detail || 'Результат уведомления не подтверждён. Проверьте журнал.'));
 }
 
 function closeBookingSheet() {
@@ -15374,6 +15008,7 @@ async function loadBookingSettings() {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
   if (!userId) return { ok: false, optional: true };
+  const vOrg=organizationController?.getActiveOrganization?.()?.id||'',vRev=vSeq;
   const [policyResult, templatesResult, marksResult, outboxResult, visitorVisitsResult] = await Promise.all([
     (async () => {
       let result = await db.from('booking_policies').select('cancel_cutoff_hours,reschedule_cutoff_hours,max_reschedules,deposit_enabled,deposit_amount_rub,payment_url_template,auto_complete_visits,auto_complete_payment_method,visitor_notifications_enabled,booking_buffer_enabled,booking_buffer_minutes').eq('performer_id', userId).maybeSingle();
@@ -15381,9 +15016,14 @@ async function loadBookingSettings() {
       if (result.error) result = await db.from('booking_policies').select('cancel_cutoff_hours,reschedule_cutoff_hours,max_reschedules,deposit_enabled,deposit_amount_rub,payment_url_template').eq('performer_id', userId).maybeSingle();
       return result;
     })(),
-    db.from('notification_templates').select('confirmation,reminder,cancellation').eq('performer_id', userId).maybeSingle(),
+    db.from('notification_templates').select('confirmation,reminder,cancellation,updated_at').eq('performer_id', userId).maybeSingle(),
     db.from('notification_marks').select('task_key,status').eq('performer_id', userId),
-    db.from('notification_outbox').select('id,event_key,booking_id,kind,channel,status,attempts,last_error_code,last_error,next_attempt_at,sent_at,created_at,updated_at').eq('performer_id', userId).order('created_at', { ascending: false }).limit(50),
+    (async () => {
+      const fields = 'id,event_key,booking_id,kind,channel,status,attempts,last_error_code,last_error,next_attempt_at,sent_at,created_at,updated_at';
+      const load = columns => db.from('notification_outbox').select(columns).eq('performer_id', userId).order('created_at', { ascending:false }).limit(50);
+      const response = await load(fields + ',audience');
+      return ['42703','PGRST204'].includes(response.error?.code) ? load(fields) : response;
+    })(),
     (async () => {
       const organizationId = organizationController?.getActiveOrganization?.()?.id || '';
       if (!organizationId) return { data:[], error:null };
@@ -15399,7 +15039,7 @@ async function loadBookingSettings() {
     })()
   ]);
   if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true, optional: true };
-  if (!policyResult.error && policyResult.data) bookingPolicy = { ...bookingPolicy, ...policyResult.data };
+  if(!policyResult.error&&policyResult.data){bookingPolicy={...bookingPolicy,...policyResult.data,...(visitorNotificationSaving||vSeq!==vRev?{[vFlag]:bookingPolicy[vFlag]}:{})}}
   const localAutoCompleteEnabled = localStorage.getItem(autoCompleteStorageKey(userId)) === 'true';
   const promotionKey = `massage-auto-complete-promoted-v106-${userId}`;
   if (!policyResult.error && localAutoCompleteEnabled && !bookingPolicy.auto_complete_visits && localStorage.getItem(promotionKey) !== 'true') {
@@ -15409,21 +15049,15 @@ async function loadBookingSettings() {
       localStorage.setItem(promotionKey, 'true');
     }
   }
-  if (!templatesResult.error && templatesResult.data) serverNotificationTemplates = templatesResult.data;
-  if (!marksResult.error) serverNotificationMarks = Object.fromEntries((marksResult.data || []).map(item => [item.task_key, item.status]));
+  if (!templatesResult.error) serverNotificationTemplates = templatesResult.data || {};
+  if (!marksResult.error && Array.isArray(marksResult.data)) {
+    serverNotificationMarks = Object.fromEntries(marksResult.data.map(item => [item.task_key, item.status]));
+    notificationMarksScope = notificationReadScope();
+    try { localStorage.setItem(notificationStorageKey('marks'), JSON.stringify(serverNotificationMarks)); } catch {}
+  }
   notificationOutboxRemoteAvailable = !outboxResult.error;
   notificationOutbox = outboxResult.error ? [] : (outboxResult.data || []);
-  const nextVisitorVisits = visitorVisitsResult.error ? [] : (visitorVisitsResult.data || []);
-  visitorVisitsRemoteAvailable = !visitorVisitsResult.error;
-  visitorVisits = nextVisitorVisits;
-  if (visitorVisitsRemoteAvailable) {
-    if (!visitorVisitsInitialized) {
-      nextVisitorVisits.forEach(visit => announcedVisitorVisitIds.add(String(visit.id)));
-      visitorVisitsInitialized = true;
-    } else {
-      [...nextVisitorVisits].reverse().forEach(announceVisitorVisit);
-    }
-  }
+if (vOrg && vOrg===organizationController.getActiveOrganization()?.id){const nextVisitorVisits=visitorVisitsResult.error ? []:(visitorVisitsResult.data || []);visitorVisitsRemoteAvailable=!visitorVisitsResult.error;visitorVisits=nextVisitorVisits;if (visitorVisitsRemoteAvailable){if (!visitorVisitsInitialized){nextVisitorVisits.forEach(visit=> announcedVisitorVisitIds.add(String(visit.id)));visitorVisitsInitialized=true;}else{[...nextVisitorVisits].reverse().forEach(announceVisitorVisit);}}}
   notificationSettingsRemoteAvailable = !policyResult.error && !templatesResult.error && !marksResult.error;
   renderBookingPolicyForm();
   renderBookings();
@@ -16275,6 +15909,7 @@ async function handleSession(session) {
   applyDisplayPreferences();
   renderDisplayPreferencesForm();
   renderTelegramClientSettings();
+  void syncTgForm();
   renderProviderSocialState();
   if (!localSessionOnly && displayPreferencesNeedSync) queueDisplayPreferencesSync();
   if (!localSessionOnly && serviceScheduleNamesNeedSync) void syncServiceScheduleNames();
@@ -16318,7 +15953,7 @@ async function handleSession(session) {
     portfolioItems = [];
     providerReviews = [];
     providerReviewsState = 'idle';
-    portfolioRemoteAvailable = false;
+    portfolioRemoteAvailable = null;
     scheduleRows = [];
     daysOff = [];
     clientNotes = new Map();
@@ -16334,6 +15969,8 @@ async function handleSession(session) {
     bookingPolicy = { cancel_cutoff_hours: 12, reschedule_cutoff_hours: 12, max_reschedules: 2, deposit_enabled: false, deposit_amount_rub: 0, payment_url_template: '', auto_complete_visits: false, auto_complete_payment_method: 'cash', visitor_notifications_enabled: false, booking_buffer_enabled: false, booking_buffer_minutes: 60 };
     serverNotificationTemplates = {};
     serverNotificationMarks = {};
+    notificationMarksScope = '';
+    ignoredNotificationTemplatesScope = '';
     notificationSettingsRemoteAvailable = false;
     notificationOutbox = [];
     notificationOutboxRemoteAvailable = false;
@@ -17254,6 +16891,12 @@ function renderPortfolio(changed) {
   $('#portfolioCount').textContent = count;
   if ($('#portfolioBadge')) $('#portfolioBadge').textContent = String(n);
   const availability = $('#portfolioAvailability');
+  if (portfolioRemoteAvailable == null && navigator.onLine) {
+    availability.hidden = true;
+    $('#portfolioCount').textContent = '…';
+    list.innerHTML = '<div class="loading-state"><i></i>Загружаем работы…</div>';
+    return;
+  }
   availability.hidden = portfolioRemoteAvailable;
   availability.textContent = portfolioRemoteAvailable ? '' : 'Портфолио пока недоступно: серверная часть ещё не подключена или связь прервана.';
   if (!portfolioRemoteAvailable) {
@@ -18830,7 +18473,7 @@ document.addEventListener('click', async event => {
     if (deleted) focusAfterPortfolioDelete(previousIndex);
     else focusPortfolioActionTrigger(id);
   }
-  if (openNotification) {
+  if (openNotification && notificationMarks()[openNotification.dataset.openNotification] !== 'sent') {
     await setNotificationMark(openNotification.dataset.openNotification, 'opened');
     setTimeout(renderNotifications, 0);
   }
@@ -19746,7 +19389,10 @@ const organizationController = window.MinutaOrganization.createController({
     const nextClientOrganizationId = organization?.id || '';
     const clientOrganizationChanged = nextClientOrganizationId !== activeClientOrganizationId;
     if (clientOrganizationChanged && typeof resetProviderMessagesCenter === 'function') resetProviderMessagesCenter();
-    if (clientOrganizationChanged) freeSlotsController?.invalidateScope();
+    if (clientOrganizationChanged) {
+      resetVisits();
+      freeSlotsController?.invalidateScope();
+    }
     activeClientOrganizationId = nextClientOrganizationId;
     if (clientOrganizationChanged) bookingSeriesCancellationRevision += 1;
     if (clientOrganizationChanged) bookingEditorRevision += 1;
@@ -20519,6 +20165,7 @@ $$('[data-booking-buffer-minutes]').forEach(button => button.addEventListener('c
   $('#bookingBufferMinutes').focus();
 }));
 $('#visitorNotificationForm').addEventListener('submit', saveVisitorNotificationSettings);
+window.addEventListener('minuta:provider-session-reset',(()=>{visitorNotificationSaving=null,vTest=null,vSeq++,resetVisits(),bookingPolicy[vFlag]=!1,vEl('sEnabled').disabled=!1,vEl('TestButton').disabled=!1,vEl('SaveStatus').textContent='Изменения сохраняются автоматически',clearFormError(vErr),vEl('Error').textContent='';const e=$('#telegramClientSettingsForm button[type="submit"]');clientProfileWriteOwners.delete(e),e.disabled=!1,clearFormError('#telegramClientSettingsError')}));
 $('#visitorNotificationsEnabled').addEventListener('change', saveVisitorNotificationSettings);
 $('#visitorNotificationTestButton').addEventListener('click', testVisitorSystemNotification);
 function telegramPairContext() {
@@ -20550,6 +20197,9 @@ $('#tgPairOpen')?.addEventListener('click', async event => {
   finally { button.removeAttribute('aria-busy'); }
 });
 $('#telegramClientSettingsForm').addEventListener('submit', saveTelegramClientSettings);
+let telegramReadGeneration = -1;
+async function syncTgForm(){if('verified'!==providerSessionTrust||telegramReadGeneration===sessionGeneration||!navigator.onLine||!$('#telegramClientSettingsCard').getClientRects().length)return;const e=currentUser?.id,t=sessionGeneration,n=telegramClientSettings;telegramReadGeneration=t;try{const{data:r,error:i}=await db.auth.getUser();if(!sessionIsCurrent(e,t))return;if(i||r?.user?.id!==e)return void(telegramReadGeneration=-1);telegramClientSettings!==n||$('#telegramClientSettingsForm button[type="submit"]').disabled||applyTg(r.user)}catch{sessionIsCurrent(e,t)&&(telegramReadGeneration=-1)}}
+'IntersectionObserver'in window&&new IntersectionObserver((e=>{e.some((e=>e.isIntersecting))&&syncTgForm()})).observe($('#telegramClientSettingsCard'));
 document.addEventListener('pointerdown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); }, { passive:true });
 document.addEventListener('keydown', () => { if (bookingPolicy.visitor_notifications_enabled) void unlockVisitorNotificationSound(); });
 const providerAppearanceMenu = $('#providerAppearanceMenu');
@@ -20981,6 +20631,9 @@ db.auth.onAuthStateChange((event, session) => {
   }
   if (session?.user?.id && session.user.id === currentUser?.id) {
     currentUser = session.user;
+    if (event === 'USER_UPDATED' && !$('#telegramClientSettingsForm button[type="submit"]')?.disabled) {
+      applyTg(session.user);
+    }
     if (providerSessionTrust === 'verified') providerVerifiedSessionExpiresAt = Number(session.expires_at || 0) * 1000;
     return;
   }

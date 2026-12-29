@@ -157,3 +157,15 @@
   #organizationOverviewSection[data-org-flow] .of-active-heading h4 { font-size: 20px; }
   #organizationOverviewSection[data-org-flow] .organization-name-form button { width: 100%; }
 }
+
+/* Refresh without displacing an already authorized workspace. */
+#organizationLoading:has(~ #organizationWorkspace:not([hidden])) {
+  position:absolute;
+  width:1px; height:1px; overflow:hidden; padding:0;
+  clip-path:inset(50%);
+  pointer-events:none;
+}
+#organizationOverviewSection[data-org-flow] .is-checking .of-ready,
+#organizationOverviewSection[data-org-flow] .is-checking .of-track {
+  visibility:hidden;
+}

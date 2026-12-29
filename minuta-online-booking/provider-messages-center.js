@@ -426,6 +426,7 @@
       }
     }
 
+    const panelHidden = () => !!root.closest('[data-provider-panel][hidden]');
     async function loadConversations({ keepSelection = true, more = false, poll = false } = {}) {
       if (loading || !isActive()) return false;
       loading = true;
@@ -435,7 +436,7 @@
         const previous = selectedId, revision = timelineRevision, requestedQuery = query;
         const response = await bridge.listConversations({ query:query.trim(),beforeActivity:more ? conversationCursor?.before_activity : null,beforeId:more ? conversationCursor?.before_id : null });
         if (!isActive()) return false;
-        if (poll && (revision !== timelineRevision || selectedId !== previous || requestedQuery !== query)) return false;
+        if (poll && (panelHidden() || revision !== timelineRevision || selectedId !== previous || requestedQuery !== query)) return false;
         const preservePages = listExpanded && keepSelection && !more;
         conversations = more || preservePages ? [...new Map([...conversations,...response.items].map(item => [item.id,item])).values()] : response.items;
         if (!preservePages) conversationCursor = response.next_cursor;
@@ -448,7 +449,7 @@
         renderThreadHeader();
         setNotice();
         setConnection('online', 'Синхронизировано');
-        if (selectedId) await loadTimeline({ focus:false, incremental:poll && selectedId === previous });
+        if (selectedId && !panelHidden()) await loadTimeline({ focus:false, incremental:poll && selectedId === previous });
         else renderTimeline();
         return true;
       } catch (error) {
@@ -716,7 +717,7 @@
       if (!isActive()) return;
       pollTimer = setTimeout(async () => {
         // Pro polling must not supersede the selected conversation's pending read.
-        if (!document.hidden && navigator.onLine && !pendingTimelineRevision) {
+        if (!document.hidden && !panelHidden() && navigator.onLine && !pendingTimelineRevision) {
           await loadConversations({poll:true});
         }
         schedulePoll();

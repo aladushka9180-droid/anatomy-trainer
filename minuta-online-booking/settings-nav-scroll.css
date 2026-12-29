@@ -40,6 +40,8 @@
     top:6px;
     z-index:12;
     display:block;
+    margin-block:8px;
+    height:60px;
     max-height:60px;
     padding:8px 10px;
     overflow:hidden;

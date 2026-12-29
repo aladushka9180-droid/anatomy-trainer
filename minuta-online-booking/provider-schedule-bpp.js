@@ -447,6 +447,8 @@
     }
   }
 
+  // Reuse a single same-scope read across quick section switches only.
+  let recentWindows;
   function clearWindows() {
     clearTimeout(timer);
     revision++;
@@ -455,15 +457,18 @@
   }
   function windowsFor(iso,items) {
     if(!compact.matches||iso<businessTodayIso()||calendarView!=='day') {clearWindows();return;}
-    const org=organizationController?.getActiveOrganization()?.id;
+    const organization=organizationController?.getActiveOrganization();
+    const org=organization?.id;
     const key=JSON.stringify([iso,sessionGeneration,currentUser?.id,org,bookingCreationReady,bookingsSnapshotFromCache,navigator.onLine,
+      organization?.current_role,organization?.locations,typeof providerBookingRenderRevision==='number'?providerBookingRenderRevision:0,
       scheduleStateForDate(iso),items.map(i=>[i.id,i.booking_time,i.duration_minutes,i.status])]);
     if(cacheKey===key)return;
+    if(recentWindows?.key!==key || performance.now()-recentWindows.at>15000)recentWindows=null;
     clearWindows();
     cacheKey=key;
     const ticket=revision;
     const header=create('div','bpp-row');
-    const refreshButton=button('Обновить','Обновить свободное время',()=>{cacheKey='';refresh();});
+    const refreshButton=button('Обновить','Обновить свободное время',()=>{recentWindows=null;cacheKey='';refresh();});
     header.append(create('strong','','Свободное время'),refreshButton);
     const list=create('div','bpp-windows');
     const share=button('Поделиться окнами','',()=>one('#openFreeSlots').click());
@@ -479,9 +484,10 @@
     list.setAttribute('aria-busy','true');
     message('Проверяем свободное время…');
     timer=setTimeout(async()=>{
-      let result;
-      try { result=await window.MinutaProviderAssistant.findGeneralAvailability({date:iso}); }
-      catch { result=null; }
+      const read=recentWindows ??= {key,at:performance.now(),
+        promise:Promise.resolve().then(()=>window.MinutaProviderAssistant.findGeneralAvailability({date:iso})).catch(()=>null)};
+      const result=await read.promise;
+      if(!result?.ok && recentWindows===read)recentWindows=null;
       if(ticket!==revision||!personalContext()||selectedDate!==iso||org!==organizationController?.getActiveOrganization()?.id)return;
       list.removeAttribute('aria-busy');
       if(!result?.ok){
@@ -499,7 +505,7 @@
         const row=button('','Свободно '+title+'. Начать в '+timeFromMinutes(start),()=>{
           if(ticket!==revision||!personalContext()||selectedDate!==iso||org!==organizationController?.getActiveOrganization()?.id)return;
           if(start>=minutesFromTime(win.endTime)||bookingMoveTimeIsPast(iso,timeFromMinutes(start))){
-            cacheKey='';refresh();notify('Уточните доступное время в расписании.');return;
+            recentWindows=null;cacheKey='';refresh();notify('Уточните доступное время в расписании.');return;
           }
           openTimelineBookingAtTime(timeFromMinutes(start),iso);
         });
@@ -514,7 +520,7 @@
         }
         list.append(row);
       }
-    },420);
+    },recentWindows?0:420);
   }
 
   // Enhance native buttons, including filtered lists, without changing their actions.
@@ -876,10 +882,16 @@
   }).observe(one('#waitlistBadge'),{childList:true,attributes:true,attributeFilter:['hidden']});
   new MutationObserver(()=>{
     // Return the shared bar before the next section paints, even inside a frame callback.
+    if(personalContext()){
+      cancelAnimationFrame(pending);
+      pending=0;
+      refresh();
+      return;
+    }
     if(dashboard.dataset.activeView!=='bookings' && bar.parentElement===actions)arrangeHeader(false);
     schedule();
   }).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
   for(const media of [compact,mobile])media.addEventListener('change',schedule);
-  for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{clearWindows();schedule();});
+  for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{recentWindows=null;clearWindows();schedule();});
   schedule();
 })();

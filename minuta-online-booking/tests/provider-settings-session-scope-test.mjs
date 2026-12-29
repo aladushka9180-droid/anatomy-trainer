@@ -39,7 +39,7 @@ const ownerEnd = source.indexOf('async function saveClientIdentity(', ownerStart
 assert(ownerStart >= 0 && ownerEnd > ownerStart, 'existing button owner Source closure');
 const helper = source.slice(ownerStart, ownerEnd);
 const common = helper + '\n' + actual('sessionIsCurrent');
-const telegramSource = common + '\n' + ['normalizeTelegramContactUsername', 'normalizeTelegramClientSettings', 'renderTelegramClientSettings', 'saveTelegramClientSettings'].map(actual).join('\n');
+const telegramSource = common + '\n' + ['normalizeTelegramContactUsername', 'normalizeTelegramClientSettings', 'telegramClientDraft', 'sameTelegramChoice', 'renderTelegramClientSettings', 'saveTelegramClientSettings'].map(actual).join('\n');
 const policySource = common + '\n' + ['autoCompleteStorageKey', 'saveBookingPolicy'].map(actual).join('\n');
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return{promise,resolve};};
 function dom(){const nodes=new Map();return id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',checked:false,disabled:false,hidden:false,focus(){}});return nodes.get(id);};}
@@ -102,7 +102,7 @@ function setup(kind,{nullable=false,deferStage=null}={}){
   }
   f.box.notify=message=>{f.notices.push(message);events.push('notify');};
   const invoke=()=>kind==='telegram'?f.box.saveTelegramClientSettings({preventDefault(){},submitter:nullable?null:f.button}):f.invoke();
-  const reply=(index,error=false)=>error?{data:null,error:{code:'42501',message:'Synthetic refusal'}}:kind==='telegram'?{data:{user:{id:owners[index].userId,user_metadata:{}}},error:null}:{error:null};
+  const reply=(index,error=false)=>error?{data:null,error:{code:'42501',message:'Synthetic refusal'}}:kind==='telegram'?{data:{user:{id:owners[index].userId,user_metadata:{telegram_client_settings:f.calls[index].data.telegram_client_settings}}},error:null}:{error:null};
   function transition(epochOnly=false){f.switchContext();if(epochOnly){f.box.currentUser={id:'synthetic-A'};if(kind==='policy')f.box.bookingPolicy={performer_id:'synthetic-A',marker:'new-epoch-A'};}}
   const state=()=>kind==='telegram'?f.view():JSON.stringify({actor:f.box.currentUser.id,policy:f.box.bookingPolicy,error:f.$('#bookingPolicyError').textContent,notices:f.notices});
   return{f,gates,owners,events,stageGate,invoke,reply,transition,state,nullable};

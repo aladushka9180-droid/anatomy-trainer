@@ -15,6 +15,7 @@ let mutationBusy = false;
 let rescheduleAttempt = null;
 let rescheduleStorageKey = '';
 let uncertainAction = '';
+let managementInitialized = false;
 let clientTimeZoneSent = false;
 
 function clientTimeZone() {
@@ -39,6 +40,7 @@ function applyMutationLock() {
 }
 function showRecovery(message, action = 'reschedule') {
   uncertainAction = action;
+  if (rescheduleAttempt) $('#checkManageResult').textContent = 'Обновить сведения о визите';
   $('#manageRecoveryText').textContent = message;
   $('#manageRecovery').hidden = false;
   $('#reschedulePanel').hidden = true;
@@ -61,14 +63,21 @@ async function initializeManagement() {
     const saved = JSON.parse(sessionStorage.getItem(rescheduleStorageKey) || 'null');
     if (saved && /^[0-9a-f-]{36}$/i.test(saved.requestId || '') && /^\d{4}-\d{2}-\d{2}$/.test(saved.date || '') && /^\d{2}:\d{2}$/.test(saved.time || '')) {
       rescheduleAttempt = saved;
-      showRecovery('Предыдущий перенос ещё не проверен. Проверьте его результат перед новым действием.');
+      showRecovery('Результат переноса неизвестен. Можно обновить сведения о визите. Запрос на перенос повторно не отправится.');
     }
   } catch {}
+  managementInitialized = true;
   await loadBooking();
 }
 async function checkManagementResult() {
   if (mutationBusy) return;
-  if (rescheduleAttempt) { await performReschedule(); return; }
+  if (rescheduleAttempt) {
+    mutationBusy = true;
+    applyMutationLock();
+    try { await readPendingVisit(rescheduleAttempt); }
+    finally { mutationBusy = false; applyMutationLock(); }
+    return;
+  }
   mutationBusy = true; applyMutationLock();
   try {
     if (await loadBooking({ silent:true })) { clearRecovery(); renderBooking(); }
@@ -216,10 +225,12 @@ function createDates() {
   });
 }
 
+function isClosedVisit(item) { return ['completed', 'no_show', 'cancelled'].includes(item?.status); }
+
 function renderBooking() {
   const item = state.booking;
   const date = new Date(`${item.booking_date}T12:00:00`);
-  const statusMap = { new: 'Ожидает подтверждения', confirmed: 'Подтверждена', cancelled: 'Отменена' };
+  const statusMap = { new: 'Ожидает подтверждения', confirmed: 'Подтверждена', cancelled: 'Отменена', completed: 'Завершена', no_show: 'Не пришли' };
   $('#manageService').textContent = serviceName(item.service_name);
   $('#manageStatus').textContent = statusMap[item.status] || item.status;
   $('#manageStatus').className = `manage-status status-${item.status}`;
@@ -231,14 +242,25 @@ function renderBooking() {
   $('#manageDuration').textContent = `${item.duration_minutes} мин`;
   $('#managePrice').textContent = money(item.price_rub);
   const cancelled = item.status === 'cancelled';
+  const closed = isClosedVisit(item);
+  $('#addCalendar').hidden = closed;
+  if (closed && $('#calendarDialog')?.open) $('#calendarDialog').close();
+  if (closed || !item.reschedule_allowed) {
+    state.time = '';
+    $('#reschedulePanel').hidden = true;
+    $('#manageActions').hidden = false;
+    $('#confirmReschedule').disabled = true;
+  }
   $('#attendanceConfirmation').hidden = item.status !== 'new';
   $('#confirmAttendance').disabled = item.status !== 'new';
-  $('#openReschedule').disabled = cancelled || !item.reschedule_allowed;
-  $('#cancelBooking').disabled = cancelled || !item.cancel_allowed;
+  $('#openReschedule').disabled = closed || !item.reschedule_allowed;
+  $('#cancelBooking').disabled = closed || !item.cancel_allowed;
   if (!$('#reschedulePanel').hidden) $('#confirmReschedule').disabled = !state.time;
   $('#cancelBooking').textContent = 'Отменить запись';
   const policy = $('#managePolicy');
-  if (cancelled) policy.textContent = 'Запись отменена.';
+  if (item.status === 'completed') policy.textContent = 'Визит завершён.';
+  else if (item.status === 'no_show') policy.textContent = 'Визит отмечен как пропущенный.';
+  else if (cancelled) policy.textContent = 'Запись отменена.';
   else {
     const parts = [];
     if (item.reschedule_allowed) parts.push(`перенос доступен до ${deadlineLabel(item.reschedule_deadline)} · осталось ${item.reschedules_remaining}`);
@@ -274,12 +296,12 @@ function renderBooking() {
     if (canCreate) link.dataset.paymentToken = token;
   }
   setFreshness('fresh', `Проверено в ${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`);
-  if (cancelled) $('#manageActions').classList.add('cancelled');
+  $('#manageActions').classList.toggle('cancelled', cancelled);
   applyMutationLock();
 }
 
 async function confirmAttendance() {
-  if (mutationLocked()) return;
+  if (mutationLocked() || state.booking?.status !== 'new') return;
   mutationBusy = true;
   const button = $('#confirmAttendance');
   button.disabled = true;
@@ -299,7 +321,46 @@ async function confirmAttendance() {
   }
 }
 
+function validVisit(item) {
+  if (!item || !['new', 'confirmed', 'cancelled', 'completed', 'no_show'].includes(item.status)) return false;
+  if (typeof item.booking_code !== 'string' || !item.booking_code.trim() || typeof item.service_name !== 'string') return false;
+  if (state.booking && item.booking_code !== state.booking.booking_code) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(item.booking_date) || !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(item.booking_time)) return false;
+  const day = new Date(item.booking_date + 'T00:00:00Z');
+  return Number.isFinite(day.getTime()) && day.toISOString().startsWith(item.booking_date)
+    && Number.isInteger(item.duration_minutes) && item.duration_minutes > 0
+    && (item.price_rub === null || Number.isFinite(item.price_rub))
+    && typeof item.cancel_allowed === 'boolean' && typeof item.reschedule_allowed === 'boolean';
+}
+
+async function readPendingVisit(attempt) {
+  const revision = ++bookingLoadRevision;
+  let reply;
+  try { reply = await db.rpc('get_booking_management_v2', { p_token: token }); } catch {}
+  if (revision !== bookingLoadRevision || rescheduleAttempt !== attempt) return false;
+  const data = reply?.data;
+  if (reply?.error || !Array.isArray(data) || data.length !== 1 || !validVisit(data[0])) {
+    if (state.booking) {
+      markBookingStale();
+      $('#manageRecoveryText').textContent = 'Не удалось обновить сведения о визите. Результат переноса неизвестен.';
+    } else {
+      showLoadError();
+      $('#manageErrorText').textContent = 'Результат переноса неизвестен. Обновите сведения о визите, когда соединение восстановится.';
+    }
+    return false;
+  }
+  state.booking = data[0];
+  $('#manageLoading').hidden = true;
+  $('#manageError').hidden = true;
+  $('#manageContent').hidden = false;
+  $('#manageRecoveryText').textContent = 'Сведения о визите обновлены. Результат переноса по-прежнему неизвестен.';
+  renderBooking();
+  return true;
+}
+
 async function loadBooking(options = {}) {
+  if (!managementInitialized) return false;
+  if (rescheduleAttempt && uncertainAction) return readPendingVisit(rescheduleAttempt);
   const revision = ++bookingLoadRevision;
   if (!options.silent) {
     $('#manageLoading').hidden = false;
@@ -360,7 +421,7 @@ function renderTimes() {
 }
 
 async function openReschedule() {
-  if (mutationLocked()) return;
+  if (mutationLocked() || isClosedVisit(state.booking) || !state.booking?.reschedule_allowed) return;
   $('#manageFormError').hidden = true;
   $('#reschedulePanel').hidden = false;
   $('#manageActions').hidden = true;
@@ -402,7 +463,7 @@ async function openReschedule() {
 function closeReschedule() { if (mutationBusy) return; $('#reschedulePanel').hidden = true; $('#manageActions').hidden = false; }
 
 async function confirmReschedule() {
-  if (!state.time || mutationLocked()) return;
+  if (!state.time || mutationLocked() || isClosedVisit(state.booking) || !state.booking?.reschedule_allowed) return;
   if (!availableBusinessTimes(state.date, [state.time]).length) { renderDates(); renderTimes(); notify('Это время уже прошло по Самаре. Выберите другое.'); return; }
   const attempt = { requestId:createRequestId(), date:state.date, time:state.time };
   try {
@@ -447,7 +508,8 @@ async function performReschedule() {
       notify($('#manageFormError').textContent);
       return;
     }
-    showRecovery('Результат переноса пока неизвестен. «Проверить результат» безопасно повторит ту же операцию и не создаст второй перенос.');
+    ++bookingLoadRevision;
+    showRecovery('Результат переноса неизвестен. Можно обновить сведения о визите. Запрос на перенос повторно не отправится.');
   } finally {
     mutationBusy = false;
     button.textContent = 'Сохранить новое время';
@@ -460,7 +522,7 @@ async function performReschedule() {
 }
 
 async function cancelBooking() {
-  if (mutationLocked()) return;
+  if (mutationLocked() || isClosedVisit(state.booking) || !state.booking?.cancel_allowed) return;
   mutationBusy = true; applyMutationLock();
   try { await cancelBookingOperation(); }
   catch { showRecovery('Результат отмены пока неизвестен. Нажмите «Проверить результат».', 'cancel'); }
@@ -478,7 +540,7 @@ async function cancelBookingOperation() {
       return;
     }
     const verified = await loadBooking({ silent: true });
-    button.disabled = !verified || state.booking?.status === 'cancelled'; button.textContent = 'Отменить запись';
+    button.disabled = !verified || isClosedVisit(state.booking) || !state.booking?.cancel_allowed; button.textContent = 'Отменить запись';
     if (verified && state.booking.status === 'cancelled') { notifyTelegramEvent('cancelled'); notify('Запись отменена'); return; }
     if (!verified) { button.disabled = true; button.textContent = 'Сначала обновите запись'; }
     notify('Результат отмены не подтверждён — обновите запись перед повтором');
@@ -547,6 +609,7 @@ function androidCalendarIntent(event) {
 }
 
 function addToCalendar() {
+  if (!state.booking || isClosedVisit(state.booking)) return;
   const dialog = $('#calendarDialog');
   if (!dialog || typeof dialog.showModal !== 'function') { appleCalendarFile(); return; }
   $('#addAndroidCalendar').href = androidCalendarIntent(calendarEvent());

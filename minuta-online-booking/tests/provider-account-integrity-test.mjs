@@ -25,7 +25,7 @@ for (const outcomes of [[true,true],[true,false],[false,false],[true,'reject']])
 test('failed remote notification mark does not hide pending task locally',async()=>{
   let localWrites=0;
   const query={upsert:async()=>({error:{code:'42501'}})};
-  const box=context(['setNotificationMark'],{notificationSettingsRemoteAvailable:true,currentUser:{id:'owner'},db:{from:()=>query},serverNotificationMarks:{},readNotificationStorage:()=>({}),writeNotificationStorage:()=>localWrites++});
+  const box=context(['setNotificationMark'],{notificationSettingsRemoteAvailable:true,sessionGeneration:1,sessionIsCurrent:(id,generation)=>id==='owner'&&generation===1,currentUser:{id:'owner'},db:{from:()=>query},serverNotificationMarks:{},readNotificationStorage:()=>({}),writeNotificationStorage:()=>localWrites++});
   assert.equal(await box.setNotificationMark('booking|confirmation','sent'),false);assert.equal(localWrites,0);
 });
 for (const cached of [false,true]) test(`review read error is not empty, cache=${cached}`,async()=>{
