@@ -23,16 +23,25 @@ function selector(label,rows,value,emptyLabel){const el=node('select');el.setAtt
 
 // Each of these changes rebuilds the same set of selects synchronously.
 // Keep keyboard navigation on the rebuilt control, never on a different choice.
-function rebuildOnSelection(control,region,update){
+function rebuildOnSelection(control,region,update,clientPicker=false){
  control.addEventListener('change',()=>{
-  const index=control===document.activeElement?[...region.querySelectorAll('select')].indexOf(control):-1;
+  const active=document.activeElement;
+  const fromPicker=clientPicker&&active===control.nextElementSibling&&active?.matches('.pro-select-trigger');
+  const index=control===active||fromPicker?[...region.querySelectorAll('select')].indexOf(control):-1;
   const scrollParent=control.closest('.cc-cart-list,dialog');
   const top=scrollParent?.scrollTop;
   const inMapping=control.closest('.cc-mapping')?.open;
   update();
   if(inMapping){const details=region.querySelector('.cc-mapping');if(details)details.open=true;}
   const target=index<0?null:region.querySelectorAll('select')[index];
-  if(target?.value===control.value&&!target.disabled)target.focus({preventScroll:true});
+  if(fromPicker&&target){
+   // provider-selects creates the new button in its mutation observer.
+   queueMicrotask(()=>{
+    if(document.activeElement!==document.body||!target.isConnected||target.disabled||target.value!==control.value)return;
+    const button=target.nextElementSibling;
+    if(button?.matches('.pro-select-trigger:enabled')&&button.getClientRects().length)button.focus({preventScroll:true});
+   });
+  }else if(target?.value===control.value&&!target.disabled)target.focus({preventScroll:true});
   if(top){
    const scroll=scrollParent.isConnected?scrollParent:region.querySelector('.cc-cart-list');
    if(scroll)scroll.scrollTop=top;
@@ -102,7 +111,7 @@ export function attachCommerceCatalog(container,options={}){
   &&(!context.clientId||rows.clients?.some(x=>x.id===context.clientId))&&(!context.bookingId||rows.bookings?.some(x=>x.id===context.bookingId&&(!context.clientId||x.client_account_id===context.clientId))));}
  function setContext(key,value){if(pending||busy||storageCorrupt)return;context[key]=value||null;if(key==='clientId'){context.bookingId=null;lines=[];notice='Клиент изменён. Корзина очищена для нового клиента.';serverErrors={};}if(key==='bookingId'&&value){const booking=state.options?.bookings?.find(row=>row.id===value);if(booking?.client_account_id)context.clientId=booking.client_account_id;}if(key==='paymentMethod')context.paymentAccountId=null;options.onContextChange?.({scope:scope(),context:clone(context)});persist();render();}
  function renderContext(){fields.replaceChildren();const rows=state.options||{};const definitions=[['clientId','Клиент',rows.clients||[],'Без клиента'],['bookingId','Визит',(rows.bookings||[]).filter(x=>!context.clientId||x.client_account_id===context.clientId),'Отдельная продажа'],['sellerId','Продавец',rows.sellers||[],'Выберите продавца'],['warehouseId','Склад',state.warehouses||[],'Выберите склад'],['paymentMethod','Оплата',[{id:'cash',name:'Наличные'},{id:'manual',name:'Вручную'}]],['paymentAccountId','Касса или счёт',(rows.paymentAccounts||[]).filter(x=>context.paymentMethod!=='cash'||x.account_type==='cash'),'Выберите кассу или счёт']];
-  for(const [key,label,items,empty]of definitions){const select=selector(label,items.map(x=>({...x,disabled:x.active===false})),context[key],empty);select.disabled=Boolean(pending||busy||storageCorrupt);rebuildOnSelection(select,fields,()=>setContext(key,select.value));fields.append(field(label,select));}
+  for(const [key,label,items,empty]of definitions){const select=selector(label,items.map(x=>({...x,disabled:x.active===false})),context[key],empty);select.disabled=Boolean(pending||busy||storageCorrupt);rebuildOnSelection(select,fields,()=>setContext(key,select.value),key==='clientId');fields.append(field(label,select));}
   const client=(rows.clients||[]).find(x=>x.id===context.clientId)?.name;settings.querySelector('summary').textContent=[client|| (context.clientId?'Клиент недоступен':'Без клиента'),(state.warehouses||[]).find(x=>x.id===context.warehouseId)?.name||'Выберите склад','Детали продажи'].join(' · ');
  }
  function choose(item){returnTarget=()=>productOpener(item.id);renderDialog(item);dialog.showModal();}

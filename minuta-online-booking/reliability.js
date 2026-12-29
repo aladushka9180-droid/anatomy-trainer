@@ -44,6 +44,38 @@
     return value;
   }
 
+
+ // Apply only this tab's edits. A competing edit to the same row cancels the write.
+ async function changeQueue(key, base, next) {
+  const index = rows => new Map(rows.map(row => [row.id,row]));
+  const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+  let saved=false;
+  await withStore('readwrite', store => {
+   const read = store.get(key);
+   read.onsuccess = () => {
+    const rows = read.result ? read.result.data : [];
+    if (!Array.isArray(rows) || rows.some(row=>!row?.id)) return;
+    const live=index(rows), after=index(next), before=index(base);
+    if(live.size!==rows.length)return;
+    for (const [id,old] of before) {
+     if (same(old,after.get(id))) continue;
+     if (!same(old,live.get(id))) return;
+     if (!after.has(id)) live.delete(id);
+     else live.set(id,after.get(id));
+    }
+    for (const [id,row] of after) if (!before.has(id)) {
+     if (live.has(id)) return;
+     live.set(id,row);
+    }
+    const data=[...live.values()];
+    store.put({savedAt:new Date().toISOString(),data},key);
+    const check=store.get(key);
+    check.onsuccess=()=>{saved=same(check.result?.data,data);if(!saved) store.transaction.abort()};
+   };
+  });
+  return saved;
+ }
+
   async function get(key) {
     const database = await openDatabase();
     try {
@@ -132,5 +164,5 @@
   }
 
   try { localStorage.removeItem('minuta-last-booking-url'); } catch {}
-  window.MinutaReliability = { get, put, remove, removePrefix, removeExpired, removeMatching, savedAtLabel };
+  window.MinutaReliability = { get, put, changeQueue, remove, removePrefix, removeExpired, removeMatching, savedAtLabel };
 })();

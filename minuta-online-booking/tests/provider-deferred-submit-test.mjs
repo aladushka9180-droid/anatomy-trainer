@@ -12,7 +12,7 @@ function actual(name) {
 }
 const code = ['bookingDeferredMode','offlineBookingSnapshotFresh','canQueueOfflineBooking','sessionIsCurrent',
   'normalizePhone','normalizePerMinuteDuration','offlineBookingQueueKey','saveOfflineBookingQueue',
-  'queueOfflineBooking','loadOfflineBookingQueue','loadNewBookingSlots','updateNewBookingSubmitCaption','createNewBooking',
+  'heldConflict','queueOfflineBooking','loadOfflineBookingQueue','loadNewBookingSlots','updateNewBookingSubmitCaption','createNewBooking',
   'isNewBookingGridTime','requireBookingWrites','offlineBookingStatusText'].map(actual).join('\n');
 
 async function scenario({ outage = false, slots = [], preferred = '14:30', edit = false } = {}) {

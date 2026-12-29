@@ -516,7 +516,7 @@ let connectionGuidanceRecovery = null;
 let connectionGuidanceActor = '';
 let connectionGuidanceTimer = null;
 let manualSynchronizationPromise = null;
-let offlineBookingQueue = [];
+let offlineBookingQueue = [], offlineBookingBase = [];
 let offlineBookingFlushPromise = null;
 let offlineBookingSavePromise = Promise.resolve();
 const offlineBookingLocalSaves = new WeakMap();
@@ -787,7 +787,7 @@ async function readProviderCache(name, userId = currentUser?.id) {
   if (!userId) return null;
   try {
     const cached = await reliability?.get(providerCacheKey(name, userId));
-    if (!cached) return null;
+    if (!cached || name==='bookings' && (!Array.isArray(cached.data) || cached.data.some(row=>!row?.id))) return null;
     const savedAt = new Date(cached.savedAt).getTime();
     if (!Number.isFinite(savedAt) || Date.now() - savedAt > PROVIDER_CACHE_MAX_AGE) {
       await reliability?.remove?.(providerCacheKey(name, userId));
@@ -1288,7 +1288,13 @@ async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = 
         else if (prior.previousItem?.userId === userId) payload.push(prior.previousItem);
       }
       if (!sessionIsCurrent(userId, generation)) return false;
-      await reliability.put(key, payload);
+      if (reliability.changeQueue) {
+        const next=structuredClone(payload);
+        if (!await reliability.changeQueue(key,offlineBookingBase,next) || !sessionIsCurrent(userId,generation)) return false;
+        offlineBookingBase=next;
+        return true;
+      } else if (typeof indexedDB!=='undefined') return false;
+      else await reliability.put(key, payload);
       if (!sessionIsCurrent(userId, generation)) return false;
       if (verify) {
         const stored = await reliability.get(key);
@@ -1301,19 +1307,27 @@ async function saveOfflineBookingQueue(userId = currentUser?.id, { generation = 
   offlineBookingSavePromise = save;
   return save;
 }
+function heldConflict(i) {
+  return i.serverBookingId || i.step || i.reason==='unexpected_error' ||
+    i.attempts && !['slot_unavailable','booking_buffer_conflict','service_unavailable','invalid_client_data','no_slot_in_range','booking_deleted','service_terms_changed'].includes(i.reason);
+}
 async function loadOfflineBookingQueue(userId = currentUser?.id, generation = sessionGeneration) {
   if (!userId) { offlineBookingQueue = []; renderOfflineBookingQueue(); return []; }
   try {
+    const barrier=offlineBookingSavePromise;
     const saved = await reliability?.get(offlineBookingQueueKey(userId));
     const now = Date.now();
     const nextQueue = Array.isArray(saved?.data) ? saved.data.filter(item => item?.userId === userId).map(item => {
-      if (now - Number(item.createdAt || 0) <= OFFLINE_BOOKING_MAX_AGE || item.status === 'notification_pending') return item;
+      if (now - Number(item.createdAt || 0) <= OFFLINE_BOOKING_MAX_AGE || item.attempts || item.reason==='unexpected_error' || !['pending','conflict'].includes(item.status) || item.serverBookingId || item.step) return item;
       return { ...item, status:'conflict', reason:'queue_expired' };
     }) : [];
     if (!sessionIsCurrent(userId, generation)) return [];
+    if(barrier!==offlineBookingSavePromise) return offlineBookingQueue;
+    if(reliability?.changeQueue) offlineBookingBase=structuredClone(saved?.data?.filter(row=>row?.userId===userId)||[]);
     offlineBookingQueue = nextQueue;
   } catch {
     if (!sessionIsCurrent(userId, generation)) return [];
+    if(reliability?.changeQueue) {offlineBookingBase=[];notify("Не удалось прочитать очередь. Обновите страницу.")}
     offlineBookingQueue = [];
   }
   if (!sessionIsCurrent(userId, generation)) return [];
@@ -1324,7 +1338,7 @@ function offlineBookingServiceName(item) {
   return serviceName(ownServices.find(service => service.id === item.serviceId)?.name || item.serviceName || 'Услуга');
 }
 function offlineBookingConflictText(reason) {
-  return ({ slot_unavailable:'Выбранное время уже занято', no_slot_in_range:'В указанном диапазоне нет свободного времени', booking_buffer_conflict:'Время попадает в перерыв рядом с другой записью', service_unavailable:'Услуга больше недоступна', booking_deleted:'Прежняя запись удалена. Исправьте запрос для новой попытки', date_expired:'Дата записи уже прошла', queue_expired:'Прошло 7 дней — подтвердите отправку вручную', invalid_client_data:'Нужно проверить имя или телефон клиента', unexpected_error:'Сервер отклонил запись — проверьте данные' })[reason] || 'Нужно проверить запись вручную';
+  return ({ slot_unavailable:'Выбранное время уже занято', no_slot_in_range:'В указанном диапазоне нет свободного времени', booking_buffer_conflict:'Время попадает в перерыв рядом с другой записью', service_unavailable:'Услуга больше недоступна', booking_deleted:'Прежняя запись удалена. Исправьте запрос для новой попытки', date_expired:'Дата записи уже прошла', queue_expired:'Прошло 7 дней — подтвердите отправку вручную', invalid_client_data:'Нужно проверить имя или телефон клиента' })[reason] || 'Нужно проверить запись вручную';
 }
 function showOfflineBookingCompletion(item, booking, notification) {
   if (!item || item.bookingCreationConfirmed) return false;
@@ -1380,9 +1394,6 @@ function stageOfflineBookingProviderNotice(item, outcome, { clientNotified = fal
   if (outcome === 'client_notification_pending') {
     return { key:`offline-${item.id}-client-notification-pending`, title:'Запись создана', body:`${appointment}. Отправку подтверждения клиенту повторим автоматически.`, toast:`Запись ${client} создана · уведомление клиенту повторим автоматически`, kind:'warning' };
   }
-  if (outcome === 'server_check_pending') {
-    return { key:`offline-${item.id}-server-check-pending`, title:'Проверяем отложенную запись', body:`${appointment}. Сервер принял запрос, результат будет проверен автоматически.`, toast:`Запрос на запись ${client} принят · подтверждаем результат`, kind:'warning' };
-  }
   const detail = offlineBookingConflictText(reason);
   return { key:`offline-${item.id}-conflict-${reason || 'unknown'}`, title:'Отложенная запись не создана', body:`${appointment}. ${detail}.`, toast:`Запись ${client} не создана · ${detail.toLocaleLowerCase('ru-RU')}`, kind:'warning' };
 }
@@ -1424,32 +1435,34 @@ function renderOfflineBookingQueue() {
   if (title) title.textContent = 'Сохранено на устройстве';
   if (details) details.hidden = true;
   if (!offlineBookingQueue.length) { list.replaceChildren(); return; }
-  const conflicts = offlineBookingQueue.filter(item => item.status === 'conflict').length;
-  const notifications = offlineBookingQueue.filter(item => item.status === 'notification_pending').length;
-  const pending = offlineBookingQueue.length - conflicts - notifications;
-  status.textContent = pending
+  const queue = offlineBookingQueue.map(i => i.status==='conflict' && heldConflict(i) ? {...i,status:'server_check_pending'} : i);
+  const conflicts = queue.filter(i => i.status === 'conflict').length;
+  const notifications = queue.filter(i => i.status === 'notification_pending').length;
+  const pending = queue.length - conflicts - notifications;
+  status.textContent = queue.some(i => ['syncing','server_check_pending'].includes(i.status)) ? 'Сверьте результат в расписании' : pending
     ? 'Когда интернет вернётся, Eldion Pro проверит выбранное время и создаст запись'
     : [notifications ? `${notifications} ожидают уведомления` : '', conflicts ? `${conflicts} требуют внимания` : ''].filter(Boolean).join(' · ');
-  list.innerHTML = offlineBookingQueue.map(item => {
+  list.innerHTML = queue.map(item => {
     const date = parseLocalIsoDate(item.date);
     const dateLabel = date ? date.toLocaleDateString('ru-RU', { day:'numeric', month:'short' }) : item.date;
     const end = item.latestTime || timeFromMinutes(minutesFromTime(item.time) + Math.max(1, Number(item.durationMinutes || 60)));
-    const state = item.status === 'conflict' ? `<small class="offline-booking-conflict" role="alert">${escapeHtml(offlineBookingConflictText(item.reason))}</small>` : item.status === 'syncing' ? '<small>Проверяем время на сервере…</small>' : item.status === 'server_check_pending' ? `<small>${item.reason === 'terms_pending' ? 'Запись создана · уточняем длительность перед уведомлением' : 'Запись принята сервером · подтверждаем результат'}</small>` : item.status === 'notification_pending' ? '<small>Запись создана · повторим уведомление клиенту</small>' : '<small>Ожидает подключения</small>';
-    const notificationOnly = item.status === 'notification_pending';
+    const s = item.status;
+    const state = s === 'conflict' ? `<small class="offline-booking-conflict" role="alert">${escapeHtml(offlineBookingConflictText(item.reason))}</small>` : s === 'syncing' ? '<small>Проверяем запись · при обрыве сверьте расписание</small>' : s === 'server_check_pending' ? `<small>Нужна сверка · ${escapeHtml(item.step || 'запись')}</small>` : s === 'notification_pending' ? '<small>Запись создана · повторим уведомление клиенту</small>' : '<small>Ожидает подключения</small>';
+    const notificationOnly = s === 'notification_pending';
     const label = notificationOnly ? `Не повторять уведомление о записи на ${dateLabel} в ${item.time}` : `Удалить отложенную запись ${item.clientName} на ${dateLabel} в ${item.time}`;
-    const removalLocked = item.status === 'syncing' || item.status === 'server_check_pending';
-    const editButton = item.status === 'conflict' ? `<button type="button" class="offline-booking-edit" data-edit-offline-booking="${escapeHtml(item.id)}" aria-label="Изменить отложенную запись ${escapeHtml(item.clientName)}">Изменить</button>` : '';
-    return `<article class="offline-booking-item is-${item.status === 'conflict' ? 'conflict' : 'pending'}"><div><strong>${escapeHtml(item.clientName)}</strong><span>${escapeHtml(dateLabel)} · ${escapeHtml(item.time)}–${escapeHtml(end)}${item.latestTime ? ' · гибкое начало' : ''}</span><span>${escapeHtml(offlineBookingServiceName(item))}</span>${state}</div><div class="offline-booking-actions">${editButton}<button type="button" data-remove-offline-booking="${escapeHtml(item.id)}" aria-label="${escapeHtml(label)}" ${removalLocked ? 'disabled' : ''}>${notificationOnly ? 'Не повторять' : 'Удалить'}</button></div></article>`;
+    const removalLocked = s === 'syncing' || s === 'server_check_pending';
+    const editButton = s === 'conflict' ? `<button type="button" class="offline-booking-edit" data-edit-offline-booking="${escapeHtml(item.id)}" aria-label="Изменить отложенную запись ${escapeHtml(item.clientName)}">Изменить</button>` : '';
+    return `<article class="offline-booking-item is-${s === 'conflict' ? 'conflict' : 'pending'}"><div><strong>${escapeHtml(item.clientName)}</strong><span>${escapeHtml(dateLabel)} · ${escapeHtml(item.time)}–${escapeHtml(end)}${item.latestTime ? ' · гибкое начало' : ''}</span><span>${escapeHtml(offlineBookingServiceName(item))}</span>${state}</div><div class="offline-booking-actions">${editButton}<button type="button" data-remove-offline-booking="${escapeHtml(item.id)}" aria-label="${escapeHtml(label)}" ${removalLocked ? 'disabled' : ''}>${notificationOnly ? 'Не повторять' : 'Удалить'}</button></div></article>`;
   }).join('');
   if (retry) {
-    retry.hidden = !navigator.onLine || (!notifications && !conflicts);
-    retry.disabled = !currentUser || offlineBookingQueue.some(item => item.status === 'syncing');
+    retry.hidden=!navigator.onLine||!(notifications||conflicts);
+    retry.disabled=!currentUser;
   }
 }
 async function queueOfflineBooking(payload) {
   const userId = currentUser?.id;
   const generation = sessionGeneration;
-  const editingIndex = offlineBookingQueue.findIndex(item => item.id === editingOfflineBookingId && item.userId === userId && item.status === 'conflict');
+  const editingIndex = offlineBookingQueue.findIndex(i => i.id === editingOfflineBookingId && i.userId === userId && i.status === 'conflict' && !heldConflict(i));
   if (!userId || (editingIndex < 0 && (editingOfflineBookingId || !canQueueOfflineBooking()))) return { ok:false };
   const duplicate = offlineBookingQueue.find((item, index) => index !== editingIndex && item.serviceId === payload.serviceId && item.date === payload.date && item.time === payload.time && normalizePhone(item.clientPhone) === normalizePhone(payload.clientPhone));
   if (duplicate) {
@@ -1493,189 +1506,186 @@ function bookingConnectionError(error) {
   const reason = `${error?.code || ''} ${error?.message || ''} ${error?.details || ''}`;
   return !navigator.onLine || /failed to fetch|network|load failed|timed? out|fetch|connection/i.test(reason);
 }
-async function finalizeQueuedBooking(item, booking, userId, generation) {
-  if (!sessionIsCurrent(userId, generation) || !offlineBookingQueue.some(entry => entry.id === item.id)) return false;
-  if (item.note) {
-    if (item.userId !== userId) return false;
-    const noteSaved = await saveClientNoteValue(item.clientPhone, item.note, { isCurrent:() => sessionIsCurrent(userId, generation) });
-    if (!sessionIsCurrent(userId, generation)) return false;
-    if (!noteSaved) return false;
+async function finalizeQueuedBooking(item, booking, userId, generation, mark, current, notifyOnly) {
+  if (!mark || !current() || booking?.id !== item.serverBookingId) return false;
+  if (!notifyOnly) {
+    if (item.note && (!await mark('заметка') || !await saveClientNoteValue(item.clientPhone, item.note, { isCurrent:current, once:true }))) return false;
+    if (!await mark('цвет') || !await saveBookingColor(booking.id, item.color, { rerender:false, isCurrent:current, once:true })) return false;
   }
-  if (booking?.id) await saveBookingColor(booking.id, item.color, { rerender:false });
-  if (!sessionIsCurrent(userId, generation)) return false;
-  const notification = booking?.id ? await deliverTelegramClientNotification(booking.id, 'confirmation') : { delivered:false, retryable:true, reason:'booking_missing' };
-  if (!sessionIsCurrent(userId, generation)) return false;
+  if (!await mark('подтверждение')) return false;
+  const notification = await deliverTelegramClientNotification(booking.id, 'confirmation', current);
+  if (!current()) return false;
   if (notification.retryable) {
-    const notificationAttempts = Number(item.notificationAttempts || 0) + 1;
+    if (!notification.unsent) return false;
+    item.step = 'unsent';
+    const n = item.notificationAttempts = (item.notificationAttempts || 0) + 1;
     item.status = 'notification_pending';
     item.reason = 'notification_retry';
-    item.serverBookingId = booking?.id || item.serverBookingId || '';
-    item.notificationAttempts = notificationAttempts;
-    item.notificationNextAttemptAt = Date.now() + Math.min(60 * 60 * 1000, 5 * 60 * 1000 * (2 ** Math.min(notificationAttempts - 1, 4)));
+    item.notificationNextAttemptAt = Date.now() + Math.min(3600000, 300000 * 2 ** Math.min(n - 1, 4));
     const providerNotice = stageOfflineBookingProviderNotice(item, 'client_notification_pending');
-    showOfflineBookingCompletion(item, booking, notification);
+    const display = { ...item };
+    item.bookingCreationConfirmed = true;
     item.clientName = 'Клиент';
     item.clientPhone = '';
     item.note = '';
-    await saveOfflineBookingQueue(userId, { generation });
+    if (!await saveOfflineBookingQueue(userId, { generation }) || !current()) return false;
+    showOfflineBookingCompletion(display, booking, notification);
     renderOfflineBookingQueue();
     deliverOfflineBookingProviderNotice(providerNotice);
     return false;
   }
   const providerNotice = stageOfflineBookingProviderNotice(item, 'created', { clientNotified:notification.delivered });
+  offlineBookingQueue = offlineBookingQueue.filter(entry => entry !== item);
+  const saved = await saveOfflineBookingQueue(userId, { generation });
+  if (!current(false)) return false;
+  if (!saved) {
+    if (!offlineBookingQueue.some(entry => entry.id === item.id)) offlineBookingQueue.push(item);
+    return false;
+  }
   showOfflineBookingCompletion(item, booking, notification);
-  offlineBookingQueue = offlineBookingQueue.filter(entry => entry.id !== item.id);
-  await saveOfflineBookingQueue(userId, { generation });
-  if (!sessionIsCurrent(userId, generation)) return false;
   renderOfflineBookingQueue();
   deliverOfflineBookingProviderNotice(providerNotice);
   return true;
 }
 async function flushOfflineBookings({ retryConflicts = false } = {}) {
-  if (offlineBookingFlushPromise) return offlineBookingFlushPromise;
-  if (!currentUser || providerSessionTrust !== 'verified' || !navigator.onLine || !(writesAllowed || bookingCreationReady)) return false;
-  const userId = currentUser.id;
-  const generation = sessionGeneration;
-  const run = (async () => {
-    for (const item of [...offlineBookingQueue]) {
-      const localSave = offlineBookingLocalSaves.get(item)?.pending;
-      if (localSave && !(await localSave)) continue;
-      if (!sessionIsCurrent(userId, generation) || providerSessionTrust !== 'verified' || !navigator.onLine) break;
-      if (item.status === 'conflict' && !retryConflicts) continue;
-      if (item.status === 'notification_pending' && !retryConflicts && Date.now() < Number(item.notificationNextAttemptAt || 0)) continue;
-      if (!offlineBookingQueue.some(entry => entry.id === item.id)) continue;
-      const existing = queuedBookingMatch(item);
-      if (existing) {
-        item.status = 'syncing';
-        renderOfflineBookingQueue();
-        await saveOfflineBookingQueue(userId, { generation });
-        if (!sessionIsCurrent(userId, generation) || !offlineBookingQueue.some(entry => entry.id === item.id)) break;
-        const queuedService = ownServices.find(service => service.id === item.serviceId);
-        const applied = await applyPerMinuteBookingTerms([existing.id], queuedService, item.durationMinutes);
-        if (!sessionIsCurrent(userId, generation)) return false;
-        if (!applied.ok) {
-          item.status = 'server_check_pending'; item.reason = 'terms_pending';
-          await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-          continue;
-        }
-        await finalizeQueuedBooking(item, existing, userId, generation);
-        continue;
-      }
-      if (item.date < businessTodayIso()) {
-        item.status = 'conflict'; item.reason = 'date_expired';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        continue;
-      }
-      if (item.status === 'notification_pending') {
-        item.status = 'conflict'; item.reason = 'unexpected_error';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        continue;
-      }
-      const previousStatus = item.status;
-      const previousReason = item.reason || '';
-      if (!item.latestTime && queuedBookingSlotMatch(item)) {
-        item.status = 'conflict'; item.reason = 'slot_unavailable';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        continue;
-      }
-      item.status = 'syncing'; item.reason = ''; item.attempts = Number(item.attempts || 0) + 1; item.lastAttemptAt = Date.now();
-      renderOfflineBookingQueue();
-      await saveOfflineBookingQueue(userId, { generation });
-      if (!sessionIsCurrent(userId, generation) || providerSessionTrust !== 'verified' || !navigator.onLine || !offlineBookingQueue.some(entry => entry.id === item.id)) {
-        item.status = previousStatus === 'conflict' ? 'conflict' : 'pending';
-        item.reason = previousStatus === 'conflict' ? previousReason : '';
-        await saveOfflineBookingQueue(userId, { generation });
-        renderOfflineBookingQueue();
-        break;
-      }
-      const params = { p_service:item.serviceId, p_date:item.date, p_time:`${item.time}:00`, p_client_name:item.clientName, p_client_phone:item.clientPhone };
-      const { data: flexibleResult, error } = item.latestTime
-        ? await db.rpc('book_flexible_appointment_v180', {
-          p_request_id:item.id, p_service:item.serviceId, p_date:item.date,
-          p_earliest:`${item.time}:00`, p_latest:`${item.latestTime}:00`,
-          p_client_name:item.clientName, p_client_phone:item.clientPhone, p_kind:'provider'
-        })
-        : await db.rpc('book_appointment', { p_request_id:item.id, ...params });
-      if (!sessionIsCurrent(userId, generation)) return false;
-      if (error) {
-        if (bookingConnectionError(error)) {
-          item.status = previousStatus === 'conflict' ? 'conflict' : 'pending';
-          item.reason = previousStatus === 'conflict' ? previousReason : '';
-          await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-          break;
-        }
-        const reason = String(error.message || '');
-        if (reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict') || reason.includes('service_unavailable') || reason.includes('invalid_client_data')) {
-          item.status = 'conflict';
-          item.reason = reason.includes('booking_buffer_conflict') ? 'booking_buffer_conflict' : reason.includes('slot_unavailable') ? 'slot_unavailable' : reason.includes('service_unavailable') ? 'service_unavailable' : 'invalid_client_data';
-          const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-          await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-          deliverOfflineBookingProviderNotice(providerNotice);
-          continue;
-        }
-        item.status = 'conflict'; item.reason = 'unexpected_error';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        continue;
-      }
-      if (item.latestTime && flexibleResult?.result_code !== 'ok') {
-        item.status = 'conflict';
-        item.reason = ['no_slot_in_range','booking_deleted'].includes(flexibleResult?.result_code) ? flexibleResult.result_code : 'unexpected_error';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'conflict');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        continue;
-      }
-      const refreshed = await loadBookings({ silent:true });
-      if (!sessionIsCurrent(userId, generation)) return false;
-      if (!refreshed?.ok) {
-        item.status = 'server_check_pending';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'server_check_pending');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        break;
-      }
-      const booking = queuedBookingMatch(item);
-      if (!booking) {
-        item.status = 'server_check_pending';
-        const providerNotice = stageOfflineBookingProviderNotice(item, 'server_check_pending');
-        await saveOfflineBookingQueue(userId, { generation }); renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        break;
-      }
-      if (item.latestTime) item.time = String(booking.booking_time || item.time).slice(0, 5);
-      const queuedService = ownServices.find(service => service.id === item.serviceId);
-      const applied = await applyPerMinuteBookingTerms([booking.id], queuedService, item.durationMinutes);
-      if (!applied.ok) {
-        const rollback = await rollbackCreatedBookings([booking.id]);
-        if (rollback.ok) item.id = createOfflineBookingId();
-        item.status = rollback.ok ? 'conflict' : 'server_check_pending';
-        item.reason = rollback.ok
-          ? /overlap|slot|occupied|resource/i.test(String(applied.error?.message || '')) ? 'slot_unavailable' : 'unexpected_error'
-          : 'terms_pending';
-        const providerNotice = stageOfflineBookingProviderNotice(item, item.status);
-        await saveOfflineBookingQueue(userId, { generation });
-        renderOfflineBookingQueue();
-        deliverOfflineBookingProviderNotice(providerNotice);
-        if (!rollback.ok) break;
-        continue;
-      }
-      if (Number(item.durationMinutes || 1) > 1) await loadBookings({ silent:true });
-      await finalizeQueuedBooking(item, queuedBookingMatch(item) || booking, userId, generation);
+ if (offlineBookingFlushPromise) return offlineBookingFlushPromise;
+ if (!currentUser || providerSessionTrust !== 'verified' || !navigator.onLine || !(writesAllowed || bookingCreationReady)) return false;
+ const userId = currentUser.id;
+ const generation = sessionGeneration;
+ const scope = typeof captureBookingMetadataContext === 'function' ? captureBookingMetadataContext() : () => sessionIsCurrent(userId,generation);
+ const role = () => typeof organizationController === 'undefined' ? null : organizationController?.getActiveOrganization?.()?.current_role;
+ const initialRole = role();
+ const needWrite = writesAllowed;
+ const valid = () => (!needWrite || writesAllowed) && scope() && role() === initialRole && providerSessionTrust === 'verified' && navigator.onLine && (writesAllowed || bookingCreationReady);
+ const publishConflict=async item=>{
+  const notice=stageOfflineBookingProviderNotice(item, 'conflict');
+  if (!await saveOfflineBookingQueue(userId,{generation}) || !valid()) return;
+  renderOfflineBookingQueue();
+  deliverOfflineBookingProviderNotice(notice);
+ };
+ const fresh = r => r?.ok && !r.cached && !r.skipped;
+ const flush = async () => {
+  if (typeof loadOfflineBookingQueue==='function') {
+   await offlineBookingSavePromise;
+   if (!valid()) return false;
+   await loadOfflineBookingQueue(userId,generation);
+  }
+  for (const item of [...offlineBookingQueue]) {
+   const localSave = offlineBookingLocalSaves.get(item)?.pending;
+   if (localSave && !(await localSave)) continue;
+   if (!valid()) return false;
+   const current = (attached = true) => valid() && item.userId === userId && (!attached || offlineBookingQueue.includes(item));
+   if (!current()) continue;
+   // The durable step is a write intent, never permission to replay it.
+   const mark = async step => {
+    if (!current()) return false;
+    item.status = 'server_check_pending';
+    item.step = step;
+    return await saveOfflineBookingQueue(userId, { generation }) && current();
+   };
+   const existing = queuedBookingMatch(item);
+   if (item.status === 'notification_pending' && item.step === 'unsent') {
+    if (existing && item.serverBookingId === existing.id && (retryConflicts || Date.now() >= item.notificationNextAttemptAt))
+     await finalizeQueuedBooking(item, existing, userId, generation, mark, current, true);
+    continue;
+   }
+   if (item.status === 'syncing' || item.status === 'server_check_pending' && item.step ||
+       item.status==='conflict' && heldConflict(item)) continue;
+   if (existing || item.serverBookingId || item.step || item.status === 'pending' && item.attempts || !['pending','conflict'].includes(item.status)) {
+    item.serverBookingId ||= existing?.id;
+    await mark(item.status === 'notification_pending' ? 'подтверждение' : existing ? 'данные записи' : 'создание записи');
+    continue;
+   }
+   if (item.status === 'conflict' && !retryConflicts) continue;
+   if (item.date < businessTodayIso()) {
+    item.status = 'conflict'; item.reason = 'date_expired';
+    await publishConflict(item);
+    continue;
+   }
+   if (!item.latestTime && queuedBookingSlotMatch(item)) {
+    item.status = 'conflict'; item.reason = 'slot_unavailable';
+    await publishConflict(item);
+    continue;
+   }
+   item.status = 'syncing'; item.reason = ''; item.attempts = Number(item.attempts || 0) + 1; item.lastAttemptAt = Date.now();
+   renderOfflineBookingQueue();
+   if (!await saveOfflineBookingQueue(userId, { generation })) return false;
+   if (!current()) return false;
+   const params = { p_service:item.serviceId, p_date:item.date, p_client_name:item.clientName, p_client_phone:item.clientPhone };
+   const { data: flexibleResult, error } = item.latestTime
+    ? await db.rpc('book_flexible_appointment_v180', {
+     p_request_id:item.id, ...params,
+     p_earliest:`${item.time}:00`, p_latest:`${item.latestTime}:00`,
+     p_kind:'provider'
+    })
+    : await db.rpc('book_appointment', { p_request_id:item.id, ...params, p_time:item.time+':00' });
+   if (!current()) return false;
+   if (error) {
+    if (bookingConnectionError(error)) { await mark('создание записи'); continue; }
+    const reason = String(error.message || '').match(/booking_buffer_conflict|slot_unavailable|service_unavailable|invalid_client_data/)?.[0];
+    if (reason) {
+     item.status = 'conflict'; item.reason = reason;
+     await publishConflict(item);
+     continue;
     }
-    renderBookingData();
-    return !offlineBookingQueue.some(item => item.status === 'pending' || item.status === 'syncing' || item.status === 'server_check_pending' || item.status === 'notification_pending');
-  })();
-  offlineBookingFlushPromise = run;
-  try { return await run; }
-  finally { if (offlineBookingFlushPromise === run) offlineBookingFlushPromise = null; }
+    await mark('создание записи');
+    continue;
+   }
+   if (item.latestTime && flexibleResult?.result_code !== 'ok') {
+    if (!['no_slot_in_range','booking_deleted','service_terms_changed'].includes(flexibleResult?.result_code)) {
+     await mark('создание записи');
+     continue;
+    }
+    item.status = 'conflict';
+    item.reason = flexibleResult.result_code;
+    await publishConflict(item);
+    continue;
+   }
+   const refreshed = await loadBookings({ silent:true });
+   if (!current()) return false;
+   const booking = queuedBookingMatch(item);
+   const service = ownServices.find(service => service.id === item.serviceId);
+   if (!fresh(refreshed) || !booking?.id || !service || item.latestTime && flexibleResult.booking_id !== booking.id) {
+    if (await mark('данные записи')) deliverOfflineBookingProviderNotice({key:'offline-'+item.id+'-server-check-pending',title:'Запрос принят',body:item.date+' '+item.time,toast:'Сверьте запись',kind:'warning'});
+    continue;
+   }
+   item.serverBookingId = booking.id;
+   if (item.latestTime) item.time = String(booking.booking_time || item.time).slice(0, 5);
+   const applied = await applyPerMinuteBookingTerms([booking.id], service, item.durationMinutes, mark);
+   if (!current()) return false;
+   if (!applied.ok) {
+    if (item.step === 'условия записи' && /^(?:slot overlap|slot_unavailable|booking_buffer_conflict|resource_conflict|occupied|overlap)$/i.test(applied.error?.message || '') && !bookingConnectionError(applied.error)) {
+     const rollback = await rollbackCreatedBookings([booking.id]);
+     if (!current()) return false;
+     if (rollback.ok) {
+      delete item.serverBookingId;
+      delete item.step;
+      item.id = createOfflineBookingId();
+      item.status = 'conflict'; item.reason = 'slot_unavailable';
+      await publishConflict(item);
+     }
+    }
+    continue;
+   }
+   if (Number(item.durationMinutes || 1) > 1) {
+    const read = await loadBookings({ silent:true });
+    if (!current()) return false;
+    if (!fresh(read) || queuedBookingMatch(item)?.id !== booking.id) {
+     await mark('данные записи');
+     continue;
+    }
+   }
+   await finalizeQueuedBooking(item, queuedBookingMatch(item), userId, generation, mark, current);
+  }
+  if (!valid()) return false;
+  renderOfflineBookingQueue();
+  renderBookingData();
+  return !offlineBookingQueue.some(item => item.status !== 'conflict');
+ };
+ const run=navigator.locks?.request(offlineBookingQueueKey(userId),flush) || flush();
+ offlineBookingFlushPromise = run;
+ try { return await run; }
+ finally { if (offlineBookingFlushPromise === run) offlineBookingFlushPromise = null; }
 }
 const bookingFormLauncherSelector = '#newBookingButton, #mobileNewBookingButton, [data-create-empty-booking]';
 const offlineBookingCreateSelector = `${bookingFormLauncherSelector}, #newBookingForm button[type="submit"]`;
@@ -1764,11 +1774,11 @@ function requireBookingWrites() {
   }
   return false;
 }
-async function deliverTelegramClientNotification(bookingId, event) {
+async function deliverTelegramClientNotification(bookingId, event, current = () => true) {
   try {
     const { data } = await db.auth.getSession();
     const accessToken = data.session?.access_token;
-    if (!accessToken) return { delivered:false, retryable:true, reason:'session_unavailable' };
+    if (!accessToken || !current()) return { delivered:false, retryable:true, unsent:true, reason:'session_unavailable' };
     const response = await fetch(`${telegramClientEndpoint}/event`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: window.MINUTA_CONFIG.supabaseKey, authorization: `Bearer ${accessToken}` },
@@ -3446,14 +3456,22 @@ function clientIdentityHold(userId, phone, field, action = 'check') {
   } catch { return action === 'check'; }
 }
 const clientNoteSaveQueues = new Map();
-async function saveClientNoteValue(phone, note, { replay = false, isCurrent = () => true, optimistic = true, rethrow = false } = {}) {
+async function saveClientNoteValue(phone, note, { once = false, replay = false, isCurrent = () => true, optimistic = true, rethrow = false } = {}) {
   const contextIsCurrent = captureBookingMetadataContext(), userId = currentUser?.id;
   const generation = sessionGeneration, pending = pendingClientNotes;
   phone = normalizePhone(phone);
   const value = String(note || '').trim().slice(0, 1000);
   const canApply = () => contextIsCurrent() && pendingClientNotes === pending && isCurrent();
   if (!userId || !phone || !canApply() || clientIdentityLock(phone, userId)) return false;
-  if (replay && clientIdentityHold(userId, phone, 'note')) return false;
+  if ((once || replay) && clientIdentityHold(userId, phone, 'note')) return false;
+  const write = () => db.from('client_notes').upsert({performer_id:userId,client_phone:phone,note:value,updated_at:new Date().toISOString()});
+  if (once) {
+    const ready = () => canApply() && !pending.has(phone) && !clientIdentityLock(phone, userId);
+    if (!ready() || !await runMetadataWrite(pending, phone, ready, write, true) || !ready()) return false;
+    clientMetadataReads.get(pending)?.add(phone);
+    clientNotes.set(phone, value);
+    return true;
+  }
   if (!replay) clientIdentityHold(userId, phone, 'note', 'clear');
   clientMetadataReads.get(pending)?.add(phone);
   pendingClientNotes.set(phone, value);
@@ -3463,7 +3481,7 @@ async function saveClientNoteValue(phone, note, { replay = false, isCurrent = ()
   const previous = clientNoteSaveQueues.get(key) || Promise.resolve();
   const operation = previous.catch(() => {}).then(() => runMetadataWrite(pending, phone,
     () => locallySaved && canApply() && pendingClientNotes.get(phone) === value,
-    () => db.from('client_notes').upsert({performer_id:userId,client_phone:phone,note:value,updated_at:new Date().toISOString()}), replay, rethrow));
+    write, replay, rethrow));
   clientNoteSaveQueues.set(key, operation);
   let saved;
   try { saved = await operation; }
@@ -3485,24 +3503,30 @@ function beginBookingColorOperation(id) {
   operations.set(id, token);
   return () => bookingColors === colors && operations.get(id) === token;
 }
-async function saveBookingColor(id, color, { rerender = true, isCurrent = () => true, onOperation = null, replay = false } = {}) {
+async function saveBookingColor(id, color, { once = false, rerender = true, isCurrent = () => true, onOperation = null, replay = false } = {}) {
   const contextIsCurrent = captureBookingMetadataContext();
   const userId = currentUser?.id;
   const colors = bookingColors, pending = pendingBookingColors;
   const canApply = () => contextIsCurrent() && bookingColors === colors && pendingBookingColors === pending && isCurrent();
-  if (!canApply()) return false;
+  if (!canApply() || (once && pending.has(id))) return false;
   const isLatest = beginBookingColorOperation(id);
   if (typeof onOperation === 'function') onOperation(isLatest);
   if (!canApply() || !isLatest()) return false;
   const selected = validBookingColor(color);
+  if (!once) pendingBookingColors.add(id);
+  const write = () => db.rpc('set_booking_color', { p_booking:id, p_color:selected });
+  if (once) {
+    const ready = () => canApply() && isLatest() && !pending.has(id);
+    if (!await runMetadataWrite(colors, id, ready, write, true, false, data => data === selected) || !ready()) return false;
+  }
   bookingColors.set(id, selected);
-  pendingBookingColors.add(id);
   const locallySaved = persistBookingColors(userId);
   const item = allBookings.find(booking => booking.id === id);
   if (item) item.color_key = selected;
   if (rerender) renderBookingData();
+  if (once) return true;
   const saved = await runMetadataWrite(colors, id, () => locallySaved && canApply() && isLatest(),
-    () => db.rpc('set_booking_color', { p_booking:id, p_color:selected }), replay, !replay, data => data === selected);
+    write, replay, !replay, data => data === selected);
   if (!canApply() || !isLatest()) return false;
   if (saved) pendingBookingColors.delete(id);
   persistBookingColors(userId);
@@ -10547,11 +10571,12 @@ function updateEditServiceVisibilityHint() {
   hint.textContent = input.checked ? 'Клиенты смогут выбрать эту услугу' : 'Услуга будет скрыта от клиентов';
 }
 
-async function applyPerMinuteBookingTerms(bookingIds, service, durationMinutes) {
+async function applyPerMinuteBookingTerms(bookingIds, service, durationMinutes, mark) {
   const duration = normalizePerMinuteDuration(durationMinutes);
   if (Number(service?.duration_minutes) !== 1 || duration === 1 || !bookingIds.length) return { ok:true };
   const totalPrice = Math.max(0, Math.round(duration * Number(service.price_rub || 0)));
   for (const bookingId of bookingIds) {
+    if (mark && !await mark('условия записи')) return { ok:false };
     const { data, error } = await db.from('bookings').update({
       duration_minutes:duration,
       original_price_rub:Number(service.price_rub || 0),
@@ -10560,9 +10585,10 @@ async function applyPerMinuteBookingTerms(bookingIds, service, durationMinutes) 
     if (error) return { ok:false, error };
     if (!Array.isArray(data) || data.length !== 1 || data[0].id !== bookingId || Number(data[0].duration_minutes) !== duration || Number(data[0].total_price_rub) !== totalPrice) return { ok:false, error:{ message:'duration_update_unconfirmed' } };
     if (sessionItemsRemoteAvailable) {
+      if (mark && !await mark('состав сеанса')) return { ok:false };
       const { error:sessionError } = await db.from('booking_session_items').update({ duration_minutes:duration, price_rub:totalPrice })
         .eq('booking_id', bookingId).eq('performer_id', currentUser.id).eq('item_kind', 'primary');
-      if (sessionError && !/booking_session_items|schema cache|does not exist/i.test(String(sessionError.message || ''))) return { ok:false, error:sessionError };
+      if (sessionError && (mark || !/booking_session_items|schema cache|does not exist/i.test(String(sessionError.message || '')))) return { ok:false, error:sessionError };
     }
   }
   return { ok:true };
@@ -12907,7 +12933,7 @@ async function createNewBooking(event) {
     updateNewBookingSubmitCaption();
     if (!queued.ok) {
       showFormError('#newBookingError', !editing ? 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.'
-        : queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Не удалось надёжно сохранить исправление. Данные остались в форме — попробуйте ещё раз.');
+        : queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Правка не сохранена. Сверьте очередь в других вкладках. Ввод остался в форме.');
       return;
     }
     clearNewBookingDraft(userId);
@@ -15806,7 +15832,7 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
     } else if (primaryResults[2]?.skipped) {
       offlineBookingAccessReady = false;
       offlineBookingInputsReady = false;
-    } else {
+    } else if (!navigator.onLine || !primaryResults[0]?.ok || primaryResults[0].cached) {
       await hydrateOfflineBookingInputs(userId, generation, null);
       if (!sessionIsCurrent(userId, generation)) return false;
     }
@@ -16734,6 +16760,7 @@ async function signup(event) {
   const button = event.submitter;
   button.disabled = true;
   button.textContent = 'Создаём…';
+  const unconfirmed = () => showFormError('#signupError', 'Регистрация не подтверждена. Проверьте подключение к интернету и почту.');
   let data, error;
   try { ({ data, error } = await db.auth.signUp({
     email: $('#signupEmail').value.trim(),
@@ -16748,11 +16775,12 @@ async function signup(event) {
     }
   })); }
   catch {
-    return showFormError('#signupError','Регистрация не подтверждена. Проверьте почту и связь.');
+    return unconfirmed();
   } finally {
     button.disabled = false;
     button.textContent = 'Создать аккаунт';
   }
+  if (error && authConnectionFailed(error)) return unconfirmed();
   if (error || !data) {
     showFormError('#signupError', error?.message?.includes('already') ? 'Этот email уже зарегистрирован.' : 'Не удалось создать кабинет. Проверьте данные.');
     return;
@@ -19235,7 +19263,7 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
   }
   const editButton = event.target.closest('[data-edit-offline-booking]');
   if (editButton) {
-    const item = offlineBookingQueue.find(entry => entry.id === editButton.dataset.editOfflineBooking && entry.status === 'conflict');
+    const item = offlineBookingQueue.find(i => i.id === editButton.dataset.editOfflineBooking && i.status === 'conflict' && !heldConflict(i));
     if (!item) return;
     editingOfflineBookingId = item.id;
     openNewBookingSheet(item.time, {
@@ -19254,7 +19282,7 @@ $('#offlineBookingQueueList')?.addEventListener('click', async event => {
   const button = event.target.closest('[data-remove-offline-booking]');
   if (!button) return;
   const item = offlineBookingQueue.find(entry => entry.id === button.dataset.removeOfflineBooking);
-  if (item?.status === 'syncing' || item?.status === 'server_check_pending') { notify('Запись уже проверяется на сервере · дождитесь результата'); return; }
+  if (item?.status === 'syncing' || item?.status === 'server_check_pending' || item?.status==='conflict' && heldConflict(item)) { notify('Сверьте запись в расписании'); return; }
   if (!item || !confirm(`Удалить отложенную запись ${item.clientName} на ${item.date} в ${item.time}?`)) return;
   const userId = currentUser?.id;
   const generation = sessionGeneration;

@@ -410,9 +410,9 @@
     const requestedTarget = params.get(SETTINGS_ROUTE.target);
     const requestedSection = params.get(SETTINGS_ROUTE.section);
     if (!requestedTarget && !requestedSection) return false;
-    // The section navigation already selects the profile during sign-in.
-    // A hidden dashboard is not a permission failure.
-    if (!requestedTarget && requestedSection === 'clientAppearanceSettingsCard' && panel.closest('#dashboard[hidden]')) return false;
+    // Section navigation already selects these cards while sign-in hides the dashboard.
+    if (!requestedTarget && ['clientAppearanceSettingsCard', 'appearanceSettingsCard'].includes(requestedSection)
+        && panel.closest('#dashboard[hidden]')) return false;
     const records = buildIndex();
     const record = requestedTarget
       ? records.find(item => item.settingsTarget === requestedTarget)
