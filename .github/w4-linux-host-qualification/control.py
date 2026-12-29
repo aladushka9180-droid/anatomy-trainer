@@ -16,12 +16,12 @@ import sys
 import time
 import zipfile
 
-PACKAGE_SHA = 'dbbc8a37cd060d575a3c9e16df66dd9dd1ba6a8e5cd90cca6e33fac9692fe8a1'
-MANIFEST_SHA = 'b2f1d3a5d09e92e0e3c34d3a557c46cb9016c5509e819b3349088f57a300e648'
+PACKAGE_SHA = '318d92ff1bb1a6de4336ccb520179706b3fb7f246832d78845de1deddbacf2fe'
+MANIFEST_SHA = '09ac70ef7158b6582ff4421d7b46c5da5a45a181e0da73ffe75549af64e63858'
 EXPECTED_FILES = {
     'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
     'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
-    'source-pins.json', 'bundle-manifest.json',
+    'network-diagnostic.py', 'source-pins.json', 'bundle-manifest.json',
     *('accepted-r2/' + name for name in (
         'check-claim.py', 'check-config.py', 'claim.py', 'config.py',
         'dry.py', 'fixture.py', 'route.py')),
@@ -130,7 +130,7 @@ def read_json(raw):
 
 def inspect_entries(infos):
     names = [item.filename for item in infos]
-    need(len(names) == len(set(names)) == 16 and set(names) == EXPECTED_FILES,
+    need(len(names) == len(set(names)) == 17 and set(names) == EXPECTED_FILES,
          'ZIP_MEMBER_SET')
     need(sum(item.file_size for item in infos) < 2 * 1024 * 1024, 'ZIP_TOTAL_SIZE')
     for item in infos:
@@ -145,7 +145,7 @@ def inspect_entries(infos):
 
 
 def validate_zip(raw):
-    need(len(raw) == 28072 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    need(len(raw) == 31556 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         inspect_entries(archive.infolist())
         files = {name: archive.read(name) for name in EXPECTED_FILES}
@@ -365,6 +365,7 @@ def decide(evidence):
         contract, contract_pin = validate_contract(evidence)
         decision['context'] = contract['context']
         decision['contract_sha256'] = contract_pin
+        need(False, 'NETWORK_DIAGNOSTIC_ONLY_NO_ADMISSION')
         need(read_small(evidence / 'run-exit.txt', 32).strip() == b'0', 'HOST_COMMAND_FAILED')
         result = read_json(read_small(evidence / 'linux-result.json', 128 * 1024))
         shape(result, {'status', 'scope', 'platform', 'tests', 'protected_authorization',
