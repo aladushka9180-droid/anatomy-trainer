@@ -99,6 +99,9 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
       if (selector === '#providerRecentLogins') Object.assign(element, {
         parentElement: { hidden: true }, childElementCount: 0, replaceChildren: noOp
       });
+      if (selector === '#priceListDialog') Object.assign(element, {
+        open: false, close() { this.open = false; },
+      });
       elements.set(selector, element);
     }
     return elements.get(selector);
