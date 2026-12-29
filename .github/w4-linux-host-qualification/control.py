@@ -16,12 +16,13 @@ import sys
 import time
 import zipfile
 
-PACKAGE_SHA = '318d92ff1bb1a6de4336ccb520179706b3fb7f246832d78845de1deddbacf2fe'
-MANIFEST_SHA = '09ac70ef7158b6582ff4421d7b46c5da5a45a181e0da73ffe75549af64e63858'
+PACKAGE_SHA = '67e41cf42548fd2f3586a7df62db25e35e6e43ffad9d6c747497cd6fd2cf1683'
+MANIFEST_SHA = '3527c217bd5ce82edd4add06f12998f5e42c15812798be4d80e0221ddc721d39'
 EXPECTED_FILES = {
     'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
     'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
     'network-diagnostic.py', 'source-pins.json', 'bundle-manifest.json',
+    'netlink_reader.py', 'diagnostic-parent.py', 'diagnostic-child.py',
     *('accepted-r2/' + name for name in (
         'check-claim.py', 'check-config.py', 'claim.py', 'config.py',
         'dry.py', 'fixture.py', 'route.py')),
@@ -77,6 +78,60 @@ def clock_now():
     return time.monotonic()
 
 
+def elf_image_profile(expected_path, actual_path, expected_raw, actual_raw, expected_identity, actual_identity):
+    # Finite Ubuntu24.04/X64 Python image binding, not a general ELF loader.
+    for raw in (expected_raw, actual_raw):
+        need(type(raw) is bytes and 64 <= len(raw) <= 33554432, 'PYTHON_ELF_SIZE')
+        need(raw[:7] == b'\x7fELF\x02\x01\x01'
+             and int.from_bytes(raw[16:18], 'little') in (2, 3)
+             and int.from_bytes(raw[18:20], 'little') == 62
+             and int.from_bytes(raw[20:24], 'little') == 1
+             and int.from_bytes(raw[52:54], 'little') == 64, 'PYTHON_ELF_HEADER')
+    need(type(expected_path) is str and expected_path.startswith('/')
+         and actual_path == expected_path and not actual_path.endswith(' (deleted)'), 'PYTHON_ACTUAL_IMAGE_PATH')
+    for identity in (expected_identity, actual_identity):
+        need(set(identity) == {'dev','ino','mode','uid','nlink','size','mtime_ns','ctime_ns'}
+             and all(type(v) is int for v in identity.values())
+             and stat.S_ISREG(identity['mode']) and identity['uid'] == 0
+             and not identity['mode'] & 0o022 and identity['ino'] > 0
+             and identity['nlink'] > 0 and identity['size'] == len(expected_raw), 'PYTHON_ELF_FILE_PROFILE')
+    need(expected_identity == actual_identity and sha(expected_raw) == sha(actual_raw), 'PYTHON_ACTUAL_IMAGE_IDENTITY')
+    return {'path':'/usr/bin/python3','resolved':expected_path,'sha256':sha(expected_raw),
+            'actual_exe':actual_path,'identity':expected_identity}
+
+
+def interpreter_image():
+    expected = Path('/usr/bin/python3').resolve()
+    actual_path = os.readlink('/proc/self/exe')
+    def identity(info):
+        return dict(zip(('dev','ino','mode','uid','nlink','size','mtime_ns','ctime_ns'),
+            (info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_nlink,info.st_size,info.st_mtime_ns,info.st_ctime_ns)))
+    fds = []
+    try:
+        fds.append(os.open(expected, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
+        # This one fixed proc magic link must be followed to bind the executing image.
+        fds.append(os.open('/proc/self/exe', os.O_RDONLY | os.O_CLOEXEC))
+        before = [identity(os.fstat(fd)) for fd in fds]
+        need(all(stat.S_ISREG(row['mode']) and 64 <= row['size'] <= 33554432 for row in before), 'PYTHON_ELF_FILE_PROFILE')
+        content = []
+        for fd, row in zip(fds, before):
+            parts, remaining = [], row['size']
+            while remaining:
+                piece = os.read(fd, min(1048576, remaining))
+                need(0 < len(piece) <= remaining, 'PYTHON_ELF_READ')
+                parts.append(piece)
+                remaining -= len(piece)
+            need(os.read(fd, 1) == b'', 'PYTHON_ELF_GREW')
+            content.append(b''.join(parts))
+        after = [identity(os.fstat(fd)) for fd in fds]
+        need(before == after and identity(expected.lstat()) == before[0]
+             and os.readlink('/proc/self/exe') == actual_path, 'PYTHON_ELF_CHANGED')
+        return elf_image_profile(str(expected), actual_path, *content, *before)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 def runtime_info():
     return {'python': sys.version, 'python_version': list(sys.version_info[:3]),
             'kernel': platform.release(), 'platform': platform.platform(),
@@ -130,7 +185,7 @@ def read_json(raw):
 
 def inspect_entries(infos):
     names = [item.filename for item in infos]
-    need(len(names) == len(set(names)) == 17 and set(names) == EXPECTED_FILES,
+    need(len(names) == len(set(names)) == 20 and set(names) == EXPECTED_FILES,
          'ZIP_MEMBER_SET')
     need(sum(item.file_size for item in infos) < 2 * 1024 * 1024, 'ZIP_TOTAL_SIZE')
     for item in infos:
@@ -145,7 +200,7 @@ def inspect_entries(infos):
 
 
 def validate_zip(raw):
-    need(len(raw) == 31556 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    need(len(raw) == 44488 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         inspect_entries(archive.infolist())
         files = {name: archive.read(name) for name in EXPECTED_FILES}
@@ -182,6 +237,8 @@ def stage(package, root, evidence):
         need(sys.version_info[:2] == (3, 12), 'SYSTEM_PYTHON_312_REQUIRED')
         for binary in ('sudo', 'unshare', 'timeout', 'sh'):
             need(shutil.which(binary, path='/usr/bin:/bin') is not None, 'MISSING_' + binary)
+        import signal
+        need(hasattr(os,'pidfd_open') and hasattr(signal,'pidfd_send_signal'), 'PIDFD_REQUIRED')
         import fcntl
         need(all(hasattr(fcntl, name) for name in (
             'F_ADD_SEALS', 'F_GET_SEALS', 'F_SEAL_WRITE', 'F_SEAL_GROW',
@@ -213,6 +270,7 @@ def stage(package, root, evidence):
         (evidence / 'portable.stderr.log').write_bytes(probe.stderr)
         need(probe.returncode == 0, 'PORTABLE_PROBE_REFUSED')
         (evidence / 'bundle-manifest.json').write_bytes(files['bundle-manifest.json'])
+        actual_image = interpreter_image()
         meta['status'] = 'STAGED_EXACT_ARTIFICIAL_PACKAGE'
     except BaseException as exc:
         meta['failure'] = str(exc)[:160]
@@ -221,11 +279,27 @@ def stage(package, root, evidence):
         raw_contract = (json.dumps(meta, indent=2, sort_keys=True, allow_nan=False) + '\n').encode()
         (evidence / 'host-contract.json').write_bytes(raw_contract)
     # The platform step output pins the actual staged contract, outside the evidence JSON.
+    diagnostic = {'schema':1,'diagnostic_only':True,'root':str(root),
+        'host_contract_sha256':sha(raw_contract),'context':meta['context'],
+        'parent_netns':meta['runtime']['network_namespace'],
+        'parent_pidns':os.readlink('/proc/self/ns/pid'),
+        'interpreter':actual_image,
+        'tools':{binary:sha(read_small(Path(binary).resolve(),33554432)) for binary in
+            ('/usr/bin/unshare','/usr/bin/timeout','/usr/bin/sudo','/usr/bin/env')},
+        'sources':{name:sha(files[name]) for name in ('netlink_reader.py','process_evidence.py','diagnostic-parent.py','diagnostic-child.py')},
+        'reader_argv':['/usr/bin/python3','-I','-S','-B',str(root/'netlink_reader.py'),
+            '--parent-netns',meta['runtime']['network_namespace'],'--output',str(root/'reader-result.json')],
+        'launcher_argv':['/usr/bin/unshare','--net','--pid','--fork','--mount-proc','--kill-child=KILL',
+            '/usr/bin/python3','-I','-S','-B',str(root/'diagnostic-child.py'),'CONTRACT_SHA256']}
+    raw_diagnostic=(json.dumps(diagnostic,indent=2,sort_keys=True,allow_nan=False)+'\n').encode()
+    (root/'diagnostic-contract.json').write_bytes(raw_diagnostic)
+    (evidence/'diagnostic-contract.json').write_bytes(raw_diagnostic)
     output = os.environ.get('GITHUB_OUTPUT')
     need(output, 'PLATFORM_OUTPUT_MISSING')
     fd = os.open(output, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
     with os.fdopen(fd, 'a', encoding='utf-8') as stream:
         stream.write('contract_sha256=' + sha(raw_contract) + '\n')
+        stream.write('diagnostic_contract_sha256=' + sha(raw_diagnostic) + '\n')
 
 
 def validate_contract(evidence):
@@ -365,6 +439,16 @@ def decide(evidence):
         contract, contract_pin = validate_contract(evidence)
         decision['context'] = contract['context']
         decision['contract_sha256'] = contract_pin
+        diagnostic_pin=os.environ.get('HOST_EXPECTED_DIAGNOSTIC_SHA','')
+        need(re.fullmatch('[a-f0-9]{64}',diagnostic_pin), 'CURRENT_DIAGNOSTIC_PIN_REQUIRED')
+        raw_diagnostic=read_small(evidence/'diagnostic-contract.json',32768)
+        need(sha(raw_diagnostic)==diagnostic_pin, 'CURRENT_DIAGNOSTIC_CONTRACT_PIN')
+        diagnostic=read_json(raw_diagnostic)
+        need(diagnostic['schema']==1 and diagnostic['diagnostic_only'] is True
+             and diagnostic['host_contract_sha256']==contract_pin
+             and diagnostic['context']==contract['context']
+             and diagnostic['parent_netns']==contract['runtime']['network_namespace'], 'DIAGNOSTIC_CONTRACT_BINDING')
+        decision['diagnostic_contract_sha256']=diagnostic_pin
         need(False, 'NETWORK_DIAGNOSTIC_ONLY_NO_ADMISSION')
         need(read_small(evidence / 'run-exit.txt', 32).strip() == b'0', 'HOST_COMMAND_FAILED')
         result = read_json(read_small(evidence / 'linux-result.json', 128 * 1024))

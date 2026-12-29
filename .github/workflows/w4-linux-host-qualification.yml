@@ -79,7 +79,7 @@ jobs:
           umask 077
           set +e
           env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 \
-            sh "$RUNNER_TEMP/w4-host-sandbox/run-linux-once.sh" \
+            sh "$RUNNER_TEMP/w4-host-sandbox/run-linux-once.sh" '${{ steps.stage.outputs.diagnostic_contract_sha256 }}' \
             > "$RUNNER_TEMP/w4-host-evidence/host.stdout.log" \
             2> "$RUNNER_TEMP/w4-host-evidence/host.stderr.log"
           code=$?
@@ -97,11 +97,17 @@ jobs:
           if test -f "$RUNNER_TEMP/w4-host-sandbox/process-evidence-probes.json"; then
             cp "$RUNNER_TEMP/w4-host-sandbox/process-evidence-probes.json" "$RUNNER_TEMP/w4-host-evidence/process-evidence-probes.json"
           fi
+          for name in ownership.json parent-finished.json child-ready.json child-observed.json reader-result.json reader.stdout.log reader.stderr.log; do
+            if sudo -n test -f "$RUNNER_TEMP/w4-host-sandbox/$name"; then
+              sudo -n install -m 0644 "$RUNNER_TEMP/w4-host-sandbox/$name" "$RUNNER_TEMP/w4-host-evidence/$name"
+            fi
+          done
 
       - name: Decide host-only outcome; unavailable isolation is HOLD
         if: always() && steps.stage.outcome == 'success'
         env:
           HOST_EXPECTED_CONTRACT_SHA: ${{ steps.stage.outputs.contract_sha256 }}
+          HOST_EXPECTED_DIAGNOSTIC_SHA: ${{ steps.stage.outputs.diagnostic_contract_sha256 }}
           HOST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           HOST_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           HOST_CHECKED_OUT_HEAD: ${{ steps.checkout.outputs.commit }}
