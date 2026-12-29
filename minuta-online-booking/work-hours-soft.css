@@ -123,3 +123,22 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard .p
 @media (prefers-reduced-motion:reduce) {
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard .provider-view.work-hours-soft[data-provider-panel="schedule"] .hours-chevron { transition:none; }
 }
+
+#dashboard .provider-view.work-hours-soft[data-provider-panel="schedule"] #daysOffList .schedule-exceptions-group {
+  display:grid;
+  gap:8px;
+  contain-intrinsic-block-size:auto 1550px;
+}
+/* Keep the individual day inside its own panel on tablets. */
+@media (min-width:761px) and (max-width:1180px) {
+  #dashboard .provider-view.work-hours-soft[data-provider-panel="schedule"] #weeklySchedule {
+    grid-template-columns:minmax(0,1fr);
+  }
+  #dashboard .provider-view.work-hours-soft[data-provider-panel="schedule"] #weeklySchedule .schedule-day {
+    grid-template-columns:minmax(125px,1fr) minmax(232px,auto);
+    gap:10px 8px;
+  }
+  #dashboard .provider-view.work-hours-soft[data-provider-panel="schedule"] #weeklySchedule .break-hours {
+    grid-column:2;
+  }
+}

@@ -25,6 +25,7 @@
     let organization = null, revision = 0, busy = false, workspace = null;
     let template = null, image = null, record = null, intent = null, renderRevision = 0, viewing = false, selectedClient = null, clientRevision = 0, copyValidity = null;
     const loadedFonts = new Map(), loadingFonts = new Map();
+    let invalidLayoutInput = null;
     let detectionRevision=0, detectionJob=null, detecting=false;
     let manualExpiry = false;
     let activeDraft=null, draftIntent=null, draftsRevision=0, draftsCursor=null;
@@ -76,13 +77,13 @@
         <label data-font-upload hidden>Файл выбранного шрифта<input type="file" accept=".ttf,.otf,.woff,.woff2" data-font-file></label>
         <details data-template-settings><summary>Загрузить и настроить макет</summary><div class="certificate-form">
           <label>Изображение макета<input type="file" accept="image/png,image/jpeg,image/webp" data-image></label>
-          <p class="certificate-help">Загрузи пустой макет. Места для процедуры, даты и номера определятся автоматически; проверь их перед сохранением.</p>
+          <p class="certificate-help">Загрузи пустой макет. Проверь предложенные места для услуги, даты и номера.</p>
           <div class="certificate-buttons"><button type="button" data-detect>Определить места автоматически</button><button type="button" data-cancel-detect hidden>Указать вручную</button></div>
           <p class="certificate-help" data-detection role="status"></p>
           <label>Поле на макете<select data-field><option value="procedure">Процедура</option><option value="date">Дата выдачи</option><option value="number">Номер</option></select></label>
           <p class="certificate-help">Выбери поле и нажми на макет в месте для текста.</p>
           <div class="certificate-pair"><label>По горизонтали, %<input type="number" min="3" max="97" step=".1" data-x></label><label>По вертикали, %<input type="number" min="3" max="97" step=".1" data-y></label></div>
-          <div class="certificate-pair"><label>Ширина поля, %<input type="number" min="5" max="94" step=".1" data-width></label><label>Размер шрифта, % высоты<input type="number" min=".5" max="10" step=".1" data-size></label></div>
+          <div class="certificate-pair"><label>Ширина поля, %<input type="number" min="5" max="98" step=".1" data-width></label><label>Размер шрифта, % высоты<input type="number" min=".5" max="10" step=".1" data-size></label></div>
         </div></details>
         <div class="certificate-pair">
         <label>Формат файла<select data-format><option value="png">PNG</option><option value="jpg">JPG</option><option value="pdf">PDF</option><option value="webp">WebP</option></select></label>
@@ -113,15 +114,15 @@
             <button type="button" data-placement hidden><img alt=""><span></span></button>
           </div></div>
           <div data-guide-note role="status" hidden></div>
-          <div data-guide-result hidden><span>Поля расставлены</span><button type="button" data-guide-save>Сохранить макет</button></div>
+          <div data-guide-result hidden><span>Поля расставлены</span><button type="button" data-guide-edit hidden>Поправить</button><button type="button" data-guide-save title="Сохранить расположение полей">Сохранить макет</button></div>
           <small data-paper-caption></small>
         </figure>
       </div></div>
       <dialog data-enlarged aria-label="Предпросмотр сертификата"><form method="dialog"><button aria-label="Закрыть предпросмотр">${icon('M5 5l14 14 M19 5L5 19')}</button></form><canvas role="img"></canvas></dialog>
       <div data-panel="history" hidden><p class="certificate-reminder" role="status" data-reminders hidden></p>
         <div class="certificate-history-controls"><input type="search" aria-label="Поиск сертификатов" placeholder="Номер или текст сертификата" data-search maxlength="180"><select aria-label="Срок действия" data-status><option value="all">Все сертификаты</option><option value="active">Действуют</option><option value="expiring">Скоро истекают</option><option value="expired">Истекли</option></select></div>
-        <div data-history></div><div class="certificate-buttons"><button type="button" data-more hidden>Показать ещё</button></div></div>
-      <div data-panel="drafts" hidden><p class="certificate-help">Твои сохранённые черновики. Номер назначается только при выдаче сертификата.</p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
+        <p class="certificate-help" data-history-state role="status" hidden></p><div data-history></div><div class="certificate-buttons"><button type="button" data-more hidden>Показать ещё</button></div></div>
+      <div data-panel="drafts" hidden><p class="certificate-help">Твои сохранённые черновики. Номер назначается только при выдаче сертификата.</p><p class="certificate-help" data-drafts-state role="status" hidden></p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
     const errorMessages = {
       studio_unavailable:'Не удалось открыть редактор. Проверь подключение или воспользуйся настройками макета ниже.',
       invalid_date:'Проверь дату.', invalid_procedure:'Выбери услугу и количество сеансов.', invalid_custom_text:'Напиши текст сертификата: от 1 до 260 символов.', invalid_duration:'У выбранной услуги не указана длительность.',
@@ -138,10 +139,12 @@
       certificate_draft_unavailable:'Черновик уже выдан или недоступен в этом кабинете.', invalid_certificate_draft:'Не удалось сохранить черновик. Проверь макет и выбранного клиента.',
       invalid_certificate_client:'Клиент недоступен в этом кабинете. Найди и выбери его снова.', invalid_certificate_benefit:'Выбери подходящий учёт сеансов для этого клиента.', certificate_benefit_already_linked:'Этот абонемент уже связан с другой выдачей.'
     };
+    // Specific error codes can contain a shorter code, e.g. invalid_image_size.
+    const errorEntries = Object.entries(errorMessages).sort(([a], [b]) => b.length - a.length);
     function message(text) { $('[data-message]').textContent = text || ''; }
     function fail(reason) {
       const detail = String(reason?.message || reason || '');
-      $('[data-error]').textContent = Object.entries(errorMessages).find(([key]) => detail.includes(key))?.[1] || 'Не удалось выполнить действие. Данные не потеряны; проверь историю перед повтором.';
+      $('[data-error]').textContent = errorEntries.find(([key]) => detail.includes(key))?.[1] || 'Не удалось выполнить действие. Данные не потеряны; проверь историю перед повтором.';
       $('[data-error]').hidden = false;
     }
     function clearError() { $('[data-error]').hidden = true; $('[data-error]').textContent = ''; }
@@ -176,7 +179,7 @@
     const fieldKeys = ['procedure','date','number'];
     const fieldNames = ['Услуга','Дата выдачи','Номер'];
     const surface = $('[data-placement]'), guideNote = $('[data-guide-note]');
-    let placement = null, guided = false, suggestions = {};
+    let placement = null, guided = false, suggestions = {}, reviewing = false;
     const canPlace = () => image && template && workspace && !busy && !viewing && !intent && !draftIntent;
     function guideControls() {
       const active = !!placement;
@@ -185,7 +188,13 @@
       $('[data-preview-heading]').hidden = active;
       $('[data-zoom]').hidden = active;
       $('[data-paper-caption]').hidden = active;
-      $('[data-guide-result]').hidden = !guided || !ready || template.saved;
+      const result = $('[data-guide-result]');
+      result.hidden = !guided || !ready || template.saved;
+      result.firstElementChild.hidden = reviewing;
+      $('[data-preview-heading]').textContent = reviewing && !result.hidden ? 'Проверь поля' : 'Предпросмотр';
+      $('[data-guide-edit]').hidden = !reviewing;
+      $('[data-guide-save]').textContent = reviewing ? 'Всё верно' : 'Сохранить макет';
+      $('[data-marks]').toggleAttribute('data-proposed',guided && !template?.saved);
       $('[data-paper-view]').toggleAttribute('data-placing',active);
       surface.hidden = !active;
       for (const key of ['step','back','exit']) $('[data-guide-'+key+']').hidden = !active;
@@ -270,7 +279,8 @@
       const next = Object.fromEntries(fieldKeys.map((k,j)=>[k,placement.steps[j]]));
       draftTemplate();
       template.layout = next;
-      guided = true;
+      reviewing = false; guided = true;
+      $('[data-guide-result] span').textContent = 'Поля расставлены';
       suggestions = {};
       stopPlacement();
       fieldInputs();
@@ -279,12 +289,18 @@
       void preview();
       $('[data-guide-save]').focus({preventScroll:true});
     }
-    $('[data-guide-start]').addEventListener('click',()=>startPlacement(guided || template?.saved ? template.layout : suggestions));
+    $('[data-guide-start]').addEventListener('click',()=>startPlacement((guided && !reviewing) || template?.saved ? template.layout : suggestions));
     $('[data-guide-exit]').addEventListener('click',leavePlacement);
     $('[data-guide-back]').addEventListener('click',()=>{
       if (!placement) return;
       placement.steps.pop(); placement.cursor = null; guideControls();
       surface.focus({preventScroll:true});
+    });
+    $('[data-guide-edit]').addEventListener('click',()=>{
+      reviewing = false;
+      guideControls();
+      $('[data-guide-result] span').textContent = 'Перетащи нужное поле';
+      $('[data-marks] button')?.focus({preventScroll:true});
     });
     $('[data-guide-save]').addEventListener('click',saveTemplate);
     surface.addEventListener('click',event=>{
@@ -314,7 +330,8 @@
       if (placement && $('[data-template-settings]').open) leavePlacement();
     });
     function closeStudio() {
-      guided = false; suggestions = {};
+      guided = reviewing = false; suggestions = {};
+      $('[data-guide-result] span').textContent = 'Поля расставлены';
       stopPlacement();
       studioSession?.abort();
       studioSession = null;
@@ -324,7 +341,7 @@
       $('[data-paper-view]').style.removeProperty('--zoom');
     }
     function studioControls() {
-      const writable = !busy && !viewing && !intent && !draftIntent && !!workspace;
+      const writable = !busy && !viewing && !intent && !draftIntent && !invalidLayoutInput && !!workspace;
       const button = $('[data-studio]');
       button.disabled = !writable;
       button.hidden = viewing;
@@ -383,6 +400,9 @@
         session.editor = editor;
         host.hidden = false;
         editor.sync(metrics);
+        root.querySelectorAll('[data-marks] button').forEach((button,i)=>{
+          button.dataset.caption = ['Услуга','Дата','№'][i];
+        });
       } catch {
         if (currentImage()) fail(new Error('studio_unavailable'));
       }
@@ -435,7 +455,7 @@
       $('[data-print]').disabled = value || !canExport();
       $('[data-new]').disabled = value; $('[data-new]').hidden = !viewing; $('[data-issue]').hidden = viewing;
       $('[data-similar]').hidden = !viewing; $('[data-similar]').disabled = value || Boolean(intent);
-      $('[data-issue]').disabled = value || viewing || Boolean(draftIntent) || !workspace || !template?.saved;
+      $('[data-issue]').disabled = value || viewing || Boolean(draftIntent) || !workspace || !template?.saved || !!invalidLayoutInput;
       $('[data-issue] span').textContent = intent ? 'Повторить сохранение' : 'Выдать сертификат';
       $('[data-detect]').disabled=value||viewing||Boolean(intent)||Boolean(draftIntent)||!image;
       $('[data-cancel-detect]').disabled=false;
@@ -541,6 +561,10 @@
       studioControls();
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
       $('[data-certificate-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
+      if (invalidLayoutInput) {
+        $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false;
+        fail('invalid_layout'); return;
+      }
       if (!image || !workspace) return;
       try {
         const value = readRecord();
@@ -553,6 +577,8 @@
         const render = incomplete ? R.renderPreview : R.render;
         metrics = render($('[data-canvas]'), image, value, value.layout, value.font_family);
         studioSession?.editor?.sync(metrics);
+        const marks = $('[data-marks]');
+        [value.procedure,value.issued_on,value.number].forEach((text,i)=>marks.classList.toggle('filled-'+i,!!text));
         $('[data-canvas]').hidden = false; $('[data-certificate-empty]').hidden = true; record = incomplete ? null : value;
         const description = [value.procedure, value.issued_on && 'Дата ' + R.dateLabel(value.issued_on), value.number && 'Номер ' + value.number].filter(Boolean);
         $('[data-canvas]').setAttribute('aria-label', description.length ? description.join('. ') + '.' : 'Пустой бланк сертификата');
@@ -560,9 +586,18 @@
         $('[data-print]').disabled = busy||incomplete||!canExport(); printQuality();
       } catch (reason) { if (ticket === renderRevision) { fail(reason); $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; } }
     }
+    const layoutKeys = ['x','y','width','size'];
+    const displayedPercent = value => String(Math.round(value * 1000) / 10);
+    function layoutReady() {
+      if (!invalidLayoutInput) return true;
+      $('[data-template-settings]').open = true;
+      invalidLayoutInput.focus(); invalidLayoutInput.reportValidity();
+      fail('invalid_layout'); return false;
+    }
     function fieldInputs() {
+      invalidLayoutInput = null;
       const field = template?.layout?.[$('[data-field]').value]; if (!field) return;
-      for (const [key, selector] of [['x','[data-x]'],['y','[data-y]'],['width','[data-width]'],['size','[data-size]']]) $(selector).value = String(Math.round(field[key] * 1000) / 10);
+      for (const key of layoutKeys) $(`[data-${key}]`).value = displayedPercent(field[key]);
     }
     function draftTemplate() {
       if (template?.saved) template={...structuredClone(template),id:crypto.randomUUID(),saved:false};
@@ -588,6 +623,7 @@
       for (const item of rows) { const option = document.createElement('option'); option.value = String(item.id); option.textContent = label(item); select.append(option); }
     }
     async function loadWorkspace() {
+      ++openingRevision;
       const scope = capture(); workspace = null; lock(true); message('Загружаем сертификаты…');
       try {
         const data = await repository.workspace(scope.org);
@@ -640,28 +676,40 @@
     async function detectLayout(guide=false){
       if(busy||viewing||intent||!image||!template)return;
       const scope=capture(),ticket=++detectionRevision;
-      suggestions={}; guided=false;
+      suggestions={}; reviewing=guided=false;
       detecting=true;lock(true);$('[data-cancel-detect]').hidden=false;$('[data-detection]').textContent='Определяем места для текста…';
       try{
         const D=await loadDetector();if(!current(scope)||ticket!==detectionRevision)return;
-        detectionJob=D.createJob(image);const fields=await detectionJob.promise;
+        detectionJob=D.createJob(image,undefined,{auto:true});
+        const {found,layout}=await detectionJob.promise;
         if(!current(scope)||ticket!==detectionRevision)return;
-        suggestions=fields;
-        const names={procedure:'процедура',date:'дата выдачи',number:'номер'},found=Object.keys(fields);
-        if(found.length){draftTemplate();for(const key of found)template.layout[key]={...template.layout[key],...fields[key]};template.saved=false;fieldInputs();}
-        const missing=Object.keys(names).filter(key=>!fields[key]);
-        $('[data-detection]').textContent=found.length===3?'Найдены все 3 поля. Проверь текст на макете и сохрани настройки.':
-          `Найдено полей: ${found.length} из 3. Укажи вручную: ${missing.map(key=>names[key]).join(', ')}.`;
+        draftTemplate();
+        for(const key of fieldKeys)template.layout[key]={...template.layout[key],...layout[key]};
+        template.saved=false;
+        fieldInputs();
+        suggestions=found;
+        reviewing=guided=guide===true;
+        const count=Object.keys(found).length;
+        $('[data-detection]').textContent=count===3?'Найдены все 3 поля. Проверь расположение.':
+          `Найдено полей: ${count} из 3. Для остальных предложены места. Проверь расположение.`;
+        message('Проверь расположение трёх полей. Их можно перетащить.');
         await preview();
       }catch(reason){if(current(scope)&&ticket===detectionRevision)$('[data-detection]').textContent='Не удалось определить места. Выбери поле и нажми на макет или задай координаты вручную.';}
       finally{if(current(scope)&&ticket===detectionRevision){
         detectionJob=null;detecting=false;$('[data-cancel-detect]').hidden=true;lock(false);
-        if(guide===true)startPlacement(suggestions);
+        if(guide===true && !root.hidden && !$('[data-panel="create"]').hidden){
+          if(!guided)startPlacement(suggestions);
+          else{
+            $('[data-template-settings]').open=false;
+            $('[data-guide-save]').focus({preventScroll:true});
+            surface.closest('figure').scrollIntoView({block:'center',behavior:'instant'});
+          }
+        }
       }}
     }
     async function saveTemplate() {
       if (placement) { surface.focus(); return; }
-      if (busy || viewing || intent || !template || !writesAllowed()) return;
+      if (busy || viewing || intent || draftIntent || !template || !writesAllowed() || !layoutReady()) return;
       const scope = capture(); lock(true); clearError();
       try {
         // Preserve the old version for previously issued certificates.
@@ -761,7 +809,26 @@
       if (navigator.canShare?.({files:[file]}) && navigator.share) { try { await navigator.share({files:[file], title:'Подарочный сертификат'}); } catch (reason) { if (reason?.name !== 'AbortError') fail(reason); } }
       else { saveFile(blob,name); message('Сертификат скачан. Его можно приложить к сообщению.'); }
     }
-    let historyRevision = 0, cursor = null;
+    let historyRevision = 0, cursor = null, openingRevision = 0;
+    function listStatus(node, text = '') {
+      node.textContent = text;
+      node.hidden = !text;
+    }
+    function resetHistory() {
+      clearTimeout(searchTimer);
+      ++historyRevision;
+      ++openingRevision;
+      cursor = null;
+      $('[data-history]').replaceChildren();
+      $('[data-more]').hidden = true;
+      $('[data-reminders]').hidden = true;
+      listStatus($('[data-history-state]'), 'Загружаем историю…');
+    }
+    function pendingEditor() {
+      if (!intent && !draftIntent) return false;
+      message('Сохранение не подтверждено. Вернись во вкладку «Создать» и проверь результат.');
+      return true;
+    }
     function row(item) {
       const today = workspace.today, state = R.status(item, today, item.remind_days), article = document.createElement('article'); article.className = 'certificate-row';
       const main = document.createElement('div'); main.className = 'certificate-row-main'; const title = document.createElement('strong'); title.textContent = `№ ${item.number} · ${item.procedure}`;
@@ -772,8 +839,10 @@
       const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Открыть'; button.addEventListener('click', () => openRecord(item)); article.append(main, badge, button); return article;
     }
     async function openRecord(item, accepts=()=>true) {
-      if (busy) return;
-      const scope = capture(), valid=()=>current(scope)&&accepts(); clearError();
+      if (busy || pendingEditor()) return;
+      const scope = capture(), ticket = ++openingRevision;
+      const valid = () => current(scope) && ticket === openingRevision && !busy && !intent && !draftIntent && accepts();
+      clearError();
       try {
         const data = await repository.template(scope.org, item.template_id);
         if (!valid()) return;
@@ -782,8 +851,12 @@
         if (!valid()) return;
         if (!await ensureFont(item.font_family, nextTemplate.font_files?.[item.font_family])) throw new Error('font_missing');
         if (!valid()) return;
+        ++renderRevision;
+        ++clientRevision;
+        cancelDetection();
         template = nextTemplate; image = nextImage; activeDraft=null;
         R.render($('[data-canvas]'), image, item, item.layout, item.font_family); record = structuredClone(item); viewing = true;
+        $('[data-canvas]').setAttribute('aria-label', item.procedure + '. Дата ' + R.dateLabel(item.issued_on) + '. Номер ' + item.number + '.');
         restoreContent(item); $('[data-date]').value=item.issued_on;
         $('[data-number]').value=item.number; $('[data-expiry]').value=item.expires_on; $('[data-remind]').value=item.remind_days; $('[data-font]').value=item.font_family;
         $('[data-number-mode]').value=item.number_mode==='auto'?'auto':'manual';
@@ -797,18 +870,30 @@
     }
     async function history(append) {
       if (!workspace) return;
+      const more = $('[data-more]'), status = $('[data-history-state]');
+      if (append && (!cursor || more.disabled)) return;
+      if (!append) resetHistory();
+      more.disabled = true;
+      listStatus(status, 'Загружаем историю…');
       const scope = capture(), ticket = ++historyRevision, query = $('[data-search]').value.trim(), filter = $('[data-status]').value;
       try {
         const data = await repository.history(scope.org, query, filter, append ? cursor : null);
         if (!current(scope) || ticket !== historyRevision) return;
         if (data.organization_id !== scope.org || !Array.isArray(data.records)) throw new Error('unavailable');
         if (data.today) { R.day(data.today); workspace.today=data.today; }
-        if (!append) $('[data-history]').replaceChildren(); data.records.forEach(item => $('[data-history]').append(row(item)));
+        listStatus(status);
+        data.records.forEach(item => $('[data-history]').append(row(item)));
         if (!$('[data-history]').children.length) { const p = document.createElement('p'); p.textContent = query || filter !== 'all' ? 'Сертификаты не найдены.' : 'Выданных сертификатов пока нет.'; $('[data-history]').append(p); }
         cursor = data.next_cursor || null; $('[data-more]').hidden = !cursor;
         $('[data-reminders]').hidden = !(data.expiring_count > 0);
         $('[data-reminders]').textContent = `Скоро истекают: ${data.expiring_count}. Открой фильтр «Скоро истекают», чтобы проверить сроки.`;
-      } catch (reason) { if (current(scope) && ticket === historyRevision) fail(reason); }
+      } catch {
+        if (current(scope) && ticket === historyRevision) {
+          listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить историю. Открой вкладку «История» ещё раз.');
+        }
+      } finally {
+        if (current(scope) && ticket === historyRevision) more.disabled = false;
+      }
     }
     const draftFields=['content-mode','custom-text','service','sessions','font','date','number','number-mode','expiry','remind','benefit','format','paper'];
     function draftBody() {
@@ -816,7 +901,7 @@
     }
     async function saveDraft() {
       if (placement) { surface.focus(); return; }
-      if (busy||viewing||intent||!writesAllowed()||!repository.saveDraft)return;
+      if (busy||viewing||intent||!writesAllowed()||!repository.saveDraft||(!draftIntent&&!layoutReady()))return;
       const scope=capture(); clearError(); lock(true);
       try {
         if (!draftIntent) draftIntent={id:activeDraft?.id||crypto.randomUUID(),expected:activeDraft?.revision||null,revision:crypto.randomUUID(),body:draftBody()};
@@ -833,12 +918,21 @@
     }
     async function drafts(append) {
       if(!workspace||!repository.drafts)return;
+      const more = $('[data-drafts-more]'), status = $('[data-drafts-state]');
+      if (append && (!draftsCursor || more.disabled)) return;
+      if (!append) {
+        draftsCursor = null;
+        more.hidden = true;
+        $('[data-drafts]').replaceChildren();
+      }
+      more.disabled = true;
+      listStatus(status, 'Загружаем черновики…');
       const scope=capture(),ticket=++draftsRevision;
       try {
         const data=await repository.drafts(scope.org,append?draftsCursor:null);
         if(!current(scope)||ticket!==draftsRevision)return;
         if(data.organization_id!==scope.org||!Array.isArray(data.drafts))throw new Error('unavailable');
-        if(!append)$('[data-drafts]').replaceChildren();
+        listStatus(status);
         for(const item of data.drafts){
           const article=document.createElement('article');article.className='certificate-row';
           const main=document.createElement('div');main.className='certificate-row-main';
@@ -848,10 +942,17 @@
         }
         if(!$('[data-drafts]').children.length){const p=document.createElement('p');p.textContent='Сохранённых черновиков пока нет.';$('[data-drafts]').append(p);}
         draftsCursor=data.next_cursor||null;$('[data-drafts-more]').hidden=!draftsCursor;
-      }catch(reason){if(current(scope)&&ticket===draftsRevision)fail(reason);}
+      } catch {
+        if (current(scope) && ticket === draftsRevision) {
+          listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить черновики. Открой вкладку «Черновики» ещё раз.');
+        }
+      } finally {
+        if (current(scope) && ticket === draftsRevision) more.disabled = false;
+      }
     }
     async function openDraft(id) {
-      if(busy||intent||draftIntent||!repository.draft)return;
+      if(busy||pendingEditor()||!repository.draft)return;
+      const ticket = ++openingRevision;
       const scope=capture();clearError();lock(true);cancelDetection();++clientRevision;
       try {
         const data=await repository.draft(scope.org,id);
@@ -871,7 +972,8 @@
           catch(reason){if(!String(reason?.message||'').includes('invalid_certificate_client'))throw reason;client=null;unavailableClient=true;}
           if(!current(scope))return;
         }
-        template=nextTemplate;image=nextImage;viewing=false;record=null;activeDraft={id:data.id,revision:data.revision};
+        if (ticket !== openingRevision) return;
+        invalidLayoutInput=null;template=nextTemplate;image=nextImage;viewing=false;record=null;activeDraft={id:data.id,revision:data.revision};
         selectOptions($('[data-service]'),workspace.services,s=>s.name);
         if(form.service&&!workspace.services.some(s=>s.id===form.service)){const option=new Option('Сохранённая услуга недоступна',form.service);option.disabled=true;$('[data-service]').add(option);}
         for(const key of draftFields)if(typeof form[key]==='string')$(`[data-${key}]`).value=form[key];
@@ -891,6 +993,7 @@
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
+      ++openingRevision;
       if (name !== 'create') { enlarged.close(); if (placement) leavePlacement(); }
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
       root.querySelectorAll('[data-tab]').forEach(node => node.setAttribute('aria-selected', String(node.dataset.tab === name)));
@@ -899,7 +1002,11 @@
     }
     root.querySelectorAll('[data-tab]').forEach(node => node.addEventListener('click', () => tab(node.dataset.tab)));
     $('[data-template]').addEventListener('change', () => selectTemplate($('[data-template]').value)); $('[data-image]').addEventListener('change', uploadImage);
-    $('[data-save-template]').addEventListener('click', saveTemplate); $('[data-field]').addEventListener('change', fieldInputs);
+    $('[data-save-template]').addEventListener('click', saveTemplate); $('[data-field]').addEventListener('change', () => {
+      const restore = !!invalidLayoutInput;
+      fieldInputs();
+      if (restore) { lock(busy); preview(); }
+    });
     $('[data-save-draft]').addEventListener('click',saveDraft);
     $('[data-drafts-more]').addEventListener('click',()=>drafts(true));
     $('[data-fresh-draft]').addEventListener('click',()=>{if(busy||intent||draftIntent)return;activeDraft=null;message('Начат новый черновик с текущими данными. Предыдущий сохранён во вкладке «Черновики».');lock(false);});
@@ -938,12 +1045,32 @@
     });
     $('[data-detect]').addEventListener('click',detectLayout);
     $('[data-cancel-detect]').addEventListener('click',()=>{cancelDetection();$('[data-detection]').textContent='Выбери поле и нажми на макет или задай координаты вручную.';preview();});
-    for (const selector of ['[data-x]','[data-y]','[data-width]','[data-size]']) $(selector).addEventListener('input', () => {
-      if (!template || busy || viewing || intent) return;
-      try { const field = R.normalizedField({ ...template.layout[$('[data-field]').value], x:Number($('[data-x]').value)/100, y:Number($('[data-y]').value)/100, width:Number($('[data-width]').value)/100, size:Number($('[data-size]').value)/100 });
-        draftTemplate(); template.layout[$('[data-field]').value] = field; template.saved = false; $('[data-issue]').disabled = true; preview();
-      } catch (reason) { fail(reason); }
-    });
+    for (const key of layoutKeys) {
+      const control = $(`[data-${key}]`);
+      control.addEventListener('input', () => {
+        if (!template?.layout || busy || viewing || intent || draftIntent) return;
+        const name = $('[data-field]').value, field = { ...template.layout[name] };
+        if ($('[data-message]').textContent === 'Макет сохранён.') message('');
+        invalidLayoutInput = null;
+        for (const prop of layoutKeys) {
+          const input = $(`[data-${prop}]`);
+          if (!input.value || !input.validity.valid) { invalidLayoutInput = input; break; }
+          // Preserve the precision of untouched values, e.g. a 3.15% font displayed as 3.2%.
+          if (prop === key || input.value !== displayedPercent(field[prop])) field[prop] = input.valueAsNumber / 100;
+        }
+        if (!invalidLayoutInput) {
+          const normalized = R.normalizedField(field);
+          draftTemplate(); template.layout[name] = normalized; template.saved = false;
+        }
+        $('[data-issue]').disabled = true;
+        preview();
+      });
+      // Normalization can reduce the width at the edge of the page. Wait for the end of typing.
+      control.addEventListener('change', () => {
+        if (!invalidLayoutInput && template?.layout && !busy && !viewing && !intent && !draftIntent)
+          $('[data-width]').value = displayedPercent(template.layout[$('[data-field]').value].width);
+      });
+    }
     $('[data-canvas]').addEventListener('click', event => {
       if (viewing || !$('[data-options]').open || !$('[data-template-settings]').open) {
         if (viewing || $('[data-design]').hidden) zoom();
@@ -1020,7 +1147,7 @@
     let clientTimer;$('[data-client-query]').addEventListener('input',()=>{clearTimeout(clientTimer);clientTimer=setTimeout(searchClients,200)});
     $('[data-client-settings]').addEventListener('toggle',()=>{if($('[data-client-settings]').open)searchClients()});
     $('[data-client]').addEventListener('change',chooseClient);$('[data-benefit]').addEventListener('change',preview);
-    let searchTimer; $('[data-search]').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => history(false), 180); });
+    let searchTimer; $('[data-search]').addEventListener('input', () => { resetHistory(); searchTimer = setTimeout(() => history(false), 180); });
     $('[data-status]').addEventListener('change', () => history(false)); $('[data-more]').addEventListener('click', () => history(true));
     let editorScope = null;
     async function setOrganization(value) {
@@ -1033,11 +1160,16 @@
         return;
       }
       closeStudio(); enlarged.close(); $('[data-options]').open=false; $('[data-template-settings]').open=false;
+      invalidLayoutInput = null;
       cancelDetection();$('[data-detection]').textContent='';
       ++revision; ++renderRevision; ++historyRevision; ++draftsRevision; activeDraft=null;draftIntent=null;draftsCursor=null;$('[data-drafts]').replaceChildren();organization = value || null; workspace = null; template = null; image = null; record = null; intent = null;
       viewing=false; for (const face of loadedFonts.values()) document.fonts.delete(face); loadedFonts.clear(); loadingFonts.clear();
       ++clientRevision;clientChoices=[];clientSelection(null);copyValidity=null;clearTimeout(clientTimer);$('[data-client-settings]').open=false;
-      $('[data-history]').replaceChildren(); $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
+      resetHistory();
+      $('[data-drafts-more]').hidden = true;
+      listStatus($('[data-drafts-state]'));
+      listStatus($('[data-history-state]'));
+      $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
       $('[data-form]').reset(); $('[data-download]').textContent='Скачать PNG'; root.hidden = !organization;
       clearIssueFields();
       editorScope = organization ? { ...capture(), role:organization.current_role } : null;

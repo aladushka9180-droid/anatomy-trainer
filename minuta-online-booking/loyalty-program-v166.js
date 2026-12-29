@@ -177,15 +177,40 @@
     const dateText = value => value ? new Date(value).toLocaleDateString('ru-RU', { day:'numeric', month:'short', year:'numeric' }) : 'без срока';
     const clientById = id => clientsById.get(id) || null;
     const accountByClient = id => accountsByClient.get(id) || null;
+    let listExpiryTimer, activeRewards = [];
+    const expires = row => row.expires_at ? Date.parse(row.expires_at) : Infinity;
+    const availableReward = (row, now) => row.status === 'pending' && expires(row) > now;
+
     function indexPayload() {
       clientsById = new Map((payload?.clients || []).map(item => [item.id,item]));
       accountsByClient = new Map((payload?.accounts || []).map(item => [item.client_account_id,item]));
+      indexRewards();
+    }
+    function indexRewards() {
+      if (listExpiryTimer != null) clearTimeout(listExpiryTimer);
+      listExpiryTimer = null;
+      const now = Date.now();
+      let nextExpiry = Infinity;
+      activeRewards = [];
       pendingByClient = new Map();
       for (const reward of payload?.rewards || []) {
         if (reward.status !== 'pending') continue;
+        const expiry = expires(reward);
+        if (!(expiry > now)) continue;
+        nextExpiry = Math.min(nextExpiry, expiry);
+        activeRewards.push(reward);
         const id = reward.client_account_id;
         if (!pendingByClient.has(id)) pendingByClient.set(id, []);
         pendingByClient.get(id).push(reward);
+      }
+      if (Number.isFinite(nextExpiry)) {
+        listExpiryTimer = setTimeout(() => {
+          indexRewards();
+          renderClients();
+          renderRewards();
+          applyWriteAvailability?.();
+        }, Math.min(2147483647, nextExpiry - now + 1));
+        listExpiryTimer?.unref?.();
       }
     }
     function pageControls(holder, kind, total, offset) {
@@ -351,7 +376,6 @@
       if (bar) bar.hidden = !enabled;
       const account = accountByClient(selectedClient.clientAccountId);
       const now = Date.now();
-      const expires = row => row.expires_at ? Date.parse(row.expires_at) : Infinity;
       const rewards = (pendingByClient.get(selectedClient.clientAccountId) || [])
         .filter(row => expires(row) > now).sort((a,b) => expires(a) - expires(b));
       const pending = selectedClient.clientAccountId && rewards[0];
@@ -442,7 +466,7 @@
     function renderRewards() {
       const holder = $('#loyaltyRewardsList');
       if (!holder) return;
-      const rewards = (payload?.rewards || []).filter(row => row.status === 'pending');
+      const rewards = activeRewards;
       rewardsOffset = Math.min(rewardsOffset,Math.max(0,Math.ceil(rewards.length/pageSize)-1)*pageSize);
       holder.innerHTML = rewards.length ? rewards.slice(rewardsOffset,rewardsOffset+pageSize).map(reward => {
         const client = clientById(reward.client_account_id);
@@ -611,7 +635,11 @@
       if (!redeem) return;
       const reward = payload?.rewards?.find(row => row.id === redeem.dataset.redeemLoyaltyReward);
       const client = clientById(reward?.client_account_id);
-      if (!reward || !confirm(`Отметить награду «${rewardText(reward)}» для ${client?.client_name || 'клиента'} использованной?`)) return;
+      if (!reward || !availableReward(reward, Date.now()) || !confirm(`Отметить награду «${rewardText(reward)}» для ${client?.client_name || 'клиента'} использованной?`)) return;
+      if (!availableReward(reward, Date.now())) {
+        notify('Срок награды истёк.');
+        return;
+      }
       const parameters = {p_organization:organization.id,p_reward:reward.id,p_booking:null,p_reason:'Подтверждено мастером'};
       const intent = prepareIntent('redeem',parameters);
       if (intent.error) { notify(intent.error); return; }

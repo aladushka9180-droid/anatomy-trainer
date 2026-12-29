@@ -21,6 +21,12 @@
     const scopeKey=()=>{const c=getScope();return c?.organizationId&&c?.userId?JSON.stringify([c.organizationId,c.userId,c.generation,c.role]):'';};
     const current=(snapshot,version)=>!disposed&&scopeKey()===snapshot&&epoch===version;
     const lock=()=>{for(const el of controls)el.disabled=busy||Boolean(pending)||!state;enabled.disabled=enabled.disabled||getScope()?.role!=='owner';save.disabled=save.disabled||getScope()?.role!=='owner';retry.hidden=!pending||busy;};
+    function clearInvitation() {
+      if (!codeValue.value) return;
+      codeValue.value = '';
+      if (!busy && !pending && state) status.textContent = '';
+    }
+    codeClient.addEventListener('change',clearInvitation);
     const render=()=>{
       enabled.checked=state?.enabled===true;list.replaceChildren();
       for(const row of state?.referrals||[]){const el=node('p');const inviter=clients.find(c=>c.id===row.inviter_account_id),invited=clients.find(c=>c.id===row.invited_account_id);el.textContent=`${inviter?.client_name||'Клиент'} → ${invited?.client_name||'Новый клиент'} · ${row.credited?'Прогресс начислен':'Ожидает первого оплаченного визита'}`;list.append(el);}
@@ -38,6 +44,7 @@
       if(pending&&intent!==pending)return;
       try{if(requireWrites()===false)return;}catch{return;}
       if(!intent||intent.scope!==active||active!==scopeKey())return;
+      if (intent.name==='get_minuta_referral_code_v208') clearInvitation();
       const snapshot=active,version=epoch;let succeeded=false;pending=intent;busy=true;lock();status.textContent='Сохраняем…';
       try{
         const r=await db.rpc(intent.name,intent.params);if(!current(snapshot,version))return;
@@ -49,7 +56,13 @@
         }
         if(intent.name==='get_minuta_referral_code_v208'){
           if(r.data?.organization_id!==intent.params.p_organization||r.data?.client_account_id!==intent.params.p_client_account||!/^[A-F0-9]{12}$/.test(r.data?.code||''))throw Error('invalid_receipt');
-          codeValue.value=r.data.code;status.textContent='Код готов. Новый клиент может передать его при записи.';
+          if (codeClient.value === intent.params.p_client_account) {
+            codeValue.value=r.data.code;
+            status.textContent='Код готов. Новый клиент может передать его при записи.';
+          } else {
+            codeValue.value='';
+            status.textContent='Пригласивший изменился. Получите код для выбранного клиента.';
+          }
         }else{
           if(intent.name==='bind_minuta_referral_v208'&&!r.data?.id)throw Error('invalid_receipt');
           if(intent.name==='set_minuta_referrals_v208'&&r.data?.organization_id!==intent.params.p_organization)throw Error('invalid_receipt');
@@ -65,9 +78,9 @@
     codeButton.addEventListener('click',()=>{if(codeClient.value)void write(intent('get_minuta_referral_code_v208',{p_organization:getScope().organizationId,p_client_account:codeClient.value}));});
     bindForm.addEventListener('submit',event=>{event.preventDefault();if(newClient.value&&/^[A-Fa-f0-9]{12}$/.test(bindCode.value.trim()))void write(intent('bind_minuta_referral_v208',{p_organization:getScope().organizationId,p_client_account:newClient.value,p_code:bindCode.value.trim().toUpperCase()}));});
     retry.addEventListener('click',()=>void write());
-    function reset(){epoch++;active='';state=null;pending=null;busy=false;codeValue.value='';bindCode.value='';list.replaceChildren();panel.hidden=true;lock();}
+    function reset(){epoch++;active='';state=null;pending=null;busy=false;codeValue.value='';status.textContent='';bindCode.value='';list.replaceChildren();panel.hidden=true;lock();}
     reset();
-    return Object.freeze({setContext(nextClients){const key=scopeKey();if(active!==key){reset();active=key;panel.hidden=!key;}clients=Array.isArray(nextClients)?nextClients:[];for(const select of[codeClient,newClient]){const value=select.value;select.replaceChildren();for(const client of clients){const option=node('option',client.client_name||'Клиент');option.value=client.id;select.append(option);}if(clients.some(c=>c.id===value))select.value=value;}if(panel.open&&!state)void load();},reset,destroy(){disposed=true;reset();panel.remove();}});
+    return Object.freeze({setContext(nextClients){const key=scopeKey();if(active!==key){reset();active=key;panel.hidden=!key;}clients=Array.isArray(nextClients)?nextClients:[];for(const select of[codeClient,newClient]){const value=select.value;select.replaceChildren();for(const client of clients){const option=node('option',client.client_name||'Клиент');option.value=client.id;select.append(option);}if(clients.some(c=>c.id===value))select.value=value;else if(select===codeClient)clearInvitation();}if(panel.open&&!state)void load();},reset,destroy(){disposed=true;reset();panel.remove();}});
   }
   window.MinutaReferrals=Object.freeze({createController});
 })();

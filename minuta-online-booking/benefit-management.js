@@ -319,7 +319,10 @@
       const userId=getCurrentUser()?.id, generation=getSessionGeneration(), organizationId=organization?.id, current=++revision;
       if(!userId||!organizationId){reset();return {ok:false,optional:true};}
       availability='loading'; payload=null; $('#benefitsPanel').hidden=false; $('#benefitsLoading').hidden=false; $('#benefitsUnavailable').hidden=true; $('#benefitsWorkspace').hidden=true;
-      const {data,error}=await db.rpc('get_minuta_benefit_workspace',{p_organization:organizationId});
+      let result;
+      try { result=await db.rpc('get_minuta_benefit_workspace',{p_organization:organizationId}); }
+      catch (error) { result={error:error||new Error('benefit_read_failed')}; }
+      const {data,error}=result||{error:new Error('empty_benefit_response')};
       if(!sessionIsCurrent(userId,generation)||current!==revision||organization?.id!==organizationId)return {ok:false,optional:true,stale:true};
       $('#benefitsLoading').hidden=true;
       if(error){availability=unsupported(error)?'unsupported':'error';if(availability==='unsupported'){$('#benefitsPanel').hidden=true;return {ok:false,optional:true,unsupported:true};}$('#benefitsUnavailable').hidden=false;$('#benefitsUnavailableText').textContent='Записи клиентов продолжают работать. Не удалось загрузить только абонементы.';return {ok:false,optional:true};}
@@ -331,7 +334,7 @@
     function productCard(item) {
       const value=item.kind==='certificate'?rubles(item.face_value_rub):`${item.visits_count} посещ.`;
       const icon=window.MinutaCommerceSoftUI?.iconMarkup(item)||'';
-      return `<article class="organization-row">${icon}<div class="organization-row-main"><strong>${escapeHtml(item.name)} · ${escapeHtml(value)}</strong><small>${escapeHtml(kindLabels[item.kind]||item.kind)} · продажа ${escapeHtml(rubles(item.sale_price_rub))} · ${item.validity_days} дней</small></div><span class="organization-status ${item.active?'is-active':''}">${item.active?'Доступен':'Скрыт'}</span></article>`;
+      return `<article class="organization-row" style="content-visibility:auto;contain-intrinsic-size:auto 104px">${icon}<div class="organization-row-main"><strong>${escapeHtml(item.name)} · ${escapeHtml(value)}</strong><small>${escapeHtml(kindLabels[item.kind]||item.kind)} · продажа ${escapeHtml(rubles(item.sale_price_rub))} · ${item.validity_days} дней</small></div><span class="organization-status ${item.active?'is-active':''}">${item.active?'Доступен':'Скрыт'}</span></article>`;
     }
     function instrumentCard(item,today) {
       const expired=String(item.expires_on)<today;
@@ -340,7 +343,7 @@
       const balance=snapshot.kind==='certificate'?rubles(item.remaining_amount_rub):`${item.remaining_visits} посещ.`;
       const actions=status==='active'?`<button class="secondary-button" type="button" data-benefit-status="frozen" data-benefit-instrument="${escapeHtml(item.id)}" data-benefit-write>Заморозить</button>`:status==='frozen'?`<button class="secondary-button" type="button" data-benefit-status="active" data-benefit-instrument="${escapeHtml(item.id)}" data-benefit-write>Разморозить</button>`:'';
       const icon=window.MinutaCommerceSoftUI?.iconMarkup(snapshot)||'';
-      return `<article class="organization-row benefit-instrument-row" data-benefit-code="${escapeHtml(item.public_code)}">${icon}<div class="organization-row-main"><strong>${escapeHtml(snapshot.name||productName(item.product_id))}</strong><span class="benefit-card-balance">Остаток: ${escapeHtml(balance)}</span><small>${escapeHtml(clientName(item.client_account_id))} · код ${escapeHtml(item.public_code)} · до ${escapeHtml(dateLabel(item.expires_on))}</small></div><span class="organization-tags"><span class="organization-status ${status==='active'?'is-active':''}">${escapeHtml(statusLabels[status]||status)}</span>${actions}</span></article>`;
+      return `<article class="organization-row benefit-instrument-row" style="content-visibility:auto;contain-intrinsic-size:auto 148px" data-benefit-code="${escapeHtml(item.public_code)}">${icon}<div class="organization-row-main"><strong>${escapeHtml(snapshot.name||productName(item.product_id))}</strong><span class="benefit-card-balance">Остаток: ${escapeHtml(balance)}</span><small>${escapeHtml(clientName(item.client_account_id))} · код ${escapeHtml(item.public_code)} · до ${escapeHtml(dateLabel(item.expires_on))}</small></div><span class="organization-tags"><span class="organization-status ${status==='active'?'is-active':''}">${escapeHtml(statusLabels[status]||status)}</span>${actions}</span></article>`;
     }
     function filterInstruments() {
       const query=String($('#benefitInstrumentSearch')?.value||'').trim().toLocaleLowerCase('ru-RU');
@@ -360,9 +363,15 @@
       const kindHelp=$('#benefitProductKindHelp');if(kindHelp)kindHelp.textContent=kind==='certificate'?'Сертификат — сумма для оплаты визитов.':kind==='package'?'Пакет — посещения выбранных услуг.':'Абонемент — заданное число посещений.';
       const servicesFieldset=holder.closest('fieldset');
       if(servicesFieldset)servicesFieldset.hidden=certificate;
-      $('#benefitProductVisitsField').hidden=kind!=='visit_pass';
+      // Only fields sent for this kind should participate in native validation.
+      const visits=kind==='visit_pass';
+      $('#benefitProductVisitsField').hidden=!visits;
+      $('#benefitProductVisits').disabled=!visits;
+      $('#benefitProductVisits').required=visits;
       $('#benefitProductValueField').hidden=!certificate;
-      holder.innerHTML=payload.services.map(service=>`<label class="benefit-service-option"><input type="checkbox" data-benefit-service="${escapeHtml(service.id)}"><span>${escapeHtml(service.name)}</span><input type="number" data-benefit-units="${escapeHtml(service.id)}" min="1" max="10000" value="1" aria-label="Количество посещений"></label>`).join('');
+      $('#benefitProductValue').disabled=!certificate;
+      $('#benefitProductValue').required=certificate;
+      holder.innerHTML=payload.services.map(service=>`<label class="benefit-service-option"><input type="checkbox" data-benefit-service="${escapeHtml(service.id)}"><span>${escapeHtml(service.name)}</span><input type="number" data-benefit-units="${escapeHtml(service.id)}" min="1" max="10000" value="1" disabled required aria-label="Количество посещений"></label>`).join('');
       $('#benefitProductServicesHint').textContent=kind==='package'?'Выберите хотя бы одну услугу. Количество по услугам автоматически станет размером пакета.':'Выберите услуги, на которые действует абонемент. Если ничего не выбрать, он действует на все услуги.';
     }
     function renderApplyAmount() {
@@ -425,6 +434,21 @@
 
     function messageFor(error) {
       const text=`${error?.message||''} ${error?.details||''}`;
+      const reserveReason = {
+        reserve_visit_changed:'Данные визита изменились. Сверьте его итог и клиента.',
+        reserve_instrument_inactive:'Абонемент или сертификат сейчас недоступен.',
+        reserve_date_expired:'Срок действия истёк или не включает дату записи.',
+        reserve_location_changed:'Филиал записи недоступен.',
+        reserve_staff_changed:'Исполнитель изменился или больше не принимает записи.',
+        reserve_service_changed:'Услуга не подходит исполнителю или абонементу.',
+        reserve_shift_changed:'На это время нет подходящей смены в филиале.',
+        reserve_package_changed:'В пакете зарезервирована другая услуга или нет её остатка.',
+        reserve_items_changed:'Состав услуг не совпадает с итогом визита.',
+        reserve_price_unknown:'Не удалось подтвердить стоимость или оплату визита.',
+        reserve_amount_changed:'Сумма резерва не подходит к текущей стоимости.',
+        reserve_payment_overlap:'Оплата и резерв вместе превышают стоимость визита.'
+      }[error?.message];
+      if (typeof reserveReason === 'string') return reserveReason + ' Резерв сохранён. Чтобы заменить его, нажмите «Вернуть резерв» и выберите новый.';
       if(text.includes('certificate_amount_exceeds_booking_price'))return 'Сумма сертификата превышает стоимость записи. Уменьшите сумму или оставьте поле пустым.';
       const rows=[['benefits_disabled','Сначала включите абонементы.'],['release_reserved_benefits_before_freeze','Сначала верните резерв по будущей записи.'],['benefit_expired','Срок продукта уже истёк.'],['benefit_exhausted','Продукт уже полностью использован.'],['invalid_benefit_status_transition','Состояние уже изменилось. Данные обновлены.'],['benefit_lifecycle_request_conflict','Сохранённая операция не совпала с запросом. Обновите раздел.'],['booking_benefit_conflict','Для одной записи можно выбрать только один вариант: абонемент или сертификат, бонусы либо промокод.'],['package_units_mismatch','Для пакета выберите услуги и укажите количество посещений для каждой.'],['invalid_benefit_product_service','Выберите действующие услуги и проверьте количество посещений.'],['invalid_benefit_product','Заполните название, цену, срок и данные выбранного типа продукта.'],['benefit_application_idempotency_conflict','Параметры повторной операции изменились. Обновите раздел и повторите действие.'],['benefit_application_request_id_required','Не удалось защитить применение от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_application','Проверьте запись, продукт и сумму сертификата.'],['benefit_request_conflict','Параметры выдачи изменились. Проверьте форму и повторите.'],['benefit_request_id_required','Не удалось защитить выдачу от повтора. Обновите раздел и попробуйте снова.'],['invalid_benefit_expiry','Срок действия не может быть в прошлом и не должен превышать 10 лет.'],['benefit_product_not_found','Выбранный продукт недоступен. Обновите раздел.'],['benefit_client_not_in_organization','Клиент должен иметь хотя бы одну запись в этой организации.'],['benefit_client_mismatch','Продукт принадлежит другому клиенту.'],['benefit_not_available','Продукт заморожен, закончился или истёк к дате записи.'],['booking_already_has_benefit','К этой записи уже применён другой продукт.'],['complete_visit_before_redemption','Сначала отметьте визит завершённым.'],['insufficient_certificate_balance','Недостаточно средств на сертификате.'],['package_service_exhausted','Эта услуга в пакете закончилась.'],['visit_pass_not_applicable','Абонемент не действует на эту услугу.'],['benefit_reservation_not_found','Резерв для этой записи не найден.'],['owner_required_to_release_redeemed_benefit','Вернуть уже погашенный продукт может только владелец.']];
       return rows.find(([key])=>text.includes(key))?.[1]||'Изменение не сохранено. Записи и деньги не затронуты.';
@@ -562,6 +586,10 @@
     async function change(event) {
       if(event.target.id==='benefitsEnabled'){const desired=event.target.checked;const ok=await mutate('set_minuta_benefits_enabled',{p_organization:organization.id,p_enabled:desired},event.target,desired?'Абонементы включены':'Абонементы выключены');if(!ok&&payload)event.target.checked=Boolean(payload.enabled);}
       if(event.target.id==='benefitProductKind')renderProductServices();
+      if(event.target.matches('[data-benefit-service]')){
+        const units=event.target.closest('.benefit-service-option')?.querySelector('[data-benefit-units]');
+        if(units)units.disabled=!event.target.checked;
+      }
       if(event.target.id==='benefitApplyInstrument')renderBookingOptions();
       if(event.target.closest('#benefitIssueForm')&&issueIntent)renderIssueRecovery();
     }
@@ -570,6 +598,10 @@
       const holders={benefitClientConnectionForm:'#benefitClientConnectionError',benefitProductForm:'#benefitProductError',benefitIssueForm:'#benefitIssueError',benefitApplyForm:'#benefitApplyError'};
       const holder=holders[event.target.form?.id];if(!holder)return;
       const messages={benefitProductName:'Введите название шаблона.',benefitProductPrice:'Укажите цену продажи.',benefitProductValidity:'Укажите срок действия от 1 дня.',benefitProductVisits:'Укажите количество посещений.',benefitProductValue:'Укажите номинал сертификата.',benefitIssueProduct:'Сначала создайте шаблон.',benefitIssueClient:'Выберите клиента, у которого уже есть запись.',benefitIssueExpiry:'Выберите будущую дату или оставьте поле пустым.',benefitApplyInstrument:'Сначала выдайте абонемент или сертификат клиенту.',benefitApplyBooking:'Нет подходящих записей: нужна запись этого клиента на подходящую услугу в срок действия абонемента.',benefitApplyAmount:'Укажите положительную сумму сертификата или оставьте поле пустым для автоматического расчёта.'};
+      if(event.target.matches('[data-benefit-units]')){
+        showFormError(holder,'Укажите от 1 до 10 000 посещений для выбранной услуги.');
+        return;
+      }
       showFormError(holder,event.target.id==='benefitClientConnectionBooking'?'Выберите подтверждённую запись клиента.':messages[event.target.id]||'Заполните обязательное поле и проверьте введённое значение.');
     }
     function input(event){if(event.target.id==='benefitInstrumentSearch')filterInstruments();const holder=event.target.form?.querySelector('.form-error');if(holder&&!holder.hidden){holder.hidden=true;holder.textContent='';}}

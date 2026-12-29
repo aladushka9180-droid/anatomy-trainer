@@ -913,6 +913,11 @@ async function hydrateOfflineBookingInputs(userId, generation, cachedBookings) {
   if (!userId) return false;
   const offlineSnapshot = await readProviderOfflineSnapshot(userId);
   if (!sessionIsCurrent(userId, generation)) return false;
+  if (scheduleDirty) {
+    offlineBookingAccessReady = false;
+    offlineBookingInputsReady = false;
+    return false;
+  }
   if (offlineSnapshot) return applyProviderOfflineSnapshot(offlineSnapshot, userId, generation);
   offlineBookingAccessReady = false;
   if (!cachedBookings) return false;
@@ -922,6 +927,7 @@ async function hydrateOfflineBookingInputs(userId, generation, cachedBookings) {
     readProviderCache('days-off', userId)
   ]);
   if (!sessionIsCurrent(userId, generation)) return false;
+  if (scheduleDirty) return false;
   if (!Array.isArray(cachedServices?.data) || !cachedSchedule?.data?.length || !Array.isArray(cachedDaysOff?.data)) return false;
   ownServices = cachedServices.data.filter(item => item?.name !== SCHEDULE_BLOCK_SERVICE_NAME);
   scheduleRows = cachedSchedule.data;
@@ -8376,7 +8382,7 @@ function updateBookingQueryTools() {
 function applyBookingQuery(items) {
   if (currentFilter === 'day') return items;
   const query = bookingSearchQuery.trim().toLocaleLowerCase('ru-RU');
-  const queryDigits = query.replace(/\D/g, '');
+  const queryDigits = /^[+()\d\s.-]+$/.test(query) ? query.replace(/\D/g, '') : '';
   return items.filter(item => {
     if (bookingStatusFilter !== 'all' && bookingStatusClass(item) !== bookingStatusFilter) return false;
     if (bookingSourceFilter !== 'all' && reportBookingSource(item) !== bookingSourceFilter) return false;
@@ -15796,6 +15802,11 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
     if (primarySnapshotVerified && navigator.onLine) {
       offlineBookingAccessReady = Boolean(offlineSnapshot);
       offlineBookingInputsReady = bookingReady;
+    } else if (primaryResults[2]?.skipped) {
+      // A dirty or newer week skipped the read. Keep this live set intact,
+      // but never promote a partial refresh to a verified offline snapshot.
+      offlineBookingAccessReady = false;
+      offlineBookingInputsReady = false;
     } else {
       await hydrateOfflineBookingInputs(userId, generation, null);
       if (!sessionIsCurrent(userId, generation)) return false;
@@ -16234,6 +16245,18 @@ async function handleSession(session) {
   if (!localSessionOnly && displayPreferencesNeedSync) queueDisplayPreferencesSync();
   if (!localSessionOnly && serviceScheduleNamesNeedSync) void syncServiceScheduleNames();
   scheduleDirty = false;
+  delete renderDaysOff.signature;
+  delete $('#saveSchedule').dataset.operationDisabled;
+  $('#saveSchedule').textContent = 'Сохранить';
+  $('#dayOffForm').reset();
+  const dayOffSubmit = $('#dayOffForm button[type="submit"]');
+  delete dayOffSubmit.dataset.verifyDate;
+  dayOffSubmit.disabled = !writesAllowed;
+  if (writesAllowed) delete dayOffSubmit.dataset.reliabilityDisabled;
+  else dayOffSubmit.dataset.reliabilityDisabled = 'true';
+  $('#dayOffEditor').hidden = true;
+  $('#scheduleQuickStatus').textContent = '';
+  delete $('#scheduleQuickStatus').dataset.state;
   updateScheduleSaveState();
   if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId);
   else if (!currentUser && previousUserId) await clearProviderDeviceData(previousUserId, { preserveOfflineBookings:true });
@@ -16951,67 +16974,29 @@ notify('Пароль успешно изменён');
 }
 
 function shortTime(value, fallback) { return value ? String(value).slice(0, 5) : fallback; }
-function defaultScheduleRows(userId) {
-  return Array.from({ length: 7 }, (_, index) => ({ performer_id: userId, weekday: index + 1, enabled: index > 0, start_time: '10:00', end_time: '20:00', break_start: null, break_end: null, slot_interval_minutes: 5 }));
+// Working hours. Compact local names for the offline shell. Preserve top-level functions and selectors.
+function defaultScheduleRows(a){return Array.from({length:7},(_,b)=>({performer_id:a,weekday:b+1,enabled:b>0,start_time:'10:00',end_time:'20:00',break_start:null,break_end:null,slot_interval_minutes:5}));
 }
-function comparableSchedule(rows) {
-  return rows.map(row => ({ weekday: Number(row.weekday), enabled: Boolean(row.enabled), start_time: shortTime(row.start_time, ''), end_time: shortTime(row.end_time, ''), break_start: shortTime(row.break_start, ''), break_end: shortTime(row.break_end, ''), slot_interval_minutes: Number(row.slot_interval_minutes || 5) })).sort((a, b) => a.weekday - b.weekday);
+function comparableSchedule(c){return c.map(d=>({weekday:Number(d.weekday),enabled:Boolean(d.enabled),start_time:shortTime(d.start_time,''),end_time:shortTime(d.end_time,''),break_start:shortTime(d.break_start,''),break_end:shortTime(d.break_end,''),slot_interval_minutes:Number(d.slot_interval_minutes||5)})).sort((a,b)=>a.weekday-b.weekday);
 }
-function normalizeScheduleMonth(value) {
-  const match = /^(\d{4})-(\d{2})$/.exec(String(value || ''));
-  if (!match) return businessTodayIso().slice(0, 7);
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  return year >= 2000 && year <= 2100 && month >= 1 && month <= 12 ? `${match[1]}-${match[2]}` : businessTodayIso().slice(0, 7);
+function normalizeScheduleMonth(a){const b=/^(\d{4})-(\d{2})$/.exec(String(a||''));if(!b)return businessTodayIso().slice(0,7);
+const c=Number(b[1]);const d=Number(b[2]);return c>=2000&&c<=2100&&d>=1&&d<=12?`${b[1]}-${b[2]}`:businessTodayIso().slice(0,7);
 }
-function shiftScheduleMonth(value, direction) {
-  const normalized = normalizeScheduleMonth(value);
-  const [year, month] = normalized.split('-').map(Number);
-  const shifted = new Date(year, month - 1 + Number(direction || 0), 1, 12);
-  return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
+function shiftScheduleMonth(a,b){const c=normalizeScheduleMonth(a);const[d,e]=c.split('-').map(Number);const f=new Date(d,e-1+Number(b||0),1,12);
+return`${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}`;
 }
-function scheduleRowsFromForm() {
-  const cards = $$('[data-schedule-day]');
-  if (cards.length !== 7) return scheduleRows;
-  const interval = Number($('#slotInterval')?.value || scheduleRows[0]?.slot_interval_minutes || 5);
-  return cards.map(card => {
-    const enabled = card.querySelector('[data-schedule-enabled]').checked;
-    const hasBreak = enabled && card.querySelector('[data-schedule-break]').checked;
-    return {
-      performer_id: currentUser?.id || card.dataset.performerId || '',
-      weekday: Number(card.dataset.scheduleDay),
-      enabled,
-      start_time: card.querySelector('[data-schedule-start]').value,
-      end_time: card.querySelector('[data-schedule-end]').value,
-      break_start: hasBreak ? card.querySelector('[data-break-start]').value : null,
-      break_end: hasBreak ? card.querySelector('[data-break-end]').value : null,
-      slot_interval_minutes: interval
-    };
-  });
+function scheduleRowsFromForm(){const a=$$('[data-schedule-day]');if(a.length!==7)return scheduleRows;const b=Number($('#slotInterval')?.value||scheduleRows[0]?.slot_interval_minutes||5);
+return a.map(c=>{const d=c.querySelector('[data-schedule-enabled]').checked;const e=d&&c.querySelector('[data-schedule-break]').checked;
+return{performer_id:currentUser?.id||c.dataset.performerId||'',weekday:Number(c.dataset.scheduleDay),enabled:d,start_time:c.querySelector('[data-schedule-start]').value,end_time:c.querySelector('[data-schedule-end]').value,break_start:e?c.querySelector('[data-break-start]').value:null,break_end:e?c.querySelector('[data-break-end]').value:null,slot_interval_minutes:b};});
 }
-function scheduleDayRangeLabel(days) {
-  const labels = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-  const ordered = [...new Set(days.map(Number).filter(day => day >= 1 && day <= 7))].sort((a, b) => a - b);
-  if (!ordered.length) return 'Нет рабочих дней';
-  const continuous = ordered.every((day, index) => index === 0 || day === ordered[index - 1] + 1);
-  if (continuous && ordered.length > 2) return `${labels[ordered[0] - 1]}–${labels[ordered.at(-1) - 1]}`;
-  return ordered.map(day => labels[day - 1]).join(', ');
+function scheduleDayRangeLabel(c){const d=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];const e=[...new Set(c.map(Number).filter(f=>f>=1&&f<=7))].sort((a,b)=>a-b);
+if(!e.length)return'Нет рабочих дней';const g=e.every((f,h)=>h===0||f===e[h-1]+1);if(g&&e.length>2)return`${d[e[0]-1]}–${d[e.at(-1)-1]}`;
+return e.map(f=>d[f-1]).join(', ');
 }
-function updateWeeklyScheduleSummary(rows = scheduleRowsFromForm()) {
-  const holder = $('#weeklyScheduleSummary');
-  if (!holder) return;
-  const enabledRows = rows.filter(row => row.enabled);
-  const interval = Number($('#slotInterval')?.value || enabledRows[0]?.slot_interval_minutes || 5);
-  if (!enabledRows.length) {
-    holder.textContent = `Нет рабочих дней · шаг ${interval} мин`;
-    return;
-  }
-  const sample = enabledRows[0];
-  const sameHours = enabledRows.every(row => shortTime(row.start_time, '') === shortTime(sample.start_time, '') && shortTime(row.end_time, '') === shortTime(sample.end_time, ''));
-  const range = scheduleDayRangeLabel(enabledRows.map(row => row.weekday));
-  holder.textContent = sameHours
-    ? `${range} · ${shortTime(sample.start_time, '10:00')}–${shortTime(sample.end_time, '20:00')} · шаг ${interval} мин`
-    : `${range} · разные часы · шаг ${interval} мин`;
+function updateWeeklyScheduleSummary(a=scheduleRowsFromForm()){const b=$('#weeklyScheduleSummary');if(!b)return;const c=a.filter(d=>d.enabled);
+const e=Number($('#slotInterval')?.value||c[0]?.slot_interval_minutes||5);if(!c.length){b.textContent=`Нет рабочих дней · шаг ${e} мин`;
+return;}const f=c[0];const g=c.every(d=>shortTime(d.start_time,'')===shortTime(f.start_time,'')&&shortTime(d.end_time,'')===shortTime(f.end_time,''));
+const h=scheduleDayRangeLabel(c.map(d=>d.weekday));b.textContent=g?`${h} · ${shortTime(f.start_time,'10:00')}–${shortTime(f.end_time,'20:00')} · шаг ${e} мин`:`${h} · разные часы · шаг ${e} мин`;
 }
 function updateScheduleSaveState() {
   const button = $('#saveSchedule');
@@ -17020,7 +17005,7 @@ function updateScheduleSaveState() {
   const busy = button.dataset.operationDisabled === 'true';
   button.disabled = busy || !writesAllowed || !scheduleDirty;
   button.hidden = !busy && (!writesAllowed || !scheduleDirty);
-  const nextText = busy ? 'Сохраняем…' : !writesAllowed ? 'Только просмотр' : scheduleDirty ? 'Есть несохранённые изменения' : 'Сохранено';
+  const nextText = busy ? button.textContent : !writesAllowed ? 'Только просмотр' : scheduleDirty ? 'Есть несохранённые изменения' : 'Сохранено';
   const nextState = scheduleDirty ? 'dirty' : 'saved';
   if (status.textContent !== nextText) status.textContent = nextText;
   if (status.dataset.state !== nextState) status.dataset.state = nextState;
@@ -17031,393 +17016,163 @@ function setScheduleDirty(value = true) {
   updateWeeklyScheduleSummary();
   updateScheduleSaveState();
 }
-function setScheduleSaveError(message = 'Не удалось сохранить') {
-  const status = $('#scheduleSaveState');
-  if (!status) return;
-  status.textContent = message;
-  status.dataset.state = 'error';
-  status.hidden = false;
+function setScheduleSaveError(a='Не удалось сохранить'){const b=$('#scheduleSaveState');if(!b)return;b.textContent=a;
+b.dataset.state='error';b.hidden=false;
 }
-function scheduleStateForDate(dateIso) {
-  const date = parseLocalIsoDate(dateIso);
-  const weekday = date ? ((date.getDay() + 6) % 7) + 1 : 0;
-  const weekly = (scheduleDirty ? scheduleRowsFromForm() : scheduleRows).find(row => Number(row.weekday) === weekday);
-  const fullDayOff = daysOff.find(item => item.off_date === dateIso && item.all_day);
-  const partialDayOff = daysOff.some(item => item.off_date === dateIso && !item.all_day);
-  const base={weekly,fullDayOff,partialDayOff,working:Boolean(weekly?.enabled)&&!fullDayOff};
-  return globalThis.providerDayRuntime?.state(dateIso,base)||base;
+function scheduleStateForDate(a){const b=parseLocalIsoDate(a);const c=b?((b.getDay()+6)%7)+1:0;const d=(scheduleDirty ? scheduleRowsFromForm() : scheduleRows).find(e=>Number(e.weekday)===c);
+const f=daysOff.find(g=>g.off_date===a&&g.all_day);const h=daysOff.some(g=>g.off_date===a&&!g.all_day);const i={weekly:d,fullDayOff:f,partialDayOff:h,working:Boolean(d?.enabled)&&!f};
+return globalThis.providerDayRuntime?.state(a,i)||i;
 }
-function scheduleEmptyDayLabel(dateIso, fallback) {
-  const state = scheduleStateForDate(dateIso);
-  if (state.fullDayOff) return 'День закрыт';
-  return state.weekly && state.weekly.enabled === false ? 'Выходной' : fallback;
+function scheduleEmptyDayLabel(a,b){const c=scheduleStateForDate(a);if(c.fullDayOff)return'День закрыт';return c.weekly&&c.weekly.enabled===false?'Выходной':b;
 }
-function schedulePresetDays(preset) {
-  if (preset === 'weekdays') return [1, 2, 3, 4, 5];
-  if (preset === 'six-days') return [1, 2, 3, 4, 5, 6];
-  if (preset === 'daily') return [1, 2, 3, 4, 5, 6, 7];
-  return $$('[data-schedule-quick-day]:checked').map(input => Number(input.dataset.scheduleQuickDay));
+function schedulePresetDays(a){if(a==='weekdays')return[1,2,3,4,5];if(a==='six-days')return[1,2,3,4,5,6];if(a==='daily')return[1,2,3,4,5,6,7];
+return $$('[data-schedule-quick-day]:checked').map(b=>Number(b.dataset.scheduleQuickDay));
 }
-function schedulePresetForDays(days) {
-  const value = [...days].sort((a, b) => a - b).join(',');
-  if (value === '1,2,3,4,5') return 'weekdays';
-  if (value === '1,2,3,4,5,6') return 'six-days';
-  if (value === '1,2,3,4,5,6,7') return 'daily';
-  return 'custom';
+function schedulePresetForDays(c){const d=[...c].sort((a,b)=>a-b).join(',');if(d==='1,2,3,4,5')return'weekdays';if(d==='1,2,3,4,5,6')return'six-days';
+if(d==='1,2,3,4,5,6,7')return'daily';return'custom';
 }
-function setScheduleQuickDays(days, preset = schedulePresetForDays(days)) {
-  const selected = new Set(days.map(Number));
-  $$('[data-schedule-quick-day]').forEach(input => { input.checked = selected.has(Number(input.dataset.scheduleQuickDay)); });
-  $$('[data-schedule-quick-preset]').forEach(button => {
-    const active = button.dataset.scheduleQuickPreset === preset;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+function setScheduleQuickDays(a,b=schedulePresetForDays(a)){const c=new Set(a.map(Number));$$('[data-schedule-quick-day]').forEach(d=>{d.checked=c.has(Number(d.dataset.scheduleQuickDay));});
+$$('[data-schedule-quick-preset]').forEach(e=>{const f=e.dataset.scheduleQuickPreset===b;e.classList.toggle('active',f);
+e.setAttribute('aria-pressed',String(f));});
 }
-function syncScheduleQuickControls(rows = scheduleRows) {
-  if (!rows.length || !$('#scheduleQuickStart')) return;
-  const enabledRows = rows.filter(row => row.enabled);
-  const sample = enabledRows[0] || rows[0];
-  setScheduleQuickDays(enabledRows.map(row => Number(row.weekday)));
-  $('#scheduleQuickStart').value = shortTime(sample?.start_time, '10:00');
-  $('#scheduleQuickEnd').value = shortTime(sample?.end_time, '20:00');
-  const commonBreak = Boolean(enabledRows.length && enabledRows.every(row => row.break_start && row.break_end && shortTime(row.break_start, '') === shortTime(sample.break_start, '') && shortTime(row.break_end, '') === shortTime(sample.break_end, '')));
-  $('#scheduleQuickBreak').checked = commonBreak;
-  $('#scheduleQuickBreakStart').value = shortTime(sample?.break_start, '13:00');
-  $('#scheduleQuickBreakEnd').value = shortTime(sample?.break_end, '14:00');
-  $('#scheduleQuickBreakTimes').hidden = !commonBreak;
+function syncScheduleQuickControls(a=scheduleRows){if(!a.length||!$('#scheduleQuickStart'))return;const b=a.filter(c=>c.enabled);
+const d=b[0]||a[0];setScheduleQuickDays(b.map(c=>Number(c.weekday)));$('#scheduleQuickStart').value=shortTime(d?.start_time,'10:00');
+$('#scheduleQuickEnd').value=shortTime(d?.end_time,'20:00');const e=Boolean(b.length&&b.every(c=>c.break_start&&c.break_end&&shortTime(c.break_start,'')===shortTime(d.break_start,'')&&shortTime(c.break_end,'')===shortTime(d.break_end,'')));
+$('#scheduleQuickBreak').checked=e;$('#scheduleQuickBreakStart').value=shortTime(d?.break_start,'13:00');$('#scheduleQuickBreakEnd').value=shortTime(d?.break_end,'14:00');
+$('#scheduleQuickBreakTimes').hidden=!e;
 }
-function syncScheduleDayCard(card, enabled) {
-  card.classList.toggle('disabled', !enabled);
-  card.querySelectorAll('input[type="time"], [data-schedule-break]').forEach(input => { input.disabled = !enabled; });
-  card.querySelector('.day-off-label').hidden = enabled;
-  card.querySelector('.break-hours').hidden = !enabled || !card.querySelector('[data-schedule-break]').checked;
+function syncScheduleDayCard(a,b){a.classList.toggle('disabled',!b);a.querySelectorAll('input[type="time"], [data-schedule-break]').forEach(c=>{c.disabled=!b;});
+a.querySelector('.day-off-label').hidden=b;a.querySelector('.break-hours').hidden=!b||!a.querySelector('[data-schedule-break]').checked;
 }
-function applyQuickSchedule() {
-  clearFormError('#scheduleError');
-  const status = $('#scheduleQuickStatus');
-  const selectedDays = schedulePresetDays('custom');
-  const start = $('#scheduleQuickStart').value;
-  const end = $('#scheduleQuickEnd').value;
-  const hasBreak = $('#scheduleQuickBreak').checked;
-  const breakStart = $('#scheduleQuickBreakStart').value;
-  const breakEnd = $('#scheduleQuickBreakEnd').value;
-  if (!selectedDays.length) {
-    status.textContent = 'Выберите хотя бы один рабочий день.';
-    status.dataset.state = 'error';
-    return;
-  }
-  if (!start || !end || end <= start || (hasBreak && (!breakStart || !breakEnd || breakEnd <= breakStart || breakStart < start || breakEnd > end))) {
-    status.textContent = 'Проверьте рабочие часы и перерыв.';
-    status.dataset.state = 'error';
-    return;
-  }
-  const selected = new Set(selectedDays);
-  $$('[data-schedule-day]').forEach(card => {
-    const enabled = selected.has(Number(card.dataset.scheduleDay));
-    card.querySelector('[data-schedule-enabled]').checked = enabled;
-    if (enabled) {
-      card.querySelector('[data-schedule-start]').value = start;
-      card.querySelector('[data-schedule-end]').value = end;
-      card.querySelector('[data-schedule-break]').checked = hasBreak;
-      if (hasBreak) {
-        card.querySelector('[data-break-start]').value = breakStart;
-        card.querySelector('[data-break-end]').value = breakEnd;
-      }
-    }
-    syncScheduleDayCard(card, enabled);
-  });
-  setScheduleDirty(true);
-  status.textContent = 'Шаблон применён. Сохраните изменения.';
-  status.dataset.state = 'ready';
-  renderMonthlySchedule();
+function applyQuickSchedule(){clearFormError('#scheduleError');const a=$('#scheduleQuickStatus');const b=schedulePresetDays('custom');
+const c=$('#scheduleQuickStart').value;const d=$('#scheduleQuickEnd').value;const e=$('#scheduleQuickBreak').checked;
+const f=$('#scheduleQuickBreakStart').value;const g=$('#scheduleQuickBreakEnd').value;if(!b.length){a.textContent='Выберите хотя бы один рабочий день.';
+a.dataset.state='error';return;}if(!c||!d||d<=c||(e&&(!f||!g||g<=f||f<c||g>d))){a.textContent='Проверьте рабочие часы и перерыв.';
+a.dataset.state='error';return;}const h=new Set(b);$$('[data-schedule-day]').forEach(i=>{const j=h.has(Number(i.dataset.scheduleDay));
+i.querySelector('[data-schedule-enabled]').checked=j;if(j){i.querySelector('[data-schedule-start]').value=c;i.querySelector('[data-schedule-end]').value=d;
+i.querySelector('[data-schedule-break]').checked=e;if(e){i.querySelector('[data-break-start]').value=f;i.querySelector('[data-break-end]').value=g;}}syncScheduleDayCard(i,j);});
+setScheduleDirty(true);a.textContent='Шаблон применён. Сохраните изменения.';a.dataset.state='ready';renderMonthlySchedule();
 }
-function renderMonthlyScheduleDetails() {
-  const holder = $('#monthlyScheduleDetails');
-  if (!holder) return;
-  const dateIso = selectedMonthlyScheduleDate;
-  if (!dateIso || !dateIso.startsWith(`${monthlyScheduleMonth}-`) || dateIso < businessTodayIso()) {
-    holder.hidden = true;
-    holder.innerHTML = '';
-    return;
-  }
-  const state = scheduleStateForDate(dateIso);
-  const date = parseLocalIsoDate(dateIso);
-  const exceptions = daysOff.filter(item => item.off_date === dateIso && !item.all_day);
-  const bookingCount = allBookings.filter(item => item.booking_date === dateIso && item.status !== 'cancelled').length;
-  const weeklyHours = state.weekly?.enabled ? `${shortTime(state.weekly.start_time, '10:00')}–${shortTime(state.weekly.end_time, '20:00')}` : 'выходной';
-  const partialText = exceptions.length ? exceptions.map(item => `${shortTime(item.start_time, '')}–${shortTime(item.end_time, '')}`).join(', ') : 'нет';
-  const status = scheduleEmptyDayLabel(dateIso, exceptions.length ? 'Рабочий с закрытым временем' : 'Рабочий день');
-  const primaryAction = !state.weekly?.enabled
-    ? '<button class="secondary-button" type="button" data-monthly-schedule-action="weekly">Изменить обычную неделю</button>'
-    : state.fullDayOff
-      ? '<button class="secondary-button" type="button" data-monthly-schedule-action="open">Открыть по обычному графику</button>'
-      : '<button class="secondary-button" type="button" data-monthly-schedule-action="close">Закрыть день</button>';
-  const partialAction = state.weekly?.enabled && !state.fullDayOff ? '<button type="button" data-monthly-schedule-action="partial">Закрыть часть дня</button>' : '';
-  const restoreAction = exceptions.length ? '<button type="button" data-monthly-schedule-action="restore">Вернуть обычный график</button>' : '';
-  holder.hidden = false;
-  holder.innerHTML = `<div class="monthly-schedule-details-head"><div><small>Выбранная дата</small><strong>${escapeHtml(date.toLocaleDateString('ru-RU', { weekday:'long', day:'numeric', month:'long' }))}</strong></div><span>${escapeHtml(status)}</span></div><dl><div><dt>По неделе</dt><dd>${escapeHtml(weeklyHours)}</dd></div><div><dt>Закрыто частично</dt><dd>${escapeHtml(partialText)}</dd></div><div><dt>Записей</dt><dd>${bookingCount}</dd></div></dl>${bookingCount ? '<p>Записи сохранятся. Изменится только доступность для новых клиентов.</p>' : ''}<div class="monthly-schedule-details-actions">${primaryAction}${partialAction}${restoreAction}</div>`;
+function renderMonthlyScheduleDetails(){const a=$('#monthlyScheduleDetails');if(!a)return;const b=selectedMonthlyScheduleDate;
+if(!b||!b.startsWith(`${monthlyScheduleMonth}-`)||b<businessTodayIso()){a.hidden=true;a.innerHTML='';return;}const c=scheduleStateForDate(b);
+const d=parseLocalIsoDate(b);const e=daysOff.filter(f=>f.off_date===b&&!f.all_day);const bookingCount = allBookings.filter(f=>f.booking_date===b&&f.status!=='cancelled').length;
+const g=c.weekly?.enabled?`${shortTime(c.weekly.start_time,'10:00')}–${shortTime(c.weekly.end_time,'20:00')}`:'выходной';
+const h=e.length?e.map(f=>`${shortTime(f.start_time,'')}–${shortTime(f.end_time,'')}`).join(', '):'нет';const i=scheduleEmptyDayLabel(b,e.length?'Рабочий с закрытым временем':'Рабочий день');
+const j=!c.weekly?.enabled?'<button class="secondary-button" type="button" data-monthly-schedule-action="weekly">Изменить обычную неделю</button>':c.fullDayOff?'<button class="secondary-button" type="button" data-monthly-schedule-action="open">Открыть по обычному графику</button>':'<button class="secondary-button" type="button" data-monthly-schedule-action="close">Закрыть день</button>';
+const k=c.weekly?.enabled&&!c.fullDayOff?'<button type="button" data-monthly-schedule-action="partial">Закрыть часть дня</button>':'';
+const l=e.length?'<button type="button" data-monthly-schedule-action="restore">Вернуть обычный график</button>':'';
+a.hidden=false;a.innerHTML=`<div class="monthly-schedule-details-head"><div><small>Выбранная дата</small><strong>${escapeHtml(d.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'}))}</strong></div><span>${escapeHtml(i)}</span></div><dl><div><dt>По неделе</dt><dd>${escapeHtml(g)}</dd></div><div><dt>Закрыто частично</dt><dd>${escapeHtml(h)}</dd></div><div><dt>Записей</dt><dd>${bookingCount}</dd></div></dl>${bookingCount?'<p>Записи сохранятся. Изменится только доступность для новых клиентов.</p>':''}<div class="monthly-schedule-details-actions">${j}${k}${l}</div>`;
 }
-function renderMonthlySchedule() {
-  const grid = $('#monthlyScheduleGrid');
-  const input = $('#monthlyScheduleMonth');
-  if (!grid || !input) return;
-  monthlyScheduleMonth = normalizeScheduleMonth(monthlyScheduleMonth);
-  input.value = monthlyScheduleMonth;
-  if (!scheduleRows.length) {
-    grid.innerHTML = '<div class="provider-empty compact-empty"><strong>Загружаем график…</strong></div>';
-    $('#monthlyScheduleDetails').hidden = true;
-    return;
-  }
-  const [year, month] = monthlyScheduleMonth.split('-').map(Number);
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const leading = (new Date(year, month - 1, 1, 12).getDay() + 6) % 7;
-  const today = businessTodayIso();
-  const leadingMarkup = Array.from({ length:leading }, () => '<span class="monthly-schedule-blank" aria-hidden="true"></span>').join('');
-  grid.innerHTML = leadingMarkup + Array.from({ length:daysInMonth }, (_, index) => {
-    const day = index + 1;
-    const dateIso = `${monthlyScheduleMonth}-${String(day).padStart(2, '0')}`;
-    const date = new Date(year, month - 1, day, 12);
-    const state = scheduleStateForDate(dateIso);
-    const past = dateIso < today;
-    const weeklyClosed = !state.weekly?.enabled;
-    const status = scheduleEmptyDayLabel(dateIso, state.partialDayOff ? 'Частично' : 'Рабочий');
-    const className = weeklyClosed ? 'is-weekly-closed' : state.fullDayOff ? 'is-closed' : 'is-working';
-    const action = weeklyClosed ? 'Сначала включите этот день недели в обычном графике' : state.fullDayOff ? 'Открыть день' : 'Закрыть день';
-    const label = `${date.toLocaleDateString('ru-RU', { weekday:'long', day:'numeric', month:'long', year:'numeric' })}. ${status}. ${action}`;
-    const selected = selectedMonthlyScheduleDate === dateIso;
-    return `<button class="monthly-schedule-day ${className}${past ? ' is-past' : ''}${selected ? ' is-selected' : ''}" type="button" data-monthly-schedule-date="${dateIso}" aria-label="${escapeHtml(label)}" aria-pressed="${selected}" ${past ? 'disabled' : ''}><strong>${day}</strong><i aria-hidden="true"></i><span class="sr-only">${status}</span></button>`;
-  }).join('');
-  renderMonthlyScheduleDetails();
+function renderMonthlySchedule(){const a=$('#monthlyScheduleGrid');const b=$('#monthlyScheduleMonth');if(!a||!b)return;
+monthlyScheduleMonth=normalizeScheduleMonth(monthlyScheduleMonth);b.value=monthlyScheduleMonth;if(!scheduleRows.length){a.innerHTML='<div class="provider-empty compact-empty"><strong>Загружаем график…</strong></div>';
+$('#monthlyScheduleDetails').hidden=true;return;}const[c,d]=monthlyScheduleMonth.split('-').map(Number);const e=new Date(c,d,0).getDate();
+const f=(new Date(c,d-1,1,12).getDay()+6)%7;const g=businessTodayIso();if($('#dayOffDate').min!==g)$('#dayOffDate').min=g;
+if(b.min!==g.slice(0,7))b.min=g.slice(0,7);const h=Array.from({length:f},()=>'<span class="monthly-schedule-blank" aria-hidden="true"></span>').join('');
+a.innerHTML=h+Array.from({length:e},(_,i)=>{const day=i+1;const j=`${monthlyScheduleMonth}-${String(day).padStart(2,'0')}`;
+const k=new Date(c,d-1,day,12);const l=scheduleStateForDate(j);const m=j<g;const n=!l.weekly?.enabled;const status=scheduleEmptyDayLabel(j,l.partialDayOff?'Частично':'Рабочий');
+const o=n?'is-weekly-closed':l.fullDayOff?'is-closed':'is-working';const p=m?'Прошедшая дата':'Показать сведения о дате';
+const q=`${k.toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).replace(/\.$/,'')}. ${status}. ${p}`;
+const r=selectedMonthlyScheduleDate===j;return`<button class="monthly-schedule-day ${o}${m?' is-past':''}${r?' is-selected':''}" type="button" data-monthly-schedule-date="${j}" aria-label="${escapeHtml(q)}" aria-pressed="${r}" ${m?'disabled':''}><strong>${day}</strong><i aria-hidden="true"></i><span class="sr-only">${status}</span></button>`;}).join('');
+renderMonthlyScheduleDetails();
 }
-async function toggleMonthlyScheduleDay(dateIso, button) {
-if (!requireWrites()) return;
-if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
-const userId = currentUser?.id;
-const generation = sessionGeneration;
-if (!userId) return;
-const state = scheduleStateForDate(dateIso);
-if (!state.weekly?.enabled) {
-notify(`Сначала включите ${weekdayNames[Number(state.weekly?.weekday || 1) - 1] || 'этот день'} в обычной неделе`);
-return;
-  }
-const status = $('#monthlyScheduleStatus');
-button.disabled = true;
-if (status) status.textContent = state.fullDayOff ? 'Открываем день…' : 'Закрываем день…';
-const request = state.fullDayOff
-? db.from('provider_days_off').delete().eq('id', state.fullDayOff.id).eq('performer_id', userId)
-: db.from('provider_days_off').insert({ performer_id:userId, off_date:dateIso, all_day:true, start_time:null, end_time:null, note:'Месячный график' });
-const { error } = await request;
-if (!sessionIsCurrent(userId, generation)) return;
-if (error) {
-button.disabled = false;
-if (status) status.textContent = 'Не удалось изменить день. Попробуйте ещё раз.';
-return;
-  }
-await loadDaysOff();
-if (!sessionIsCurrent(userId, generation)) return;
-renderBookings();
-freeSlotsController.refresh();
-if (status) status.textContent = state.fullDayOff ? 'День снова открыт для записи.' : 'День закрыт.';
+async function toggleMonthlyScheduleDay(a,b,c=false){if(!requireWrites()||!/^\d{4}-\d{2}-\d{2}$/.test(String(a||''))||a<businessTodayIso())return;
+const d=currentUser?.id;const e=sessionGeneration;if(!d||a!==selectedMonthlyScheduleDate)return;const f=$('#monthlyScheduleStatus');
+const current=()=>sessionIsCurrent(d,e);const g=h=>{if(current()&&selectedMonthlyScheduleDate===a&&f)f.textContent=h;};
+const i=toggleMonthlyScheduleDay;if(i.pending?.generation!==e||i.pending.userId!==d){i.pending={userId:d,generation:e,dates:new Map()};}const j=i.pending.dates;
+const previous=j.get(a);if(previous?.busy)return;const k=()=>daysOff.filter(l=>l.off_date===a);const m=k();const n=m.filter(l=>l.all_day);
+const o=scheduleStateForDate(a);const p=b.dataset?.monthlyScheduleAction;if(!previous){if(!c&&!o.weekly?.enabled){notify('Сначала включите этот день в обычной неделе');
+return;}if(!c&&n.length>1){g('На дату есть несколько полных закрытий. Проверьте их в списке исключений.');return;}if(!c&&(Boolean(o.fullDayOff)!==Boolean(n.length)||(o.fullDayOff?.id&&o.fullDayOff.id!==n[0]?.id)||(p&&p!==(n.length?'open':'close')))){globalThis.providerDayRuntime?.invalidate();
+g('Сведения о дате расходятся. Обновите график перед изменением.');return;}if(c&&!m.length){g('Для этой даты больше нет исключений.');
+return;}}const action=previous?.action||(c?'restore':n.length?'open':'close');const ids=previous?.ids||(c?m:n).map(l=>l.id);
+if(ids.some(q=>!q)){g('Состав исключений не подтверждён. Обновите данные.');return;}const intent={action,ids,busy:true};
+j.set(a,intent);b.disabled=true;g(previous?'Проверяем результат…':action==='restore'?'Возвращаем обычный график…':action==='open'?'Открываем день…':'Закрываем день…');
+try{if(!previous){try{if(action==='close'){await db.from('provider_days_off').insert({performer_id:d,off_date:a,all_day:true,start_time:null,end_time:null,note:'Месячный график'});}else if(action==='open'){await db.from('provider_days_off').delete().eq('id',ids[0]).eq('performer_id',d).eq('off_date',a);}else{await db.from('provider_days_off').delete().eq('performer_id',d).eq('off_date',a).in('id',ids);}}catch{}}if(!current())return;
+globalThis.providerDayRuntime?.invalidate();const r=await loadDaysOff();if(!current())return;if(!r?.ok||r.cached||r.skipped){g('Результат не подтверждён. Повторное нажатие только обновит данные.');
+return;}const s=k();const t=s.filter(l=>l.all_day);const u=ids.every(q=>!s.some(l=>l.id===q));j.delete(a);renderBookings();
+freeSlotsController.refresh();if(action==='restore'){g(!u?'Не все исключения сняты. Проверьте список.':s.length?'На дату остались другие исключения. Проверьте список.':'Обычный график восстановлен.');}else if(action==='open'){g(u&&!t.length?'Полное закрытие снято.':'Дата по-прежнему закрыта. Проверьте список.');}else{g(t.length?'День закрыт.':'Закрытие не подтверждено. Проверьте список.');}}catch{g('Не удалось проверить результат. Обновите исключения.');}finally{intent.busy=false;
+if(current())b.disabled=false;}
 }
-
-async function restoreMonthlyScheduleDate(dateIso, button) {
-if (!requireWrites()) return;
-if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '')) || dateIso < businessTodayIso()) return;
-const userId = currentUser?.id;
-const generation = sessionGeneration;
-if (!userId) return;
-const status = $('#monthlyScheduleStatus');
-button.disabled = true;
-if (status) status.textContent = 'Возвращаем обычный график…';
-const { error } = await db.from('provider_days_off').delete().eq('performer_id', userId).eq('off_date', dateIso);
-if (!sessionIsCurrent(userId, generation)) return;
-if (error) {
-button.disabled = false;
-if (status) status.textContent = 'Не удалось вернуть обычный график. Попробуйте ещё раз.';
-return;
-  }
-await loadDaysOff();
-if (!sessionIsCurrent(userId, generation)) return;
-renderBookings();
-freeSlotsController.refresh();
-if (status) status.textContent = 'Обычный график восстановлен.';
+async function restoreMonthlyScheduleDate(a,b){return toggleMonthlyScheduleDay(a,b,true);
 }
-
-function renderSchedule() {
-  const holder = $('#weeklySchedule');
-  holder.innerHTML = scheduleRows.map(row => {
-    const enabled = Boolean(row.enabled);
-    const hasBreak = Boolean(row.break_start && row.break_end);
-    return `<article class="schedule-day ${enabled ? '' : 'disabled'}" data-schedule-day="${row.weekday}">
-      <label class="day-toggle"><input type="checkbox" data-schedule-enabled ${enabled ? 'checked' : ''}><span></span><strong>${weekdayNames[row.weekday - 1]}</strong></label>
-      <div class="day-hours"><label>С<input type="time" data-schedule-start value="${shortTime(row.start_time, '10:00')}" ${enabled ? '' : 'disabled'}></label><label>До<input type="time" data-schedule-end value="${shortTime(row.end_time, '20:00')}" ${enabled ? '' : 'disabled'}></label></div>
-      <label class="break-toggle"><input type="checkbox" data-schedule-break ${hasBreak ? 'checked' : ''} ${enabled ? '' : 'disabled'}><span>Перерыв</span></label>
-      <div class="break-hours" ${hasBreak && enabled ? '' : 'hidden'}><input type="time" data-break-start value="${shortTime(row.break_start, '13:00')}"><span>—</span><input type="time" data-break-end value="${shortTime(row.break_end, '14:00')}"></div>
-      <small class="day-off-label" ${enabled ? 'hidden' : ''}>Выходной</small>
-    </article>`;
-  }).join('');
-  syncScheduleQuickControls();
-  updateWeeklyScheduleSummary(scheduleRows);
-  updateScheduleSaveState();
-  renderMonthlySchedule();
-  refreshSettingsQuickStart();
+function renderSchedule(){const a=$('#weeklySchedule');const b=scheduleRows.length&&scheduleRows.length<7?defaultScheduleRows(currentUser.id).map(c=>scheduleRows.find(d=>Number(d.weekday)===c.weekday)||{...c,enabled:false}):scheduleRows;
+a.innerHTML=b.map(d=>{const e=Boolean(d.enabled);const f=Boolean(d.break_start&&d.break_end);return`<article class="schedule-day ${e?'':'disabled'}" data-schedule-day="${d.weekday}">
+      <label class="day-toggle"><input type="checkbox" data-schedule-enabled ${e?'checked':''}><span></span><strong>${weekdayNames[d.weekday-1]}</strong></label>
+      <div class="day-hours"><label>С<input type="time" data-schedule-start value="${shortTime(d.start_time,'10:00')}" ${e?'':'disabled'}></label><label>До<input type="time" data-schedule-end value="${shortTime(d.end_time,'20:00')}" ${e?'':'disabled'}></label></div>
+      <label class="break-toggle"><input type="checkbox" data-schedule-break ${f?'checked':''} ${e?'':'disabled'}><span>Перерыв</span></label>
+      <div class="break-hours" ${f&&e?'':'hidden'}><input type="time" data-break-start aria-label="Начало перерыва, ${weekdayNames[d.weekday-1]}" value="${shortTime(d.break_start,'13:00')}"><span>—</span><input type="time" data-break-end aria-label="Конец перерыва, ${weekdayNames[d.weekday-1]}" value="${shortTime(d.break_end,'14:00')}"></div>
+      <small class="day-off-label" ${e?'hidden':''}>Выходной</small>
+    </article>`;}).join('');
+if($('#scheduleQuickStatus')?.dataset.state!=='pending')syncScheduleQuickControls();updateWeeklyScheduleSummary(scheduleRows);
+updateScheduleSaveState();renderMonthlySchedule();refreshSettingsQuickStart();
 }
-
-async function loadSchedule() {
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  if (!userId) return { ok: false };
-  if (scheduleDirty && writesAllowed) return { ok: true, skipped: true };
-  const { data, error } = await db.from('provider_schedule').select('*').eq('performer_id', userId).order('weekday');
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-  if (error) {
-    const cached = await readProviderCache('schedule', userId);
-    if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-    if (cached?.data?.length) {
-      scheduleRows = cached.data;
-      $('#slotInterval').value = String(scheduleRows[0]?.slot_interval_minutes || 5);
-      syncSlotIntervalOptions();
-      renderSchedule();
-      renderBookings();
-      return { ok: false, cached: true, savedAt: cached.savedAt, failure:providerCoreReadFailure(error) };
-    }
-    $('#weeklySchedule').innerHTML = '<div class="provider-empty"><strong>Расписание пока недоступно</strong><small>Соединение с сервером не установлено. Изменения не выполнялись.</small></div>';
-    return { ok: false, failure:providerCoreReadFailure(error) };
-  }
-  scheduleRows = data?.length ? data : defaultScheduleRows(userId);
-  await saveProviderCache('schedule', scheduleRows, userId);
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-  $('#slotInterval').value = String(scheduleRows[0]?.slot_interval_minutes || 5);
-  syncSlotIntervalOptions();
-  renderSchedule();
-  renderBookings();
-  return { ok: true };
+async function loadSchedule(){const a=currentUser?.id;const b=sessionGeneration;if(!a)return{ok:false};const c=scheduleRows;
+const keepDraft=()=>scheduleDirty||c!==scheduleRows;if(scheduleDirty&&writesAllowed)return{ok:true,skipped:true};
+const{data:d,error:e}=await db.from('provider_schedule').select('*').eq('performer_id',a).order('weekday');if(!sessionIsCurrent(a,b))return{ok:false,stale:true};
+if(e){const f=await readProviderCache('schedule',a);if(!sessionIsCurrent(a,b))return{ok:false,stale:true};if(keepDraft())return{ok:false,skipped:true,failure:providerCoreReadFailure(e)};
+if(f?.data?.length){scheduleRows=f.data;$('#slotInterval').value=String(scheduleRows[0]?.slot_interval_minutes||5);
+syncSlotIntervalOptions();renderSchedule();renderBookings();return{ok:false,cached:true,savedAt:f.savedAt,failure:providerCoreReadFailure(e)};}$('#weeklySchedule').innerHTML='<div class="provider-empty"><strong>Расписание пока недоступно</strong><small>Соединение с сервером не установлено. Изменения не выполнялись.</small></div>';
+return{ok:false,failure:providerCoreReadFailure(e)};}if(keepDraft())return{ok:true,skipped:true};const g=d?.length?d:defaultScheduleRows(a);
+await saveProviderCache('schedule',g,a);if(!sessionIsCurrent(a,b))return{ok:false,stale:true};if(keepDraft())return{ok:true,skipped:true};
+scheduleRows=g;const h=$('#scheduleQuickStatus');const i=h.dataset.state==='pending';if(!i)h.textContent=d?.length?'':'Это начальный шаблон. Примените часы и сохраните неделю, чтобы открыть запись.';
+if(!i){if(!d?.length)h.dataset.state='initial';else delete h.dataset.state;}$('#slotInterval').value=String(scheduleRows[0]?.slot_interval_minutes||5);
+syncSlotIntervalOptions();renderSchedule();renderBookings();return{ok:true};
 }
-
-async function saveSchedule() {
-if (!requireWrites()) return;
-const userId = currentUser.id;
-const generation = sessionGeneration;
-clearFormError('#scheduleError');
-const rows = scheduleRowsFromForm().map(row => ({ ...row, performer_id:userId }));
-const invalid = rows.find(row => row.enabled && (row.end_time <= row.start_time || (row.break_start && (row.break_end <= row.break_start || row.break_start < row.start_time || row.break_end > row.end_time))));
-if (invalid) { $('#scheduleWeekEditor').open = true; $('#weeklyScheduleDetails').open = true; setScheduleSaveError('Проверьте расписание'); showFormError('#scheduleError', 'Проверьте рабочие часы и время перерыва.'); return; }
-const button = $('#saveSchedule');
-button.dataset.operationDisabled = 'true';
-button.textContent = 'Проверяем…';
-updateScheduleSaveState();
-const { data: serverSchedule, error: checkError } = await db.from('provider_schedule').select('*').eq('performer_id', userId).order('weekday');
-if (!sessionIsCurrent(userId, generation)) return;
-if (checkError) {
-delete button.dataset.operationDisabled;
-button.textContent = 'Сохранить';
-updateScheduleSaveState();
-setScheduleSaveError();
-showFormError('#scheduleError', 'Не удалось проверить актуальность расписания. Изменения не сохранены.');
-return;
-  }
-const serverRows = serverSchedule?.length ? serverSchedule : defaultScheduleRows(userId);
-if (JSON.stringify(comparableSchedule(serverRows)) !== JSON.stringify(comparableSchedule(scheduleRows))) {
-delete button.dataset.operationDisabled;
-button.textContent = 'Сохранить';
-updateScheduleSaveState();
-setScheduleSaveError('Изменено на другом устройстве');
-showFormError('#scheduleError', 'Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
-return;
-  }
-button.textContent = 'Сохраняем…';
-const { error } = await db.from('provider_schedule').upsert(rows, { onConflict: 'performer_id,weekday' });
-if (!sessionIsCurrent(userId, generation)) return;
-delete button.dataset.operationDisabled;
-button.textContent = 'Сохранить';
-if (error) { updateScheduleSaveState(); setScheduleSaveError(); showFormError('#scheduleError', 'Не удалось сохранить расписание.'); return; }
-scheduleRows = rows;
-setScheduleDirty(false);
-await saveProviderCache('schedule', scheduleRows, userId);
-if (!sessionIsCurrent(userId, generation)) return;
-const quickStatus = $('#scheduleQuickStatus');
-if (quickStatus) {
-quickStatus.textContent = 'Расписание сохранено.';
-quickStatus.dataset.state = 'saved';
-  }
-renderMonthlySchedule();
-if (!sessionIsCurrent(userId, generation)) return;
-notify('Расписание сохранено');
+async function saveSchedule(){if(!requireWrites()||$('#saveSchedule').dataset.operationDisabled==='true')return;const a=currentUser.id;
+const b=sessionGeneration;clearFormError('#scheduleError');const c=scheduleRowsFromForm().map(d=>({...d,performer_id:a}));
+const e=c.length!==7||c.some(d=>!d.start_time||!d.end_time||d.end_time<=d.start_time||((d.break_start!=null||d.break_end!=null)&&(!d.break_start||!d.break_end||d.break_end<=d.break_start||d.break_start<d.start_time||d.break_end>d.end_time)));
+if(e){$('#scheduleWeekEditor').open=true;$('#weeklyScheduleDetails').open=true;setScheduleSaveError('Проверьте расписание');
+showFormError('#scheduleError','Проверьте рабочие часы и время перерыва.');return;}const f=$('#saveSchedule');f.dataset.operationDisabled='true';
+f.textContent='Проверяем…';updateScheduleSaveState();const persist=async()=>{if(!sessionIsCurrent(a,b))return;const{data:g,error:h}=await db.from('provider_schedule').select('*').eq('performer_id',a).order('weekday');
+if(!sessionIsCurrent(a,b))return;if(h){delete f.dataset.operationDisabled;f.textContent='Сохранить';updateScheduleSaveState();
+setScheduleSaveError();showFormError('#scheduleError','Не удалось проверить актуальность расписания. Изменения не сохранены.');
+return;}const i=g?.length?g:defaultScheduleRows(a);const alreadySaved=g?.length===7&&JSON.stringify(comparableSchedule(i))===JSON.stringify(comparableSchedule(c));
+if(!alreadySaved&&JSON.stringify(comparableSchedule(i))!==JSON.stringify(comparableSchedule(scheduleRows))){delete f.dataset.operationDisabled;
+f.textContent='Сохранить';updateScheduleSaveState();setScheduleSaveError('Изменено на другом устройстве');showFormError('#scheduleError','Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
+return;}f.textContent='Сохраняем…';updateScheduleSaveState();if(!requireWrites()){delete f.dataset.operationDisabled;
+f.textContent='Сохранить';updateScheduleSaveState();return;}const{error:j}=alreadySaved?{error:null}:await db.from('provider_schedule').upsert(c,{onConflict:'performer_id,weekday'});
+if(!sessionIsCurrent(a,b))return;delete f.dataset.operationDisabled;f.textContent='Сохранить';if(j){updateScheduleSaveState();
+setScheduleSaveError();showFormError('#scheduleError','Не удалось сохранить расписание.');return;}scheduleRows=c;
+const newer=JSON.stringify(comparableSchedule(scheduleRowsFromForm()))!==JSON.stringify(comparableSchedule(c));setScheduleDirty(newer);
+await saveProviderCache('schedule',scheduleRows,a);if(!sessionIsCurrent(a,b))return;const k=$('#scheduleQuickStatus');
+const l=['pending','error'].includes(k?.dataset.state);if(k&&!l){k.textContent=scheduleDirty?'Новые изменения ещё не сохранены.':'Расписание сохранено.';
+k.dataset.state=scheduleDirty?'ready':'saved';}renderMonthlySchedule();notify(scheduleDirty?'Предыдущая версия сохранена. Есть новые изменения.':l?'Неделя сохранена без неприменённого шаблона.':'Расписание сохранено');};
+try{if(!globalThis.navigator?.locks?.request)return await persist();return await navigator.locks.request('provider-schedule:'+a,persist);}catch{if(!sessionIsCurrent(a,b))return;
+delete f.dataset.operationDisabled;f.textContent='Сохранить';updateScheduleSaveState();setScheduleSaveError('Не удалось подтвердить сохранение');}
 }
-
-function renderDaysOff() {
-  const holder = $('#daysOffList');
-  const summary = $('#dateExceptionsSummary');
-  if (summary) {
-    const count = daysOff.length;
-    summary.textContent = count ? `${count} ${count % 10 === 1 && count % 100 !== 11 ? 'изменение' : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? 'изменения' : 'изменений'}` : 'Исключений нет';
-  }
-  if (!daysOff.length) {
-    holder.innerHTML = `<div class="days-off-empty"><span>${uiIcon('check')}</span><div><strong>Исключений нет</strong><small>Онлайн-запись работает по обычному расписанию.</small></div></div>`;
-    renderMonthlySchedule();
-    return;
-  }
-  holder.innerHTML = daysOff.map(item => {
-    const date = new Date(`${item.off_date}T12:00:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', weekday: 'short' });
-    const period = item.all_day ? 'Весь день' : `${shortTime(item.start_time, '')}–${shortTime(item.end_time, '')}`;
-    return `<article class="day-off-item"><div><strong>${date}</strong><span>${period}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</span></div><button type="button" data-delete-day-off="${item.id}" aria-label="Удалить исключение">${uiIcon('trash')}</button></article>`;
-  }).join('');
-  renderMonthlySchedule();
+function renderDaysOff(){const a=$('#daysOffList');const summary=$('#dateExceptionsSummary');if(summary){const count=daysOff.length;
+summary.textContent = count ?`${count} ${count%10===1&&count%100!==11?'изменение':count%10>=2&&count%10<=4&&(count%100<12||count%100>14)?'изменения':'изменений'}`:'Исключений нет';}if(!daysOff.length){a.innerHTML=`<div class="days-off-empty"><span>${uiIcon('check')}</span><div><strong>Исключений нет</strong><small>Онлайн-запись работает по обычному расписанию.</small></div></div>`;
+renderMonthlySchedule();return;}const b=JSON.stringify(daysOff);if(a.querySelectorAll('.day-off-item').length===daysOff.length&&renderDaysOff.signature===b){renderMonthlySchedule();
+return;}const c=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',weekday:'short'});const d=daysOff.map(e=>{const f=c.format(new Date(e.off_date+'T12:00:00'));
+const g=e.all_day?'Весь день':`${shortTime(e.start_time,'')}–${shortTime(e.end_time,'')}`;return`<article class="day-off-item"><div><strong>${f}</strong><span>${g}${e.note?` · ${escapeHtml(e.note)}`:''}</span></div><button type="button" data-delete-day-off="${e.id}" aria-label="Удалить исключение">${uiIcon('trash')}</button></article>`;});
+const h=[];if(d.length>100){for(let i=0;i<d.length;i+=20){h.push('<div class=\"schedule-exceptions-group\">'+d.slice(i,i+20).join('')+'</div>');}}a.innerHTML=(h.length?h:d).join('');
+renderDaysOff.signature=b;renderMonthlySchedule();
 }
-
-async function loadDaysOff() {
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  if (!userId) return { ok: false };
-  const { data, error } = await db.from('provider_days_off').select('*').eq('performer_id', userId).gte('off_date', businessTodayIso()).order('off_date');
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-  if (error) {
-    const cached = await readProviderCache('days-off', userId);
-    if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-    if (cached?.data) {
-      daysOff = cached.data;
-      renderDaysOff();
-      renderBookings();
-      return { ok: false, cached: true, savedAt: cached.savedAt, failure:providerCoreReadFailure(error) };
-    }
-    $('#daysOffList').innerHTML = '<div class="provider-empty compact-empty">Не удалось загрузить исключения.</div>';
-    const summary = $('#dateExceptionsSummary');
-    if (summary) summary.textContent = 'Не удалось загрузить';
-    return { ok: false, failure:providerCoreReadFailure(error) };
-  }
-  daysOff = data || [];
-  await saveProviderCache('days-off', daysOff, userId);
-  if (!sessionIsCurrent(userId, generation)) return { ok: false, stale: true };
-  renderDaysOff();
-  renderBookings();
-  return { ok: true };
+async function loadDaysOff(){const a=currentUser?.id;const b=sessionGeneration;if(!a)return{ok:false};const c=businessTodayIso();
+const d=[];let e;const f=new Set();let g;for(;;){const{data:h,error:i,count:j}=await db.from('provider_days_off').select('*',{count:'exact'}).eq('performer_id',a).gte('off_date',c).order('off_date').order('id').range(d.length,d.length+999);
+if(!sessionIsCurrent(a,b))return{ok:false,stale:true};g??=j;if(i||g!==j||!Array.isArray(h)||!Number.isInteger(j)||(!h.length&&d.length<j)){e=i||{message:'incomplete_days_off'};
+break;}for(const k of h)f.add(k.id);d.push(...h);if(f.size!==d.length||d.length>j){e={message:'unstable_days_off'};
+break;}if(d.length===j)break;}if(!sessionIsCurrent(a,b))return{ok:false,stale:true};if(e){const l=await readProviderCache('days-off',a);
+if(!sessionIsCurrent(a,b))return{ok:false,stale:true};if(l?.data){daysOff=l.data;renderDaysOff();$('#dateExceptionsSummary').textContent+=' · из кеша';
+if(!daysOff.length)$('#daysOffList').textContent='Нет актуальных данных об исключениях.';renderBookings();return{ok:false,cached:true,savedAt:l.savedAt,failure:providerCoreReadFailure(e)};}$('#daysOffList').innerHTML='<div class="provider-empty compact-empty">Не удалось загрузить исключения.</div>';
+const m=$('#dateExceptionsSummary');if(m)m.textContent='Не удалось загрузить';return{ok:false,failure:providerCoreReadFailure(e)};}daysOff=d||[];
+await saveProviderCache('days-off',daysOff,a);if(!sessionIsCurrent(a,b))return{ok:false,stale:true};renderDaysOff();
+renderBookings();return{ok:true};
 }
-
-async function addDayOff(event) {
-event.preventDefault();
-if (!requireWrites()) return;
-const userId = currentUser?.id, generation = sessionGeneration;
-if (!userId) return;
-clearFormError('#dayOffError');
-const allDay = $('#dayOffAllDay').checked;
-const date = $('#dayOffDate').value;
-const start = $('#dayOffStart').value;
-const end = $('#dayOffEnd').value;
-if (!date || (!allDay && (!start || !end || end <= start))) { showFormError('#dayOffError', 'Укажите корректную дату и время.'); return; }
-const button = event.submitter;
-button.disabled = true;
-const { error } = await db.from('provider_days_off').insert({ performer_id: userId, off_date: date, all_day: allDay, start_time: allDay ? null : start, end_time: allDay ? null : end, note: $('#dayOffNote').value.trim() });
-if (!sessionIsCurrent(userId, generation)) return;
-button.disabled = false;
-if (error) { showFormError('#dayOffError', 'Не удалось закрыть выбранное время.'); return; }
-event.target.reset();
-$('#dayOffAllDay').checked = true;
-$('#dayOffTime').hidden = true;
-$('#dayOffDate').min = businessTodayIso();
-$('#dayOffEditor').hidden = true;
-notify('Исключение добавлено');
-await refreshAfterWrite();
+async function addDayOff(a){a.preventDefault();if(!requireWrites())return;const b=currentUser?.id,c=sessionGeneration;
+if(!b)return;clearFormError('#dayOffError');const d=a.target;const e=a.submitter||d.querySelector('button[type="submit"]');
+if(e.disabled)return;const f=$('#dayOffEditor');const g=f.dataset.revision;const h=$('#dayOffAllDay').checked;const i=$('#dayOffDate').value;
+const j=$('#dayOffStart').value;const k=$('#dayOffEnd').value;const l=$('#dayOffNote').value;const sameDraft=()=>f.dataset.revision===g&&!f.hidden&&$('#dayOffDate').value===i&&$('#dayOffAllDay').checked===h&&$('#dayOffStart').value===j&&$('#dayOffEnd').value===k&&$('#dayOffNote').value===l;
+if(!i||i<businessTodayIso()||(!h&&(!j||!k||k<=j))){showFormError('#dayOffError','Укажите корректную дату и время.');
+return;}const m={performer_id:b,off_date:i,all_day:h,start_time:h?null:j,end_time:h?null:k,note:l.trim()};const n=o=>o.off_date===i&&o.all_day===h&&(h||(shortTime(o.start_time)===j&&shortTime(o.end_time)===k))&&(o.note||'')===m.note;
+const current=()=>sessionIsCurrent(b,c);e.disabled=true;try{let verified=false;if(e.dataset.verifyDate===String(c)){const p=await loadDaysOff();
+if(!current()||!sameDraft())return;if(!p?.ok||p.cached||p.skipped){showFormError('#dayOffError','Сначала обновите исключения. Повторная отправка остановлена.');
+return;}verified=daysOff.some(n);}if(!verified){if(!current()||!sameDraft()||!requireWrites())return;if(i<businessTodayIso()){$('#dayOffDate').min=businessTodayIso();
+showFormError('#dayOffError','Дата уже прошла. Выберите другую дату.');return;}let q;try{q=await db.from('provider_days_off').insert(m);}catch{q=null;}if(!current())return;
+if(!q||q.error){e.dataset.verifyDate=String(c);if(sameDraft())showFormError('#dayOffError','Не удалось подтвердить закрытие. Перед повтором проверим исключения.');
+else notify('Не удалось подтвердить предыдущее закрытие. Проверьте список исключений.');return;}}delete e.dataset.verifyDate;
+if(sameDraft()){d.reset();$('#dayOffAllDay').checked=true;$('#dayOffTime').hidden=true;$('#dayOffDate').min=businessTodayIso();
+f.hidden=true;notify('Исключение добавлено');}else{notify('Предыдущее закрытие подтверждено. Новый ввод сохранён в форме.');}await refreshAfterWrite();}finally{if(current()){e.disabled=!writesAllowed;
+if(!writesAllowed)e.dataset.reliabilityDisabled='true';else delete e.dataset.reliabilityDisabled;}}
 }
 
 function portfolioPhoto(item, type) { return (item.photos || []).find(photo => photo.photo_type === type); }
@@ -19650,6 +19405,7 @@ function prepareOrganizationFeatures(organization) {
     if (allowed && !definition.get()) section.dataset.lazyOrganizationFeature = 'true';
     else delete section.dataset.lazyOrganizationFeature;
     if (!allowed) section.hidden = true;
+    else if ((sectionId === 'commercePanel' || sectionId === 'loyaltyPanel') && definition.get()) section.hidden = false;
   });
 }
 
@@ -19977,7 +19733,11 @@ const organizationController = window.MinutaOrganization.createController({
     loyaltyController?.setOrganization(organization);
     inventoryController?.setOrganization(organization);
     retentionController?.setOrganization(organization);
-    if (typeof commerceController !== 'undefined') commerceController?.setOrganization(organization);
+    if (typeof commerceController !== 'undefined' && commerceController) {
+      const salesOrganization = organization?.id && ['owner', 'admin'].includes(organization.current_role) ? organization : null;
+      // The controller renders its own unavailable state on a failed workspace read.
+      void commerceController.setOrganization(salesOrganization).catch(() => {});
+    }
     if (typeof financeController !== 'undefined') financeController?.setOrganization(organization);
     void orgPlanLicenseController?.setOrganization(organization);
     batchBookingsController.setOrganization(organization);
@@ -21055,6 +20815,16 @@ $$('[data-schedule-quick-day]').forEach(input => input.addEventListener('change'
 }));
 $('#scheduleQuickBreak').addEventListener('change', event => { $('#scheduleQuickBreakTimes').hidden = !event.target.checked; });
 $('#applyQuickSchedule').addEventListener('click', applyQuickSchedule);
+const quickSetup = $('.schedule-quick-setup');
+const markPendingTemplate = () => {
+  const hint = $('#scheduleQuickStatus');
+  hint.textContent = 'Шаблон ещё не применён. Нажмите «Применить часы», чтобы перенести его в неделю.';
+  hint.dataset.state = 'pending';
+};
+quickSetup.addEventListener('change', markPendingTemplate);
+quickSetup.addEventListener('click', event => {
+  if (event.target.closest('[data-schedule-quick-preset]')) markPendingTemplate();
+});
 $('#dayOffAllDay').addEventListener('change', event => { $('#dayOffTime').hidden = event.target.checked; });
 $('#monthlyScheduleMonth').min = businessTodayIso().slice(0, 7);
 $('#monthlyScheduleMonth').addEventListener('change', event => {
@@ -21080,50 +20850,21 @@ $('#monthlyScheduleGrid').addEventListener('click', event => {
   renderMonthlySchedule();
   $('#monthlyScheduleDetails').focus?.({ preventScroll:true });
 });
-$('#monthlyScheduleDetails').addEventListener('click', event => {
-  const button = event.target.closest('[data-monthly-schedule-action]');
-  if (!button || !selectedMonthlyScheduleDate) return;
-  if (button.dataset.monthlyScheduleAction === 'weekly') {
-    $('#scheduleWeekEditor').open = true;
-    $('#weeklyScheduleDetails').open = true;
-    $('.weekly-schedule-panel')?.scrollIntoView({ behavior:'smooth', block:'start' });
-    return;
-  }
-  if (button.dataset.monthlyScheduleAction === 'partial') {
-    $('#dayOffEditor').hidden = false;
-    $('#dayOffDate').value = selectedMonthlyScheduleDate;
-    $('#dayOffAllDay').checked = false;
-    $('#dayOffTime').hidden = false;
-    $('#dayOffEditor')?.scrollIntoView({ behavior:'smooth', block:'nearest' });
-    setTimeout(() => $('#dayOffStart').focus(), 350);
-    return;
-  }
-  if (button.dataset.monthlyScheduleAction === 'restore') {
-    void restoreMonthlyScheduleDate(selectedMonthlyScheduleDate, button);
-    return;
-  }
-  void toggleMonthlyScheduleDay(selectedMonthlyScheduleDate, button);
-});
-$('#closeDayOffEditor').addEventListener('click', () => {
-  $('#dayOffEditor').hidden = true;
-  clearFormError('#dayOffError');
-});
-$('#monthlyScheduleEditor').addEventListener('toggle', event => {
-  if (!event.currentTarget.open) $('#dayOffEditor').hidden = true;
-});
-$('#slotInterval').addEventListener('change', event => { syncSlotIntervalOptions(event.target.value); setScheduleDirty(true); renderMonthlySchedule(); });
-$('#dayOffDate').min = businessTodayIso();
-$('#weeklySchedule').addEventListener('change', event => {
-  const card = event.target.closest('[data-schedule-day]');
-  if (!card) return;
-  setScheduleDirty(true);
-  if (event.target.matches('[data-schedule-enabled]')) {
-    const enabled = event.target.checked;
-    syncScheduleDayCard(card, enabled);
-  }
-  if (event.target.matches('[data-schedule-break]')) card.querySelector('.break-hours').hidden = !event.target.checked;
-  renderMonthlySchedule();
-});
+$('#monthlyScheduleDetails').addEventListener('click',a=>{const b=a.target.closest('[data-monthly-schedule-action]');
+if(!b||!selectedMonthlyScheduleDate)return;if(b.dataset.monthlyScheduleAction==='weekly'){$('#scheduleWeekEditor').open=true;
+$('#weeklyScheduleDetails').open=true;$('.weekly-schedule-panel')?.scrollIntoView({behavior:'smooth',block:'start'});
+return;}if(b.dataset.monthlyScheduleAction==='partial'){$('#dayOffForm').reset();const c=$('#dayOffEditor');c.dataset.revision=String(Number(c.dataset.revision||0)+1);
+clearFormError('#dayOffError');$('#dayOffEditor').hidden = false;$('#dayOffDate').value=selectedMonthlyScheduleDate;
+$('#dayOffAllDay').checked=false;$('#dayOffTime').hidden=false;$('#dayOffEditor')?.scrollIntoView({behavior:'smooth',block:'nearest'});
+setTimeout(()=>$('#dayOffStart').focus(),350);return;}if(b.dataset.monthlyScheduleAction==='restore'){void restoreMonthlyScheduleDate(selectedMonthlyScheduleDate,b);
+return;}void toggleMonthlyScheduleDay(selectedMonthlyScheduleDate,b);});
+$('#closeDayOffEditor').addEventListener('click',()=>{$('#dayOffEditor').hidden = true;clearFormError('#dayOffError');});
+$('#monthlyScheduleEditor').addEventListener('toggle',a=>{if(!a.currentTarget.open)$('#dayOffEditor').hidden=true;});
+$('#slotInterval').addEventListener('change',a=>{syncSlotIntervalOptions(a.target.value);setScheduleDirty(true);renderMonthlySchedule();});
+$('#dayOffDate').min=businessTodayIso();
+$('#weeklySchedule').addEventListener('change',a=>{const b=a.target.closest('[data-schedule-day]');if(!b)return;setScheduleDirty(true);
+if(a.target.matches('[data-schedule-enabled]')){const c=a.target.checked;syncScheduleDayCard(b,c);}if(a.target.matches('[data-schedule-break]'))b.querySelector('.break-hours').hidden=!a.target.checked;
+renderMonthlySchedule();});
 $('#portfolioManageList').addEventListener('dragstart', event => {
   const card = event.target.closest('[data-portfolio-card]');
   if (!card || !requireWrites()) { event.preventDefault(); return; }
