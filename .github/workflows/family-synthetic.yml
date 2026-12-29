@@ -1,0 +1,26 @@
+name: Family synthetic checks
+on:
+  push:
+    branches: ['codex/family-bookings-1229']
+permissions:
+  contents: read
+jobs:
+  atomic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test in disposable local PostgreSQL
+        working-directory: minuta-online-booking/tests
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb family_v233_synthetic
+          tempdir=$(mktemp -d)
+          mkdir "$tempdir/tests" "$tempdir/recovery"
+          cp family-v233-isolated.sql "$tempdir/tests/"
+          cp ../supabase-migration-v233-family.sql "$tempdir/"
+          cp ../recovery/disable-family-v233.sql "$tempdir/recovery/"
+          sudo chown -R postgres:postgres "$tempdir"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d family_v233_synthetic -f "$tempdir/tests/family-v233-isolated.sql"

@@ -64,6 +64,7 @@ const ASSETS = [
   './provider-price-list.js?v=1196',
   './provider-connection-guidance.js?v=1036',
   './provider.js?v=1197',
+  './family-bookings.js?v=1197',
   './provider-feature-assets.js?v=1085',
 ];
 
