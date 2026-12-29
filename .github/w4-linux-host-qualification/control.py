@@ -16,8 +16,8 @@ import sys
 import time
 import zipfile
 
-PACKAGE_SHA = '828df3c37fd36a3e643935c652c8d8bd7c8385fda2374290a9e5129b614330e1'
-MANIFEST_SHA = 'ec7904a9cff5b8610891c815b786b11c3bf1ad9a9b70ce438441c2edf28ffd72'
+PACKAGE_SHA = 'dc51ff53b5c2cd6f6753d80c8e64acb25e7bb74cb02828bb95f06d7a008d384d'
+MANIFEST_SHA = '4f7644a342887ba3124feb6a68e43f6f69fb94a4eeb5d845400ea7d0808326cd'
 EXPECTED_FILES = {
     'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
     'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
@@ -200,7 +200,7 @@ def inspect_entries(infos):
 
 
 def validate_zip(raw):
-    need(len(raw) == 49013 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    need(len(raw) == 49952 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         inspect_entries(archive.infolist())
         files = {name: archive.read(name) for name in EXPECTED_FILES}
@@ -289,7 +289,7 @@ def stage(package, root, evidence):
         'sources':{name:sha(files[name]) for name in ('netlink_reader.py','process_evidence.py',
             'diagnostic-parent.py','diagnostic-child.py','host_primitives.py','qualify.py',
             'source-pins.json','accepted-r2/claim.py')},
-        'r11_seconds':[45,5,60],'entry':'single-init-host-v1',
+        'r11_seconds':[45,5,60],'entry':'single-init-host-v1','fault':'cancel',
         'launcher_argv':['/usr/bin/unshare','--net','--pid','--fork','--mount-proc','--kill-child=KILL',
             '/usr/bin/python3','-I','-S','-B',str(root/'diagnostic-child.py'),'CONTRACT_SHA256']}
     raw_diagnostic=(json.dumps(diagnostic,indent=2,sort_keys=True,allow_nan=False)+'\n').encode()
@@ -450,37 +450,18 @@ def decide(evidence):
              and diagnostic['context']==contract['context']
              and diagnostic['parent_netns']==contract['runtime']['network_namespace'], 'DIAGNOSTIC_CONTRACT_BINDING')
         decision['diagnostic_contract_sha256']=diagnostic_pin
-        # Inspect the synthetic proof but never issue admission.
+        case=diagnostic['fault']
         report=read_json(read_small(evidence/'linux-result.json',128*1024))
-        need(report['status']=='HOLD' and report['contract_sha256']==diagnostic_pin and
-             report['reason']=='R11_SYNTHETIC_OBSERVATIONS_ONLY' and
-             report['cleanup']['owned_namespace_empty'] is True and
-             report['cleanup']['tracked_originals_absent'] is True and
-             report['watchdog_exit']==2 and len(report['removed'])==4 and
-             report['runtime_qualified'] is False and report['production_execution'] is False
-             and report['protected_authorization'] is False, 'R11_OBSERVATIONS_INCOMPLETE')
-        reader=report['reader_result']
-        need(reader['pin']==diagnostic_pin and reader['finished'] is True
-             and reader['reader']['namespace']==report['ownership']['net_namespace']
-             and reader['host']['owner_fd_count_unchanged'] is True
-             and reader['host']['namespace_children_remaining']==0
-             and reader['host']['protected_authorization'] is False
-             and reader['host']['production_execution'] is False
-             and read_small(evidence/'run-exit.txt',32).strip()==b'2','R11_OBSERVATION_BINDING')
-        rows=reader['host']['tests']
-        need(len(rows)==5 and {t['name'] for t in rows}==TEST_NAMES and all(
-             t['pass'] is True for t in rows),'R11_PHASES')
-        groups={row['name']:row['details'] for row in rows}
-        need(groups['isolated-network']['network_namespace']==reader['reader']['namespace']
-             and reader['host']['platform']==contract['runtime']['platform']
-             and reader['host']['r2_integrated_host_qualified'] is False
-             and read_small(evidence/'host.stderr.log',65536)==b''
-             and read_small(evidence/'reader.stderr.log',65536)==b'','R11_ENVIRONMENT')
-        validate_details(rows,contract)
-        for i,row in enumerate(groups['blocking-deadline-and-cleanup']['cases']):
-            need(row['active_process_evidence']['observed']['parent']['cgroup']=='/'+Path(report['plan']['paths'][i+1]).name
-                 and report['plan']['start']<=row['started_monotonic']<row['cleanup_verified_monotonic']<report['plan']['end'],'R11_RESOURCE_BINDING')
-        need(False, 'R11_SYNTHETIC_ONLY_REVIEW_REQUIRED')
+        need(case=='cancel' and report['reason']=='FAULT_EVIDENCE_ONLY_'+case.upper()
+             and report['contract_sha256']==diagnostic_pin and report['status']=='HOLD'
+             and report['runtime_qualified'] is False and report['production_execution'] is False
+             and report['protected_authorization'] is False and report['later_host_phases_started'] is False
+             and report['ownership']['host_contract_sha256']==contract_pin
+             and report['armed']['blocked']==read_json(read_small(evidence/'reader-result.json',4096))
+             and report['ownership']==read_json(read_small(evidence/'ownership.json',32768))
+             and report['parent_finished']==read_json(read_small(evidence/'parent-finished.json',4096))
+             and read_small(evidence/'run-exit.txt',32).strip()==b'2','FAULT_NOT_PROVEN')
+        need(False,'FAULT_cancel_INDEPENDENT_REVIEW_REQUIRED')
     except BaseException as exc:
         decision['reason'] = str(exc)[:160]
         rc = 2
