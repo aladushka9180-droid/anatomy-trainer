@@ -23,7 +23,8 @@ async function scenario(reply, options = {}) {
     renderBookingData:()=>{},stageOfflineBookingProviderNotice:()=>null,deliverOfflineBookingProviderNotice:()=>{},
     loadBookings:async()=>{ if (reply.result_code==='ok') booking={id:'booking',request_id:item.id,booking_time:'13:00:00'}; return {ok:true}; },
     ownServices:[{id:'service',duration_minutes:60}],
-    applyPerMinuteBookingTerms:async()=>options.applyReplies?.shift() || {ok:true},
+    applyPerMinuteBookingTerms:async(ids,service,duration,mark)=>{await mark('условия записи');return options.applyReplies?.shift() || {ok:true};},
+    bookingConnectionError:()=>false,
     finalizeQueuedBooking:async()=>{finalized=true;return true;},
     rollbackCreatedBookings:async()=>options.rollbackReply || {ok:true},
     createOfflineBookingId:()=> '00000000-0000-4000-8000-000000000179',
@@ -36,7 +37,7 @@ async function scenario(reply, options = {}) {
   return { item,calls,finalized };
 }
 
-const success = await scenario({result_code:'ok',booking_time:'13:00:00'});
+const success = await scenario({result_code:'ok',booking_id:'booking',booking_time:'13:00:00'});
 assert.equal(success.calls.length,1);
 assert.equal(success.calls[0].name,'book_flexible_appointment_v180');
 assert.equal(success.calls[0].args.p_earliest,'10:00:00');
@@ -52,18 +53,20 @@ assert.equal(conflict.item.status,'conflict');
 assert.equal(conflict.item.reason,'no_slot_in_range');
 assert.equal(conflict.finalized,false);
 
-const deletedAfterTermsFailure = await scenario({result_code:'ok'}, {
+const deletedAfterTermsFailure = await scenario({result_code:'ok',booking_id:'booking'}, {
   applyReplies:[{ok:false,error:{message:'slot overlap'}}], rollbackReply:{ok:true}
 });
 assert.equal(deletedAfterTermsFailure.item.status,'conflict');
 assert.equal(deletedAfterTermsFailure.item.id,'00000000-0000-4000-8000-000000000179');
 assert.equal(deletedAfterTermsFailure.finalized,false);
 
-const recoveredTerms = await scenario({result_code:'ok'}, {
+const recoveredTerms = await scenario({result_code:'ok',booking_id:'booking'}, {
   applyReplies:[{ok:false,error:{message:'duration_update_unconfirmed'}},{ok:true}],
   rollbackReply:{ok:false}, retry:true
 });
 assert.equal(recoveredTerms.item.id,'00000000-0000-4000-8000-000000000178');
-assert.equal(recoveredTerms.finalized,true);
+assert.equal(recoveredTerms.finalized,false);
+assert.equal(recoveredTerms.item.status,'server_check_pending');
+assert.equal(recoveredTerms.item.step,'условия записи');
 assert.equal(recoveredTerms.calls.length,1);
-console.log('Provider offline flexible queue: nearest time, bounded conflict, deletion and terms retry passed');
+console.log('Provider offline flexible queue: nearest time, bounded conflict, deletion and uncertain terms hold passed');

@@ -5,7 +5,7 @@
   if (new URLSearchParams(location.search).get('porcelain-preview') === '1') return;
 
   const scriptUrl = document.currentScript?.src || location.href;
-  const workerUrl = new URL('./sw.js?v=1197', scriptUrl).href;
+  const workerUrl = new URL('./sw.js?v=1198', scriptUrl).href;
   const pageVersion = Number(new URL(workerUrl).searchParams.get('v'));
   const CHECK_INTERVAL_MS = 15 * 60 * 1000;
   let registration = null;
@@ -55,6 +55,25 @@
     }
   }
 
+  // Keep only element references. Never store or transmit form contents.
+  const edited = new WeakSet();
+  document.addEventListener('input', event => {
+    const field = event.target;
+    if (field?.matches?.('textarea, select, input:not([type="search"])')) edited.add(field);
+  }, true);
+
+  function hasVisibleEdits() {
+    for (const field of document.querySelectorAll('input, textarea, select')) {
+      if (!edited.has(field) || !field.getClientRects().length) continue;
+      if (field.tagName === 'SELECT') {
+        if (Array.from(field.options).some(option => option.selected !== option.defaultSelected)) return true;
+      } else if (field.type === 'checkbox' || field.type === 'radio') {
+        if (field.checked !== field.defaultChecked) return true;
+      } else if (field.value !== field.defaultValue) return true;
+    }
+    return false;
+  }
+
   function showUpdateNotice() {
     if (document.getElementById('siteUpdateNotice')) return;
     const notice = document.createElement('aside');
@@ -73,7 +92,10 @@
       minHeight:'40px', padding:'8px 12px', border:'0', borderRadius:'10px', background:'#24332d',
       color:'#fff', font:'inherit', cursor:'pointer', whiteSpace:'nowrap'
     });
-    button.addEventListener('click', () => location.reload());
+    button.addEventListener('click', () => {
+      if (hasVisibleEdits() && !window.confirm('При обновлении страницы несохранённые изменения пропадут. Обновить сейчас?')) return;
+      location.reload();
+    });
     document.body.append(notice);
   }
 

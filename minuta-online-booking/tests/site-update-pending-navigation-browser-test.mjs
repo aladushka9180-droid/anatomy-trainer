@@ -5,12 +5,24 @@ import { pathToFileURL } from 'node:url';
 
 // Inert loopback pages, no backend. A network request never answers while the
 // complete cached shell remains usable. It must not block the following release.
+function providerSource(html, worker, version) {
+  const sources = [...html.matchAll(/<script\s+src=["']((?:\.\/)?provider\.js\?v=\d+)["']/gi)];
+  assert.equal(sources.length, 1, 'Expected one provider script in the real release HTML');
+  const src = sources[0][1];
+  const asset = './' + src.replace(/^\.\//, '');
+  assert.equal(asset, './provider.js?v=' + version, 'Provider shell and worker versions differ');
+  const core = worker.split('const ASSETS = [')[1]?.split('];')[0];
+  assert.ok(core && [...core.matchAll(/['"]([^'"]+)['"]/g)].some(match => match[1] === asset), 'Provider script missing from core');
+  return src;
+}
 const source = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
 const version = source.match(/const CACHE = `\$\{CACHE_PREFIX\}v(\d+)`;/)?.[1];
 assert.ok(version);
 const future = String(Number(version) + 1);
 let worker = source;
 let servedVersion = version;
+const providerHtml = readFileSync(new URL('../provider.html', import.meta.url), 'utf8');
+let providerSrc = providerSource(providerHtml, worker, servedVersion);
 let scenario = 'initial';
 let holdNavigation = false;
 let heldRequests = 0;
@@ -25,7 +37,7 @@ const server = createServer((request, response) => {
     response.once('close', () => pendingResponses.delete(response));
     return; // Intentionally never answer, including after the fallback deadline.
   }
-  const html = `<!doctype html><html><body data-release="${servedVersion}" data-scenario="${scenario}">Synthetic update fixture</body></html>`;
+  const html = `<!doctype html><html><body data-release="${servedVersion}" data-scenario="${scenario}">Synthetic update fixture<template><script src="${providerSrc}"></script></template></body></html>`;
   const body = path.endsWith('/sw.js') ? worker : path.endsWith('.html') || path.endsWith('/') ? html : '';
   const respond = () => response.writeHead(200, {
     'Content-Type': path.endsWith('.js') ? 'text/javascript' : 'text/html',
@@ -92,8 +104,10 @@ try {
   assert.equal(await page.locator('body').getAttribute('data-release'), version, 'The cached shell remains usable');
   const previousController = await page.evaluateHandle(() => navigator.serviceWorker.controller);
   holdNavigation = false;
-  worker = source.replaceAll(`v=${version}`, `v=${future}`).replaceAll(`v${version}`, `v${future}`);
+  const advance = text => text.replaceAll(`v=${version}`, `v=${future}`).replaceAll(`v${version}`, `v${future}`);
+  worker = advance(source);
   servedVersion = future;
+  providerSrc = providerSource(advance(providerHtml), worker, servedVersion);
   try {
     await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
     await ready(future, previousController);

@@ -36,8 +36,14 @@ assert.ok(savedBytes > 50000, 'At least 50 KB of source assets must leave the co
 
 // Keep the real HTML, styles, dialogs, loader and optional scripts. Auth and
 // application bootstrap are intentionally inert in this isolated asset test.
+const providerSources = [...html.matchAll(/<script\s+src=["']((?:\.\/)?provider\.js\?v=\d+)["']/gi)];
+assert.equal(providerSources.length, 1, 'The release must contain one provider script');
+const providerSource = providerSources[0][1];
+assert.equal(`./${providerSource.replace(/^\.\//, '')}`, assetPath(coreAssets, 'provider.js'));
+assert.equal(providerSource.replace(/^\.\//, ''), `provider.js?v=${version}`);
 const fixture = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, script =>
-  /(?:provider-feature-assets|qrcodegen|code-scanner)\.js/.test(script) ? script : '');
+  /(?:provider-feature-assets|qrcodegen|code-scanner)\.js/.test(script) ? script : '')
+  .replace('</body>', `<template><script src="${providerSource}"></script></template></body>`);
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css',
   '.svg':'image/svg+xml', '.webmanifest':'application/manifest+json', '.png':'image/png' };
 let failScanner = false;
@@ -161,7 +167,7 @@ try {
   await runIdle(idle.page);
   await idle.page.waitForFunction(async ({ optionalPaths, version }) => {
     const cache = await caches.open(`massage-izhevsk-v${version}`);
-    return (await Promise.all(optionalPaths.map(path => cache.match(path)))).every(Boolean);
+    return (await Promise.all([`./.precache-ready-v${version}`, ...optionalPaths].map(path => cache.match(path)))).every(Boolean);
   }, { optionalPaths:optional.map(file => assetPath(warmAssets, file)), version });
   await idle.context.setOffline(true);
   await idle.page.reload({ waitUntil:'load' });
