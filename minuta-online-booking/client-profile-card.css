@@ -545,3 +545,13 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
 @media(max-width:379px){
   #dashboard[data-active-view=clients] .provider-appearance-popover {right:-40px}
 }
+
+/* The disclosure is separate from the visit button, so opening a note keeps the list in place. */
+.profile-visit-note {margin:0 0 10px clamp(43px, 12vw, 62px);min-width:0}
+.profile-visit-note summary,.profile-visit-note p {font:inherit;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+.profile-visit-note summary {display:block;cursor:pointer;color:var(--theme-muted);min-height:32px;padding-block:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-visit-note summary::before {content:"Заметка · ";color:var(--theme-accent)}
+.profile-visit-note[open] summary {font-size:0}
+.profile-visit-note[open] summary::before {content:"Свернуть заметку";font-size:14px}
+.profile-visit-note p {margin:0;white-space:pre-wrap;color:var(--theme-ink)}
+@media print {.profile-visit-note {display:none!important}}

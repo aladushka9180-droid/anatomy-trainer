@@ -347,6 +347,36 @@
         <span class="profile-card-arrow" aria-hidden="true">›</span>
       </button></article>`;
   }
+  let journal;
+  function updateVisitNotes(phone, scope, notes) {
+    journal = notes.size ? { phone, scope, notes } : null;
+    paintVisitNotes();
+  }
+  function paintVisitNotes() {
+    const history = $('#clientProfileVisitHistory');
+    if (!history || !current) return;
+    const allowed = journal && journal.phone === current.client.phone
+      && current.scope && current.scope === journal.scope;
+    for (const button of history.querySelectorAll('.profile-card-visit-open')) {
+      const note = allowed && journal.notes.get(button.dataset.openBooking);
+      let preview = button.nextElementSibling;
+      if (!note) {
+        if (preview?.matches('.profile-visit-note')) preview.remove();
+        continue;
+      }
+      if (!preview?.matches('.profile-visit-note')) {
+        preview = document.createElement('details');
+        preview.className = 'profile-visit-note';
+        preview.append(document.createElement('summary'), document.createElement('p'));
+        button.after(preview);
+      }
+      const [summary, body] = preview.children;
+      if (body.textContent !== note) preview.open = false;
+      summary.setAttribute('aria-label', 'Заметка к визиту');
+      summary.textContent = note;
+      body.textContent = note;
+    }
+  }
   function renderHistory(extend = false) {
     if(!current)return;
     const history=$('#clientProfileVisitHistory');
@@ -375,12 +405,14 @@
       if(head.length>previous.head.length)boundary.insertAdjacentHTML('beforebegin',head.slice(previous.head.length).join(''));
       if(tail.length>previous.tail.length)button.insertAdjacentHTML('beforebegin',tail.slice(previous.tail.length).join(''));
       if(!more)button.remove();
+      paintVisitNotes();
       return;
     }
     root.innerHTML=`${head.join('')}
       ${tail.length&&head.length?`<h4 data-past-heading>${pastTitle}</h4>`:''}${tail.join('')}
       ${!head.length&&!tail.length?`<p class="profile-card-empty">${filter==='all'?'История появится после первой записи.':'Нет подходящих визитов.'}</p>`:''}
       ${more?'<button type="button" class="profile-card-history-more" data-profile-history-more>Показать ещё</button>':''}`;
+    paintVisitNotes();
   }
 
   function render(options) {
@@ -419,5 +451,5 @@
     renderHistory();
   }
   window.addEventListener('minuta:provider-session-reset',()=>{closeDateChoices?.();current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
-  window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote});
+  window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote,updateVisitNotes});
 })();

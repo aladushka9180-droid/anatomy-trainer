@@ -65,9 +65,28 @@
       return /access_denied|42501|permission|membership|suspended|client_records_disabled/i.test(
         [error?.code,error?.message].join(' ')) || Number(error?.statusCode || error?.status) === 403;
     }
+    // Only project already-authorized, visit-linked journal entries. Never use
+    // the shared contact note or the client's booking comment as a fallback.
+    function updateVisitNotes() {
+      const latest = new Map();
+      if (remote?.enabled === true && client && organization?.id) {
+        const visits = new Set((client.bookings || []).map(visit => visit.id));
+        for (const entry of rows) {
+          if (entry.kind !== 'note' || !entry.booking_id || !visits.has(entry.booking_id)
+              || typeof entry.body !== "string" || !entry.body.trim()) continue;
+          const prior = latest.get(entry.booking_id);
+          if (!prior || Date.parse(entry.created_at) > Date.parse(prior.created_at)) {
+            latest.set(entry.booking_id, entry);
+          }
+        }
+      }
+      global.PrimeTimeClientProfileCard?.updateVisitNotes?.(client?.phone, getContext().userId + ':' + organization?.id,
+        new Map([...latest].map(([id, entry]) => [id, entry.body.trim()])));
+    }
     function clearMaterials() {
       drafts.clear();editing=null;savingNote=false;
       expanded=false; rows=[]; offset=0; more=false; pendingNote=null; pendingFile=null; remote=null;
+      updateVisitNotes();
     }
     function message(error) {
       const code = String(error?.message || '');
@@ -148,6 +167,7 @@
     }
     function render() {
       if (!host || !client) return;
+      updateVisitNotes();
       const open = new Set([...host.querySelectorAll('details[open]')].map(e=>e.dataset.crPanel));
       const uploadDraft = $('[data-cr-upload]');
       const noteDraft = $('[data-cr-note]');
