@@ -27,7 +27,7 @@ function functionSource(name) {
 
 const setJournalMode = functionSource('setJournalMode');
 const offlineCandidateSlots = functionSource('offlineCandidateSlots');
-const businessClock = functionSource('businessClock');
+const businessClock = ['var visitOrganization;', ...['visitFormat','visitZone','visitWall','businessClock'].map(functionSource)].join('\n');
 const businessTodayIso = functionSource('businessTodayIso');
 const saveSchedule = functionSource('saveSchedule');
 const addDayOff = functionSource('addDayOff');

@@ -11197,7 +11197,9 @@ async function updateBookingAtExpectedState(item, changes, userId) {
 }
 
 function bookingMoveTimeIsPast(date, time, item) {
-  return !(date+'T'+time.slice(0,5)>visitWall(new Date(),visitZone(item)).slice(0,16));
+  const now=new Date(), today=businessTodayIso(now,item);
+  if(date!==today)return date<today;
+  return String(time).slice(0,5)<=visitWall(now,visitZone(item)).slice(11,16);
 }
 
 function bookingDateLabel(dateIso, { year = false } = {}) {
@@ -20084,9 +20086,7 @@ function providerAssistantNumber(value, fallback = 0, minimum = 0, maximum = Num
 }
 
 function providerAssistantCurrentMinute() {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:visitZone(), hour:'2-digit', minute:'2-digit', hour12:false }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return (Number(values.hour) * 60) + Number(values.minute);
+  return businessClock().minutes;
 }
 
 function providerAssistantLexiconKey() {
