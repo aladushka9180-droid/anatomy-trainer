@@ -16,8 +16,8 @@ import sys
 import time
 import zipfile
 
-PACKAGE_SHA = 'b6190ac53b80ed6128258803ef15dba4f359b97d3072663f6899cecf30b588ab'
-MANIFEST_SHA = '7a9dc72d52fe9c3d2bd66579c54d275b010596175846e67359ad0664a378fc7e'
+PACKAGE_SHA = '32392882110b369d54059a2ce94d318e20d87683530cb8ca59931c0c6d2daedd'
+MANIFEST_SHA = 'c148ecf4cb17f2efcc90751a7dcb41244651241acd5bd80188fe7ff6a6efae26'
 EXPECTED_FILES = {
     'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
     'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
@@ -200,7 +200,7 @@ def inspect_entries(infos):
 
 
 def validate_zip(raw):
-    need(len(raw) == 45568 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    need(len(raw) == 45797 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         inspect_entries(archive.infolist())
         files = {name: archive.read(name) for name in EXPECTED_FILES}
