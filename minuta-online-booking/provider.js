@@ -1971,14 +1971,14 @@ function renderDayFocus() {
     open.removeAttribute('data-open-booking');
     return;
   }
-  const today = businessTodayIso();
+  const today = businessTodayIso(now,next.item);
   const tomorrowDate = parseLocalIsoDate(today);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const dateLabel = next.item.booking_date === today
     ? 'Сегодня'
     : next.item.booking_date === localIsoDate(tomorrowDate)
       ? 'Завтра'
-      : next.start.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day:'numeric', month:'long' });
+      : next.start.toLocaleDateString('ru-RU', { timeZone:visitZone(next.item), day:'numeric', month:'long' });
   label.textContent = next.start <= now ? 'Сейчас идёт' : 'Ближайшая запись';
   title.textContent = `${String(next.item.booking_time || '').slice(0, 5)} · ${next.item.client_name || 'Клиент'}`;
   details.textContent = `${dateLabel} · ${serviceName(next.item.services?.name || 'Услуга')}`;
@@ -2023,23 +2023,37 @@ function localIsoDate(date) {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
-function businessTodayIso(date = new Date()) {
-  const formatter = businessTodayIso.formatter ??= new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Samara', year: 'numeric', month: '2-digit', day: '2-digit'
-  });
-  const parts = formatter.formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+// Bind after controller startup. Legacy personal calendars have no location.
+var visitOrganization;
+function visitZone(item) {
+  const org=visitOrganization?.();
+  const locations=org?.locations || [];
+  const location=item?.location_id
+    ? locations.find(row=>row.id===item.location_id && (!item.organization_id||org.id===item.organization_id))
+    : locations.find(row=>row.is_primary) || (locations.length===1 ? locations[0] : null);
+  const zone=item?.location_timezone || item?.locations?.timezone || location?.timezone;
+  if(zone) {
+    try { visitFormat(zone); return zone; } catch { /* stale offline location */ }
+  }
+  return 'Europe/Samara';
+}
+function visitFormat(zone) {
+  const formats=visitFormat.cache ??= new Map();
+  if(!formats.has(zone)) formats.set(zone,new Intl.DateTimeFormat('en-CA',{
+    timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+  }));
+  return formats.get(zone);
+}
+function visitWall(date,zone) {
+  const p=Object.fromEntries(visitFormat(zone).formatToParts(date).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second;
+}
+function businessTodayIso(date = new Date(),item) {
+  return visitWall(date,visitZone(item)).slice(0,10);
 }
 function businessClock(date = new Date()) {
-  const formatter = businessClock.formatter ??= new Intl.DateTimeFormat('en-GB', {
-    timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
-  });
-  const parts = formatter.formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  const hour = String(values.hour || '00').padStart(2, '0');
-  const minute = String(values.minute || '00').padStart(2, '0');
-  return { minutes:(Number(hour) * 60) + Number(minute), label:`${hour}:${minute}` };
+  const label=visitWall(date,visitZone()).slice(11,16);
+  return { minutes:Number(label.slice(0,2))*60+Number(label.slice(3)),label };
 }
 function scheduleNowMarkerMarkup(date, start, end, hourHeight, className) {
   if (date !== businessTodayIso()) return '';
@@ -2066,15 +2080,17 @@ function updateScheduleNowMarkers(now = new Date()) {
 function renderTopbarDateTime() {
   const now = new Date();
   if (businessTodayIso(now) !== renderedBusinessToday) refreshBusinessDay();
+  const zone=visitZone();
+  if(renderTopbarDateTime.zone!==zone){renderTopbarDateTime.zone=zone;renderTopbarDateTime.date=renderTopbarDateTime.time=null;}
   const dateLabel = $('#todayLabel');
   const timeLabel = $('#currentTimeLabel');
   if (dateLabel) {
-    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' });
+    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:zone, weekday:'long', day:'numeric', month:'long' });
     const text = format.format(now);
     if (dateLabel.textContent !== text) dateLabel.textContent = text;
   }
   if (timeLabel) {
-    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
     // Keep the text node so the dashboard's childList observer only reacts to structural changes.
     const text = format.format(now);
     if (timeLabel.firstChild?.nodeType === 3 && !timeLabel.firstChild.nextSibling) timeLabel.firstChild.data = text;
@@ -3230,13 +3246,7 @@ function bookingNotePresenceMarkup(note, className = 'booking-note-presence') {
 function bookingColorStorageKey(userId = currentUser?.id) { return `massage-booking-colors-v1:${userId || 'anonymous'}`; }
 function bookingColorPendingStorageKey(userId = currentUser?.id) { return `massage-booking-colors-pending-v1:${userId || 'anonymous'}`; }
 function validBookingColor(value) { return BOOKING_COLOR_KEYS.includes(String(value)) ? String(value) : BOOKING_COLOR_DEFAULT; }
-function businessMomentIso(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${businessTodayIso(date)}T${values.hour}:${values.minute}:${values.second}`;
-}
+function businessMomentIso(date = new Date()) { return visitWall(date,visitZone()); }
 function automaticBreakColorOverrideKey(dateIso, startTime, endTime, fingerprint = '') {
   return `${dateIso}|${String(startTime).slice(0, 5)}|${String(endTime).slice(0, 5)}|${fingerprint}`;
 }
@@ -3688,8 +3698,7 @@ function completedOutcomeDraft(item, completionSource = 'auto') {
   return record;
 }
 function bookingSessionEnd(item) {
-  const time = String(item.booking_time || '00:00').slice(0, 5);
-  const start = new Date(`${item.booking_date}T${time}:00+04:00`);
+  const start = bookingStart(item);
   const duration = Number(item.duration_minutes || item.services?.duration_minutes || 60);
   return new Date(start.getTime() + duration * 60000);
 }
@@ -6321,13 +6330,24 @@ async function retryAutomaticNotification(id, button) {
   notify('Уведомление возвращено в серверную очередь');
   await loadBookingSettings();
 }
-function bookingStart(item) { return new Date(`${item.booking_date}T${String(item.booking_time).slice(0, 5)}:00+04:00`); }
+function bookingStart(item) {
+  const zone=visitZone(item), wall=item?.booking_date+'T'+String(item?.booking_time).slice(0,5)+':00';
+  const ms=Date.parse(wall+'Z');
+  if(!Number.isFinite(ms))return new Date(NaN);
+  // Later occurrence on an autumn fold, matching PostgreSQL. Skip missing times.
+  for(const probe of [ms+86400000,ms-86400000]){
+    const at=ms+probe-Date.parse(visitWall(probe,zone)+'Z');
+    if(visitWall(at,zone)===wall)return new Date(at);
+  }
+  return new Date(NaN);
+}
 function buildNotificationTasks() {
   const now = new Date();
   const tasks = [];
   allBookings.forEach(item => {
     if (isScheduleBlock(item)) return;
     const start = bookingStart(item);
+    if (!Number.isFinite(+start)) return;
     if (item.status === 'cancelled') {
       if (start > now) tasks.push({ item, type: 'cancellation', title: 'Сообщить об отмене', dueAt: new Date(), key: notificationTaskKey(item, 'cancellation') });
       return;
@@ -6342,7 +6362,7 @@ function buildNotificationTasks() {
 function notificationDueLabel(task) {
   const now = new Date();
   if (task.dueAt <= now) return 'Сейчас';
-  return `${task.dueAt.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day: 'numeric', month: 'short' })}, ${task.dueAt.toLocaleTimeString('ru-RU', { timeZone:'Europe/Samara', hour: '2-digit', minute: '2-digit' })}`;
+  return `${task.dueAt.toLocaleDateString('ru-RU', { timeZone:visitZone(task.item), day: 'numeric', month: 'short' })}, ${task.dueAt.toLocaleTimeString('ru-RU', { timeZone:visitZone(task.item), hour: '2-digit', minute: '2-digit' })}`;
 }
 function renderNotificationTemplates() {
   const templates = notificationTemplates();
@@ -6397,7 +6417,7 @@ function renderNotifications() {
     const status = task.mark === 'sent' ? 'Отмечено отправленным' : task.isDue ? 'К отправке' : 'Позже';
     return `<article class="notification-card notification-${task.type} status-${task.mark || (task.isDue ? 'due' : 'scheduled')}">
       <span class="notification-card-icon">${uiIcon(task.type === 'cancellation' ? 'close' : task.type === 'reminder' ? 'clock' : 'check')}</span>
-      <div class="notification-card-main"><div class="notification-card-head"><span>${typeLabels[task.type]}</span><b>${status}</b></div><h3>${escapeHtml(item.client_name)}</h3><p>${escapeHtml(serviceName(item.services?.name || 'Услуга'))} · ${start.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day: 'numeric', month: 'short' })} в ${String(item.booking_time).slice(0, 5)} · ${notificationDueLabel(task)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(message).replace(/\n/g, '<br>')}</blockquote></details></div>
+      <div class="notification-card-main"><div class="notification-card-head"><span>${typeLabels[task.type]}</span><b>${status}</b></div><h3>${escapeHtml(item.client_name)}</h3><p>${escapeHtml(serviceName(item.services?.name || 'Услуга'))} · ${start.toLocaleDateString('ru-RU', { timeZone:visitZone(item), day: 'numeric', month: 'short' })} в ${String(item.booking_time).slice(0, 5)} · ${notificationDueLabel(task)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(message).replace(/\n/g, '<br>')}</blockquote></details></div>
       <div class="notification-card-actions">${link ? `<a class="whatsapp-action" href="${link}" target="_blank" rel="noopener noreferrer" data-open-notification="${escapeHtml(task.key)}">Открыть WhatsApp</a>` : '<span class="notification-phone-error">Проверьте телефон</span>'}${task.mark === 'sent' ? `<button class="notification-restore-button" type="button" data-restore-notification="${escapeHtml(task.key)}">Вернуть</button>` : `<button class="notification-done-button" type="button" data-sent-notification="${escapeHtml(task.key)}" aria-label="Отметить отправленным" title="Отметить отправленным">${uiIcon('check')}</button>`}</div>
     </article>`;
   }).join('');
@@ -8482,7 +8502,7 @@ function timelineMoveRestriction(item) {
   if (item.series_id) return 'Для серии выберите область переноса в карточке записи';
   if (item.status === 'cancelled') return 'Отменённую запись нельзя переносить';
   if (bookingIsCompleted(item) || ['completed', 'no_show'].includes(item.status)) return 'Завершённую запись нельзя переносить';
-  if (bookingMoveTimeIsPast(item.booking_date, String(item.booking_time).slice(0, 5))) return 'Начавшуюся или прошедшую запись нельзя переносить';
+  if (bookingMoveTimeIsPast(item.booking_date, String(item.booking_time).slice(0, 5), item)) return 'Начавшуюся или прошедшую запись нельзя переносить';
   return '';
 }
 
@@ -9737,16 +9757,16 @@ function clientRelationshipFacts(client, completedVisits = clientCompletedVisits
 }
 
 function clientNextBookingAfter(client, currentItem, now = new Date()) {
-  const currentStart = new Date(`${currentItem?.booking_date || ''}T${String(currentItem?.booking_time || '').slice(0,5)}:00+04:00`);
+  const currentStart = bookingStart(currentItem);
   const threshold = Number.isNaN(currentStart.getTime()) || currentStart < now ? now : currentStart;
   return (client?.bookings || [])
     .filter(candidate => {
       if (String(candidate.id || '') === String(currentItem?.id || '')) return false;
       if (candidate.is_imported_history || candidate.status === 'cancelled' || bookingOutcome(candidate).visit_status !== 'scheduled') return false;
-      const candidateStart = new Date(`${candidate.booking_date}T${String(candidate.booking_time).slice(0,5)}:00+04:00`);
+      const candidateStart = bookingStart(candidate);
       return !Number.isNaN(candidateStart.getTime()) && candidateStart > threshold;
     })
-    .sort((left, right) => `${left.booking_date}T${left.booking_time}`.localeCompare(`${right.booking_date}T${right.booking_time}`))[0] || null;
+    .sort((left, right) => bookingStart(left)-bookingStart(right))[0] || null;
 }
 
 function bookingClientOverviewMarkup(item, now = new Date()) {
@@ -9931,7 +9951,7 @@ function attachHistoryView(panel,key,bookingId='') {
       const opts = {db,organization,isCurrent,getOrganization};
       active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
         : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
-        ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
+        ...opts,bookingId:bookingId||undefined,timezone:visitZone(),period:{start:localIsoDate(start),end}
       });
       await active.view.ready;
       if (!isCurrent()) active.view.destroy();
@@ -10789,8 +10809,8 @@ async function loadBookingEditSlots(id, preserveCurrent = false) {
     if (!isCurrent()) return;
     if (error) throw error;
     const currentTime = String(item.booking_time).slice(0, 5);
-    const times = (data || []).map(slot => String(slot.booking_time).slice(0, 5)).filter(time => !bookingMoveTimeIsPast(date, time));
-    if (movesSeveral && !times.includes(currentTime) && !bookingMoveTimeIsPast(date, currentTime)) times.unshift(currentTime);
+    const times = (data || []).map(slot => String(slot.booking_time).slice(0, 5)).filter(time => !bookingMoveTimeIsPast(date, time, item));
+    if (movesSeveral && !times.includes(currentTime) && !bookingMoveTimeIsPast(date, currentTime, item)) times.unshift(currentTime);
     if (!times.length) {
       bookingEditTime = '';
       bookingEditHour = '';
@@ -11176,12 +11196,8 @@ async function updateBookingAtExpectedState(item, changes, userId) {
     : { error:{ code:'MINUTA_BOOKING_UNCONFIRMED', message:'provider_reschedule_unconfirmed' } };
 }
 
-function bookingMoveTimeIsPast(date, time) {
-  const today = businessTodayIso();
-  if (date !== today) return date < today;
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${time}:00` <= `${values.hour}:${values.minute}:${values.second}`;
+function bookingMoveTimeIsPast(date, time, item) {
+  return !(date+'T'+time.slice(0,5)>visitWall(new Date(),visitZone(item)).slice(0,16));
 }
 
 function bookingDateLabel(dateIso, { year = false } = {}) {
@@ -11297,7 +11313,7 @@ async function saveBookingChanges(event) {
     showFormError('#bookingEditError', block ? 'Выберите длительность, дату и свободное время.' : 'Выберите услугу, дату и свободное время.');
     return;
   }
-  if (bookingMoveTimeIsPast(date, bookingEditTime)) { showFormError('#bookingEditError', 'Это время уже прошло. Выберите новое время.'); return; }
+  if (bookingMoveTimeIsPast(date, bookingEditTime, item)) { showFormError('#bookingEditError', 'Это время уже прошло. Выберите новое время.'); return; }
   const button = event.submitter || form.querySelector('button[type="submit"]');
   if (!button) {
     showFormError('#bookingEditError', 'Не удалось запустить перенос. Закройте форму и попробуйте ещё раз.');
@@ -13611,8 +13627,8 @@ function buildClients(sort = true) {
 function clientUpcoming(client, now = new Date()) {
   return client.bookings
     .filter(item => !item.is_imported_history && item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'scheduled'
-      && new Date(`${item.booking_date}T${String(item.booking_time).slice(0,5)}:00+04:00`) >= now)
-    .sort((left, right) => `${left.booking_date}T${left.booking_time}`.localeCompare(`${right.booking_date}T${right.booking_time}`))[0] || null;
+      && bookingStart(item) >= now)
+    .sort((left, right) => bookingStart(left)-bookingStart(right))[0] || null;
 }
 
 let clientDirectoryController = null;
@@ -14674,13 +14690,13 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
     const received = Number(outcome.amount_rub || 0);
     const unknown = globalThis.MinutaReportReconciliation.paymentUnknown(item, outcome);
     const debt = !unknown && item.status !== 'cancelled' && outcome.visit_status === 'completed' ? Math.max(0,bookingCalculatedValue(item)-received) : 0;
-    return {id:item.id,at:`${item.booking_date}T${String(item.booking_time).slice(0,8)}+04:00`,
+    return {id:item.id,at:bookingStart(item).toJSON(),
       title:serviceName(item.services?.name || 'Услуга'),status:bookingStatus(item),
       payment:unknown ? 'Оплата неизвестна' + (item.is_imported_history ? ' · Из импортированной истории' : '')
         : `Получено ${money(received)}${debt ? ` · Долг ${money(debt)}` : ''}${item.is_imported_history ? ' · Из импортированной истории' : ''}`};
   })});
   if (clientChanged) activateClientProfileJump('history', { scroll:false });
-  window.PrimeTimeClientProfileCard?.render({client,visits,
+  window.PrimeTimeClientProfileCard?.render({client,visits,bookingStart,
     scope:`${currentUser?.id || ''}:${activeClientOrganizationId || ''}`,
     outcome:bookingOutcome,status:bookingStatus,value:bookingCalculatedValue,money,serviceName});
 }
@@ -19998,6 +20014,7 @@ const organizationController = window.MinutaOrganization.createController({
     if ($('#dashboard')?.dataset.activeView === 'analytics') renderAnalytics();
   }
 });
+visitOrganization=()=>organizationController?.getActiveOrganization?.();
 organizationController.bind();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
@@ -20067,7 +20084,7 @@ function providerAssistantNumber(value, fallback = 0, minimum = 0, maximum = Num
 }
 
 function providerAssistantCurrentMinute() {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hour12:false }).formatToParts(new Date());
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:visitZone(), hour:'2-digit', minute:'2-digit', hour12:false }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return (Number(values.hour) * 60) + Number(values.minute);
 }
@@ -20508,9 +20525,9 @@ window.MinutaProviderAssistant = Object.freeze({
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { ok:false, reason:'invalid_request', windows:[] };
     const date = providerAssistantIsoDate(plan.date);
     const today = businessTodayIso();
-    const latest = new Date(`${today}T12:00:00+04:00`);
+    const latest = new Date(`${today}T12:00:00Z`);
     latest.setUTCDate(latest.getUTCDate() + 730);
-    if (!date || date < today || date > businessTodayIso(latest)) return { ok:false, reason:'invalid_request', windows:[] };
+    if (!date || date < today || date > latest.toISOString().slice(0,10)) return { ok:false, reason:'invalid_request', windows:[] };
     const { data:sessionData, error:sessionError } = await db.auth.getSession();
     if (sessionError || !sessionIsCurrent(userId, generation) || sessionData?.session?.user?.id !== userId) return { ok:false, reason:'stale_session', windows:[] };
     try {
@@ -20569,9 +20586,9 @@ window.MinutaProviderAssistant = Object.freeze({
     const service = ownServices.find(item => item.active && String(item.id) === String(plan.serviceId || ''));
     const date = providerAssistantIsoDate(plan.date);
     const today = businessTodayIso();
-    const latest = new Date(`${today}T12:00:00+04:00`);
+    const latest = new Date(`${today}T12:00:00Z`);
     latest.setUTCDate(latest.getUTCDate() + 730);
-    if (!service || !date || date < today || date > businessTodayIso(latest)) return { ok:false, reason:'invalid_request', slots:[] };
+    if (!service || !date || date < today || date > latest.toISOString().slice(0,10)) return { ok:false, reason:'invalid_request', slots:[] };
     const fixedDuration = providerAssistantNumber(service.duration_minutes, 60, 1, 480);
     const requestedDuration = Number(service.duration_minutes) === 1 ? Number(plan.durationMinutes || serviceDefaultDuration(service.id)) : fixedDuration;
     if (!Number.isFinite(requestedDuration) || !Number.isInteger(requestedDuration) || requestedDuration < 1 || requestedDuration > 480) return { ok:false, reason:'invalid_request', slots:[] };

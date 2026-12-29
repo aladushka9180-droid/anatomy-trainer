@@ -5,7 +5,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const paths = {copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',message:'<path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4-.8L3 21l1.4-4.7A9 9 0 1 1 21 11.5Z"/>',phone:'<path d="m8 3 3 5-3 2a15 15 0 0 0 6 6l2-3 5 3c-1 5-4 6-9 3S3 11 3 7c0-3 2-4 5-4Z"/>',gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8C5 8 5 2 8 2c3 0 4 6 4 6Zm0 0s1-6 4-6c3 0 3 6-4 6Z"/>'};
   const icon = name => paths[name] ? `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>` : `<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
-  const visitTime = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Samara'});
+  const visitTime = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'UTC'});
   const date = (value, time = false) => {
     const day = new Date(value);
     return time && !Number.isNaN(day.getTime()) ? visitTime.format(day)
@@ -303,18 +303,29 @@
     pin.querySelector('span').textContent=text;
     pin.hidden=!text;
   }
-  const shortDay=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Samara'});
-  const monthTitle=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'Europe/Samara'});
-  const shortMonth=new Intl.DateTimeFormat('ru-RU',{month:'short',timeZone:'Europe/Samara'});
-  const dayOf=value=>new Date(value+'T12:00:00+04:00');
+  const shortDay=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  const monthTitle=new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
+  const shortMonth=new Intl.DateTimeFormat('ru-RU',{month:'short',timeZone:'UTC'});
+  const dayOf=value=>new Date(value+'T12:00:00Z');
   const monthOf=item=>monthTitle.format(dayOf(item.booking_date)).replace(/\s*г\.$/,'');
 
-  function historyGroups(bookings, outcome, now = new Date()) {
+  // Format stored civil fields without interpreting them in the device zone.
+  const civil=item=>new Date(item.booking_date+'T'+String(item.booking_time).slice(0,5)+':00Z');
+  function historyGroups(bookings, outcome, now = new Date(), startOf=current?.bookingStart) {
     const unique=[...new Map((bookings||[]).map(item=>[item.id,item])).values()];
-    const future = item => item.status !== 'cancelled' && outcome(item).visit_status === 'scheduled'
-      && new Date(`${item.booking_date}T${String(item.booking_time).slice(0,8)}+04:00`) >= now;
-    const stamp=item=>`${item.booking_date} ${item.booking_time}`;
-    return {upcoming:unique.filter(future).sort((a,b)=>stamp(a).localeCompare(stamp(b))),past:unique.filter(item=>!future(item)).sort((a,b)=>stamp(b).localeCompare(stamp(a)))};
+    // Standalone preview has no provider controller. Compare in local wall time there.
+    const stamp=new Map(unique.map(item=>[item,Number(startOf ? startOf(item) : civil(item))]));
+    const localNow=item=>{
+      let zone=item.location_timezone || item.locations?.timezone || 'Europe/Samara';
+      let parts;
+      try { parts=new Intl.DateTimeFormat('sv-SE',{timeZone:zone,dateStyle:'short',timeStyle:'medium'}).format(now); }
+      catch { return NaN; }
+      return Date.parse(parts.replace(' ','T')+'Z');
+    };
+    const future = item => !item.is_imported_history && item.status !== 'cancelled' && outcome(item).visit_status === 'scheduled'
+      && stamp.get(item) >= (startOf ? now : localNow(item));
+    const order=(a,b)=>stamp.get(a)-stamp.get(b);
+    return {upcoming:unique.filter(future).sort(order),past:unique.filter(item=>!future(item)).sort((a,b)=>order(b,a))};
   }
   function historyItem(item) {
     const { outcome, status, money, serviceName } = current;
@@ -329,7 +340,7 @@
     const duration=Number(item.duration_minutes || item.services?.duration_minutes || 0);
     const title=serviceName(item.services?.name || 'Услуга');
     const durationText=duration && !/\d+\s*мин/.test(title) ? `${duration} мин` : '';
-    const at=date(`${item.booking_date}T${String(item.booking_time).slice(0,8)}+04:00`,true);
+    const at=date(civil(item),true);
     const day=dayOf(item.booking_date);
     const sync=result._sync_pending?'<span class="profile-card-sync"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m3 3 18 18M6 6a8 8 0 0 0 4 14h7M10 4a8 8 0 0 1 8 6 5 5 0 0 1 3 8"/></svg><span>Ждёт отправки</span></span>':'';
     const amount=!unknown && received
@@ -446,7 +457,7 @@
     const lastDate=[last?.booking_date, options.client.imported?.last_visit_on].filter(Boolean).sort().at(-1);
     $('#clientLastVisit').textContent=lastDate?shortDay.format(dayOf(lastDate)).replace(/\s*г\.$/,''):'Пока нет';
     const next=historyGroups(options.client.bookings,options.outcome).upcoming[0];
-    $('#clientNext').textContent=next?new Date(`${next.booking_date}T${String(next.booking_time).slice(0,8)}+04:00`).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Samara'}):'Нет записи';
+    $('#clientNext').textContent=next?civil(next).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'}):'Нет записи';
     $('#clientNextDetails').textContent=next?options.serviceName(next.services?.name||'Услуга'):'';
     renderHistory();
   }

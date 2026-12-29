@@ -1,0 +1,24 @@
+name: Visit history and reminders
+on:
+  push:
+    branches: ['codex/visit-reminders-1229']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - working-directory: minuta-online-booking
+        run: |
+          node --test tests/visit-clock.test.mjs tests/visit-notes-preview-unit.mjs tests/notification-edge-integration-test.mjs tests/notification-center-save-lifecycle-noio-test.mjs tests/notification-receipt-edge-test.mjs
+          TZ=Pacific/Honolulu node tests/visit-clock.test.mjs
+      - run: npm install --prefix . --ignore-scripts --no-save --package-lock=false playwright@1.55.1
+      - run: node_modules/.bin/playwright install chromium
+      - run: node minuta-online-booking/tests/visit-notes-preview-browser.mjs
