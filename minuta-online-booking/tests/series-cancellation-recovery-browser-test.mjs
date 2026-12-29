@@ -95,7 +95,7 @@ async function fixture() {
   await page.goto(fixtureUrl);
   await page.evaluate(({html,ids}) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog']) {
+    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog', 'passwordForm']) {
       const element = parsed.getElementById(id);
       if (!element) throw new Error(`Missing actual provider #${id}`);
       document.body.append(document.importNode(element, true));
@@ -120,6 +120,7 @@ async function fixture() {
     var businessTodayIso=()=> '2099-09-05', uiIcon=()=>'', applyClientHighlightClasses=()=>{}, resetServicePublicCardPhotoPreview=()=>{}, updateScheduleSaveState=()=>{};
     var resetEffects=[], providerReadFetch={cancelPendingReads(){resetEffects.push('reads');}}, REPORT_DEMO_SLUG='demo';
     var freeSlotsController={invalidateScope(){resetEffects.push('free-slots');}};
+    var dataGovernanceController={setOrganization(value){if(value!==null)throw Error('reset scope');resetEffects.push('data-governance');}};
     var calls=[], notices=[], telegram=[], refreshes=0, holds=[], refreshHolds=[], holdRefresh=false;
     var notify=text=>notices.push(text), notifyTelegramClient=(id,event)=>telegram.push({id,event});
     var refreshAfterWrite=()=>{refreshes++;return holdRefresh?new Promise((resolve,reject)=>refreshHolds.push({resolve,reject})):Promise.resolve();};
@@ -230,7 +231,7 @@ cases.push(['all real session-reset callbacks invalidate series even with unchan
   assert.equal(await page.locator('#bookingSeriesCancelForm').innerHTML(), before);
   assert.deepEqual(await page.evaluate(() => ({refreshes,telegram,notices})), {refreshes:0,telegram:[],notices:[]});
   assert.deepEqual(await page.evaluate(() => resetEffects.sort()),
-    resetHooks.some(hook => hook.includes('freeSlotsController')) ? ['free-slots','reads'] : ['reads']);
+    ['reads', ...(resetHooks.some(hook => hook.includes('freeSlotsController')) ? ['free-slots'] : []), ...(resetHooks.some(hook => hook.includes('dataGovernanceController')) ? ['data-governance'] : [])].sort());
 }]);
 for (const [label, reply] of [
   ['null successful envelope', {data:null,error:null}],
