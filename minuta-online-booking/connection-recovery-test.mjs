@@ -17,6 +17,7 @@ function harness() {
     syncTimer:null, visitorPresenceTimer:null, bookingReloadTimer:null,
     liveReconnectTimer:null, liveReconnectAttempt:0, lastLiveRecoveryAt:0,
     synchronizationPromise:null, synchronizationGeneration:-1, synchronizationQueued:false,
+    offlineBookingFlushPromise:null,
     pendingSynchronizationTables:new Set(), pendingFullSynchronization:false,
     portfolioSyncLoaded:false, portfolioSyncDirty:true, lastProviderVerificationAt:0,
     synchronizationRetryTimer:null, writesAllowed:true, offlineBookingInputsReady:false, offlineBookingAccessReady:false,

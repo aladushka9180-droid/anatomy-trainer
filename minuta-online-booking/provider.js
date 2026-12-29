@@ -15348,19 +15348,20 @@ function scheduleBookingsReload(change) {
   armBookingsReload();
 }
 
-function armBookingsReload() {
-  clearTimeout(bookingReloadTimer);
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  bookingReloadTimer = setTimeout(() => {
-    bookingReloadTimer = null;
-    if (!sessionIsCurrent(userId, generation) || !navigator.onLine || document.hidden) return;
-    if (synchronizationPromise) { synchronizationQueued = true; return; }
-    const tables = pendingFullSynchronization || !pendingSynchronizationTables.size ? null : [...pendingSynchronizationTables];
-    pendingSynchronizationTables.clear();
-    pendingFullSynchronization = false;
-    synchronizeProvider({ tables, background:true });
-  }, 250);
+function armBookingsReload(){
+clearTimeout(bookingReloadTimer);
+const userId=currentUser?.id;
+const generation=sessionGeneration;
+bookingReloadTimer=setTimeout(()=>{
+ bookingReloadTimer=null;
+ if(!sessionIsCurrent(userId,generation)||!navigator.onLine||document.hidden)return;
+ if(synchronizationPromise){synchronizationQueued=true;return;}
+ const tables=pendingFullSynchronization||!pendingSynchronizationTables.size?null:[...pendingSynchronizationTables];
+ if(!tables&&offlineBookingFlushPromise)return armBookingsReload();
+ pendingSynchronizationTables.clear();
+ pendingFullSynchronization=false;
+ synchronizeProvider({tables,background:true});
+},250);
 }
 
 function startLiveUpdates({ catchUpOnSubscribe = true } = {}) {
