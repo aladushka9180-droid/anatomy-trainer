@@ -350,7 +350,15 @@ assert.match(provider, /dataDateShift|dataset\.dateShift/, 'Нет перехо�
 assert.match(provider, /SCHEDULE_DATE_KEY/, 'Выбранная дата не сохраняется после обновления страницы');
 assert.match(provider, /SCHEDULE_FOLLOW_TODAY_KEY/, 'Сохранённое «Сегодня» не следует за новым календарным днём');
 assert.match(provider, /SCHEDULE_FILTER_KEY/, 'Фильтр расписания не сохраняется после обновления страницы');
-assert.match(provider, /timeZone: 'Europe\/Samara'/, 'Расписание не использует часовой пояс места оказания услуг');
+{
+  const clockSource=provider.slice(provider.indexOf('var visitOrganization;'),provider.indexOf('function scheduleNowMarkerMarkup('));
+  const clock=vm.runInNewContext(clockSource+'({businessTodayIso,businessClock,setOffice:office=>visitOrganization=()=>office})');
+  const instant=new Date('2026-12-31T20:15:00Z');
+  assert.equal(clock.businessClock(instant).label,'00:15','Старый личный календарь должен использовать Самару');
+  clock.setOffice({locations:[{is_primary:true,timezone:'Europe/Moscow'}]});
+  assert.equal(clock.businessTodayIso(instant),'2026-12-31','Дата расписания должна учитывать часовой пояс филиала');
+  assert.equal(clock.businessClock(instant).label,'23:15','Расписание не использует часовой пояс места оказания услуг');
+}
 assert.match(provider, /scrollIntoView/, 'Активная дата не прокручивается в видимую область на мобильном');
 assert.match(provider, /setAttribute\('aria-pressed'/, 'Состояние фильтров не передаётся средствам доступности');
 assert.match(provider, /preparePortfolioImage/, 'Фотографии портфолио не обрабатываются перед загрузкой');
