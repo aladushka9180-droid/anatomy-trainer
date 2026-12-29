@@ -64,11 +64,11 @@ const ASSETS = [
   './provider-price-list.js?v=1196',
   './provider-connection-guidance.js?v=1036',
   './provider.js?v=1197',
-  './family-bookings.js?v=1197',
   './provider-feature-assets.js?v=1085',
 ];
 
 const OPTIONAL_ASSETS = [
+  './family-bookings.js?v=1197',
   './provider-telegram-access.js?v=1196',
   './repeat-series-provider.js?v=1196',
   './repeat-series-plan.js?v=1196',

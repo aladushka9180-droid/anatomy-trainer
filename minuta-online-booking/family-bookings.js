@@ -22,6 +22,7 @@
     open.onclick=()=>start(form);
   }
   new MutationObserver(mount).observe(host,{childList:true});
+  mount();
   let panel;
   function dispose(){panel?.remove();panel=null}
   window.addEventListener('minuta:provider-session-reset',dispose);

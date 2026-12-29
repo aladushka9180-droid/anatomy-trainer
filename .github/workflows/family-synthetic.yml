@@ -24,3 +24,18 @@ jobs:
           cp ../recovery/disable-family-v233.sql "$tempdir/recovery/"
           sudo chown -R postgres:postgres "$tempdir"
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d family_v233_synthetic -f "$tempdir/tests/family-v233-isolated.sql"
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --prefix . --ignore-scripts --no-save --package-lock=false playwright@1.55.1
+      - run: node_modules/.bin/playwright install chromium
+      - run: node minuta-online-booking/tests/family-bookings-browser.mjs
+      - run: node minuta-online-booking/tests/visit-notes-preview-browser.mjs
+        if: always()
