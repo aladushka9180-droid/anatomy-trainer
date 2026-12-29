@@ -10,7 +10,11 @@ assert.doesNotMatch(source, /localStorage\.setItem\([^\n]*(?:payload|remaining_v
 class MockElement {
   constructor(id='') { this.id=id; this.hidden=false; this.innerHTML=''; this.textContent=''; this.value=''; this.checked=false; this.disabled=false; this.open=false; this.dataset={}; }
   querySelectorAll() { return []; }
-  closest(selector) { return selector==='#benefitsPanel' ? this : null; }
+  matches(selector) {
+    return selector==='#'+this.id ||
+      (selector==='[data-benefit-service]' && Object.hasOwn(this.dataset,'benefitService'));
+  }
+  closest(selector) { return selector==='#benefitsPanel' || this.matches(selector) ? this : null; }
   reset() {}
 }
 const ids = [

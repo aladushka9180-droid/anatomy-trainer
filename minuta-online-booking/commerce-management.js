@@ -47,7 +47,7 @@
 	} catch {}
   }
 
-  function errorMessage(error) {
+  function errorMessage(error, reading = false) {
 	const source = `${error?.message || ''} ${error?.details || ''}`.toLowerCase();
 	if (source.includes('finance_disabled')) return 'Сначала включите единый финансовый учёт.';
 	if (source.includes('benefits_disabled')) return 'Сначала включите абонементы и сертификаты.';
@@ -61,6 +61,7 @@
 	if (source.includes('cash_or_bank_account_required')) return 'Выберите действующую кассу или счёт.';
 	if (source.includes('seller_not_active_member')) return 'Выберите активного сотрудника-продавца.';
 	if (source.includes('permission') || source.includes('42501')) return 'Недостаточно прав для финансовой операции.';
+	if (reading) return 'Не удалось загрузить данные о продажах. Повторите загрузку.';
 	return 'Результат операции не подтверждён. Обновите список и проверьте, проведена ли она, прежде чем создавать новую.';
   }
 
@@ -93,6 +94,7 @@ if(!catalog){
 const url=new URL('commerce-catalog-adapter.js',src);
 url.search=new URL(src).search;
 catalog=import(url.href).then(m=>m.createCatalogAdapter({...options,
+renderLegacySales:renderSales,
 getContext:()=>({organization,state}),reload:()=>load({force:true}),
 claim:[issueSaleClaim,clearSaleClaimResult],onLegacyMode:value=>legacy=value,
 teamSale:()=>Boolean(teamVisit)})).catch(e=>{catalog=null;throw e;});
@@ -330,6 +332,7 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 	  return $('#commerceItemKind')?.value === 'benefit_product' ? state?.benefit_products || [] : state?.inventory_items || [];
 	}
 
+	let salePriceKey = null;
 	function renderItemControls() {
 	  const benefits = $('#commerceItemKind')?.value === 'benefit_product';
 	  const items = currentItems();
@@ -349,6 +352,12 @@ $('#commerceClientAccessTitle').textContent = pendingSaleClaim?.clientName
 		: '<option value="">Сначала создайте позицию</option>';
 	  const selected = items.find(item => item.id === selectedItemId) || items[0];
 	  if (itemSelect && selected) itemSelect.value = selected.id;
+	  const priceKey = JSON.stringify([organization?.id, benefits, selected?.id]);
+	  if (salePriceKey !== null && priceKey !== salePriceKey) {
+	    if ($('#commerceUnitPrice')) $('#commerceUnitPrice').value = '';
+	    if ($('#commerceDiscount')) $('#commerceDiscount').value = '0';
+	  }
+	  salePriceKey = priceKey;
 	  if (benefits && selected && $('#commerceUnitPrice')) $('#commerceUnitPrice').value = String((Number(selected.sale_price_minor) || 0) / 100);
 	  window.MinutaCommerceSoftUI?.syncSale(items);
 	}
@@ -620,8 +629,15 @@ const total = $('#commerceSaleTotal');
 if (!submit || !total) return false;
 const benefit = $('#commerceItemKind')?.value === 'benefit_product';
 const quantity = benefit ? 1 : number($('#commerceQuantity')?.value);
-const price = minor($('#commerceUnitPrice')?.value);
-const discount = minor($('#commerceDiscount')?.value);
+const priceField = $('#commerceUnitPrice');
+const discountField = $('#commerceDiscount');
+const price = minor(priceField?.value);
+const discount = minor(discountField?.value);
+const invalidPrice = priceField?.validity?.valid === false && !priceField.validity.valueMissing;
+const invalidDiscount = discountField?.validity?.valid === false;
+const amountHint = invalidPrice
+  ? (priceField.validity.rangeUnderflow ? 'Цена от ' + rubles(minor(priceField.min)) : 'Проверьте цену')
+  : invalidDiscount ? 'Проверьте скидку' : '';
 const units = Math.round(quantity * 1000);
 const subtotal = Number.isSafeInteger(units) && Number.isSafeInteger(price)
 && quantity > 0 && price > 0 && Math.abs(quantity * 1000 - units) < 1e-7
@@ -629,11 +645,11 @@ const subtotal = Number.isSafeInteger(units) && Number.isSafeInteger(price)
 const result = subtotal - discount;
 const finiteNumbers = [quantity, price, discount, subtotal, result].every(Number.isFinite);
 const valid = Boolean(
-sameTeamVisit() && finiteNumbers && $('#commerceItem')?.value && $('#commerceSeller')?.value && $('#commercePaymentAccount')?.value
+sameTeamVisit() && !amountHint && finiteNumbers && $('#commerceItem')?.value && $('#commerceSeller')?.value && $('#commercePaymentAccount')?.value
 && quantity > 0 && price > 0 && discount >= 0 && result > 0
 && (benefit ? $('#commerceClient')?.value : $('#commerceWarehouse')?.value)
 );
-total.textContent = finiteNumbers && result > 0 ? rubles(result) : '—';
+total.textContent = amountHint || (finiteNumbers && result > 0 ? rubles(result) : '—');
 submit.disabled = !valid || Boolean(teamRead) || activeWrites.has(`${organization?.id}:sale`);
 updateSaleOptionsSummary();
 return valid;
@@ -652,7 +668,7 @@ const pageSize = 1000;
 function pageMarkup(offset) {
 return sales.slice(offset,offset + pageSize).map(sale => {
 const remainingAmount = Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0);
-const remainingQuantity = number(sale.line?.quantity) - number(sale.line?.refunded_quantity);
+const remainingQuantity = remainingRefundQuantity(sale);
 const status = sale.status === 'refunded' ? 'Возвращено' : sale.status === 'partially_refunded' ? 'Частичный возврат' : 'Оплачено';
 const itemIcon = window.MinutaCommerceSoftUI?.iconMarkup({name:sale.line?.item_name}) || '';
 return `<article class="commerce-sale-row" style="content-visibility:auto;contain-intrinsic-size:auto 104px">${itemIcon}<div><small>${escapeHtml(dateText(sale.occurred_at))} · ${escapeHtml(status)}</small><strong>${escapeHtml(sale.line?.item_name || 'Продажа')}</strong><span>${sale.client_name ? `${escapeHtml(sale.client_name)} · ` : ''}${escapeHtml(String(sale.line?.quantity || 1))} × ${escapeHtml(rubles(sale.line?.unit_price_minor))}${sale.booking_id ? ' · внутри визита' : ' · отдельно'}</span><span>Продавец: ${escapeHtml(sale.seller_name || 'Сотрудник')}</span></div><div><strong>${escapeHtml(rubles(Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0)))}</strong>${remainingAmount > 0 && remainingQuantity > 0 ? `<button class="secondary-button compact-button" type="button" data-commerce-refund="${escapeHtml(sale.id)}">Возврат</button>` : ''}</div></article>`;
@@ -691,10 +707,26 @@ return `<article class="commerce-audit-row"><div><small>${escapeHtml(dateText(en
 }).join('') : '<p class="report-empty-inline">История появится после первой операции.</p>';
 }
 
+function remainingRefundQuantity(sale) {
+// The sale and refund quantities are stored in thousandths.
+function thousandths(value) {
+if (typeof value !== 'number' && typeof value !== 'string') return null;
+const text = String(value).trim();
+if (!/^\d+(?:[.,]\d{1,3})?$/.test(text)) return null;
+const [whole, fraction = ''] = text.split(/[.,]/);
+const units = Number(whole + fraction.padEnd(3, '0'));
+return Number.isSafeInteger(units) ? units : null;
+}
+const sold = thousandths(sale.line?.quantity);
+const returned = thousandths(sale.line?.refunded_quantity);
+if (sold === null || returned === null || returned > sold) return 0;
+return (sold - returned) / 1000;
+}
+
 function refundableSales() {
 return (state?.sales || []).filter(sale => (
 Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0) > 0
-&& number(sale.line?.quantity) - number(sale.line?.refunded_quantity) > 0
+&& remainingRefundQuantity(sale) > 0
 ));
 }
 
@@ -735,7 +767,7 @@ const sale = selectedRefundSale();
 const quantity = number($('#commerceRefundQuantity')?.value);
 const amount = minor($('#commerceRefundAmount')?.value);
 const reason = $('#commerceRefundReason')?.value.trim() || '';
-const remainingQuantity = sale ? number(sale.line?.quantity) - number(sale.line?.refunded_quantity) : 0;
+const remainingQuantity = sale ? remainingRefundQuantity(sale) : 0;
 const remainingAmount = sale ? Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0) : 0;
 const valid = Boolean(sale && quantity > 0 && quantity <= remainingQuantity && amount > 0 && amount <= remainingAmount && amount === expectedRefundAmount(sale, quantity) && reason.length >= 3);
 submit.disabled = !valid;
@@ -817,7 +849,7 @@ await syncCatalog();
 if (loading !== request || !isCurrent(context)) return;
 $('#commerceWorkspace').hidden = true;
 $('#commerceUnavailable').hidden = false;
-$('#commerceUnavailableText').textContent = errorMessage(error);
+$('#commerceUnavailableText').textContent = errorMessage(error, true);
 throw error;
 } finally {
 if (loading === request) {
@@ -947,7 +979,7 @@ if (isCurrent(context) && claimTarget) await issueSaleClaim(claimTarget);
 function selectRefundSale(saleId, { focusReason = false } = {}) {
 const sale = refundableSales().find(item => item.id === saleId);
 if (!sale) return;
-const quantity = number(sale.line?.quantity) - number(sale.line?.refunded_quantity);
+const quantity = remainingRefundQuantity(sale);
 const amount = Number(sale.total_minor || 0) - Number(sale.refunded_minor || 0);
 $('#commerceRefundSale').value = sale.id;
 $('#commerceRefundQuantity').value = String(quantity);
@@ -1044,7 +1076,8 @@ control.disabled = false;
 function bind() {
 if (bound) return;
 bound = true;
-$('#reloadCommerce')?.addEventListener('click', () => void load());
+// load already displays the read error. A rejected retry must not escape the click handler.
+$('#reloadCommerce')?.addEventListener('click', () => void load().catch(() => {}));
 $('#commerceFinanceEnabled')?.addEventListener('change', event => void toggleFinance(event));
 $('#commerceItemKind')?.addEventListener('change', () => { renderItemControls(); updateSaleValidity(); });
 $('#commerceItem')?.addEventListener('change', () => { renderItemControls(); updateSaleValidity(); });

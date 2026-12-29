@@ -61,7 +61,7 @@ try{
   await showOptions(page);await page.locator('[data-font]').selectOption('Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
   await page.locator('[data-issue]').click();await page.getByRole('status').filter({hasText:'267'}).waitFor();assert.equal(await page.locator('[data-new]').isVisible(),true);checks++;
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
-  await page.getByRole('searchbox').fill('спины+швз');assert.equal(await page.locator('.certificate-row').count(),1);
+  await page.getByRole('searchbox').fill('спины+швз');await page.locator('[data-history-state]').waitFor({state:'hidden'});assert.equal(await page.locator('.certificate-row').count(),1);
   await page.getByRole('searchbox').fill('не найдено');await page.getByText('Сертификаты не найдены.',{exact:true}).waitFor();checks++;
   await page.getByRole('searchbox').fill('267');await page.locator('.certificate-row').waitFor();await page.locator('[data-status]').selectOption('expired');await page.getByText('Сертификаты не найдены.',{exact:true}).waitFor();checks++;
   await page.locator('[data-status]').selectOption('all');await page.locator('.certificate-row').waitFor();await page.getByRole('button',{name:'Открыть',exact:true}).click();

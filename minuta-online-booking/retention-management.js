@@ -421,6 +421,26 @@
       if (writing || availability !== 'ready' || !retainedScopeIsCurrent()) return false;
       const scope = scopeSnapshot(), organizationId = organization.id, request = ++revision, token = {};
       if (!scopeIsCurrent(scope) || payload.current_role !== scope.role || !commands.length) return false;
+      // Consent and delivery actions must remain usable with an unfinished settings form.
+      // Suspend only a queued edit, never replay a settings write with an unknown outcome.
+      const independent = commands.every(({name}) => name === 'set_minuta_marketing_consent' || name === 'finish_minuta_retention_delivery');
+      const draft = independent && !reviewingEnable && $('#retentionEnabled').checked === payload.enabled && otherSettingsChanged()
+        ? { original:payload, days:$('#retentionInactivityDays').value, cooldown:$('#retentionCooldownDays').value,
+            message:$('#retentionMessageTemplate').value, status:$('#retentionSaveStatus')?.textContent,
+            queued:settingsSaveTimer !== null } : null;
+      if (draft) { clearTimeout(settingsSaveTimer); settingsSaveTimer = null; }
+      async function refreshAfterAction() {
+        const refreshed = await load();
+        if (!draft || !refreshed?.ok || !scopeIsCurrent(scope) || !retainedScopeIsCurrent()) return;
+        // An intervening change on the server takes precedence over this local draft.
+        if (['enabled','inactivity_days','cooldown_days','message_template'].some(key => draft.original[key] !== payload[key])) return;
+        $('#retentionInactivityDays').value = draft.days;
+        $('#retentionCooldownDays').value = draft.cooldown;
+        $('#retentionMessageTemplate').value = draft.message;
+        window.MinutaCommerceSoftUI?.syncRetention(organization?.name || '');
+        if (draft.queued) handleInput({ target:$('#retentionMessageTemplate') });
+        else if ($('#retentionSaveStatus')) $('#retentionSaveStatus').textContent = draft.status || '';
+      }
       const originallyDisabled = control?.disabled;
       activeWrite = token;
       writing = true; setBusy(true); if (control) control.disabled = true;
@@ -464,11 +484,11 @@
       }
       if (failure) {
         const confirmedCount = acknowledged.size;
-        await load();
+        await refreshAfterAction();
         if (scopeIsCurrent(scope)) notify(`${confirmedCount ? `Подтверждено ${confirmedCount} ${plural(confirmedCount, 'текст', 'текста', 'текстов')}. Подготовка остановлена. ` : ''}${failure}`);
         return false;
       }
-      if (reloadAfter) await load();
+      if (reloadAfter) await refreshAfterAction();
       if (!silent && scopeIsCurrent(scope)) notify(success);
       return true;
     }
@@ -505,7 +525,7 @@
       return saved && Boolean(refreshed?.ok);
     }
     function scheduleSettingsSave() {
-      clearTimeout(settingsSaveTimer);
+      clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
       if (!organization?.id || writing || reviewingEnable || availability !== 'ready') return;
       const saveStatus = $('#retentionSaveStatus');
       if (saveStatus) saveStatus.textContent = 'Ожидает сохранения…';
@@ -515,20 +535,20 @@
       if (!event.target.closest('#retentionSettingsForm')) return;
       if (!organization?.id || writing || availability !== 'ready') return;
       if (event.target.id === 'retentionEnabled' && event.target.checked && !payload?.enabled) {
-        clearTimeout(settingsSaveTimer);
+        clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
         return;
       }
       if (reviewingEnable) return;
       const form = $('#retentionSettingsForm');
-      if (!form?.checkValidity()) { clearTimeout(settingsSaveTimer); if ($('#retentionSaveStatus')) $('#retentionSaveStatus').textContent = 'Проверьте заполнение полей'; return; }
-      if (!$('#retentionMessageTemplate').value.includes('{ссылка}')) { clearTimeout(settingsSaveTimer); if ($('#retentionSaveStatus')) $('#retentionSaveStatus').textContent = 'Добавьте в сообщение переменную {ссылка}'; return; }
+      if (!form?.checkValidity()) { clearTimeout(settingsSaveTimer); settingsSaveTimer = null; if ($('#retentionSaveStatus')) $('#retentionSaveStatus').textContent = 'Проверьте заполнение полей'; return; }
+      if (!$('#retentionMessageTemplate').value.includes('{ссылка}')) { clearTimeout(settingsSaveTimer); settingsSaveTimer = null; if ($('#retentionSaveStatus')) $('#retentionSaveStatus').textContent = 'Добавьте в сообщение переменную {ссылка}'; return; }
       scheduleSettingsSave();
     }
     async function handleSubmit(event) {
       if (event.target.id !== 'retentionSettingsForm') return;
       event.preventDefault();
       if (reviewingEnable || ($('#retentionEnabled').checked && !payload?.enabled)) return;
-      clearTimeout(settingsSaveTimer);
+      clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
       await saveSettings();
     }
     function otherSettingsChanged() {
@@ -554,7 +574,7 @@
       if (event.target.closest('#retentionSettingsForm')) {
         if (reviewingEnable) return;
         if (event.target.id === 'retentionEnabled' && event.target.checked && !payload?.enabled) {
-          clearTimeout(settingsSaveTimer);
+          clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
           const form = $('#retentionSettingsForm');
           if (!form?.reportValidity() || !$('#retentionMessageTemplate').value.includes('{ссылка}')) {
             event.target.checked = false;
@@ -589,13 +609,16 @@
           await saveSettings();
           return;
         }
-        scheduleSettingsSave();
+        handleInput(event);
         return;
       }
       const account = event.target.dataset.retentionConsent;
-      if (!account || event.target.value === 'unknown') { if (account) await load(); return; }
+      if (!account) return;
+      // Cancelling a local selection must not reload the form over an unsaved settings draft.
+      const restoreConsent = () => { event.target.value = clientById(account)?.consent_status || 'unknown'; };
+      if (event.target.value === 'unknown') { restoreConsent(); return; }
       const label = event.target.value === 'granted' ? 'Подтвердите, что клиент явно согласился получать предложения.' : 'Запретить сообщения этому клиенту?';
-      if (!confirm(label)) { await load(); return; }
+      if (!confirm(label)) { restoreConsent(); return; }
       await mutate('set_minuta_marketing_consent', { p_organization: organization.id, p_client_account: account, p_status: event.target.value, p_note: null }, event.target, 'Согласие клиента обновлено');
     }
     async function handleClick(event) {

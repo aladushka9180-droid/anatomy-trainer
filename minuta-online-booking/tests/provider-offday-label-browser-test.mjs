@@ -204,7 +204,18 @@ try {
     daysOff = [];
     renderBookings();
     const before = document.querySelector('[data-calendar-date="2026-09-21"] .calendar-overview-count')?.textContent;
-    db = { from:() => ({ select:() => ({ eq:() => ({ gte:() => ({ order:async () => ({ data:[{ id:'manual-full-day', off_date:'2026-09-21', all_day:true }], error:null }) }) }) }) }) };
+    db = { from:() => {
+      const rows = [{ id:'manual-full-day', off_date:'2026-09-21', all_day:true }];
+      return {
+        start:0, end:rows.length - 1,
+        select() { return this; }, eq() { return this; }, gte() { return this; },
+        order() { return this; },
+        range(start, end) { this.start = start; this.end = end; return this; },
+        then(resolve, reject) {
+          return Promise.resolve({ data:rows.slice(this.start, this.end + 1), error:null, count:rows.length }).then(resolve, reject);
+        }
+      };
+    } };
     await loadDaysOff();
     const after = document.querySelector('[data-calendar-date="2026-09-21"] .calendar-overview-count')?.textContent;
     return { before, after };

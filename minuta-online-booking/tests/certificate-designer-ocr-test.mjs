@@ -48,6 +48,17 @@ try{
     assert.deepEqual(Object.keys(original).sort(),['date','number','procedure']);assert.ok(Math.abs(original.date.x-.213)<.025&&Math.abs(original.number.x-.783)<.025);checks++;
   }
   await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();
+  const tooSmall = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 199;
+    canvas.height = 200;
+    return canvas.toDataURL('image/png');
+  });
+  await page.locator('[data-image]').setInputFiles({
+    name:'small.png', mimeType:'image/png', buffer:Buffer.from(tooSmall.split(',')[1], 'base64')
+  });
+  await page.locator('[data-error]').filter({hasText:'от 200 до 6000 пикселей'}).waitFor({timeout:5000});
+  checks++;
   await page.locator('[data-image]').setInputFiles({name:'Мой сертификат.png',mimeType:'image/png',buffer:Buffer.from(landscape.split(',')[1],'base64')});
   await page.locator('[data-detection]').filter({hasText:'Найдены все 3 поля'}).waitFor({timeout:60000});
   await page.locator('[data-field]').selectOption('date');assert.ok(Number(await page.locator('[data-x]').inputValue())>70);assert.equal(await page.locator('[data-issue]').isDisabled(),true);checks++;

@@ -56,7 +56,7 @@ async function fixture(mode = 'service', { multiLocation = false } = {}) {
         return result;
       }, loadSlots:args => load(args, false), loadWindows:args => load(args, true), notify:text => notices.push(text) });
     // Execute the production callback, mocking only unrelated controllers/views.
-    const noop = Object.assign(() => {}, { setOrganization() {} });
+    const noop = Object.assign(() => {}, { async setOrganization() {} });
     const values = { currentUser:null, activeClientOrganizationId:'A', $:() => null, navigator };
     const dependencies = new Proxy(values, {
       has:(_, key) => !['organization', 'freeSlotsController'].includes(key),

@@ -128,7 +128,7 @@ async function fixture() {
     ${loader}
   ` });
   await page.evaluate(orgBody => {
-    const noop = Object.assign(() => {}, { setOrganization() {} });
+    const noop = Object.assign(() => {}, { async setOrganization() {} });
     const siblings = new Proxy({}, {
       has:(_, key) => key !== 'organization',
       get:(_, key) => key === Symbol.unscopables ? undefined : key in window ? window[key] : noop,

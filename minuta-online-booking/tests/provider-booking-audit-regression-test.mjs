@@ -19,10 +19,9 @@ const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 console.log(`provider Source SHA256 ${createHash('sha256').update(bytes).digest('hex')}`);
 
 function functionSource(name) {
-  const matches = [...source.matchAll(new RegExp(`^(?:async )?function ${name}\\([^]*?^\\}`, 'gm'))];
-  assert.equal(matches.length, 1, `one real ${name} declaration`);
-  assert.ok(matches[0][0].length < 16_384);
-  return matches[0][0];
+  const declaration = extractFunctionDeclaration(source, name);
+  assert.ok(declaration.length < 16_384);
+  return declaration;
 }
 
 const setJournalMode = functionSource('setJournalMode');
@@ -161,7 +160,7 @@ async function checkScheduleCacheContinuation(rotateSession) {
     } },
     sessionIsCurrent: () => scopeCurrent,
     comparableSchedule: value => value,
-    scheduleRows: rows, setScheduleDirty() {},
+    scheduleRows: rows, scheduleDirty:true, setScheduleDirty(value) { context.scheduleDirty = value; },
     saveProviderCache(name, savedRows, actor) {
       assert.equal(name, 'schedule');
       assert.equal(actor, 'SYNTHETIC_ACTOR_A');
@@ -324,7 +323,8 @@ async function checkDayOffContinuation(action, rotateSession) {
   const context = vm.createContext({
     currentUser: { id: actor }, sessionGeneration: generation,
     sessionIsCurrent: (userId, session) => userId === actor && session === generation,
-    requireWrites: () => true, $: node,
+    requireWrites: () => true, $: node, writesAllowed:true, selectedMonthlyScheduleDate:'2026-10-20',
+    daysOff:action === 'restore' ? [{ id:'SYNTHETIC_OFF', off_date:'2026-10-20', all_day:false }] : [],
     clearFormError() {}, showFormError() { throw new Error('UNEXPECTED_SYNTHETIC_FORM_ERROR'); },
     businessTodayIso: () => '2026-10-17',
     scheduleStateForDate: () => ({ weekly: { enabled: true }, fullDayOff: null }),
@@ -336,10 +336,26 @@ async function checkDayOffContinuation(action, rotateSession) {
           if (action === 'add') { entered(); return continuation; }
           return Promise.resolve({ error: null });
         },
-        delete: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) })
+        delete: () => ({
+          eq(field, value) {
+            assert.equal(value, {performer_id:'SYNTHETIC_ACTOR_A', off_date:'2026-10-20'}[field]);
+            return this;
+          },
+          async in(field, ids) {
+            assert.equal(field, 'id');
+            assert.deepEqual(Array.from(ids), ['SYNTHETIC_OFF']);
+            return { error:null };
+          }
+        })
       };
     } },
-    loadDaysOff() { entered(); return continuation; },
+    async loadDaysOff() {
+      entered();
+      const answer = await continuation;
+      if (answer.ok) context.daysOff = action === 'toggle'
+        ? [{ id:'SYNTHETIC_NEW', off_date:'2026-10-20', all_day:true }] : [];
+      return answer;
+    },
     renderBookings() { renders += 1; },
     freeSlotsController: { refresh() { freeSlotRefreshes += 1; } },
     notify() { notified += 1; },
@@ -347,7 +363,7 @@ async function checkDayOffContinuation(action, rotateSession) {
     button,
     event: { preventDefault() {}, submitter: button, target: { reset() { resets += 1; node('#dayOffNote').value = ''; } } }
   }, vmOptions);
-  const actualFunction = action === 'add' ? addDayOff : action === 'toggle' ? toggleMonthlyScheduleDay : restoreMonthlyScheduleDate;
+  const actualFunction = action === 'add' ? addDayOff : action === 'toggle' ? toggleMonthlyScheduleDay : toggleMonthlyScheduleDay + '\n' + restoreMonthlyScheduleDate;
   const invocation = action === 'add' ? 'addDayOff(event)' : action === 'toggle'
     ? "toggleMonthlyScheduleDay('2026-10-20', button)"
     : "restoreMonthlyScheduleDate('2026-10-20', button)";

@@ -149,6 +149,10 @@ export function createCatalogRpcAdapter(options, getContext) {
       }, v => validId(v?.id) && Number.isSafeInteger(v.version) && v.version > 0);
     },
     async onResolvePending({ scope:s, kind, intent, requestId, mode }) {
+      if (mode === 'retry') {
+        const { state } = check(s, kind === 'import');
+        if (state.inventory_enabled !== true || state.finance_enabled !== true) return { confirmed:false };
+      }
       if (kind !== 'sale') {
         // Metadata has no receipt/status RPC. Only exact, idempotent retry is available.
         if (mode !== 'retry') return { confirmed:false };
@@ -195,7 +199,7 @@ export function createCatalogAdapter(options) {
   const { $, getContext, reload, onLegacyMode, getCurrentUser, getSessionGeneration } = options;
   const [issueSaleClaim, clearSaleClaim] = options.claim || [];
   const rpc = createCatalogRpcAdapter(options, getContext);
-  let view = null, mount = null, scope = null, revision = 0, job = 0, grouped = null, legacy = false, uiState = null, claimRevision = 0;
+  let view = null, mount = null, scope = null, revision = 0, job = 0, legacy = false, uiState = null, claimRevision = 0;
   const form = $('#commerceSaleForm'), creator = $('#commerceSaleCreator'), type = $('#commerceItemKind');
   const status = document.createElement('p'); status.className = 'report-empty-inline'; status.setAttribute('role','status');
   const accountPane = document.createElement('details'); accountPane.className = 'commerce-sale-options cc-account-options';
@@ -212,7 +216,7 @@ export function createCatalogAdapter(options) {
   function setMode(value) {
     legacy = value; onLegacyMode?.(value); restore();
     const goods = type.value === 'inventory_item' && !value && !options.teamSale?.();
-    status.hidden = !goods || Boolean(view);
+    status.hidden = !goods || !status.hasChildNodes();
     if (mount) mount.hidden = !goods;
     if (goods) {
       hide($('#commerceClient')?.closest('.form-row'), true);
@@ -230,9 +234,21 @@ export function createCatalogAdapter(options) {
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
+  // On narrow screens the fixed cart can obscure a control the browser considers visible.
+  function revealFocusedControl({target}) {
+    if (!target.matches(':focus-visible') || target.closest('.cc-cart-footer,dialog')) return;
+    const footer = mount?.querySelector('.cc-cart-footer');
+    if (!footer || getComputedStyle(footer).position !== 'fixed') return;
+    const bar = footer.getBoundingClientRect(), item = target.getBoundingClientRect();
+    if (bar.height && item.top < bar.bottom && item.bottom > bar.top && item.height < bar.top - 8) {
+      window.scrollBy({top:Math.ceil(item.bottom - bar.top) + 8, behavior:'instant'});
+    }
+  }
   function destroy() {
-    job++; claimRevision++; view?.destroy(); view = null; uiState = null; scope = null; grouped = null; mount?.remove(); mount = null;
+    job++; claimRevision++; view?.destroy(); view = null; uiState = null; scope = null; mount?.remove(); mount = null;
     restore(); status.hidden = true; legacy = false; onLegacyMode?.(false);
+    status.replaceChildren();
+    $('#commercePanel')?.removeEventListener('focusin', revealFocusedControl);
   }
   function current(s, ticket) {
     const now = rpc.scope(); return ticket === job && now.orgId === s.orgId && now.actorId === s.actorId && now.sessionKey === s.sessionKey;
@@ -259,14 +275,17 @@ export function createCatalogAdapter(options) {
         clientName:getContext().state.clients?.find(client => client.id === receipt.client_account_id)?.name || '' });
     } catch { if (ticket === claimRevision && claimScopeCurrent(s)) options.notify('Продажа подтверждена. Код доступа пока не выдан; повторять продажу не нужно.'); }
   }
-  function renderHistory(data, append = false) {
-    grouped = append && grouped ? { ...data, purchases:[...grouped.purchases, ...data.purchases] } : data;
+  function renderHistory(data, previousMore = null) {
+    const page = document.createDocumentFragment();
     $('#commerceSalesCount').textContent = String(data.grouped_count);
-    const money = n => new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' }).format(n/100);
+    const currency = new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' });
+    const money = n => currency.format(n/100);
     $('#commerceGross').textContent = money(data.gross_minor); $('#commerceRefunded').textContent = money(data.refunded_minor); $('#commerceNet').textContent = money(data.net_minor);
-    const list = $('#commerceSalesList'); list.replaceChildren();
-    for (const purchase of grouped.purchases) {
+    const list = $('#commerceSalesList');
+    for (const purchase of data.purchases) {
       const row = document.createElement('article'); row.className = 'commerce-sale-row';
+      row.style.contentVisibility = 'auto';
+      row.style.containIntrinsicSize = 'auto 104px';
       const copy = document.createElement('div'), time = document.createElement('small');
       time.textContent = new Date(purchase.occurred_at).toLocaleString('ru-RU'); copy.append(time);
       const title = document.createElement('strong'); title.textContent = purchase.lines.length === 1 ? purchase.lines[0].item_name : `Покупка · ${purchase.lines.length} позиций`; copy.append(title);
@@ -281,27 +300,42 @@ export function createCatalogAdapter(options) {
           refund.dataset.commerceRefund = saleId; refund.textContent = 'Возврат'; details.append(refund);
         }
       }
-      copy.append(details); const total = document.createElement('strong'); total.textContent = money(purchase.total_minor-purchase.refunded_minor); row.append(copy,total); list.append(row);
+      copy.append(details); const total = document.createElement('strong'); total.textContent = money(purchase.total_minor-purchase.refunded_minor); row.append(copy,total); page.append(row);
     }
-    if (!grouped.purchases.length) { const empty = document.createElement('p'); empty.className = 'report-empty-inline'; empty.textContent = 'Продаж пока нет.'; list.append(empty); }
+    if (!previousMore && !data.purchases.length) { const empty = document.createElement('p'); empty.className = 'report-empty-inline'; empty.textContent = 'Продаж пока нет.'; page.append(empty); }
     if (data.next_cursor) {
       const more = document.createElement('button'); more.type = 'button'; more.className = 'secondary-button compact-button'; more.textContent = 'Показать ещё';
       more.addEventListener('click', async () => { const s = rpc.scope(), ticket = job; more.disabled = true;
-        try { const next = await rpc.history(s,data.next_cursor); if (current(s,ticket)) renderHistory(next,true); }
+        try { const next = await rpc.history(s,data.next_cursor); if (current(s,ticket)) renderHistory(next,more); }
         catch (e) { if (current(s,ticket)) { more.textContent = 'Повторить загрузку'; options.notify(friendlyError(e)); more.disabled = false; } }
-      }); list.append(more);
+      }); page.append(more);
     }
+    if (previousMore) previousMore.replaceWith(page);
+    else list.replaceChildren(page);
   }
-  function historyUnavailable(message) {
+  function historyUnavailable(message, onRetry) {
     for (const id of ['#commerceSalesCount','#commerceGross','#commerceRefunded','#commerceNet']) $(id).textContent='—';
     const list=$('#commerceSalesList'); list.replaceChildren(); const text=document.createElement('p'); text.className='report-empty-inline'; text.textContent=message; list.append(text);
+    if (!onRetry) return;
     const retry=document.createElement('button'); retry.type='button'; retry.className='secondary-button compact-button'; retry.textContent='Обновить историю';
-    retry.addEventListener('click',()=>void sync()); list.append(retry);
+    retry.addEventListener('click', onRetry, { once:true }); list.append(retry);
   }
-  function catalogUnavailable(message) {
+  async function loadHistory(s, ticket) {
+    if (!current(s,ticket)) return;
+    historyUnavailable('Обновляем историю покупок…');
+    try { const history = await rpc.history(s); if (current(s,ticket)) renderHistory(history); }
+    catch (e) {
+      if (!current(s,ticket)) return;
+      historyUnavailable('История покупок не загружена. Состав и итог продаж пока не подтверждены.', () => void loadHistory(s,ticket));
+      options.notify('История покупок не обновилась. Повторите загрузку продаж.');
+    }
+  }
+  function catalogUnavailable(message, s, ticket, action) {
+    const retryCatalog = () => { if (current(s,ticket)) void sync(action); };
     status.textContent=message;
-    if (view && uiState) view.update({...uiState,context:view.getDraft()?.context,revision:++revision,canWrite:false,error:message});
-    else { const retry=document.createElement('button'); retry.type='button'; retry.className='secondary-button compact-button'; retry.textContent='Обновить каталог'; retry.addEventListener('click',()=>void sync()); status.append(document.createElement('br'),retry); }
+    const retry=document.createElement('button'); retry.type='button'; retry.className='secondary-button compact-button'; retry.textContent='Обновить каталог';
+    retry.addEventListener('click', retryCatalog, { once:true }); status.append(document.createElement('br'),retry);
+    if (options.renderLegacySales) historyUnavailable('Каталог не загружен. Состав и итог продаж пока не подтверждены.', retryCatalog);
     setMode(false); options.notify(message);
   }
   async function sync(action = {}) {
@@ -310,20 +344,22 @@ export function createCatalogAdapter(options) {
     const s = rpc.scope(), ticket = ++job;
     if (scope && (scope.orgId !== s.orgId || scope.actorId !== s.actorId || scope.sessionKey !== s.sessionKey)) { view?.destroy(); view = null; mount?.remove(); mount = null; restore(); }
     scope = s; status.textContent='Загружаем каталог товаров…'; setMode(false);
+    // Only replace the v151 list early when the host can restore it on a legacy fallback.
+    if (options.renderLegacySales) historyUnavailable('Обновляем историю покупок…');
     if (view && uiState) view.update({...uiState,context:view.getDraft()?.context,revision:++revision,canWrite:false});
     let catalog;
     try { catalog = await rpc.catalog(s); }
     catch (e) {
       if (!current(s,ticket)) return;
-      if (fallbackCatalogError(e)) { view?.destroy(); view = null; setMode(true); return; }
-      catalogUnavailable(friendlyError(e)); return;
+      if (fallbackCatalogError(e)) { view?.destroy(); view = null; status.replaceChildren(); setMode(true); options.renderLegacySales?.(); return; }
+      const message = friendlyError(e);
+      catalogUnavailable(message === friendlyError(null) ? 'Не удалось загрузить каталог товаров. Повторите загрузку.' : message, s, ticket, action); return;
     }
     if (!current(s,ticket)) return;
-    if (catalog.capabilities.atomic_cart !== true) { catalogUnavailable('Атомарная корзина пока недоступна.'); return; }
-    historyUnavailable('Обновляем историю покупок…');
+    if (catalog.capabilities.atomic_cart !== true) { catalogUnavailable('Атомарная корзина пока недоступна.', s, ticket, action); return; }
     let attachCommerceCatalog;
     try { await stylesheet(); ({attachCommerceCatalog}=await import(resourceUrl('./commerce-catalog.js'))); }
-    catch(e) { if (current(s,ticket)) catalogUnavailable(friendlyError(e)); return; }
+    catch(e) { if (current(s,ticket)) catalogUnavailable('Не удалось открыть каталог товаров. Повторите загрузку.', s, ticket, action); return; }
     if (!current(s,ticket)) return;
     if (!mount) { mount = document.createElement('div'); mount.id = 'commerceCatalogMount'; creator.append(mount); }
     const draft = view?.getDraft()?.context;
@@ -338,9 +374,10 @@ export function createCatalogAdapter(options) {
       onContextChange:args => { if (claimScopeCurrent(args.scope)) resetClaim(); },
       onConfirmed:confirmed, onError:() => {} });
     else view.update(next);
+    status.replaceChildren();
     setMode(false);
-    try { const history = await rpc.history(s); if (current(s,ticket)) renderHistory(history); }
-    catch (e) { if (current(s,ticket)) { historyUnavailable('История покупок не загружена. Состав и итог продаж пока не подтверждены.'); options.notify('История покупок не обновилась. Повторите загрузку продаж.'); } }
+    $('#commercePanel')?.addEventListener('focusin', revealFocusedControl);
+    await loadHistory(s,ticket);
   }
   return { sync, destroy, refreshMode:()=>setMode(legacy), getView:() => view };
 }

@@ -50,10 +50,42 @@ try {
         await blank();
         const image=samples?join(samples,file):{name:file,mimeType:'image/png',buffer:Buffer.from(await el('canvas').evaluate(c=>c.toDataURL().split(',')[1]),'base64')};
         await el('studio-image').setInputFiles(image);
-        await surface.waitFor({timeout:75000});
+        await el('guide-edit').waitFor({timeout:75000});
+        assert.equal(await el('guide-save').textContent(),'Всё верно');
+        assert.ok(await surface.isHidden(),'No mandatory taps on upload');
+        const marks=el('marks').locator('button');
+        await marks.nth(2).waitFor();
+        assert.deepEqual(await marks.evaluateAll(bs=>bs.map(b=>b.dataset.caption)),['Услуга','Дата','№']);
+        await blank();
+        await shot('automatic');
+        if(!samples){
+          const readPositions=()=>marks.evaluateAll(nodes=>nodes.map(b=>parseFloat(b.style.left)/100));
+          const before=await readPositions();
+          if(touch){
+            await el('guide-edit').click();
+            const box=await marks.nth(1).boundingBox();
+            const x=box.x+box.width/2,y=box.y+box.height/2;
+            await page.mouse.move(x,y);await page.mouse.down();
+            await page.mouse.move(x+16,y,{steps:4});await page.mouse.up();
+            const after=await readPositions();
+            assert.ok(after[1]>before[1]);
+            assert.equal(after[0],before[0]);assert.equal(after[2],before[2]);
+          }
+          const expected=await readPositions();
+          await el('guide-save').click();
+          await el('message').filter({hasText:'Макет сохранён'}).waitFor();
+          const id=await el('template').inputValue();
+          const saved=await page.evaluate(id=>certificateFixture.getState().templates.find(t=>t.id===id).layout,id);
+          for(const [i,k] of ['procedure','date','number'].entries())assert.ok(Math.abs(saved[k].x-expected[i])<.0001);
+          await blank();
+          assert.ok(await el('guide-result').isHidden());
+          assert.equal(await el('marks').getAttribute('data-proposed'),null);
+        }
+        await el('guide-start').click();
+        await surface.waitFor();
         const detected=await el('detection').textContent();
         assert.match(detected,/Найден/);
-        if(file==='17.jpg')assert.match(detected,/номер/,'never propose the amount line as the number');
+        if(file==='17.jpg')assert.ok(parseFloat(await marks.nth(2).evaluate(b=>b.style.top))<45,'keep serial above amount line');
         await blank();
         await shot('start');
         if(file===cases[0][0]){

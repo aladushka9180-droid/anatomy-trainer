@@ -11,7 +11,8 @@ async function fixture({storage=new Map(),issueReply=null,readReply=null,actor='
  const $=selector=>{
   if(!elements.has(selector)){
    const field={id:selector.replace(/^#/,''),hidden:false,value:'',disabled:false,dataset:{},textContent:'',checked:false,open:false,
-    querySelectorAll:()=>[],closest:s=>s==='#benefitsPanel'?field:null,reset(){for(const id of ['Product','Client','Expiry'])$('#benefitIssue'+id).value='';},
+    querySelectorAll:()=>[],matches:s=>s==='#'+field.id||(s==='[data-benefit-service]'&&Object.hasOwn(field.dataset,'benefitService')),
+    closest:s=>s==='#benefitsPanel'||field.matches(s)?field:null,reset(){for(const id of ['Product','Client','Expiry'])$('#benefitIssue'+id).value='';},
     get options(){return [...(field.innerHTML||'').matchAll(/<option value="([^"]+)"/g)].map(m=>({value:m[1]}));}};
    field.querySelector=()=>null;elements.set(selector,field);
   }return elements.get(selector);
