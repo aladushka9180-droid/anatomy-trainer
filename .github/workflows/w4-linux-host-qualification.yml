@@ -1,0 +1,132 @@
+name: W4 synthetic Linux host primitives
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/w4-linux-host-qualification.yml'
+      - '.github/w4-linux-host-qualification/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: w4-synthetic-linux-host-only
+  cancel-in-progress: false
+
+jobs:
+  qualify-host-only:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'codex/w4-linux-host-qual-') &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare evidence destination
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/w4-host-evidence"
+          printf '%s\n' 'HOLD until exact host-only evidence is validated' > "$RUNNER_TEMP/w4-host-evidence/initial-state.txt"
+
+      - name: Checkout only synthetic qualification inputs
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: _w4_checkout
+          persist-credentials: false
+          fetch-depth: 1
+          fetch-tags: false
+          submodules: false
+          lfs: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/w4-linux-host-qualification/
+
+      - name: Verify exact ZIP, paths, pins and Python compatibility
+        id: stage
+        env:
+          HOST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          HOST_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOST_CHECKED_OUT_HEAD: ${{ steps.checkout.outputs.commit }}
+          HOST_REPOSITORY: ${{ github.repository }}
+          HOST_RUN_ID: ${{ github.run_id }}
+          HOST_RUN_ATTEMPT: ${{ github.run_attempt }}
+          HOST_EVENT_SHA: ${{ github.sha }}
+          HOST_EVENT_NAME: ${{ github.event_name }}
+          HOST_HEAD_REF: ${{ github.head_ref }}
+          HOST_RUNNER_NAME: ${{ runner.name }}
+          HOST_RUNNER_OS: ${{ runner.os }}
+          HOST_RUNNER_ARCH: ${{ runner.arch }}
+          HOST_WORKFLOW_REF: ${{ github.workflow_ref }}
+          HOST_JOB: ${{ github.job }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -S -B "$GITHUB_WORKSPACE/_w4_checkout/.github/w4-linux-host-qualification/control.py" stage \
+            --package "$GITHUB_WORKSPACE/_w4_checkout/.github/w4-linux-host-qualification/w4-synthetic-linux.zip" \
+            --root "$RUNNER_TEMP/w4-host-sandbox" \
+            --evidence "$RUNNER_TEMP/w4-host-evidence"
+
+      - name: Run isolated artificial host test without inherited environment
+        if: steps.stage.outcome == 'success'
+        run: |
+          set -euo pipefail
+          umask 077
+          set +e
+          env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 \
+            sh "$RUNNER_TEMP/w4-host-sandbox/run-linux-once.sh" \
+            > "$RUNNER_TEMP/w4-host-evidence/host.stdout.log" \
+            2> "$RUNNER_TEMP/w4-host-evidence/host.stderr.log"
+          code=$?
+          set -e
+          printf '%s\n' "$code" > "$RUNNER_TEMP/w4-host-evidence/run-exit.txt"
+          # Preserve diagnostics first; the explicit decision step fails the job on HOLD.
+
+      - name: Collect exact artificial result
+        if: always() && steps.stage.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if sudo -n test -f "$RUNNER_TEMP/w4-host-sandbox/linux-result.json"; then
+            sudo -n install -m 0644 "$RUNNER_TEMP/w4-host-sandbox/linux-result.json" "$RUNNER_TEMP/w4-host-evidence/linux-result.json"
+          fi
+          if test -f "$RUNNER_TEMP/w4-host-sandbox/process-evidence-probes.json"; then
+            cp "$RUNNER_TEMP/w4-host-sandbox/process-evidence-probes.json" "$RUNNER_TEMP/w4-host-evidence/process-evidence-probes.json"
+          fi
+
+      - name: Decide host-only outcome; unavailable isolation is HOLD
+        if: always() && steps.stage.outcome == 'success'
+        env:
+          HOST_EXPECTED_CONTRACT_SHA: ${{ steps.stage.outputs.contract_sha256 }}
+          HOST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          HOST_EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          HOST_CHECKED_OUT_HEAD: ${{ steps.checkout.outputs.commit }}
+          HOST_REPOSITORY: ${{ github.repository }}
+          HOST_RUN_ID: ${{ github.run_id }}
+          HOST_RUN_ATTEMPT: ${{ github.run_attempt }}
+          HOST_EVENT_SHA: ${{ github.sha }}
+          HOST_EVENT_NAME: ${{ github.event_name }}
+          HOST_HEAD_REF: ${{ github.head_ref }}
+          HOST_RUNNER_NAME: ${{ runner.name }}
+          HOST_RUNNER_OS: ${{ runner.os }}
+          HOST_RUNNER_ARCH: ${{ runner.arch }}
+          HOST_WORKFLOW_REF: ${{ github.workflow_ref }}
+          HOST_JOB: ${{ github.job }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I -S -B "$GITHUB_WORKSPACE/_w4_checkout/.github/w4-linux-host-qualification/control.py" decide \
+            --evidence "$RUNNER_TEMP/w4-host-evidence"
+
+      - name: Save only synthetic evidence, including failed isolation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: w4-host-only-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/w4-host-evidence/
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false

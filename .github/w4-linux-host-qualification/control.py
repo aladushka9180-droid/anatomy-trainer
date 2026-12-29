@@ -1,0 +1,419 @@
+"""External workflow controller: exact artificial ZIP only, no W4/product calls."""
+import argparse
+import ast
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+
+PACKAGE_SHA = 'dbbc8a37cd060d575a3c9e16df66dd9dd1ba6a8e5cd90cca6e33fac9692fe8a1'
+MANIFEST_SHA = 'b2f1d3a5d09e92e0e3c34d3a557c46cb9016c5509e819b3349088f57a300e648'
+EXPECTED_FILES = {
+    'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
+    'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
+    'source-pins.json', 'bundle-manifest.json',
+    *('accepted-r2/' + name for name in (
+        'check-claim.py', 'check-config.py', 'claim.py', 'config.py',
+        'dry.py', 'fixture.py', 'route.py')),
+}
+TEST_NAMES = {'source-pins', 'isolated-network', 'owner-ledger',
+              'immutable-snapshot', 'blocking-deadline-and-cleanup'}
+ROUTE_SHA = '762d21a319ae7fda5ab78f4b007abbd4bb4e11d7d271fbb75cc9f07b93d67380'
+CONTEXT_ENV = {
+    'runner_environment': 'HOST_RUNNER_ENVIRONMENT', 'head_sha': 'HOST_EXPECTED_HEAD',
+    'checked_out_head': 'HOST_CHECKED_OUT_HEAD', 'repository': 'HOST_REPOSITORY',
+    'run_id': 'HOST_RUN_ID', 'attempt': 'HOST_RUN_ATTEMPT', 'event_sha': 'HOST_EVENT_SHA',
+    'event_name': 'HOST_EVENT_NAME', 'head_ref': 'HOST_HEAD_REF',
+    'runner_name': 'HOST_RUNNER_NAME', 'runner_os': 'HOST_RUNNER_OS',
+    'runner_arch': 'HOST_RUNNER_ARCH', 'workflow_ref': 'HOST_WORKFLOW_REF',
+    'job': 'HOST_JOB', 'image_os': 'ImageOS', 'image_version': 'ImageVersion',
+}
+
+
+class Hold(RuntimeError):
+    pass
+
+
+def need(value, reason):
+    if not value:
+        raise Hold(reason)
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def shape(value, keys, code):
+    need(type(value) is dict and set(value) == set(keys), code)
+
+
+def exact(value, expected, code):
+    shape(value, expected, code)
+    need(all(type(value[key]) is type(wanted) and value[key] == wanted
+             for key, wanted in expected.items()), code)
+
+
+def finite(value, code):
+    need(type(value) is float and math.isfinite(value) and value > 0, code)
+    return value
+
+
+def integer(value, minimum, code):
+    need(type(value) is int and value >= minimum, code)
+    return value
+
+
+def clock_now():
+    return time.monotonic()
+
+
+def runtime_info():
+    return {'python': sys.version, 'python_version': list(sys.version_info[:3]),
+            'kernel': platform.release(), 'platform': platform.platform(),
+            'system': platform.system(), 'machine': platform.machine(),
+            'network_namespace': os.readlink('/proc/self/ns/net')}
+
+
+def trusted_context():
+    # Values come anew from GitHub contexts on BOTH steps, never from artifact JSON.
+    ctx = {key: os.environ.get(variable) for key, variable in CONTEXT_ENV.items()}
+    need(all(type(value) is str and 0 < len(value) < 512 and '\n' not in value
+             for value in ctx.values()), 'CURRENT_CONTEXT_MISSING')
+    need(ctx['runner_environment'] == 'github-hosted'
+         and ctx['runner_os'] == 'Linux' and ctx['runner_arch'] == 'X64', 'CURRENT_RUNNER')
+    need(ctx['event_name'] == 'pull_request' and ctx['job'] == 'qualify-host-only'
+         and ctx['head_ref'].startswith('codex/w4-linux-host-qual-'), 'CURRENT_EVENT')
+    need(re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', ctx['repository']), 'CURRENT_REPOSITORY')
+    need(ctx['workflow_ref'].startswith(ctx['repository'] +
+         '/.github/workflows/w4-linux-host-qualification.yml@refs/'), 'CURRENT_WORKFLOW')
+    need(all(re.fullmatch('[0-9a-f]{40}', ctx[key])
+             for key in ('head_sha', 'event_sha', 'checked_out_head'))
+         and ctx['checked_out_head'] == ctx['head_sha'], 'CURRENT_HEAD')
+    need(all(re.fullmatch('[1-9][0-9]{0,19}', ctx[key]) for key in ('run_id', 'attempt')),
+         'CURRENT_RUN_ATTEMPT')
+    need(ctx['image_os'] == 'ubuntu24'
+         and re.fullmatch(r'[0-9]+(?:\.[0-9]+)+', ctx['image_version']), 'CURRENT_IMAGE')
+    return ctx
+
+
+def read_small(path, maximum):
+    path = Path(path)
+    info = path.lstat()
+    need(stat.S_ISREG(info.st_mode) and not path.is_symlink()
+         and 0 <= info.st_size <= maximum, 'EVIDENCE_FILE')
+    raw = path.read_bytes()
+    need(len(raw) <= maximum, 'EVIDENCE_SIZE')
+    return raw
+
+
+def read_json(raw):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            need(key not in result, 'JSON_DUPLICATE_KEY')
+            result[key] = value
+        return result
+    def invalid_constant(value):
+        raise Hold('JSON_NONFINITE')
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
+
+
+def inspect_entries(infos):
+    names = [item.filename for item in infos]
+    need(len(names) == len(set(names)) == 16 and set(names) == EXPECTED_FILES,
+         'ZIP_MEMBER_SET')
+    need(sum(item.file_size for item in infos) < 2 * 1024 * 1024, 'ZIP_TOTAL_SIZE')
+    for item in infos:
+        path = PurePosixPath(item.filename)
+        need(not path.is_absolute() and path.parts and '..' not in path.parts
+             and '\\' not in item.filename and ':' not in item.filename,
+             'ZIP_UNSAFE_PATH')
+        need(not item.is_dir() and stat.S_ISREG(item.external_attr >> 16), 'ZIP_FILE_TYPE')
+        need(item.compress_type == zipfile.ZIP_DEFLATED and not item.flag_bits & 1,
+             'ZIP_FORMAT')
+        need(0 < item.file_size < 512 * 1024, 'ZIP_ENTRY_SIZE')
+
+
+def validate_zip(raw):
+    need(len(raw) == 28072 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        inspect_entries(archive.infolist())
+        files = {name: archive.read(name) for name in EXPECTED_FILES}
+    need(sha(files['bundle-manifest.json']) == MANIFEST_SHA, 'MANIFEST_PIN')
+    manifest = json.loads(files['bundle-manifest.json'])
+    need(set(manifest) == EXPECTED_FILES - {'bundle-manifest.json'}, 'MANIFEST_MEMBERS')
+    need(all(sha(files[name]) == pin for name, pin in manifest.items()), 'FILE_PIN')
+    for name, content in files.items():
+        if name.endswith('.py'):
+            ast.parse(content, filename=name, feature_version=(3, 12))
+            compile(content, name, 'exec')
+    return files
+
+
+def evidence_dir(path):
+    target = Path(path)
+    need(target.is_dir() and not target.is_symlink(), 'EVIDENCE_DIRECTORY')
+    return target
+
+
+def stage(package, root, evidence):
+    evidence = evidence_dir(evidence)
+    meta = {
+        'status': 'HOLD', 'scope': 'HOST_PRIMITIVES_ONLY',
+        'package_sha256': PACKAGE_SHA, 'manifest_sha256': MANIFEST_SHA,
+        'controller_sha256': sha(Path(__file__).read_bytes()),
+        'staged_monotonic': clock_now(),
+        'protected_authorization': False, 'production_execution': False,
+    }
+    try:
+        meta['context'] = trusted_context()
+        meta['runtime'] = runtime_info()
+        need(sys.platform == 'linux' and platform.machine() == 'x86_64', 'UBUNTU_X64_REQUIRED')
+        need(sys.version_info[:2] == (3, 12), 'SYSTEM_PYTHON_312_REQUIRED')
+        for binary in ('sudo', 'unshare', 'timeout', 'sh'):
+            need(shutil.which(binary, path='/usr/bin:/bin') is not None, 'MISSING_' + binary)
+        import fcntl
+        need(all(hasattr(fcntl, name) for name in (
+            'F_ADD_SEALS', 'F_GET_SEALS', 'F_SEAL_WRITE', 'F_SEAL_GROW',
+            'F_SEAL_SHRINK', 'F_SEAL_SEAL')), 'MEMFD_CONSTANTS')
+        need(all(hasattr(os, name) for name in ('memfd_create', 'pread', 'pwrite',
+            'MFD_CLOEXEC', 'MFD_ALLOW_SEALING', 'O_DIRECTORY', 'O_NOFOLLOW', 'O_NONBLOCK')),
+            'LINUX_PYTHON_APIS')
+        files = validate_zip(Path(package).read_bytes())
+        root = Path(root)
+        need(not root.exists() and not root.is_symlink(), 'SANDBOX_ALREADY_EXISTS')
+        root.mkdir(mode=0o700)
+        root = root.resolve()
+        for name in sorted(files):
+            target = root.joinpath(*PurePosixPath(name).parts)
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            need(target.parent.resolve().is_relative_to(root), 'EXTRACTION_OUTSIDE_SANDBOX')
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                with os.fdopen(fd, 'wb') as stream:
+                    stream.write(files[name])
+            except BaseException:
+                raise
+        # Same standard-library Python and empty environment as the kernel host test.
+        probe = subprocess.run(['/usr/bin/python3', '-I', '-S', '-B',
+            str(root / 'probe_process_evidence.py')], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LANG': 'C.UTF-8'})
+        (evidence / 'portable.stdout.log').write_bytes(probe.stdout)
+        (evidence / 'portable.stderr.log').write_bytes(probe.stderr)
+        need(probe.returncode == 0, 'PORTABLE_PROBE_REFUSED')
+        (evidence / 'bundle-manifest.json').write_bytes(files['bundle-manifest.json'])
+        meta['status'] = 'STAGED_EXACT_ARTIFICIAL_PACKAGE'
+    except BaseException as exc:
+        meta['failure'] = str(exc)[:160]
+        raise
+    finally:
+        raw_contract = (json.dumps(meta, indent=2, sort_keys=True, allow_nan=False) + '\n').encode()
+        (evidence / 'host-contract.json').write_bytes(raw_contract)
+    # The platform step output pins the actual staged contract, outside the evidence JSON.
+    output = os.environ.get('GITHUB_OUTPUT')
+    need(output, 'PLATFORM_OUTPUT_MISSING')
+    fd = os.open(output, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'a', encoding='utf-8') as stream:
+        stream.write('contract_sha256=' + sha(raw_contract) + '\n')
+
+
+def validate_contract(evidence):
+    current = trusted_context()
+    expected_pin = os.environ.get('HOST_EXPECTED_CONTRACT_SHA', '')
+    need(re.fullmatch('[a-f0-9]{64}', expected_pin), 'CURRENT_CONTRACT_PIN_MISSING')
+    raw = read_small(evidence / 'host-contract.json', 16384)
+    need(sha(raw) == expected_pin, 'CONTRACT_PIN')
+    contract = read_json(raw)
+    shape(contract, {'status', 'scope', 'package_sha256', 'manifest_sha256',
+        'controller_sha256', 'staged_monotonic', 'protected_authorization',
+        'production_execution', 'context', 'runtime'}, 'CONTRACT_SHAPE')
+    need(contract['status'] == 'STAGED_EXACT_ARTIFICIAL_PACKAGE'
+         and contract['scope'] == 'HOST_PRIMITIVES_ONLY', 'CONTRACT_STATUS')
+    need(contract['package_sha256'] == PACKAGE_SHA and contract['manifest_sha256'] == MANIFEST_SHA
+         and contract['controller_sha256'] == sha(Path(__file__).read_bytes()), 'CONTRACT_PINS')
+    need(contract['protected_authorization'] is False
+         and contract['production_execution'] is False, 'CONTRACT_SCOPE')
+    need(contract['context'] == current, 'CONTRACT_CURRENT_CONTEXT')
+    runtime = runtime_info()
+    need(contract['runtime'] == runtime and runtime['system'] == 'Linux'
+         and runtime['machine'] == 'x86_64' and runtime['python_version'][:2] == [3, 12],
+         'CONTRACT_CURRENT_RUNTIME')
+    finite(contract['staged_monotonic'], 'CONTRACT_TIME')
+    need(0 <= clock_now() - contract['staged_monotonic'] <= 300, 'CONTRACT_TIME')
+    need(sha(read_small(evidence / 'bundle-manifest.json', 16384)) == MANIFEST_SHA,
+         'EVIDENCE_MANIFEST_PIN')
+    return contract, expected_pin
+
+
+def validate_process_case(case, staged, now):
+    shape(case, {'name', 'requested_seconds', 'started_monotonic', 'deadline_monotonic',
+        'cleanup_verified_monotonic', 'elapsed_seconds', 'group_empty', 'escaped_setsid_stopped',
+        'active_process_evidence', 'remaining_processes', 'heartbeat_bytes'}, 'DEADLINE_CASE_SHAPE')
+    need(type(case['requested_seconds']) is float and case['requested_seconds'] == 0.35,
+         'DEADLINE_REQUEST')
+    start = finite(case['started_monotonic'], 'DEADLINE_TIME')
+    deadline = finite(case['deadline_monotonic'], 'DEADLINE_TIME')
+    cleanup = finite(case['cleanup_verified_monotonic'], 'DEADLINE_TIME')
+    elapsed = finite(case['elapsed_seconds'], 'DEADLINE_TIME')
+    need(staged <= start < deadline <= cleanup <= now
+         and abs(deadline - start - 0.35) < 0.000001
+         and 0.35 - 0.000001 <= elapsed < 1.35
+         and start + elapsed - 0.000001 <= cleanup < start + elapsed + 3.0,
+         'DEADLINE_TIME')
+    need(case['group_empty'] is True and case['escaped_setsid_stopped'] is True,
+         'DEADLINE_CLEANUP')
+    exact(case['remaining_processes'], {'parent': None, 'descendant': None}, 'DEADLINE_LIVE_PID')
+    active = case['active_process_evidence']
+    shape(active, {'identities', 'observed', 'acks', 'heartbeats', 'first_heartbeats',
+                   'confirmed_before_deadline'}, 'ACTIVE_SHAPE')
+    confirmation = finite(active['confirmed_before_deadline'], 'ACTIVE_CONFIRMATION')
+    need(start <= confirmation < deadline, 'ACTIVE_CONFIRMATION')
+    for key in ('identities', 'observed', 'acks', 'heartbeats', 'first_heartbeats'):
+        shape(active[key], {'parent', 'descendant'}, 'ACTIVE_ROLE_SET')
+    shape(case['heartbeat_bytes'], {'parent', 'descendant'}, 'FINAL_HEARTBEATS')
+    for role in ('parent', 'descendant'):
+        proc = active['observed'][role]
+        shape(proc, {'pid', 'ppid', 'pgid', 'sid', 'starttime', 'cgroup', 'state'}, 'PROCESS_SHAPE')
+        integer(proc['pid'], 2, 'PROCESS_PID')
+        integer(proc['ppid'], 1, 'PROCESS_PPID')
+        integer(proc['sid'], 0, 'PROCESS_SID')
+        integer(proc['pgid'], 0, 'PROCESS_PGID')
+        integer(proc['starttime'], 1, 'PROCESS_STARTTIME')
+        need(type(proc['state']) is str and len(proc['state']) == 1
+             and proc['state'] in 'RSDTtKWIP', 'PROCESS_NOT_LIVE')
+        need(type(proc['cgroup']) is str
+             and re.fullmatch('/w4-synthetic-[a-f0-9]{32}', proc['cgroup']), 'PROCESS_CGROUP')
+        expected_ack = {'role': role, **{key: proc[key] for key in ('pid', 'ppid', 'sid', 'pgid')}}
+        exact(active['acks'][role], expected_ack, 'PROCESS_ACK')
+        expected_identity = [proc[key] for key in ('pid', 'ppid', 'sid', 'pgid', 'starttime', 'cgroup')]
+        actual_identity = active['identities'][role]
+        need(type(actual_identity) is list and len(actual_identity) == 6
+             and all(type(value) is type(expected) and value == expected
+                     for value, expected in zip(actual_identity, expected_identity)), 'PROCESS_IDENTITY')
+        first = integer(active['first_heartbeats'][role], 1, 'FIRST_HEARTBEAT')
+        live = integer(active['heartbeats'][role], 1, 'LIVE_HEARTBEAT')
+        final = integer(case['heartbeat_bytes'][role], 1, 'FINAL_HEARTBEAT')
+        need(first < live <= final, 'HEARTBEAT_NOT_GROWING')
+    parent, child = active['observed']['parent'], active['observed']['descendant']
+    need(parent['ppid'] == 1 and child['ppid'] == parent['pid']
+         and child['pid'] != parent['pid'] and child['sid'] == child['pgid'] == child['pid']
+         and child['sid'] != parent['sid'] and child['pgid'] != parent['pgid']
+         and parent['cgroup'] == child['cgroup'], 'PROCESS_SETSID_RELATION')
+    return parent['cgroup']
+
+
+def validate_details(rows, contract):
+    groups = {row['name']: row['details'] for row in rows}
+    exact(groups['source-pins'], {'pinned': 7, 'route_sha256': ROUTE_SHA,
+         'route_executed': False}, 'SOURCE_DETAILS')
+    network = groups['isolated-network']
+    shape(network, {'interfaces', 'ipv4_routes', 'outgoing_calls', 'network_namespace'}, 'NETWORK_DETAILS')
+    need(network['interfaces'] == ['lo'] and type(network['interfaces']) is list
+         and type(network['ipv4_routes']) is int and network['ipv4_routes'] == 0
+         and type(network['outgoing_calls']) is int and network['outgoing_calls'] == 0,
+         'NETWORK_EGRESS')
+    need(type(network['network_namespace']) is str
+         and re.fullmatch(r'net:\[[1-9][0-9]*\]', network['network_namespace'])
+         and network['network_namespace'] != contract['runtime']['network_namespace'],
+         'NETWORK_NAMESPACE')
+    ledger = groups['owner-ledger']
+    shape(ledger, {'sequential', 'race', 'external_runner_issuer_qualified'}, 'CLAIM_DETAILS')
+    need(ledger['external_runner_issuer_qualified'] is False, 'CLAIM_EXTERNAL_ISSUER')
+    exact(ledger['race'], {'winners': 1, 'refused': 7}, 'CLAIM_RACE')
+    need(type(ledger['sequential']) is list and len(ledger['sequential']) == 2, 'CLAIM_SEQUENTIAL')
+    for item, first in zip(ledger['sequential'], ('ok', 'lost')):
+        exact(item, {'first': first, 'retry_refused': True, 'new_cwd_refused': True,
+             'changed_head_run_refused': True, 'worker_cannot_delete': True}, 'CLAIM_SEQUENTIAL')
+    exact(groups['immutable-snapshot'], {'kernel_seal_refusals': 3,
+          'source_mutation_refused': True, 'same_bytes_path_replacement_refused': True,
+          'hardlink_symlink_refused': True, 'closed_descriptor': True}, 'SNAPSHOT_DETAILS')
+    deadlines = groups['blocking-deadline-and-cleanup']
+    shape(deadlines, {'cases', 'latency_limit_seconds', 'hard_realtime_guarantee',
+          'requires_independent_owner_watchdog_for_real_host'}, 'DEADLINE_DETAILS')
+    need(type(deadlines['latency_limit_seconds']) is float and deadlines['latency_limit_seconds'] == 1.0
+         and deadlines['hard_realtime_guarantee'] is False
+         and deadlines['requires_independent_owner_watchdog_for_real_host'] is True, 'DEADLINE_BOUNDARY')
+    cases = deadlines['cases']
+    need(type(cases) is list and len(cases) == 3 and [case.get('name') for case in cases] ==
+         ['options-minimum', 'lease-minimum', 'owner-minimum'], 'DEADLINE_CASES')
+    now = clock_now()
+    cgroups, previous_cleanup = [], contract['staged_monotonic']
+    for case in cases:
+        cgroups.append(validate_process_case(case, contract['staged_monotonic'], now))
+        need(case['started_monotonic'] >= previous_cleanup, 'DEADLINE_CASE_ORDER')
+        previous_cleanup = case['cleanup_verified_monotonic']
+    need(len(set(cgroups)) == 3, 'DEADLINE_CGROUP_REUSE')
+
+
+def decide(evidence):
+    evidence = evidence_dir(evidence)
+    decision = {'status': 'HOLD', 'scope': 'HOST_PRIMITIVES_ONLY',
+                'issuer_qualified': False, 'full_route_qualified': False,
+                'production_allowed': False, 'w4_admission': 'HOLD'}
+    try:
+        contract, contract_pin = validate_contract(evidence)
+        decision['context'] = contract['context']
+        decision['contract_sha256'] = contract_pin
+        need(read_small(evidence / 'run-exit.txt', 32).strip() == b'0', 'HOST_COMMAND_FAILED')
+        result = read_json(read_small(evidence / 'linux-result.json', 128 * 1024))
+        shape(result, {'status', 'scope', 'platform', 'tests', 'protected_authorization',
+              'production_execution', 'r2_integrated_host_qualified', 'owner_fd_count_unchanged',
+              'namespace_children_remaining'}, 'HOST_RESULT_SHAPE')
+        need(result.get('status') == 'PASS_HOST_PRIMITIVES_ONLY', 'HOST_RESULT_HOLD')
+        need(result.get('protected_authorization') is False
+             and result.get('production_execution') is False
+             and result.get('r2_integrated_host_qualified') is False, 'SCOPE_BOUNDARY')
+        need(result['scope'] == 'artificial host primitives only; no SQL, W4 execution or secrets'
+             and result['platform'] == contract['runtime']['platform'], 'HOST_PLATFORM_SCOPE')
+        tests = result.get('tests', [])
+        need(type(tests) is list and len(tests) == 5 and {row.get('name') for row in tests} == TEST_NAMES
+             and all(row.get('pass') is True for row in tests), 'INCOMPLETE_HOST_PROOF')
+        for row in tests:
+            shape(row, {'name', 'pass', 'details'}, 'HOST_ROW_SHAPE')
+        validate_details(tests, contract)
+        need(result.get('owner_fd_count_unchanged') is True
+             and type(result['namespace_children_remaining']) is int
+             and result['namespace_children_remaining'] == 0, 'CLEANUP_PROOF_MISSING')
+        need(read_small(evidence / 'host.stderr.log', 65536) == b'', 'HOST_STDERR')
+        need(read_small(evidence / 'host.stdout.log', 65536).decode('utf-8').splitlines()[-1]
+             == 'PASS_HOST_PRIMITIVES_ONLY tests=5', 'HOST_STDOUT')
+        decision['custody_validated'] = True
+        decision['all_five_details_validated'] = True
+        decision['status'] = 'PASS_HOST_PRIMITIVES_ONLY'
+        rc = 0
+    except BaseException as exc:
+        decision['reason'] = str(exc)[:160]
+        rc = 2
+    (evidence / 'decision.json').write_text(json.dumps(decision, indent=2) + '\n')
+    print(decision['status'] + '; production W4 remains HOLD')
+    return rc
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('mode', choices=('stage', 'decide'))
+    parser.add_argument('--package')
+    parser.add_argument('--root')
+    parser.add_argument('--evidence', required=True)
+    args = parser.parse_args()
+    if args.mode == 'stage':
+        need(args.package and args.root, 'STAGE_PATHS_REQUIRED')
+        stage(args.package, args.root, args.evidence)
+        print('STAGED exact artificial package; no host result yet')
+        return 0
+    return decide(args.evidence)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
