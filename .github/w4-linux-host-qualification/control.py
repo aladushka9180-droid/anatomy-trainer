@@ -16,8 +16,8 @@ import sys
 import time
 import zipfile
 
-PACKAGE_SHA = 'dc51ff53b5c2cd6f6753d80c8e64acb25e7bb74cb02828bb95f06d7a008d384d'
-MANIFEST_SHA = '4f7644a342887ba3124feb6a68e43f6f69fb94a4eeb5d845400ea7d0808326cd'
+PACKAGE_SHA = '991d12472f2e52cddaecd1158765fc6793dec917568e031c75320a66fcd84749'
+MANIFEST_SHA = 'd3e464ccc21c64ca9627e0ce738efd203825758b6f077bd46ac6ecf2f491eebf'
 EXPECTED_FILES = {
     'README.md', 'host_primitives.py', 'qualify.py', 'verify_bundle.py',
     'process_evidence.py', 'probe_process_evidence.py', 'run-linux-once.sh',
@@ -200,7 +200,7 @@ def inspect_entries(infos):
 
 
 def validate_zip(raw):
-    need(len(raw) == 49952 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
+    need(len(raw) == 49951 and sha(raw) == PACKAGE_SHA, 'PACKAGE_PIN')
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         inspect_entries(archive.infolist())
         files = {name: archive.read(name) for name in EXPECTED_FILES}
@@ -289,7 +289,7 @@ def stage(package, root, evidence):
         'sources':{name:sha(files[name]) for name in ('netlink_reader.py','process_evidence.py',
             'diagnostic-parent.py','diagnostic-child.py','host_primitives.py','qualify.py',
             'source-pins.json','accepted-r2/claim.py')},
-        'r11_seconds':[45,5,60],'entry':'single-init-host-v1','fault':'cancel',
+        'r11_seconds':[45,5,60],'entry':'single-init-host-v1','fault':'timeout',
         'launcher_argv':['/usr/bin/unshare','--net','--pid','--fork','--mount-proc','--kill-child=KILL',
             '/usr/bin/python3','-I','-S','-B',str(root/'diagnostic-child.py'),'CONTRACT_SHA256']}
     raw_diagnostic=(json.dumps(diagnostic,indent=2,sort_keys=True,allow_nan=False)+'\n').encode()
@@ -452,7 +452,7 @@ def decide(evidence):
         decision['diagnostic_contract_sha256']=diagnostic_pin
         case=diagnostic['fault']
         report=read_json(read_small(evidence/'linux-result.json',128*1024))
-        need(case=='cancel' and report['reason']=='FAULT_EVIDENCE_ONLY_'+case.upper()
+        need(case=='timeout' and report['reason']=='FAULT_EVIDENCE_ONLY_'+case.upper()
              and report['contract_sha256']==diagnostic_pin and report['status']=='HOLD'
              and report['runtime_qualified'] is False and report['production_execution'] is False
              and report['protected_authorization'] is False and report['later_host_phases_started'] is False
@@ -461,7 +461,7 @@ def decide(evidence):
              and report['ownership']==read_json(read_small(evidence/'ownership.json',32768))
              and report['parent_finished']==read_json(read_small(evidence/'parent-finished.json',4096))
              and read_small(evidence/'run-exit.txt',32).strip()==b'2','FAULT_NOT_PROVEN')
-        need(False,'FAULT_cancel_INDEPENDENT_REVIEW_REQUIRED')
+        need(False,'FAULT_timeout_INDEPENDENT_REVIEW_REQUIRED')
     except BaseException as exc:
         decision['reason'] = str(exc)[:160]
         rc = 2
