@@ -23,7 +23,7 @@ declare
  item jsonb; ids uuid[] := '{}'; visit_ids uuid[] := '{}'; rid uuid; sid uuid;
  visit public.bookings%rowtype; created record; gid uuid; guest text;
  day_key date; start_day date; at_time time; price integer; minutes integer;
- last_end timestamp; receipt jsonb; summary text;
+ catalog jsonb; last_end timestamp; receipt jsonb; summary text;
 begin
  if p_request_id is null or p_location is null or jsonb_typeof(p_items) is distinct from 'array'
     or coalesce(length(btrim(p_client_name)),0) not between 2 and 80
@@ -52,6 +52,9 @@ begin
    ids:=prior.item_ids;
  else
    perform pg_advisory_xact_lock(hashtextextended(org::text||':'||contact,134));
+   -- Keep the public catalog restrictions even when the caller skips the quote.
+   -- Repeating a visible service for different guests is intentional.
+   if not pro then catalog:=public.get_public_minuta_catalog_v5(p_slug); end if;
    for item in select value from jsonb_array_elements(p_items) loop
      rid:=(item->>'request_id')::uuid; sid:=(item->>'service_id')::uuid;
      day_key:=(item->>'booking_date')::date; at_time:=(item->>'booking_time')::time;
@@ -73,6 +76,12 @@ begin
        perform public.book_minuta_guest_v207(rid,org,gid,guest,'standard',jsonb_build_object(
          'p_service',sid,'p_date',day_key,'p_time',at_time,'p_client_name',btrim(p_client_name),'p_client_phone',contact));
      else
+       if not exists(
+         select 1 from jsonb_array_elements(catalog->'services') s
+         join public.organization_memberships m on m.user_id::text=s->>'performer_id'
+           and m.organization_id=org and m.active and m.is_bookable
+         where s->>'id'=sid::text and (s->'location_ids') ? p_location::text
+       ) then raise exception 'multi_service_scope_unavailable'; end if;
        select * into created from public.book_minuta_appointment_v2(rid,p_slug,p_location,sid,
          day_key,at_time,btrim(p_client_name),contact,price,minutes);
        if created.result_code is distinct from 'ok' then raise exception 'multi_service_terms_changed'; end if;
