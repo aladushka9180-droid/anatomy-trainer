@@ -3,6 +3,7 @@
   const BUCKET = 'minuta-client-records';
   const PAGE = 30;
   const MAX_BYTES = 10 * 1024 * 1024;
+  const icon=name=>`<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-${name}"></use></svg>`;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // Reuse one formatter per render so a device time zone change takes effect on refresh.
@@ -49,6 +50,10 @@
     let expanded=false;
     let currentView = 'history';
     let host = null, errorText = '', pendingNote = null, pendingFile = null, interrupted = false;
+    let editing=null, savingNote=false;
+    const drafts=new Map();
+    const canEdit=row=>row?.kind==='note' && row.can_edit===true &&
+      Number.isSafeInteger(row.edit_revision) && row.edit_revision>=0;
     const $ = selector => host?.querySelector(selector);
     function token() { return {generation, ...getContext(), organizationId:organization?.id, phone:client?.phone}; }
     function current(t) {
@@ -61,10 +66,14 @@
         [error?.code,error?.message].join(' ')) || Number(error?.statusCode || error?.status) === 403;
     }
     function clearMaterials() {
+      drafts.clear();editing=null;savingNote=false;
       expanded=false; rows=[]; offset=0; more=false; pendingNote=null; pendingFile=null; remote=null;
     }
     function message(error) {
       const code = String(error?.message || '');
+      if (/client_record_conflict/.test(code)) return 'Заметка уже изменилась. Скопируйте свой текст, отмените правку и обновите журнал.';
+      if (/client_record_visit_scope/.test(code)) return 'У этого визита другой круг доступа. Оставьте исходный визит или выберите визит того же мастера.';
+      if (/client_record_uncertain/.test(code)) return 'Изменение не подтверждено. Обновите журнал перед повтором.';
       if (/client_record_upload_expired/.test(code)) return 'Срок незавершённой загрузки истёк. Нажмите «Загрузить», чтобы начать заново.';
       if (/file_size/.test(code)) return 'Выберите непустой файл размером до 10 МБ.';
       if (/image_dimensions/.test(code)) return 'Слишком большое разрешение фотографии. Уменьшите её и повторите.';
@@ -78,7 +87,11 @@
       if (accessRevoked(error)) {
         clearMaterials();
         render();
-      } else host?.querySelectorAll('.cr-status').forEach(status=>{status.textContent=errorText;});
+      } else host?.querySelectorAll('.cr-status').forEach(status=>{
+        status.textContent=errorText;
+        if(!/client_record_(conflict|uncertain)/.test(error?.message))return;
+        status.insertAdjacentHTML('beforeend','<button type="button" class="cr-link" data-cr-reload>Обновить журнал</button>');
+      });
     }
     async function rpc(name,payload) {
       const result = await db.rpc(name,payload);
@@ -109,9 +122,10 @@
           <time>${valid?(at.getFullYear()===currentYear?day:fullDay).format(at):'Дата неизвестна'} <small>${valid?clock.format(at):''}</small></time>
           <div><div class="cr-visit">${note.subtitle?'<svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-calendar"></use></svg>':'<span class="cr-event-dot" aria-hidden="true"></span>'}${escape(note.subtitle||'Без привязки к визиту')}</div>
           <p>${escape(note.body)}</p></div>
-          ${note.can_delete?`<details class="cr-note-menu" data-cr-panel="menu-${escape(note.id)}">
+          ${note.can_delete || canEdit(note)?`<details class="cr-note-menu" data-cr-panel="menu-${escape(note.id)}">
             <summary aria-label="Действия с заметкой">•••</summary><div>
-            <button type="button" data-cr-archive="${escape(note.id)}">Убрать заметку</button>
+            ${canEdit(note)?`<button type="button" data-cr-edit="${escape(note.id)}">Изменить</button>`:''}
+            ${note.can_delete?`<button type="button" data-cr-archive="${escape(note.id)}">Убрать заметку</button>`:''}
             <button type="button" data-cr-dismiss>Отмена</button></div></details>`:''}
         </article>`;
       }).join('');
@@ -121,6 +135,7 @@
       if (!form || !replacement) return;
       const prior = form.querySelector('select');
       const current = replacement.querySelector('select');
+      if(editing && selector==='[data-cr-note]')keepBooking(current,editing);
       current.value = prior.value;
       // A removed visit must not silently turn the draft into an unlinked record.
       if (prior.selectedIndex < 0 || current.selectedIndex < 0) {
@@ -150,10 +165,14 @@
         <section class="cr-view" data-cr-view="notes" hidden>${status}${gate}
         <div class="cr-journal-title"><h3>Журнал заметок</h3>${enabled?`<span>${notes.length}${more?'+':''}</span>`:''}</div>
         ${enabled?`<details class="cr-composer" data-cr-panel="note">
-          <summary aria-label="Добавить заметку"><svg class="ui-icon" aria-hidden="true"><use href="ui-icons.svg#icon-plus"></use></svg><span>Добавить<span class="cr-long"> заметку</span></span></summary>
-          <form data-cr-note><label>Заметка<textarea name="note" rows="3" maxlength="2000" placeholder="Что важно помнить к следующему посещению" required></textarea></label>
-            <label>Визит · по желанию<select name="note_booking">${options}</select></label>
-            <div class="cr-note-actions"><small>${noteDraft?.elements.note.value.length||0} / 2000</small><input type="reset" data-cr-cancel value="Отмена"><button class="cr-button" type="submit">Сохранить</button></div>
+          <summary><span class="cr-new">${icon('plus')}<span>Добавить<span class="cr-long"> заметку</span></span></span><span class="cr-resume">${icon('edit')}Продолжить</span><span class="cr-fold">Свернуть</span></summary>
+          <form data-cr-note>
+            <label class="cr-writebox cr-writing"><span class="cr-write-head"><span>Новая заметка</span><small>0 / 2000</small></span>
+              <textarea name="note" aria-label="Текст заметки" rows="2" maxlength="2000" placeholder="Что важно помнить к следующему визиту?" required></textarea></label>
+            <div class="cr-note-actions">
+              <label class="cr-visit-picker">${icon('calendar')}<select aria-label="Привязать к визиту по желанию" name="note_booking">${options}</select></label>
+              <input type="reset" data-cr-cancel value="Отмена"><button class="cr-button" type="submit">${icon('check')}<span>Сохранить</span></button>
+            </div>
           </form></details>`:''}
         <div class="cr-timeline cr-notes-timeline">${journalMarkup(notes) || (enabled?'<p class="cr-empty">Заметок по визитам пока нет.</p>':'')}</div>
         ${notes.length>2?'<button type="button" class="cr-link" data-cr-expand aria-expanded="'+expanded+'">'+(expanded?'Свернуть журнал':'Показать более ранние заметки')+'</button>':''}
@@ -175,6 +194,25 @@
       busy=value;
       host?.setAttribute('aria-busy',String(value));
       host?.querySelectorAll('button,input,select,textarea').forEach(el=>{el.disabled=value;});
+      refreshNote();
+    }
+    function refreshNote() {
+      const form=$('[data-cr-note]');
+      if(!form)return;
+      const {note,note_booking:visit}=form.elements;
+      const panel=form.closest('details');
+      panel.classList.toggle('cr-has-draft',Boolean(editing || note.value || visit.value || visit.selectedIndex<0));
+      form.querySelector('.cr-write-head span').textContent=editing?'Изменить заметку':'Новая заметка';
+      form.querySelector('small').textContent=note.value.length+' / '+note.maxLength;
+      const submit=form.querySelector('[type=submit]');
+      submit.disabled=busy || !note.value.trim() || Boolean(editing?.conflict);
+      submit.querySelector('span').textContent=savingNote?'Сохраняем…':'Сохранить';
+    }
+    function revealNote(panel) {
+      if(!panel.open || !panel.isConnected || busy || currentView!=='notes')return;
+      host.dispatchEvent(new CustomEvent('minuta:journal-open',{bubbles:true}));
+      panel.querySelector('textarea').focus({preventScroll:true});
+      panel.scrollIntoView({block:'nearest'});
     }
     async function load(append=false) {
       if (!client || !organization?.id || loading) return;
@@ -202,15 +240,73 @@
       catch(error) { if(current(t)){if(/client_record_upload_expired/.test(String(error?.message)))pendingFile=null;showActionError(error);} }
       finally { if(current(t))setBusy(false); }
     }
+    function keepBooking(select,row) {
+      if(row.booking_id && ![...select.options].some(o=>o.value===row.booking_id)){
+        select.add(new Option(row.visit_label || 'Исходный визит',row.booking_id));
+      }
+    }
+    function useDraft(form,draft) {
+      editing=draft?.row || null;
+      const select=form.elements.note_booking;
+      select.innerHTML=visitOptions(createDateFormatter());
+      if(editing)keepBooking(select,editing);
+      select.value=draft?.booking ?? '';
+      if(draft?.missing)select.selectedIndex=-1;
+      select.setCustomValidity(select.selectedIndex<0?'Выберите доступный визит или «Без привязки к визиту».':'');
+      form.elements.note.value=draft?.body || '';
+      refreshNote();
+    }
+    function editNote(row) {
+      const form=$('[data-cr-note]');
+      if(!form || !canEdit(row) || loading)return;
+      if(editing?.id!==row.id){
+        const {note,note_booking:visit}=form.elements;
+        if(editing || note.value || visit.value || visit.selectedIndex<0){
+          drafts.set(editing?.id,{row:editing,body:note.value,booking:visit.value,missing:visit.selectedIndex<0});
+        }
+        useDraft(form,drafts.get(row.id) || {row:{...row},body:row.body,booking:row.booking_id});
+        drafts.delete(row.id);
+      }
+      const panel=form.closest('details');
+      panel.open=true;
+      revealNote(panel);
+    }
+    function resumeDraft(form) {
+      const key=drafts.keys().next().value;
+      useDraft(form,drafts.get(key));
+      drafts.delete(key);
+    }
     async function saveNote(form) {
       const body=form.elements.note.value.trim(),booking=form.elements.note_booking.value||null;
-      if(!body) return;
+      if(!body || editing?.conflict || !form.checkValidity())return;
+      let saved=false;
       await mutate(async t=>{
-        const key=JSON.stringify(['note',booking,body]);
-        if(pendingNote?.key!==key)pendingNote={key,id:global.crypto.randomUUID()};
-        await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:pendingNote.id,p_booking:booking,p_kind:'note',p_body:body});
-        if(current(t)){pendingNote=null;form.reset();$('.cr-composer')?.removeAttribute('open');}
+        savingNote=true;refreshNote();
+        const row=editing;
+        try {
+          if(row){
+            const result=await rpc('update_minuta_client_record_note',{p_organization:t.organizationId,p_phone:t.phone,p_id:row.id,
+              p_expected_revision:row.edit_revision,p_body:body,p_booking:booking});
+            if(result?.id!==row.id || result.edit_revision!==row.edit_revision+1)throw new Error('client_record_uncertain');
+          }else{
+            const key=JSON.stringify(['note',booking,body]);
+            if(pendingNote?.key!==key)pendingNote={key,id:global.crypto.randomUUID()};
+            await rpc('create_minuta_client_record',{p_organization:t.organizationId,p_phone:t.phone,p_id:pendingNote.id,p_booking:booking,p_kind:'note',p_body:body});
+          }
+          if(!current(t))return;
+          if(!row)pendingNote=null;
+          saved=true;
+          form.reset();
+        }catch(error){
+          if(current(t) && row && /client_record_conflict/.test(error?.message))editing={...row,conflict:true};
+          throw error;
+        }finally{if(current(t))savingNote=false;}
       });
+      if(saved && form.isConnected && !errorText && !form.closest('details').open){
+        const feedback=$('[data-cr-view=notes] .cr-status');
+        feedback.textContent='✓ Сохранено';
+        setTimeout(()=>{if(feedback.textContent==='✓ Сохранено')feedback.textContent='';},1600);
+      }
     }
     async function upload(form) {
       const file=form.elements.file.files[0],booking=form.elements.file_booking.value||null;
@@ -256,12 +352,12 @@
       host=document.querySelector('#clientRecords');
       if(!host)return;
       host.addEventListener('input',event=>{
-        if(event.target.matches('[data-cr-note] textarea'))event.target.form.querySelector('small').textContent=event.target.value.length+' / 2000';
+        if(event.target.closest('[data-cr-note]'))refreshNote();
       });
       host.addEventListener('reset',event=>{
         if(!event.target.matches('[data-cr-note]'))return;
         const form=event.target;
-        form.querySelector('small').textContent='0 / 2000';
+        queueMicrotask(()=>{if(form.isConnected)resumeDraft(form);});
         form.elements.note_booking.setCustomValidity('');
         const panel=form.closest('details');
         panel.open=false;
@@ -271,7 +367,17 @@
         menu.open=false;
         menu.querySelector('summary').focus();
       }
+      host.addEventListener('change',event=>{
+        if(event.target.matches('[name=note_booking]')){event.target.setCustomValidity('');refreshNote();}
+      });
       host.addEventListener('keydown',event=>{
+        const panel=event.target.closest('[data-cr-panel=note][open]');
+        if(panel && !event.isComposing){
+          if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!busy)dismiss(panel);}
+          if(event.key==='Enter' && (event.ctrlKey || event.metaKey) && !busy){
+            event.preventDefault();panel.querySelector('form').requestSubmit();
+          }
+        }
         const menu=event.target.closest('.cr-note-menu[open]');
         if(menu && event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss(menu);}
       });
@@ -284,8 +390,22 @@
         if(event.target.matches('[data-cr-upload]')){event.preventDefault();void upload(event.target);}
       });
       host.addEventListener('click',event=>{
+        const toggle=event.target.closest('[data-cr-panel=note]>summary');
+        if(toggle){
+          event.preventDefault();
+          if(!busy){
+            const panel=toggle.parentElement;
+            panel.open=!panel.open;
+            if(panel.open)revealNote(panel);
+          }
+          return;
+        }
         const button=event.target.closest('button'); if(!button || busy)return;
         if(button.hasAttribute('data-cr-dismiss'))dismiss(button.closest('details'));
+        if(button.dataset.crEdit){
+          dismiss(button.closest('details'));
+          editNote(rows.find(row=>row.id===button.dataset.crEdit));
+        }
         if(button.hasAttribute('data-cr-expand')){
           expanded=!expanded;
           host.querySelectorAll('.cr-journal-entry').forEach((row,i)=>{row.hidden=i>=2&&!expanded;});
@@ -309,7 +429,12 @@
         if(button.dataset.crArchive){
           const row=rows.find(e=>e.id===button.dataset.crArchive);
           if(row?.can_delete && global.confirm('Убрать материал из карточки? Он останется в закрытом архиве организации.'))
-            void mutate(()=>rpc('archive_minuta_client_record',{p_id:row.id}));
+            void mutate(async t=>{
+              await rpc('archive_minuta_client_record',{p_id:row.id});
+              if(!current(t))return;
+              drafts.delete(row.id);
+              if(editing?.id===row.id)$('[data-cr-note]')?.reset();
+            });
         }
       });
     }

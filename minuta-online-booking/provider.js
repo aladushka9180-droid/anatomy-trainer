@@ -4202,7 +4202,8 @@ function reportClientMetrics(completed, range) {
   const organizationId = reportOrganizationId();
   const importedSource = reportDataSource === 'demo' ? [] : importedBookingHistory.filter(item =>
     !organizationId || !item.organization_id || String(item.organization_id) === String(organizationId));
-  const source = [...liveSource, ...importedSource];
+  const source = [...liveSource, ...importedSource].filter(item =>
+    !organizationId || !item.organization_id || String(item.organization_id) === String(organizationId));
   const previousClients = new Set(reportCompletedItems(source.filter(item => !isScheduleBlock(item) && item.booking_date < range.start)).map(reportClientIdentity).filter(Boolean));
   const firstCurrentVisit = new Map();
   completed.forEach(item => {
@@ -4982,7 +4983,7 @@ function handleReportAction(action) {
   }
   if (action === 'debt' || action === 'lost' || action === 'payment-unknown') {
     openReportBookings({ status:action === 'debt' ? 'visited' : 'all', analytics:action });
-    notify(action === 'debt' ? 'Показаны состоявшиеся визиты с неоплаченной суммой'
+    notify(action === 'debt' ? 'Визиты с частичной оплатой или без оплаты по отметкам'
       : action === 'payment-unknown' ? 'Показаны визиты без сохранённой отметки оплаты'
         : 'Показаны отмены и неявки выбранного периода');
     return;
@@ -5412,10 +5413,11 @@ function renderReportCommandCenter({ range, items, completed, revenue, previousR
     : !previousPaymentCoverageSufficient ? 'Мало данных об оплате за прошлый период'
     : previousRevenue ? `${revenue >= previousRevenue ? '+' : '−'}${Math.abs(Math.round((revenue - previousRevenue) / previousRevenue * 100))}% к прошлому периоду` : 'По сохранённым отметкам оплаты');
   const periodGoal = reportGoalForRange(range, goals.revenue_rub);
-  const planPercent = periodGoal ? Math.round(revenue / periodGoal * 100) : 0;
+  const planPercent = periodGoal ? Math.round(revenue * 100 / periodGoal) : 0;
   const goalEnd = parseLocalIsoDate(reportForecastEnd(range));
   const today = parseLocalIsoDate(businessTodayIso());
-  const remainingGoalDays = Math.max(0, Math.round((goalEnd - today) / 86400000));
+  const daysInGoal = Math.round((goalEnd - parseLocalIsoDate(range.start)) / 86400000) + 1;
+  const remainingGoalDays = Math.max(0, Math.min(daysInGoal, Math.round((goalEnd - today) / 86400000)));
   const requiredDaily = periodGoal && remainingGoalDays ? Math.max(0, Math.round((periodGoal - revenue) / remainingGoalDays)) : 0;
   setReportText('#reportPlanCaption', range.period === 'month' ? 'План месяца' : range.period === 'year' ? 'План года' : 'План периода');
   setReportText('#reportPlanProgress', periodGoal ? `${planPercent}%` : 'Не задан');
@@ -5459,7 +5461,7 @@ function renderReportCommandCenter({ range, items, completed, revenue, previousR
   const smartActions = [];
   if (completed.length && !paymentCoverageSufficient) smartActions.push({ priority:160 + unknownPaymentCount, tone:'attention', icon:'alert', title:'Уточнить оплаты', text:`Без отметки оплаты: ${unknownPaymentCount}`, evidence:`Визиты с отметкой: ${knownPaymentCount} из ${completed.length}`, impact:'Откроем нужные посещения', action:'payment-unknown', label:'Проверить' });
   if (pending.length) smartActions.push({ priority:100 + pending.length, tone:'attention', icon:'clock', title:'Завершить визиты', text:`Без результата: ${pending.length}`, evidence:`Картина выручки и посещаемости неполная`, impact:average ? `Проверить до ${money(Math.round(pending.length * average))}` : 'Уточните результат визитов', action:'pending', label:'Открыть' });
-  if (debt > 0) smartActions.push({ priority:120 + debt / 1000, tone:'money', icon:'alert', title:'Проверить оплаты', text:`Подтверждённый долг ${money(debt)}`, evidence:`Оплачено ${paymentRate ?? 0}% стоимости услуг`, impact:'Покажем визиты с отметкой «Не оплачено»', action:'debt', label:'Проверить' });
+  if (debt > 0) smartActions.push({ priority:120 + debt / 1000, tone:'money', icon:'alert', title:'Проверить оплаты', text:`Долг по отметкам ${money(debt)}`, evidence:`Отмечено ${paymentRate ?? 0}% стоимости. Доплаты в журнале учитываются отдельно.`, impact:'Покажем визиты с частичной оплатой или без оплаты по отметкам', action:'debt', label:'Проверить' });
   if (clients.uniqueClients >= 3 && repeatRate < goals.repeat_percent) smartActions.push({ priority:60 + goals.repeat_percent - repeatRate, tone:'growth', icon:'users', title:'Вернуть клиентов', text:`Возвращаются ${repeatRate}% при цели ${goals.repeat_percent}%`, evidence:`Выборка: ${clients.uniqueClients} ${reportClientWord(clients.uniqueClients)}`, impact:'Откроем клиентов для точечного контакта', action:'clients', label:'К клиентам' });
   if (range.end >= reportTodayIso() && utilizationPercent !== null && utilizationPercent < goals.utilization_percent) smartActions.push({ priority:50 + goals.utilization_percent - utilizationPercent, tone:'growth', icon:'spark', title:'Заполнить свободные часы', text:`Загрузка ${utilizationPercent}% при цели ${goals.utilization_percent}%`, evidence:`Свободно ${$('#reportFreeHours')?.textContent || '—'}`, impact:'Откроем расписание', action:'schedule', label:'К графику' });
   if (concluded >= 5 && cancellationRate > goals.cancellation_percent) smartActions.push({ priority:80 + cancellationRate - goals.cancellation_percent, tone:'attention', icon:'alert', title:'Снизить потери записей', text:`Отмены и неявки ${cancellationRate}%`, evidence:`Цель — не более ${goals.cancellation_percent}%`, impact:`Проверить записи: ${cancelled.length + noShows.length}`, action:'lost', label:'Проверить' });
@@ -5539,7 +5541,7 @@ function renderAnalytics() {
   $('#reportPaymentUnknown').textContent = unknownPaymentCount ? `${unknownPaymentCount} ${reportVisitWord(unknownPaymentCount)} без отметки` : 'Все оплаты отмечены';
   $('#reportDebt').textContent = money(debt);
   $('#reportCompleted').textContent = String(completed.length);
-  $('#reportUnpaid').textContent = unpaid.length ? `${unpaid.length} ${reportVisitWord(unpaid.length)} с подтверждённым долгом` : 'Нет подтверждённого долга';
+  $('#reportUnpaid').textContent = unpaid.length ? `${unpaid.length} ${reportVisitWord(unpaid.length)} с неполной оплатой` : 'Нет долга по отметкам';
   $('#reportWorkload').textContent = workedMinutes >= 60 ? `${reportHours(workedMinutes)} работы` : `${workedMinutes} мин работы`;
   $('#reportAverage').textContent = knownPaymentCount ? money(Math.round(average)) : 'Нет данных';
   $('#reportAverage').title = 'Средняя отмеченная оплата по визитам с данными об оплате. Неизвестные оплаты исключены.';
@@ -5638,8 +5640,8 @@ function renderAnalytics() {
   if (reconciliation) {
     reconciliation.hidden = adjustment === 0;
     if (adjustment !== 0) {
-      const differenceText = adjustment > 0 ? `Доплаты и корректировки +${money(adjustment)}` : `Недополучено ${money(Math.abs(adjustment))}`;
-      reconciliation.innerHTML = `<small>Сверка визитов с данными об оплате</small><strong>Услуги ${money(completedValue - importedValue)} · ${differenceText} · получено ${money(revenue)}</strong>`;
+      const differenceText = adjustment > 0 ? `Доплаты и корректировки +${money(adjustment)}` : `Разница по отметкам ${money(Math.abs(adjustment))}`;
+      reconciliation.innerHTML = `<small>Сверка визитов с данными об оплате</small><strong>Услуги ${money(completedValue - importedValue)} · ${differenceText} · отмечено ${money(revenue)}</strong>`;
       reconciliation.className = `report-reconciliation ${adjustment > 0 ? 'is-positive' : 'is-negative'}`;
     }
   }
@@ -5706,8 +5708,11 @@ function renderAnalytics() {
   if (decisionInsight) {
     const details = [];
     const revenueLeader = [...rows].sort((a, b) => b.revenue - a.revenue)[0];
-    if (revenueLeader) details.push(`<strong>${escapeHtml(revenueLeader.name)}</strong> даёт больше всего выручки — ${money(Math.round(revenueLeader.revenue))}.`);
-    if (sourceTotal) details.push(`Онлайн создано <strong>${reportShare(sources.online, sourceTotal)}</strong> записей.`);
+    if (!unknownPaymentCount && revenueLeader?.revenue > 0) details.push(`<strong>${escapeHtml(revenueLeader.name)}</strong> даёт больше всего выручки — ${money(Math.round(revenueLeader.revenue))}.`);
+    if (sources.unknown) details.push(sources.unknown === sourceTotal
+      ? 'Источник записей неизвестен.'
+      : `Онлайн по сохранённым данным <strong>${sources.online}</strong> из ${sourceTotal}. Без источника — ${sources.unknown}.`);
+    else if (sourceTotal) details.push(`Онлайн создано <strong>${reportShare(sources.online, sourceTotal)}</strong> записей.`);
     const attention = [
       { value:pending.length, text:'ждут завершения' },
       { value:cancelled.length, text:'отменены' },
@@ -6023,7 +6028,7 @@ function reportExportData(privacy = 'masked', exportItems = null, scope = null) 
   const clients = exportItems ? reportExportClientMetrics(completed) : reportClientMetrics(completed,range);
   const sources = reportSourceMetrics(items);
   const performers = reportExportPerformers();
-  const headers = ['Дата','Начало','Окончание','Клиент','Телефон','Услуга','Мастер','Длительность, мин','Ставка, ₽/мин','Стоимость, ₽','Получено, ₽','Подтверждённый долг, ₽','Оплата','Результат визита','Источник','Кто создал','Комментарий'];
+  const headers = ['Дата','Начало','Окончание','Клиент','Телефон','Услуга','Мастер','Длительность, мин','Ставка, ₽/мин','Стоимость, ₽','Получено, ₽','Подтверждённый долг, ₽ (по отметкам визитов)','Оплата','Результат визита','Источник','Кто создал','Комментарий'];
   const rows = items.map(item => {
     const outcome = bookingOutcome(item), duration = reportExportDuration(item), value = reportExportValue(item);
     const unknownPayment = globalThis.MinutaReportReconciliation.paymentUnknown(item, outcome);
@@ -6037,7 +6042,7 @@ function reportExportData(privacy = 'masked', exportItems = null, scope = null) 
     : reportReconciledTeamRows(completed, range);
   const team = teamRows
     .filter(row => !reportCanViewTeam || reportPerformerFilter === 'all' || String(row.performer_id || '') === reportPerformerFilter)
-    .map(row => [row.performer_name,row.completed_visits,row.unique_clients,row.worked_minutes,row.revenue_rub,row.payment_known_visits ? Math.round(row.revenue_rub/row.payment_known_visits) : null,row.payroll_rub === null ? 'Не рассчитано' : row.payroll_rub]);
+    .map(row => [limitedScope ? performers.get(String(row.performer_id || '')) || row.performer_name : row.performer_name,row.completed_visits,row.unique_clients,row.worked_minutes,row.revenue_rub,row.payment_known_visits ? Math.round(row.revenue_rub/row.payment_known_visits) : null,row.payroll_rub === null ? 'Не рассчитано' : row.payroll_rub]);
   const groups = new Map();
   completed.forEach(item => {
     const key = reportClientIdentity(item); if (!key) return;
@@ -6071,10 +6076,10 @@ function reportProfessionalWorkbook(sheets) {
 }
 function reportExportSheets(data) {
   const period=`${reportExportDate(data.range.start)} — ${reportExportDate(data.range.end)}`, totalSources=data.sources.online+data.sources.manual+data.sources.unknown;
-  const cancelled=data.items.filter(item=>item.status==='cancelled').length, noShow=data.items.filter(item=>bookingOutcome(item).visit_status==='no_show').length;
-  const summary=[[reportExportCell('ОТЧЁТ ELDION PRO',1)],[reportExportCell(`Период: ${period} · сформирован ${new Date().toLocaleString('ru-RU')}`,2)],[],[reportExportCell('ОПЛАТЫ ПО ДАТЕ ВИЗИТА',3)],[reportExportCell('Отметки оплаты',5),reportExportCell(data.revenue,10),'','',reportExportCell('Оказано услуг на',5),reportExportCell(data.completedValue,10)],[reportExportCell('Подтверждённый долг',5),reportExportCell(data.debt,10),'','',reportExportCell('Средняя оплата',5),reportExportCell(data.average ?? 'Нет данных',10)],[],[reportExportCell('ВИЗИТЫ И КЛИЕНТЫ',3)],[reportExportCell('Состоялось',5),reportExportCell(data.completed.length,6),'','',reportExportCell('Уникальных клиентов',5),reportExportCell(data.clients.uniqueClients,6)],[reportExportCell('Отменено',5),reportExportCell(cancelled,6),'','',reportExportCell('Новых клиентов',5),reportExportCell(data.clients.newClients,6)],[reportExportCell('Не пришли',5),reportExportCell(noShow,6),'','',reportExportCell('Вернувшихся клиентов',5),reportExportCell(data.clients.returningClients,6)],[reportExportCell('Отработано',5),reportExportCell(reportHours(data.workedMinutes),6)],[],[reportExportCell('ИСТОЧНИК ВСЕХ ЗАПИСЕЙ',3)],[reportExportCell('Онлайн',5),reportExportCell(data.sources.online,6),reportExportCell(reportShare(data.sources.online,totalSources),8),'',reportExportCell('Создано вручную',5),reportExportCell(data.sources.manual,6),reportExportCell(reportShare(data.sources.manual,totalSources),8)],[reportExportCell('Не определено',5),reportExportCell(data.sources.unknown,6),reportExportCell(reportShare(data.sources.unknown,totalSources),8)],[],[reportExportCell('КОНТРОЛЬ',3)],[reportExportCell('Сверка денег',5),reportExportCell(`${data.completedValue.toLocaleString('ru-RU')} ₽ оказано → ${data.revenue.toLocaleString('ru-RU')} ₽ получено`,9)],[reportExportCell('Правило',5),reportExportCell('Получено и средняя оплата учитывают визиты с данными об оплате. Период — даты визитов, не банковских операций.',9)]];
+  const cancelled=data.items.filter(item=>item.status==='cancelled').length, noShow=data.items.filter(item=>item.status!=='cancelled'&&bookingOutcome(item).visit_status==='no_show').length;
+  const summary=[[reportExportCell('ОТЧЁТ ELDION PRO',1)],[reportExportCell(`Период: ${period} · сформирован ${new Date().toLocaleString('ru-RU')}`,2)],[],[reportExportCell('ОПЛАТЫ ПО ДАТЕ ВИЗИТА',3)],[reportExportCell('Отметки оплаты',5),reportExportCell(data.revenue,10),'','',reportExportCell('Оказано услуг на',5),reportExportCell(data.completedValue,10)],[reportExportCell('Долг по отметкам',5),reportExportCell(data.debt,10),'','',reportExportCell('Средняя оплата',5),reportExportCell(data.average ?? 'Нет данных',10)],[],[reportExportCell('ВИЗИТЫ И КЛИЕНТЫ',3)],[reportExportCell('Состоялось',5),reportExportCell(data.completed.length,6),'','',reportExportCell('Уникальных клиентов',5),reportExportCell(data.clients.uniqueClients,6)],[reportExportCell('Отменено',5),reportExportCell(cancelled,6),'','',reportExportCell('Новых клиентов',5),reportExportCell(data.clients.newClients,6)],[reportExportCell('Не пришли',5),reportExportCell(noShow,6),'','',reportExportCell('Вернувшихся клиентов',5),reportExportCell(data.clients.returningClients,6)],[reportExportCell('Отработано',5),reportExportCell(reportHours(data.workedMinutes),6)],[],[reportExportCell('ИСТОЧНИК ВСЕХ ЗАПИСЕЙ',3)],[reportExportCell('Онлайн',5),reportExportCell(data.sources.online,6),reportExportCell(reportShare(data.sources.online,totalSources),8),'',reportExportCell('Создано вручную',5),reportExportCell(data.sources.manual,6),reportExportCell(reportShare(data.sources.manual,totalSources),8)],[reportExportCell('Не определено',5),reportExportCell(data.sources.unknown,6),reportExportCell(reportShare(data.sources.unknown,totalSources),8)],[],[reportExportCell('КОНТРОЛЬ',3)],[reportExportCell('Сверка денег',5),reportExportCell(`${data.completedValue.toLocaleString('ru-RU')} ₽ оказано → ${data.revenue.toLocaleString('ru-RU')} ₽ получено`,9)],[reportExportCell('Правило',5),reportExportCell('Получено и средняя оплата учитывают визиты с данными об оплате. Период — даты визитов, не банковских операций.',9)]];
   summary.push([reportExportCell('Оплата не указана',5),reportExportCell(data.importedValue,10)],
-    [reportExportCell('Полнота оплаты',5),reportExportCell(`Визиты с отметкой: ${data.completed.length-data.unknownPaymentCount} из ${data.completed.length}; для ${data.unknownPaymentCount} нет отметки. Эта сумма не считается подтверждённым долгом и не входит в получено.`,9)]);
+    [reportExportCell('Полнота оплаты',5),reportExportCell(`Визиты с отметкой: ${data.completed.length-data.unknownPaymentCount} из ${data.completed.length}; для ${data.unknownPaymentCount} нет отметки. Неизвестная оплата исключена из долга и полученной суммы. Доплаты в журнале учитываются отдельно.`,9)]);
   const detail=[[reportExportCell('ДЕТАЛЬНЫЙ РЕЕСТР ЗАПИСЕЙ',1)],[reportExportCell(`Период: ${period}`,2)],[],data.headers.map(value=>reportExportCell(value,4)),...data.rows.map(row=>row.map((value,index)=>reportExportCell(value,index>=8&&index<=11?7:index===7?6:5)))];
   const teamHeaders=['Мастер','Визиты','Клиенты','Отработано, мин','Выручка, ₽','Средняя оплата, ₽','Заработок сотрудника, ₽'];
   const team=[[reportExportCell('РЕЗУЛЬТАТЫ КОМАНДЫ',1)],[reportExportCell(`Период: ${period}`,2)],[],teamHeaders.map(value=>reportExportCell(value,4)),...data.team.map(row=>row.map((value,index)=>reportExportCell(value,index>=4&&typeof value==='number'?7:index>0?6:5)))];
@@ -13946,7 +13951,7 @@ function refreshClientIdentityControls() {
     status.dataset.identityLocked = 'true';
   } else if (status?.dataset.identityLocked === 'true') {
     delete status.dataset.identityLocked;
-    status.textContent = pendingClientLabels.has(selectedClientPhone) ? 'Ожидает синхронизации' : 'Сохраняются автоматически';
+    status.textContent = pendingClientLabels.has(selectedClientPhone) ? 'Ожидает синхронизации' : 'Автосохранение';
   }
   if (!lock && status && ((pendingClientLabels.has(selectedClientPhone) && clientIdentityHold(currentUser?.id, selectedClientPhone, 'label'))
     || (pendingClientNotes.has(selectedClientPhone) && clientIdentityHold(currentUser?.id, selectedClientPhone, 'note')))) {
@@ -14542,7 +14547,7 @@ function renderClientPreferenceInputs(client, clientChanged) {
   const hasDraft = draft?.isCurrent();
   const labels = hasDraft ? draft.value : clientLabel(client.phone);
   $('#clientLabelsSaveStatus').textContent = editingReason ? 'Ожидает причину' : hasDraft ? 'Сохраняем…'
-    : pendingClientLabels.has(phone) ? 'Ожидает синхронизации' : 'Сохраняются автоматически';
+    : pendingClientLabels.has(phone) ? 'Ожидает синхронизации' : 'Автосохранение';
   applyClientHighlightClasses($('#clientProfileContent').closest('.client-profile'), client.phone, 'client-profile-');
   if (!editingReason) {
     $('#clientLabelFavorite').checked = labels.favorite;

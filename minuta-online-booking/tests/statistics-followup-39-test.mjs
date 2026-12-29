@@ -223,3 +223,22 @@ test('History and acquisition do not request a branch key while identity is inco
     }
   }
 });
+
+test('Plan rounding preserves a half point and daily targets exclude days before a future period',()=>{
+  const body=fn('renderReportCommandCenter');
+  const start=body.indexOf('  const periodGoal =');
+  const end=body.indexOf("  setReportText('#reportHeroUtilization'",start);
+  assert.ok(start>=0 && end>start);
+  const text={},c=fixture({businessTodayIso:()=>'2026-12-15',reportTodayIso:()=>'2026-12-15',goals:{revenue_rub:200000},
+    money:String,setReportText:(k,v)=>{text[k]=v;}});
+  vm.runInContext(['reportGoalForRange','reportRangeDays','reportForecastEnd'].map(n=>fn(n)).join('\n')+
+    '\nfunction renderPlan(range,revenue){\n'+body.slice(start,end)+'\n}',c);
+  c.renderPlan({period:'month',start:'2026-12-01',end:'2026-12-15'},205000);
+  assert.equal(text['#reportPlanProgress'],'103%');
+  c.renderPlan({period:'month',start:'2026-12-01',end:'2026-12-15'},40000);
+  assert.equal(text['#reportPlanProgressNote'],'40000 из 200000 · нужно 10000/день');
+  c.renderPlan({period:'custom',start:'2027-01-01',end:'2027-01-01'},0);
+  assert.equal(text['#reportPlanProgressNote'],'0 из 6571 · нужно 6571/день');
+  c.renderPlan({period:'custom',start:'2026-12-10',end:'2026-12-15'},0);
+  assert.doesNotMatch(text['#reportPlanProgressNote'],/день|NaN|Infinity/);
+});

@@ -62,7 +62,7 @@ try {
       reportHealthScore:'76', reportHealthLabel:'Хорошее состояние', reportAverage:'3 239 ₽', reportPending:'3',
       reportComparisonCaption:'10 июля — 8 августа', reportCompletedValue:'191 100 ₽',
       reportPaymentUnknownValue:'18 500 ₽', reportPaymentUnknown:'6 визитов без отметки',
-      reportDebt:'4 200 ₽', reportUnpaid:'2 визита с подтверждённым долгом'
+      reportDebt:'4 200 ₽', reportUnpaid:'2 визита с неполной оплатой'
     };
     for (const [id, value] of Object.entries(values)) { const element = document.getElementById(id); if (element) element.textContent = value; }
     document.querySelector('#reportSmartActions').innerHTML = [
@@ -181,7 +181,7 @@ try {
       const expectedChartHeight = width <= 760 ? 168 : 210;
       const expectedSummaryTracks = width <= 760 ? 2 : 3;
       const expectedComparisonTracks = width <= 760 ? 2 : 4;
-      if (metrics.pageOverflow || metrics.panelOverflow || metrics.overflowing.length || !metrics.demoVisible || metrics.visibleKpis !== 3 || metrics.visibleActions !== 1 || !metrics.detailsClosed || metrics.utmOverflow || metrics.testSourceText !== 'Виджет онлайн-записиТестовые переходы с сайта · 3 посещения · не учитываются в показателях' || metrics.rawTestLabels || metrics.comparisonOverflow || metrics.comparisonTracks !== expectedComparisonTracks || metrics.visualGridOverflow || metrics.funnelOverflow || metrics.heatmapOverflow || !metrics.heatLegendVisible || metrics.heatColorSteps !== 4 || metrics.heatButtons !== 3 || !metrics.heatHint || metrics.trendOverflow || metrics.chartHeight !== expectedChartHeight || metrics.defaultChartOverflow || metrics.chartLabelOverflow || !metrics.chartTracksTransparent || metrics.trendDetailOverflow || metrics.trendActionTooWide || metrics.trendCopyTooNarrow || metrics.summaryOverflow || metrics.summaryLabels.join('|') !== 'Стоимость оказанных услуг|Оплата не указана|Подтверждённый долг' || metrics.summaryTracks !== expectedSummaryTracks) {
+      if (metrics.pageOverflow || metrics.panelOverflow || metrics.overflowing.length || !metrics.demoVisible || metrics.visibleKpis !== 3 || metrics.visibleActions !== 1 || !metrics.detailsClosed || metrics.utmOverflow || metrics.testSourceText !== 'Виджет онлайн-записиТестовые переходы с сайта · 3 посещения · не учитываются в показателях' || metrics.rawTestLabels || metrics.comparisonOverflow || metrics.comparisonTracks !== expectedComparisonTracks || metrics.visualGridOverflow || metrics.funnelOverflow || metrics.heatmapOverflow || !metrics.heatLegendVisible || metrics.heatColorSteps !== 4 || metrics.heatButtons !== 3 || !metrics.heatHint || metrics.trendOverflow || metrics.chartHeight !== expectedChartHeight || metrics.defaultChartOverflow || metrics.chartLabelOverflow || !metrics.chartTracksTransparent || metrics.trendDetailOverflow || metrics.trendActionTooWide || metrics.trendCopyTooNarrow || metrics.summaryOverflow || metrics.summaryLabels.join('|') !== 'Стоимость оказанных услуг|Оплата не указана|Долг по отметкам' || metrics.summaryTracks !== expectedSummaryTracks) {
         failures.push({ width, theme, ...metrics });
       }
       if (theme === 'warm') {

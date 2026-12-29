@@ -106,7 +106,8 @@ function reportClientMetrics(completed, range) {
   const organizationId = reportOrganizationId();
   const importedSource = reportDataSource === 'demo' ? [] : reportBranchImportedHistory().filter(item =>
     !organizationId || !item.organization_id || String(item.organization_id) === String(organizationId));
-  const source = [...liveSource, ...importedSource];
+  const source = [...liveSource, ...importedSource].filter(item =>
+    !organizationId || !item.organization_id || String(item.organization_id) === String(organizationId));
   const previousClients = new Set(reportCompletedItems(source.filter(item => !isScheduleBlock(item) && item.booking_date < range.start)).map(reportClientIdentity).filter(Boolean));
   const firstCurrentVisit = new Map();
   completed.forEach(item => {
@@ -690,7 +691,7 @@ async function loadReportEvents(range) {
     if (!snapshot?.known || snapshot.source !== 'own' || reportDataSource === 'demo'
         || snapshot.organizationId !== reportOrganizationId()
         || snapshot.contextToken !== financialContext(snapshot.bounds.end)) return false;
-    openReportBookings({ analytics:unknownOnly ? 'payment-unknown' : '', scope:{
+    openReportBookings({ status:'visited', analytics:unknownOnly ? 'payment-unknown' : '', scope:{
       start:snapshot.bounds.start, end:snapshot.bounds.end, organization:snapshot.organizationId,
       performer:snapshot.masterId || 'all', source:'own'
     } });
@@ -1000,7 +1001,8 @@ async function loadReportEvents(range) {
     const imported = reportDataSource === 'demo' ? [] : reportBranchImportedHistory().filter(item =>
       !organizationId || !item.organization_id || String(item.organization_id) === String(organizationId));
     const history = reportCompletedItems([...live, ...imported].filter(item =>
-      !isScheduleBlock(item) && item.booking_date < selected.start));
+      !isScheduleBlock(item) && item.booking_date < selected.start
+      && (!organizationId || !item.organization_id || String(item.organization_id) === String(organizationId))));
     return MinutaStatisticsAuditUI.buildClientSegments({
       completed:reportCompletedItems(reportBookings(selected)), history, identityFor:reportClientIdentity
     });

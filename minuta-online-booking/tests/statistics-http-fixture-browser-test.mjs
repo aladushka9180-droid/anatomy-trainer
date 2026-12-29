@@ -74,6 +74,11 @@ try{
   });
   await check('failed new period does not retain another period money',async()=>{
     await period('Год');await ready('—');
+    await page.waitForFunction(()=>{
+      const status=document.querySelector('#reportFinanceOverview [data-finance-read-status]');
+      return status&&!status.hidden&&status.getClientRects().length>0&&status.querySelector('[data-finance-read-message]')?.textContent==='Не удалось загрузить данные за выбранные даты. Повторите попытку.';
+    });
+    await ready('—');
     assert.match(await overview.innerText(),/Не удалось загрузить данные за выбранные даты/);
     assert.doesNotMatch(await overview.innerText(),/Показаны последние подтверждённые суммы/);
   });

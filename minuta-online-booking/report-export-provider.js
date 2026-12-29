@@ -225,7 +225,19 @@ async function reportExportAuthorized(scope, privacy, fullConsent) {
   } catch { return false; }
 }
 function reportExportDenied() { notify('Экспорт остановлен: проверьте аккаунт, организацию и права, затем повторите.'); }
-function reportExportFailed() { reportExportDenied(); }
+function reportExportFailed(error) {
+  if (String(error?.code || '') === '42501') { reportExportDenied(); return; }
+  const messages = {
+    report_export_too_large: 'В отчёте слишком много записей. Сократите период и повторите выгрузку.',
+    report_export_context_changed: 'Не удалось подтвердить доступ к отчёту. Проверьте подключение, аккаунт и выбранную организацию, затем повторите выгрузку.',
+    report_export_scope_mismatch: 'Данные отчёта не соответствуют выбранным фильтрам. Обновите статистику и повторите выгрузку.',
+    report_export_row_scope_mismatch: 'Данные отчёта не соответствуют выбранным фильтрам. Обновите статистику и повторите выгрузку.',
+    report_export_page_mismatch: 'Отчёт получен не полностью. Повторите выгрузку.'
+  };
+  const key = String(error?.message || '');
+  notify(Object.prototype.hasOwnProperty.call(messages, key)
+    ? messages[key] : 'Не удалось подготовить отчёт. Повторите выгрузку позже.');
+}
 function reportExportSegmentItems(items, segment) {
   if (segment === 'all') return items;
   const firstVisits = new Map();
@@ -302,7 +314,15 @@ async function reportExportCsv(privacy, scope, consent) {
   let data;
   try { data = await reportExportPreparedData(scope, privacy, consent); }
   catch (error) { reportExportFailed(error); return; }
-  const quote=value=>`"${String(value??'').replaceAll('"','""')}"`,csv=[data.headers,...data.rows].map(row=>row.map(quote).join(';')).join('\r\n');
+  const quote = (value, column) => {
+    let text = String(value ?? '').replace(/\0/g, '');
+    // Keep free text literal in spreadsheet readers without changing formatted phones or amounts.
+    if (typeof value === 'string' && [3, 5, 6, 15, 16].includes(column)) {
+      text = text.replace(/^(?=[^\S\r\n]*(?:[=+\-@]|0\d+[^\S\r\n]*$))/gm, "'");
+    }
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  const csv = [data.headers, ...data.rows].map(row => row.map(quote).join(';')).join('\r\n');
   if (await reportFileDeliver(scope, new Blob([`\ufeff${csv}`],{type:'text/csv;charset=utf-8'}),reportExportFilename(data.range,'csv'))) notify('Таблица CSV скачана');
 }
 function reportPdfText(ctx,text,x,y,maxWidth){let value=String(text??'');if(ctx.measureText(value).width<=maxWidth){ctx.fillText(value,x,y);return;}while(value.length&&ctx.measureText(`${value}…`).width>maxWidth)value=value.slice(0,-1);ctx.fillText(`${value}…`,x,y);}

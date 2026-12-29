@@ -189,16 +189,21 @@
     paper.className='cr-paper';
     paper.innerHTML=`<div class="cr-paper-head"><h3>${pin.querySelector('svg').outerHTML} Постоянная заметка</h3>
       <button type="button" class="cr-edit-pin" aria-label="Изменить постоянную заметку">${icon('edit')}<span>Изменить</span></button></div>
-      <div class="cr-note-actions" hidden><small></small><button type="button" class="cr-cancel-pin">Отмена</button></div>`;
+      <div class="cr-writebox"><span class="cr-write-head" hidden>Предпочтения клиента<small></small></span></div>
+      <p class="cr-pin-saved" hidden></p>
+      <div class="cr-note-actions" hidden><button type="button" class="cr-cancel-pin">Отмена</button></div>`;
     disclosure.after(paper);
     const actions=paper.querySelector('.cr-note-actions'), edit=paper.querySelector('.cr-edit-pin');
     input.setAttribute('aria-label','Постоянная заметка');
     const label=input.closest('label');
-    actions.before(input);
+    const box=paper.querySelector('.cr-writebox'), preview=paper.querySelector('.cr-pin-saved');
+    box.append(input);
     // A readonly text area is still selectable and keyboard reachable.
     label?.remove();
     actions.append(save);
-    const count=()=>{actions.querySelector('small').textContent=input.value.length+' / '+input.maxLength;};
+    const count=()=>{box.querySelector('small').textContent=input.value.length+' / '+input.maxLength;};
+    const saveLabel=()=>{save.innerHTML=icon('check')+'Сохранить';};
+    saveLabel();
     // Only the matching operation may release this editor. Identity and network
     // locks still belong to the provider, so never re-enable its controls here.
     let saving;
@@ -206,7 +211,7 @@
       saving=null;
       actions.inert=false;
       paper.removeAttribute('aria-busy');
-      save.textContent='Сохранить заметку';
+      saveLabel();
       input.readOnly=actions.hidden;
     }
     input.beginNoteSave=()=>{
@@ -219,12 +224,56 @@
     };
     function editing(on) {
       input.readOnly=!on || Boolean(saving);
-      input.rows=on?4:1;
+      input.rows=on?3:1;
+      const paused=!on && !!input.unsavedDraft;
+      box.hidden=paused;
+      box.classList.toggle('cr-writing',on);
+      box.firstElementChild.hidden=!on;
+      preview.hidden=!paused;
+      preview.textContent=paused?input.defaultValue:'';
+      edit.querySelector('span').textContent=paused?'Продолжить':input.defaultValue?'Изменить':'Добавить';
+      edit.setAttribute('aria-label',paused?'Продолжить редактирование постоянной заметки':'Изменить постоянную заметку');
       edit.hidden=on;
       actions.hidden=!on;
       count();
     }
-    edit.onclick=()=>{if(!saving && !input.disabled){editing(true);input.focus();}};
+    edit.onclick=()=>{
+      if(saving || input.disabled)return;
+      const journal=$('#clientRecords [data-cr-panel="note"]');
+      if(journal)journal.open=false;
+      editing(true);
+      input.focus({preventScroll:true});
+      paper.scrollIntoView({block:'nearest'});
+    };
+    input.addEventListener('keydown',event=>{
+      if(input.readOnly || event.isComposing)return;
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();editing(false);edit.focus();}
+      if(event.key==='Enter' && (event.ctrlKey || event.metaKey)){event.preventDefault();save.click();}
+    });
+    document.addEventListener('minuta:journal-open',()=>{if(!saving)editing(false);});
+    // The software keyboard can resize only the visual viewport. Keep the
+    // focused text and its actions together, without scrolling other tabs.
+    const viewport=window.visualViewport;
+    const panel=disclosure.closest('#clientProfilePanelNotes');
+    if(viewport && panel){
+      let frame;
+      const fitEditor=()=>{
+        cancelAnimationFrame(frame);
+        frame=requestAnimationFrame(()=>{
+          const field=document.activeElement;
+          if(!panel.contains(field) || !field.matches('#clientNote:not([readonly]),[data-cr-note] textarea') || viewport.scale!==1)return;
+          const form=field.closest('.cr-paper,form');
+          const inset=Math.max(0,innerHeight-viewport.height-viewport.offsetTop);
+          if(form.getBoundingClientRect().bottom>innerHeight-inset-12){
+            form.style.scrollMarginBottom=Math.max(80,inset+12)+'px';
+            form.scrollIntoView({block:'nearest',behavior:'instant'});
+            form.style.removeProperty('scroll-margin-bottom');
+          }
+        });
+      };
+      viewport.addEventListener('resize',fitEditor);
+      panel.addEventListener('focusin',fitEditor);
+    }
     input.addEventListener('click',()=>{if(input.readOnly)edit.click();});
     input.addEventListener('input',count);
     paper.querySelector('.cr-cancel-pin').onclick=()=>{
@@ -237,7 +286,7 @@
     };
     syncPaper=value=>{
       if(saving && (!input.unsavedDraft || saving.draft!==input.unsavedDraft))release();
-      if(input.unsavedDraft){editing(true);return false;}
+      if(input.unsavedDraft){editing(!box.hidden);return false;}
       const changed=input.defaultValue!==value;
       if(changed)input.defaultValue=value;
       if(input.value!==value)input.value=value;

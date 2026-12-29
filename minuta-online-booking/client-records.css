@@ -243,16 +243,47 @@
 #clientProfilePanelNotes #clientRecords summary::after {display:none}
 #clientProfilePanelNotes #clientRecords .cr-composer>summary,#clientProfilePanelNotes .cr-note-actions :is(#saveClientNote,.cr-button) {display:flex;align-items:center;gap:6px;width:fit-content;min-height:40px;border-radius:10px;padding:0 15px;border:none;background:var(--note-accent);color:var(--theme-accent-contrast,#fff);font-size:14px;font-weight:600;box-shadow:none;margin:0 0 0 auto}
 #clientProfilePanelNotes #clientRecords .cr-composer>summary svg {width:17px;height:17px}
-#clientProfilePanelNotes #clientRecords .cr-composer[open]>summary svg {transform:rotate(45deg)}
-#clientProfilePanelNotes #clientRecords .cr-composer form {margin:14px 0 0;background:color-mix(in srgb,var(--theme-ink) 4%,var(--theme-surface))}
-#clientProfilePanelNotes .cr-note-actions {justify-content:flex-end;flex-wrap:wrap;color:var(--theme-muted);margin-top:6px}
-#clientProfilePanelNotes .cr-note-actions small {margin-right:auto;font-size:12px}
+#clientProfilePanelNotes #clientRecords .cr-composer[open]>summary {color:var(--note-accent);background:var(--theme-accent-soft);padding:0 12px;font-size:13px;min-height:36px}
+#clientProfilePanelNotes .cr-composer summary>span {display:none;align-items:center;gap:6px}
+#clientProfilePanelNotes .cr-composer:not([open],.cr-has-draft) .cr-new,
+#clientProfilePanelNotes .cr-composer.cr-has-draft:not([open]) .cr-resume,
+#clientProfilePanelNotes .cr-composer[open] .cr-fold {display:flex}
+#clientProfilePanelNotes .cr-fold::before {content:"";width:7px;height:7px;margin:4px 3px 0;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(225deg)}
+#clientProfilePanelNotes #clientRecords .cr-composer form {margin:10px 0 0;background:none;padding:0 0 16px;gap:10px;border-radius:0;border-bottom:1px solid var(--note-line)}
+#clientProfilePanelNotes :is(.cr-composer,.cr-paper) {scroll-margin-block:12px 84px}
+#clientProfilePanelNotes .cr-pin-saved {white-space:pre-wrap;overflow-wrap:anywhere;color:var(--theme-ink);margin:5px 0 0}
+#clientProfilePanelNotes .cr-writing {display:block;padding:11px 14px 9px;border:1px solid var(--note-line);border-radius:15px;color:var(--theme-ink);background:var(--theme-surface);min-width:0}
+#clientProfilePanelNotes .cr-paper .cr-writing {margin-top:8px}
+#clientProfilePanelNotes .cr-writing:focus-within {border-color:var(--note-accent);box-shadow:0 0 0 1px var(--note-accent)}
+#clientProfilePanelNotes .cr-write-head {display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:13px;font-weight:650}
+#clientProfilePanelNotes .cr-write-head small {line-height:1.4;font-size:12px;font-weight:400;color:var(--theme-muted);font-variant-numeric:tabular-nums}
+#clientProfilePanelNotes #clientRecords .cr-writing {display:block;margin:0}
+#clientProfilePanelNotes #clientRecords .cr-writing textarea,
+#clientProfilePanelNotes .cr-writing #clientNote {display:block;box-sizing:border-box;padding:0;margin:7px 0 0;font-family:inherit;font-size:15px;font-weight:400;line-height:1.5;resize:vertical;min-height:52px;max-height:172px;field-sizing:fixed;border:0!important;border-radius:0;box-shadow:none!important;background:transparent!important;color:var(--theme-ink);outline:0!important;scroll-margin-bottom:100px}
+@media(forced-colors:active){#clientProfilePanelNotes .cr-writing:focus-within {outline:2px solid Highlight}}
+#clientProfilePanelNotes .cr-note-actions {justify-content:flex-end;color:var(--theme-muted);margin:0;gap:6px}
+#clientProfilePanelNotes .cr-paper .cr-note-actions {margin-top:10px}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker {display:flex;position:relative;align-items:center;margin:0 auto 0 0;width:min(53%,322px);color:var(--theme-muted)}
+#clientProfilePanelNotes .cr-visit-picker>svg {position:absolute;width:16px;height:16px;left:11px;pointer-events:none}
+#clientProfilePanelNotes .cr-visit-picker::after {content:"";position:absolute;right:13px;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-bottom:4px;pointer-events:none}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker select {cursor:pointer;appearance:none;padding:0 30px 0 34px;margin:0;min-height:40px;font-size:13px;font-weight:500;text-overflow:ellipsis;background:color-mix(in srgb,var(--theme-ink) 4%,var(--theme-surface));border:1px solid var(--note-line);color:var(--theme-ink)}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker:has(option:not(:first-child):checked) {color:var(--note-accent)}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker:has(option:not(:first-child):checked) select {color:inherit;background:var(--theme-accent-soft)}
+#clientProfilePanelNotes .cr-note-actions svg {width:16px;height:16px;flex:none}
+#clientProfilePanelNotes .cr-visit-picker:has(.pro-select-trigger)::after {display:none}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker .pro-select-trigger {margin:0;min-height:40px;padding:7px 10px 7px 34px;gap:5px;font-size:13px;font-weight:500;border-radius:10px}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker:has(option:not(:first-child):checked) .pro-select-trigger {background:var(--theme-accent-soft);color:var(--note-accent)}
+#clientProfilePanelNotes .cr-visit-picker .pro-select-chevron {stroke:currentColor}
+#clientProfilePanelNotes .cr-visit-picker .pro-select-error {position:static;overflow-wrap:anywhere}
+#clientProfilePanelNotes #clientRecords .cr-visit-picker:has(.pro-select-error:not([hidden])) {flex-direction:column;align-items:flex-start}
+#clientProfilePanelNotes .cr-visit-picker:has(.pro-select-error:not([hidden]))>svg {top:14px}
+body.provider-body[data-provider-theme="pink-porcelain"] #clientProfilePanelNotes :is(#clientRecords .cr-note-actions .cr-button,#saveClientNote):enabled {background:var(--note-accent)!important;color:var(--theme-accent-contrast,#fff)!important}
 #clientProfilePanelNotes .cr-note-actions :is(#saveClientNote,.cr-button) {margin:0}
 #clientProfilePanelNotes .cr-note-actions :is(.cr-cancel-pin,input[type=reset]) {width:auto;min-height:40px;border:0;background:none;color:var(--theme-ink);font-size:14px;padding:0 8px;cursor:pointer}
 #clientProfilePanelNotes .cr-journal-entry {position:relative;display:grid;grid-template-columns:105px minmax(0,1fr);gap:14px;padding:13px 0 16px}
 #clientProfilePanelNotes .cr-journal-entry+.cr-journal-entry {border-top:1px solid var(--note-line)}
-#clientProfilePanelNotes #clientRecords .cr-journal-entry time {font-size:13px;font-weight:500;padding-top:6px;color:var(--theme-muted)}
-#clientProfilePanelNotes .cr-journal-entry time small {display:block;color:var(--theme-muted);font-size:13px;font-weight:400}
+#clientProfilePanelNotes #clientRecords .cr-journal-entry time {font-size:13px;font-weight:600;padding-top:6px;color:color-mix(in srgb,var(--theme-ink) 60%,var(--theme-muted));font-variant-numeric:tabular-nums}
+#clientProfilePanelNotes .cr-journal-entry time small {display:block;color:inherit;font-size:13px;font-weight:400}
 #clientProfilePanelNotes .cr-visit {font-size:15px;font-weight:600;color:var(--theme-ink);overflow-wrap:anywhere;min-height:32px;padding-right:42px}
 #clientProfilePanelNotes #clientRecords .cr-journal-entry p {margin:4px 0 0;font-size:15px;line-height:1.55;color:var(--theme-ink)}
 #clientProfilePanelNotes .cr-note-menu {position:absolute;right:0;top:12px}
@@ -267,7 +298,15 @@
   #clientProfilePanelNotes #clientLabelsSaveStatus {grid-area:2/1;justify-self:start}
   #clientProfilePanelNotes .cr-paper {margin:13px 0 18px;padding:9px 13px 13px}
   #clientProfilePanelNotes :is(.cr-long,.cr-edit-pin span) {display:none}
-  #clientProfilePanelNotes .cr-edit-pin {min-width:40px;min-height:40px;justify-content:center}
+  #clientProfilePanelNotes .cr-edit-pin {min-width:44px;min-height:44px;justify-content:center}
+  #clientProfilePanelNotes #clientRecords .cr-composer form {margin-top:7px;gap:8px}
+  #clientProfilePanelNotes :is(.cr-paper,.cr-composer) .cr-note-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px}
+  #clientProfilePanelNotes #clientRecords .cr-visit-picker {width:100%;grid-column:1/-1}
+  #clientProfilePanelNotes #clientRecords .cr-visit-picker :is(select,.pro-select-trigger) {min-height:44px;font-size:14px}
+  #clientProfilePanelNotes .cr-note-actions :is(#saveClientNote,.cr-button,.cr-cancel-pin,input[type=reset]) {width:100%;justify-content:center;min-height:44px;padding:0 6px}
+  #clientProfilePanelNotes .cr-writing {padding:10px 12px}
+  #clientProfilePanelNotes #clientRecords .cr-writing textarea,#clientProfilePanelNotes .cr-writing #clientNote {min-height:72px;max-height:112px;resize:none;font-size:16px;scroll-margin-bottom:185px}
+  #clientProfilePanelNotes #clientRecords .cr-composer[open]>summary {padding:0 8px;min-height:44px}
   #clientProfilePanelNotes #clientNote[readonly],#clientProfilePanelNotes #clientRecords .cr-journal-entry p {font-size:14px}
   #clientProfilePanelNotes .cr-journal-title h3 {font-size:16px}
   #clientProfilePanelNotes #clientRecords .cr-composer>summary {padding:0 12px;font-size:13px}
@@ -284,5 +323,5 @@
   #clientProfilePanelNotes #clientPreferencesDisclosure .client-label-option {flex-direction:column;gap:3px;padding:7px 3px}
   #clientProfilePanelNotes .cr-journal-title h3 {font-size:15px}
   #clientProfilePanelNotes .cr-note-actions {gap:3px}
-  #clientProfilePanelNotes .cr-note-actions small {font-size:11px}
+  #clientProfilePanelNotes #clientRecords .cr-visit-picker :is(select,.pro-select-trigger) {font-size:13px}
 }
