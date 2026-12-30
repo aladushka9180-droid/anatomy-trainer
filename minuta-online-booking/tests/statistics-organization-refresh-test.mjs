@@ -32,6 +32,7 @@ function fixture({view='analytics',remembered='all',online=true,serverWindowGuar
   importedClients:[],importedBookingHistory:[],importantNotificationState:{},selectedClientPhone:'',waitlistRequests:[],waitlistLoaded:false,
   stopReportDemoUpdates:noop,renderReportDataSourceControl:noop,loadClientAppearanceSettings:noop,loadBookingSettings:noop,renderWaitlist:noop,loadWaitlist:noop,
   clearClientBlockAccess:noop,prepareOrganizationFeatures:noop,applyDisplayPreferences:noop,renderDisplayPreferencesForm:noop,refreshSectionNavigation:noop,
+  resetVisits:()=>events.push('visits-reset'), // Adjacent visitor renderer stays outside this fixture.
   resetClientCertificates(){}, certificateController:null, organizationFlowController:null,freeSlotsController:null,resourceController:null,shiftController:null,payrollController:null,benefitController:null,loyaltyController:null,inventoryController:null,retentionController:null,orgPlanLicenseController:null,
   financeController:{setOrganization:()=>events.push('finance-organization')},
   localStorage:{getItem:()=>remembered},escapeHtml:String,previousReportRange:()=>null,reportForecastEnd:r=>r.end,loadReportScopedBookings:noop,loadReportAvailability:noop,
@@ -115,6 +116,11 @@ const cases=[
  }],
  ['inactive analytics makes no extra RPC and clears stale selector immediately',async()=>{
   const f=fixture({view:'organization'});f.refresh('fixture-new-org');
+  assert.equal(f.events.filter(event=>event==='visits-reset').length,1);
+  assert.equal(f.c.reportCanViewTeam,false);
+  for(const state of [f.c.reportScopedBookingsState,f.c.reportTeamAnalyticsState]){
+   assert.equal(state.status,'idle');assert.equal(state.key,'');assert.equal(state.rows.length,0);
+  }
   assert.equal(f.requests.length,0);assert.equal(f.c.activeClientOrganizationId,'fixture-new-org');
   assert.equal(f.wrap.hidden,true);assert.equal(f.select.innerHTML,'');assert.equal(f.select.value,'');assert.equal(f.panel.hidden,true);
  }],
