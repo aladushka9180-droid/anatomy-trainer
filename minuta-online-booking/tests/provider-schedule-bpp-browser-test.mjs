@@ -38,8 +38,9 @@ try {
     await page.click('#scheduleLookChoices [data-booking-look="'+look+'"]');
     assert.equal(await view(),look);
    };
-   if(width<=760){await page.waitForSelector('.md-title');await page.locator('#bppSummary .bpp-metrics').waitFor();await page.click('.md-title')}
-   await page.locator('#bppSummary').waitFor();
+   if(width<=760){await page.waitForSelector('.md-title');await page.locator('#bppSummary .bpp-metrics').waitFor({state:'attached'});await page.click('.md-title')}
+   await page.locator('#bppSummary').waitFor({state:width<=760?'hidden':'visible'});
+   assert.equal(await page.locator('#bppSummary .bpp-metrics').isVisible(),width>760);
    if(width===1900)await page.evaluate(()=>{
     displayPreferences=normalizeDisplayPreferences({...displayPreferences,theme:'sage',color_mode:'light'});
     applyDisplayPreferences();
@@ -66,7 +67,10 @@ try {
     await windows.first().waitFor();
     await snap('ready');
     assert.equal(await windows.count(),3);
-    assert.match(await page.locator('#bppFree .bpp-total').textContent(),/5 ч/);
+    // The fixture shortens Tuesday and Wednesday by one hour. Both visits last an hour.
+    const weekday=new Date(date+'T12:00:00Z').getUTCDay();
+    const freeHours=weekday===2||weekday===3?5:6;
+    assert.equal((await page.locator('#bppFree .bpp-total').textContent()).trim(),'· '+freeHours+' ч');
     assert.ok(await page.locator('#bppSummary .bpp-load').isVisible());
     assert.ok(!await page.locator('#upcomingBookingsLabel').isVisible());
     const visit=page.locator('.timeline-booking[data-open-booking]').first();

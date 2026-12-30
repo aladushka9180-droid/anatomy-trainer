@@ -115,9 +115,10 @@ try {
       await page.click('.md-open');
       await page.waitForSelector('#bookingSheet:not([hidden])');
       await page.click('#bookingSheet .booking-sheet-close');
-      assert.ok(await page.locator('#bppSummary .bpp-metrics').isVisible());
+      assert.ok(!await page.locator('#bppSummary .bpp-metrics').isVisible());
       await page.click('.md-title');
-      await page.waitForSelector('#bppSummary .bpp-metrics');
+      await page.waitForSelector('#mobileDayStats:visible');
+      assert.ok(!await page.locator('#bppSummary .bpp-metrics').isVisible());
       await shot('summary');
       await page.click('#providerTopbarToolsButton');
       await page.click('#scheduleLookButton');

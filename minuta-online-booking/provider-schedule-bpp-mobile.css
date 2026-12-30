@@ -57,15 +57,7 @@
         background:none!important;box-shadow:none!important;padding:0!important;margin:0!important;
         & .bpp-load {margin:5px 0 3px;height:3px}
       }
-      & #bppSummary {display:block!important;padding:4px 0 1px!important;margin:4px 0 0!important;border-top:1px solid var(--theme-line);}
-      & #bppSummary .bpp-row {display:none!important}
-      & #bppSummary .bpp-metrics {
-        display:flex!important;width:100%;justify-content:space-between;margin:3px 0!important;gap:4px;
-        & >div {display:flex!important;align-items:baseline;gap:4px;flex-wrap:wrap}
-        & small {font-size:12px!important}
-        & b {font-size:13px!important}
-        @media(max-width:375px) {& >div {flex-direction:column;gap:0}}
-      }
+      & #bppSummary {display:none!important}
 
       & #providerBookings.timeline-view {
         & .timeline-empty-state {display:none!important}
