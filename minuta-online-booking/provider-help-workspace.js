@@ -44,6 +44,7 @@
   const title = workspace.querySelector('#providerHelpWorkspaceTitle');
   let activeRoute = null;
   let returnFocus = null;
+  let lastSearch = '';
   let originScrollY = 0;
   let originUrl = null;
   let frameRouteUrl = '';
@@ -159,6 +160,7 @@
     document.body.classList.remove('provider-help-open');
     dashboard.removeAttribute('aria-hidden');
     activeRoute = null;
+    lastSearch = '';
     requestAnimationFrame(() => {
       if (restoreScroll) window.scrollTo({ top:originScrollY, left:0, behavior:'auto' });
       if (restoreFocus && returnFocus?.isConnected) returnFocus.focus({ preventScroll:true });
@@ -218,13 +220,31 @@
     try { doc = frame.contentDocument; } catch { return; }
     if (!doc) return;
     doc.body?.setAttribute('data-provider-embedded', 'true');
+    const input = doc.querySelector('#helpSearchInput');
+    if (input && lastSearch && !workspace.hidden) {
+      input.value = lastSearch;
+      input.focus();
+      input.dispatchEvent(new Event('input'));
+    }
     doc.addEventListener('click', event => {
       const link = event.target.closest?.('a[href]');
       if (!link) return;
+      const href = link.getAttribute('href');
+      if (href.startsWith('#')) {
+        const target = doc.getElementById(href.slice(1));
+        if (!target) return;
+        event.preventDefault();
+        if (target.tagName === 'DETAILS') target.open = true;
+        target.tabIndex = -1;
+        target.focus({ preventScroll:true });
+        target.scrollIntoView({ block:'start' });
+        return;
+      }
       const url = new URL(link.href, frame.contentWindow.location.href);
       const route = routeFromHelpUrl(url.href, frame.contentWindow.location.href);
       if (route) {
         event.preventDefault();
+        if (input) lastSearch = link.closest('#searchResults') ? input.value : '';
         navigateHelp(route);
         return;
       }
@@ -260,8 +280,10 @@
     }
   });
 
-  window.addEventListener('popstate', () => {
+  const helpTransitions = new WeakSet();
+  window.addEventListener('popstate', event => {
     const route = routeFromProviderUrl();
+    if (route || !workspace.hidden) helpTransitions.add(event);
     if (route) openWorkspace(route, { focus:false });
     else hideWorkspace();
   });
@@ -285,7 +307,7 @@
   window.MinutaProviderHelpWorkspace = Object.freeze({
     routeFromProviderUrl,
     routeFromHelpUrl,
-    handlesCurrentHistory:() => !workspace.hidden || Boolean(routeFromProviderUrl()),
+    handlesCurrentHistory:event => helpTransitions.has(event) || !workspace.hidden || Boolean(routeFromProviderUrl()),
     navigate:route => HELP_TYPES.has(route?.type) && navigateHelp(route),
     close:returnToProvider
   });

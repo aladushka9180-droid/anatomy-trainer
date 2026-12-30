@@ -80,7 +80,7 @@
       "src": "images/native-client/novice-booking-confirmation-1440.webp",
       "kind": "screenshot",
       "alt": "Действия после записи и ссылка «Управлять записью»",
-      "caption": "«Управлять записью» находится под кнопкой «Все мои записи». Учебные данные.",
+      "caption": "Кнопка «Управлять записью» на экране результата. Учебные данные.",
       "width": 564,
       "height": 221,
       "step": 4,
@@ -2716,39 +2716,39 @@
   ],
   "add-service": [
     {
-      "src": "images/native-local/services-1440.webp",
+      "src": "images/native-local/service-studio-1440.webp",
       "kind": "screenshot",
-      "alt": "Новая услуга",
-      "caption": "Новая услуга. Учебные данные.",
-      "width": 854,
-      "height": 804,
+      "alt": "Новая услуга с фиксированной ценой и длительностью 30 минут",
+      "caption": "Форма «Новая услуга» после выбора «Своя услуга». Учебные данные.",
+      "width": 1080,
+      "height": 792,
       "environment": "isolated-local-native-fixture",
       "coverageExact": true,
       "domModified": false,
       "rendererModified": false,
       "liveVerified": false,
-      "sha256": "09e7bfce5626d508b803b62e6126cda55502e77e10f85e5bb8904ee4e7dc88a9",
+      "sha256": "224715dda6ee9e3d2e1bfc0df09e8d090ba0e96255be2bc9bc6ae3e31963c94d",
       "variants": [
         {
-          "src": "images/native-local/services-1440.webp",
-          "width": 854,
-          "height": 804,
+          "src": "images/native-local/service-studio-1440.webp",
+          "width": 1080,
+          "height": 792,
           "minWidth": 901,
-          "sha256": "09e7bfce5626d508b803b62e6126cda55502e77e10f85e5bb8904ee4e7dc88a9"
+          "sha256": "224715dda6ee9e3d2e1bfc0df09e8d090ba0e96255be2bc9bc6ae3e31963c94d"
         },
         {
-          "src": "images/native-local/services-760.webp",
-          "width": 671,
-          "height": 813,
+          "src": "images/native-local/service-studio-760.webp",
+          "width": 506,
+          "height": 844,
           "minWidth": 431,
-          "sha256": "d1dd06aa0e50556f4f0cd362450cfe650d206643d42fc9ec4a76b00f47c7394c"
+          "sha256": "afe746cd037771b1a06d2710bb967fb20733191ec2df559cb0ce300712c03db1"
         },
         {
-          "src": "images/native-local/services-390.webp",
-          "width": 301,
-          "height": 879,
+          "src": "images/native-local/service-studio-390.webp",
+          "width": 390,
+          "height": 1100,
           "minWidth": 0,
-          "sha256": "1b6f6b8f8752f4710d527dcf71d7431692cfb65aae0dc0db035d2995e38939da"
+          "sha256": "337ed9ceab997abffa019c55c818d2475ff5341be59c2e1b076f264c0e48ee4f"
         }
       ]
     }

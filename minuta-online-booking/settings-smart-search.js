@@ -956,7 +956,12 @@
   }
 
   const sectionsSearch = initializeSectionsSearch();
-  window.addEventListener('popstate', () => requestAnimationFrame(() => requestAnimationFrame(restoreSettingsRoute)));
+  // The help workspace owns return focus and scroll on these history entries.
+  window.addEventListener('popstate', event => {
+    if (!window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.(event)) {
+      requestAnimationFrame(() => requestAnimationFrame(restoreSettingsRoute));
+    }
+  }, true);
   requestAnimationFrame(() => requestAnimationFrame(restoreSettingsRoute));
   window.MinutaSettingsSearch = Object.freeze({
     normalize,

@@ -54,6 +54,7 @@ function fixture({ teamMode = false, sessionStorage = new Storage(), localStorag
     if (!elements.has(selector)) elements.set(selector, new Element(selector));
     return elements.get(selector);
   };
+  $('.booking-footer a[href*="help/index.html"]').href = 'https://public-booking.test/help/index.html?audience=client';
   $('#clientName').value = 'Ирина'; $('#clientPhone').value = '+79990000000'; $('#dataConsent').checked = true;
   $('#bookingFlow').hidden = false;
   $('#bookingForm').reset = () => { $('#clientName').value = ''; $('#clientPhone').value = ''; $('#dataConsent').checked = false; };

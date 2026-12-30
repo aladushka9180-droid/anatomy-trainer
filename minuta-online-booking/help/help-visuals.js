@@ -653,30 +653,30 @@
   "add-service": {
     "images": [
       {
-        "src": "images/native-local/services-1440.webp",
-        "alt": "Новая услуга",
-        "caption": "Новая услуга. Учебные данные.",
+        "src": "images/native-local/service-studio-1440.webp",
+        "alt": "Новая услуга с фиксированной ценой и длительностью 30 минут",
+        "caption": "Форма «Новая услуга» после выбора «Своя услуга». Учебные данные.",
         "kind": "screenshot",
-        "width": 854,
-        "height": 804,
+        "width": 1080,
+        "height": 792,
         "variants": [
           {
-            "minWidth": 901,
-            "src": "images/native-local/services-1440.webp",
-            "width": 854,
-            "height": 804
+            "src": "images/native-local/service-studio-1440.webp",
+            "width": 1080,
+            "height": 792,
+            "minWidth": 901
           },
           {
-            "minWidth": 431,
-            "src": "images/native-local/services-760.webp",
-            "width": 671,
-            "height": 813
+            "src": "images/native-local/service-studio-760.webp",
+            "width": 506,
+            "height": 844,
+            "minWidth": 431
           },
           {
-            "minWidth": 0,
-            "src": "images/native-local/services-390.webp",
-            "width": 301,
-            "height": 879
+            "src": "images/native-local/service-studio-390.webp",
+            "width": 390,
+            "height": 1100,
+            "minWidth": 0
           }
         ]
       }
@@ -3131,7 +3131,7 @@
       {
         "src": "images/native-client/novice-booking-confirmation-1440.webp",
         "alt": "Действия после записи и ссылка «Управлять записью»",
-        "caption": "«Управлять записью» находится под кнопкой «Все мои записи». Учебные данные.",
+        "caption": "Кнопка «Управлять записью» на экране результата. Учебные данные.",
         "kind": "screenshot",
         "width": 564,
         "height": 221,
