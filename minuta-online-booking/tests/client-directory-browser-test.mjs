@@ -23,6 +23,9 @@ try {
     await page.evaluate(selector=>{window.filterRoot=document.querySelector(selector);},filterSelector);
     for (const file of [...readFileSync(new URL('../provider.html',import.meta.url),'utf8').matchAll(/<link rel="stylesheet" href="([^"?]+)(?:\?[^" ]*)?"/g)].map(m=>m[1])) await page.addStyleTag({content:readFileSync(new URL(`../${file}`,import.meta.url),'utf8')});
     await page.addStyleTag({content:readFileSync(new URL('../client-directory.css',import.meta.url),'utf8')});
+    const zone = providerSource.slice(providerSource.indexOf('var visitOrganization;'),providerSource.indexOf('function scheduleNowMarkerMarkup'));
+    const start = providerSource.slice(providerSource.indexOf('function bookingStart(item)'),providerSource.indexOf('function buildNotificationTasks'));
+    await page.addScriptTag({content:zone+start});
     await page.addScriptTag({content:readFileSync(new URL('../client-directory.js',import.meta.url),'utf8')});
     await page.evaluate(()=>{
       const booking=(date,status='completed',extra={})=>({booking_date:date,booking_time:'10:00',visit_status:status,status:'confirmed',services:{name:'Массаж'},service_id:'massage',...extra});
@@ -130,10 +133,10 @@ try {
       const next=(time,extra={})=>MinutaClientDirectory.facts({bookings:[{
         booking_date:'2026-03-12',booking_time:time,visit_status:'scheduled',...extra
       }]},row=>row,[],s=>s,now).next;
-      return [next('11:59'),next('12:00'),next('12:01'),next('12:02',{status:'cancelled'}),
+      return [next('11:59'),next('11:59',{location_timezone:'Europe/Moscow'}),next('12:00'),next('12:01'),next('12:02',{status:'cancelled'}),
         next('12:02',{visit_status:'no_show'}),next('12:02',{is_imported_history:true})];
     });
-    assert.deepEqual(boundary,['','2026-03-12T12:00','2026-03-12T12:01','','','']);
+    assert.deepEqual(boundary,['','2026-03-12T08:59:00.000Z','2026-03-12T08:00:00.000Z','2026-03-12T08:01:00.000Z','','','']);
     await page.click('[data-client-filters]');
     for (const value of ['-1','0.5']) {
       await page.fill('[name=min]',value);
