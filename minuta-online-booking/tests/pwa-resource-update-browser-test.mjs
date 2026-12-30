@@ -67,7 +67,7 @@ const helpStatisticsFiles = ['provider-help-workspace.js', 'settings-smart-searc
 for (const [html, files] of [
   ['provider.html', messageCommon],
   ['provider.html', scheduleFiles],
-  ['provider.html', helpStatisticsFiles],
+  ['provider.html', helpStatisticsFiles.filter(file => file !== 'settings-smart-search.js')],
   ['provider.html', ['booking-policy-management.js', 'pro-settings-soft.css']],
   ['messages.html', [...messageCommon, 'client-messages.js']],
   ['support.html', [...messageCommon, 'support-console.js']]
@@ -84,6 +84,8 @@ assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureS
 organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1203';
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('telegram-account-qr.js')"));
 organizationRequests['telegram-account-qr.js'] = './telegram-account-qr.js?v=1203';
+assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('settings-smart-search.js')"));
+organizationRequests['settings-smart-search.js'] = './settings-smart-search.js?v=1203';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
