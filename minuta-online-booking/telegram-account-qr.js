@@ -189,6 +189,7 @@
       stop();
       retry.hidden = true;
       cancel.textContent = 'Отменить';
+      hint.textContent = original;
       message.textContent = 'Проверяем подключение…';
       if (!dialog.open) dialog.showModal();
       if (!navigator.onLine) return finish('offline');

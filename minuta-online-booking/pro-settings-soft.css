@@ -120,3 +120,10 @@ body.provider-body .pro-settings-soft #organizationBookingPolicyPanel>summary{pa
 #tgPairSteps p { padding:10px 12px; font-size:12px; background:var(--theme-surface-alt,var(--soft)); border-radius:12px; }
 #tgPairDialog .tg-pair-actions { display:flex; flex-wrap:wrap; gap:9px; margin-top:18px; }
 #tgPairDialog .tg-pair-actions button { min-height:44px; flex:1 1 115px; margin:0; font-size:14px; }
+
+@supports (content-visibility: auto) {
+  #organizationBookingPolicyRules:has(> :nth-child(40)) > .organization-policy-rule {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 125px;
+  }
+}
