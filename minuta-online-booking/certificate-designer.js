@@ -104,6 +104,7 @@
         </form>
         <figure class="certificate-preview">
           <figcaption><span data-preview-heading>Предпросмотр</span>
+            <button type="button" data-phone-editor hidden>${icon('M15 5l4 4M4 20l4-1L21 6a2 2 0 0 0 0-2l-1-1a2 2 0 0 0-2 0L5 16Z')}Оформить</button>
             <button type="button" data-guide-start hidden>Три касания</button>
             <button type="button" data-guide-back aria-label="На шаг назад" hidden>←</button>
             <strong data-guide-step aria-live="polite" hidden></strong>
@@ -173,7 +174,7 @@
       }
       contentMode();
     }
-    // The form owns all certificate data. The studio only edits the current template's layout.
+    // The form owns all certificate data, including edits applied from the phone sheet.
     let studioSession = null, metrics = {};
     // Keep unconfirmed taps outside the template, draft, renderer and export.
     const fieldKeys = ['procedure','date','number'];
@@ -185,6 +186,7 @@
       const active = !!placement;
       const ready = !!canPlace();
       $('[data-guide-start]').hidden = !ready || active;
+      $('[data-phone-editor]').hidden = !ready || active || reviewing || !studioSession?.editor;
       $('[data-preview-heading]').hidden = active;
       $('[data-zoom]').hidden = active;
       $('[data-paper-caption]').hidden = active;
@@ -335,6 +337,7 @@
       stopPlacement();
       studioSession?.abort();
       studioSession = null;
+      $('[data-phone-editor]').hidden = true;
       metrics = {};
       $('[data-design]').hidden = true;
       $('[data-marks]').replaceChildren();
@@ -380,7 +383,19 @@
         const host = $('[data-design]');
         const editor = await studio.openStudio({
           host, view:$('[data-paper-view]'), marks:$('[data-marks]'), height:image.height,
-          signal:session.signal, editable, recoveryKey,
+          signal:session.signal, editable, recoveryKey, image, readRecord,
+          setText(key, text) {
+            if (!editable() || placement) return;
+            const input = $(key==='procedure'?'[data-custom-text]':'[data-'+key+']');
+            if (key==='procedure' && $('[data-content-mode]').value!=='custom') {
+              if ($('[data-service]').value) return;
+              $('[data-content-mode]').value='custom';
+              $('[data-content-mode]').dispatchEvent(new Event('change',{bubbles:true}));
+            }
+            if (input.disabled || input.readOnly) return;
+            input.value=text;
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+          },
           layout:() => template.layout, family:() => $('[data-font]').value,
           apply(layout) {
             if (!editable()) return;
@@ -399,6 +414,7 @@
         if (!currentImage()) return;
         session.editor = editor;
         host.hidden = false;
+        guideControls();
         editor.sync(metrics);
         root.querySelectorAll('[data-marks] button').forEach((button,i)=>{
           button.dataset.caption = ['Услуга','Дата','№'][i];

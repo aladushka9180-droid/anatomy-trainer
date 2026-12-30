@@ -31,7 +31,7 @@ const lifecycle = ['bookingMetadataRevision', 'bookingEditorRevision', 'bookingS
   .map(name => source.match(new RegExp(`^let ${name} = .*;$`, 'm'))[0]).join('\n');
 const resetHooks = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]
   .map(match => match[0]).join('\n');
-const orgHook = between('  onActiveOrganizationChange: organization => {', '    if (clientOrganizationChanged) {')
+const orgHook = between('  onActiveOrganizationChange: organization => {', "    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();")
   .replace('  onActiveOrganizationChange: organization => {', 'function changeOrganization(organization) {') + '\n}';
 const actorA = '11111111-1111-4111-8111-111111111111', actorB = '22222222-2222-4222-8222-222222222222';
 const createdId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -85,6 +85,7 @@ function harness({ deferRpc = false, deferRefresh = false, hidden = false, note 
     $:selector => nodes.get(selector),
     document:{ body:{ classList } }, requireBookingWrites:() => true,
     window:{ addEventListener:(name, callback) => { if (name === 'minuta:provider-session-reset') resetListeners.push(callback); } },
+    resetVisits(){}, // Adjacent visitor renderer is outside this fixture.
     resetClientCertificates(){}, certificateController:null, organizationFlowController:null,
     freeSlotsController:{ invalidateScope(){} }, providerReadFetch:{ cancelPendingReads(){} },
     normalizePhone:phone => String(phone).replace(/\D/g, ''),

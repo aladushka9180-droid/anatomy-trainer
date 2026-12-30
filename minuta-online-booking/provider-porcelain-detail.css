@@ -325,3 +325,32 @@ html body.provider-body[data-provider-theme="pink-porcelain"] #bookingSheet.new-
   color:var(--porcelain-action-ink)!important;
 }
 html body.provider-body[data-provider-theme="pink-porcelain"] #bookingSheet.new-booking-card .new-booking-mode-toggle button.active::after { background:var(--porcelain-quiet-mark)!important; }
+
+/* Keep the inbox in its own row throughout refresh, including first load. */
+.feedback-inbox-view #feedbackInboxLoading:not([hidden]) {
+  min-height:0;
+  height:0;
+  padding:0;
+  border:0;
+  position:relative;
+  top:55px;
+  pointer-events:none;
+}
+#feedbackInboxLoading:not([hidden]) ~ #feedbackInboxList:empty { min-height:110px; }
+#feedbackInboxLoading:has(~ #feedbackInboxList:not(:empty)) {
+  clip-path:inset(50%);
+}
+.feedback-inbox-view:has(#feedbackInboxLoading:not([hidden])) [data-feedback-inbox-reload] svg {
+  animation:spin 1s linear infinite;
+}
+@media (prefers-reduced-motion:reduce) {
+  .feedback-inbox-view:has(#feedbackInboxLoading:not([hidden])) [data-feedback-inbox-reload] svg {animation:none}
+}
+
+#importantNotificationList { position:relative }
+#importantNotificationList > .loading-state { position:absolute; inset:0 }
+#importantNotificationList > .notification-empty[aria-hidden] { visibility:hidden }
+
+/* Do not flash review actions above their final position before the first photo row. */
+#portfolioManageList > .loading-state { grid-column:1 / -1; }
+#portfolioManageList:has(> .loading-state) ~ .provider-reviews-panel { visibility:hidden; }

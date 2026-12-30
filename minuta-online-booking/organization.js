@@ -77,8 +77,7 @@
     }
 
     function emitActiveOrganization(temporaryFailure = false) {
-      // The host forwards just the organization. Distinguish a retryable read
-      // from a confirmed empty workspace or a session reset.
+      // Preserve drafts only on a retryable read.
       const overview = $('#organizationOverviewSection');
       if (overview) overview.dataset.retryWorkspace = temporaryFailure ? 'true' : 'false';
       const organization = getActiveOrganization();
@@ -95,11 +94,7 @@
       pendingInvitations = [];
       activeOrganizationId = '';
       availability = null;
-      $('#organizationLoading').hidden = false;
-      $('#organizationLoading').setAttribute('aria-busy', 'true');
-      $('#organizationUnavailable').hidden = true;
-      $('#organizationPersonalInvites').hidden = true;
-      $('#organizationWorkspace').hidden = true;
+      render();
       $('#organizationRoleBadge').textContent = 'Загрузка';
       if ($('#teamBadge')) $('#teamBadge').textContent = '0';
       emitActiveOrganization();
@@ -110,8 +105,7 @@
       organizations = [];
       pendingInvitations = [];
       if (!temporaryFailure) activeOrganizationId = '';
-      $('#organizationLoading').hidden = true;
-      $('#organizationLoading').removeAttribute('aria-busy');
+      finishLoading();
       $('#organizationWorkspace').hidden = true;
       $('#organizationPersonalInvites').hidden = true;
       $('#organizationName').disabled = true;
@@ -143,8 +137,8 @@
       const source = payload?.workspace || payload;
       organizations = Array.isArray(source?.organizations) ? source.organizations : [];
       pendingInvitations = Array.isArray(source?.pending_invitations) ? source.pending_invitations : [];
-      const availableOrganizations = workingOrganizations();
-      if (!availableOrganizations.some(item => item.id === activeOrganizationId)) activeOrganizationId = availableOrganizations[0]?.id || '';
+      const orgs = workingOrganizations();
+      if (!orgs.some(item => item.id === activeOrganizationId)) activeOrganizationId = orgs[0]?.id || '';
       availability = 'ready';
       render();
       emitActiveOrganization();
@@ -154,15 +148,24 @@
       return error.code === 'PGRST202' || error.code === '42883';
     }
 
-    async function load() {
+    function startLoading() {
+      $('#organizationLoading').hidden = false;
+      $('#organizationLoading').setAttribute('aria-busy', 'true');
+      $('#organizationUnavailable').hidden = true;
+    }
+
+    function finishLoading() {
+      $('#organizationLoading').hidden = true;
+      $('#organizationLoading').removeAttribute('aria-busy');
+    }
+
+    async function load(overview) {
       if (write) return { ok: false, optional: true, busy: true };
       const userId = getCurrentUser()?.id;
       const generation = getSessionGeneration();
       const revision = ++requestRevision;
       if (!userId) return { ok: false, optional: true };
-      $('#organizationLoading').hidden = false;
-      $('#organizationLoading').setAttribute('aria-busy', 'true');
-      $('#organizationUnavailable').hidden = true;
+      startLoading();
       if (availability !== 'ready') $('#organizationWorkspace').hidden = true;
       let response;
       try { response = await db.rpc('get_minuta_workspace'); }
@@ -183,29 +186,31 @@
         );
         return { ok: false, optional: true, unsupported };
       }
-      applyPayload(data);
+      const source = data.workspace || data;
+      if (overview === true && !writeUnconfirmed &&
+          JSON.stringify([organizations, pendingInvitations]) === JSON.stringify([source.organizations, source.pending_invitations || []])) {
+        finishLoading();
+        $('#organizationOverviewSection').dispatchEvent(new Event('minuta:workspace-verified'));
+      } else applyPayload(data);
       writeUnconfirmed = false;
       return { ok: true, optional: true };
     }
 
     function render() {
       if (availability === null) {
-        $('#organizationLoading').hidden = false;
-        $('#organizationLoading').setAttribute('aria-busy', 'true');
-        $('#organizationUnavailable').hidden = true;
+        startLoading();
         $('#organizationPersonalInvites').hidden = true;
         $('#organizationWorkspace').hidden = true;
         return;
       }
       people?.capture();
-      $('#organizationLoading').hidden = true;
-      $('#organizationLoading').removeAttribute('aria-busy');
+      finishLoading();
       $('#organizationUnavailable').hidden = true;
       $('#organizationPersonalInvites').hidden = !pendingInvitations.length;
       $('#personalInvitationsList').innerHTML = pendingInvitations.map(personalInvitationCard).join('');
-      const availableOrganizations = workingOrganizations();
-      $('#organizationWorkspace').hidden = !availableOrganizations.length;
-      if (!availableOrganizations.length) {
+      const orgs = workingOrganizations();
+      $('#organizationWorkspace').hidden = !orgs.length;
+      if (!orgs.length) {
         availability = 'error';
         if (!pendingInvitations.length) {
           $('#organizationUnavailable').querySelector('strong').textContent = 'Нет доступной организации';
@@ -239,11 +244,11 @@
       $('#organizationName').value = organization.name;
       $('#organizationName').disabled = !canManage;
       $('#organizationForm').querySelector('button').hidden = !canManage;
-      $('#organizationSwitcherField').hidden = availableOrganizations.length < 2;
-      const labels = availableOrganizations.map(item => `${item.name} · ${roleLabels[item.current_role] || item.current_role}`);
+      $('#organizationSwitcherField').hidden = orgs.length < 2;
+      const labels = orgs.map(item => `${item.name} · ${roleLabels[item.current_role] || item.current_role}`);
       const occurrences = new Map();
       for (const label of labels) occurrences.set(label, (occurrences.get(label) || 0) + 1);
-      switcher.innerHTML = availableOrganizations.map((item, index) => {
+      switcher.innerHTML = orgs.map((item, index) => {
         const label = labels[index];
         const suffix = occurrences.get(label) > 1 && item.public_slug ? ' · ' + item.public_slug : '';
         return `<option value="${escapeHtml(item.id)}" ${item.id === organization.id ? 'selected' : ''}>${escapeHtml(label + suffix)}</option>`;
@@ -377,10 +382,8 @@
         if (errorSelector) showError(errorSelector, message); else notify(message);
         people?.announce(message);
         if (interruptedRead) {
-          // This write invalidated the in-flight workspace response. Do not
-          // replay the write or let that response replace the current form.
-          $('#organizationLoading').hidden = true;
-          $('#organizationLoading').removeAttribute('aria-busy');
+          // The write invalidated the pending read.
+          finishLoading();
           $('#organizationOverviewSection')?.dispatchEvent(new Event('minuta:workspace-read-interrupted'));
         }
         return false;
@@ -464,7 +467,7 @@
       $('#organizationOverviewSection')?.addEventListener('minuta:refresh-organization', event => {
         if (write || availability !== 'ready') return;
         event.preventDefault();
-        void load();
+        void load(true);
       });
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', handleClick);

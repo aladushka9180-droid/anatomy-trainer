@@ -74,6 +74,7 @@
       find('.of-support-slot').append(support);
       if (help) find('.of-help-slot').append(help);
       root.addEventListener('click', handleClick);
+      root.addEventListener('minuta:workspace-verified', resumeCheck);
       root.addEventListener('minuta:workspace-read-interrupted', resumeCheck);
       form.addEventListener('input', () => { draft = find('#organizationName').value; });
       form.addEventListener('submit', event => {
@@ -86,9 +87,9 @@
       [root, root.closest('[data-provider-panel]'), document.getElementById('organizationWorkspace'), document.getElementById('dashboard')].filter(Boolean).forEach(node => observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'class'] }));
     }
 
-    function resumeCheck() {
-      submitted = null;
-      if (organization && visible() && state === 'loading' && !request) void load();
+    function resumeCheck(event) {
+      if (event.type === 'minuta:workspace-read-interrupted') submitted = null;
+      if (organization && visible() && !request) void load();
     }
 
     function checkVisibility() {
@@ -99,7 +100,8 @@
         const refresh = new Event('minuta:refresh-organization', { cancelable: true });
         if (root.dispatchEvent(refresh)) void load();
         else {
-          revision++; request = null; payload = null; state = 'loading'; render();
+          revision++; request = null;
+          if (!payload || start !== day(now())) { payload = null; state = 'loading'; render(); }
         }
       }
       wasVisible = shown;
@@ -133,14 +135,16 @@
       if (allDone && !hadComplete) { selected = null; expanded = false; }
       hadComplete = allDone;
       const active = selected ?? snapshots.findIndex(item => item.done !== true);
-      find('.of-count').textContent = `${completed} из 4${snapshots.some(item => item.done === null) ? ' · проверка неполная' : ''}`;
+      const checking = state === 'loading' || state === 'idle';
+      find('.of-setup').classList.toggle('is-checking', checking);
+      find('.of-count').textContent = checking ? 'Проверяем…' : `${completed} из 4${snapshots.some(item => item.done === null) ? ' · проверка неполная' : ''}`;
       find('.of-track').setAttribute('aria-valuenow', String(completed)); find('.of-progress').style.width = `${completed * 25}%`;
-      find('.of-ready').hidden = !allDone;
+      find('.of-ready').hidden = !allDone && !checking;
       find('[data-org-action="manage"]').setAttribute('aria-expanded', String(expanded));
-      find('.of-steps').hidden = allDone && !expanded;
+      find('.of-steps').hidden = checking || (allDone && !expanded);
       find('.of-steps').classList.toggle('is-summary', allDone && selected === null);
-      find('.of-read-state').innerHTML = state === 'loading' ? 'Проверяем сохранённые настройки…' : state === 'error' ? 'Не удалось проверить услуги и смены. Прогресс по ним не подтверждён. <button class="of-secondary" type="button" data-org-action="retry">Повторить проверку</button>' : '';
-      find('.of-read-state').hidden = !['loading', 'error'].includes(state);
+      find('.of-read-state').innerHTML = state === 'error' ? 'Не удалось проверить услуги и смены. Прогресс по ним не подтверждён. <button class="of-secondary" type="button" data-org-action="retry">Повторить проверку</button>' : '';
+      find('.of-read-state').hidden = state !== 'error';
       find('.of-status').classList.toggle('is-on', organization.public_booking_enabled === true);
       find('.of-booking-note').textContent = organization.public_booking_enabled === true ? 'Онлайн-запись команды включена. Доступное время зависит от услуг, смен и правил записи.' : 'Онлайн-запись команды выключена. Заполнение шагов её не включает; самостоятельное включение пока недоступно.';
       find('[data-org-action="rename"]').hidden = !organization.can_manage;
@@ -161,7 +165,8 @@
       if (request && start === day(now())) return request;
       if (find('.of-notice').textContent === 'Настройки проверены') find('.of-notice').textContent = '';
       const id = organization.id, user = getCurrentUser().id, generation = getSessionGeneration(), token = ++revision;
-      start = day(now()); end = addDays(start, 13); scheduleDayCheck(); payload = null; state = 'loading'; render();
+      if (!payload || start !== day(now())) { payload = null; state = 'loading'; render(); }
+      start = day(now()); end = addDays(start, 13); scheduleDayCheck();
       const operation = (async () => {
         let timer, response;
         try {
@@ -283,7 +288,7 @@
       }
     }
     function reset() { clearTimeout(dayTimer); drafts.clear(); retryDraft = null; copyRevision++; revision += 1; request = null; organization = null; payload = null; state = 'idle'; selected = null; expanded = false; hadComplete = false; draft = null; submitted = null; scopeId = ''; if (form) form.hidden = true; }
-    function dispose() { reset(); disposed = true; document.removeEventListener('visibilitychange', checkDay); observer?.disconnect(); root?.removeEventListener('click', handleClick); root?.removeEventListener('minuta:workspace-read-interrupted', resumeCheck); document.removeEventListener('click', handleBrandClick, true); }
+    function dispose() { reset(); disposed = true; document.removeEventListener('visibilitychange', checkDay); observer?.disconnect(); root?.removeEventListener('click', handleClick); root?.removeEventListener('minuta:workspace-verified', resumeCheck); root?.removeEventListener('minuta:workspace-read-interrupted', resumeCheck); document.removeEventListener('click', handleBrandClick, true); }
     return { bind: mount, setOrganization, load, reset, dispose };
   }
   window.MinutaOrganizationFlow = { createController, configuration };

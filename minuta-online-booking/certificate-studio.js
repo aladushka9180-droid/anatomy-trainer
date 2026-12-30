@@ -1,5 +1,28 @@
 // Formatting lives inside the certificate form. Only the renderer paints the export canvas.
 const markup = `
+<dialog id="phone" aria-labelledby="phoneTitle">
+  <header>
+    <button id="exit" data-i="back" aria-label="Назад"></button>
+    <strong id="phoneTitle">Сертификат</strong>
+    <button id="finish">Готово</button>
+  </header>
+  <div id="stage">
+    <div id="paper"><canvas></canvas></div>
+    <button id="fit" data-i="fit">Целиком</button>
+    <p id="notice" role="alert" hidden></p>
+  </div>
+  <div id="sheet">
+    <button id="handle" aria-label="Свернуть настройки"></button>
+    <button id="expand" data-i="sliders" hidden>Оформление</button>
+    <div id="entry" hidden>
+      <div class="row"><strong></strong><button id="accept">Применить</button></div>
+      <textarea id="procedure" aria-label="Процедура" maxlength="260" rows="2"></textarea>
+      <input type="date" id="date" aria-label="Дата выдачи">
+      <input type="text" id="number" aria-label="Номер" maxlength="40">
+      <div class="row"><small id="hint"></small><small id="count"></small></div>
+    </div>
+  </div>
+</dialog>
 <div id="follow" aria-hidden="true" hidden>
   <canvas></canvas><div><strong></strong><small></small></div><canvas></canvas>
 </div>
@@ -8,9 +31,11 @@ const markup = `
   <button id="redo" aria-label="Повторить" data-i="redo"></button>
   <button id="frames" data-i="frame">Поля</button>
 </div>
+<div id="format">
 <div id="fields" role="group" aria-label="Поле на сертификате">
   <button>Процедура</button><button>Дата</button><button>Номер</button>
 </div>
+<button id="editText" data-i="edit"><span></span></button>
 <div class="row">
   <select id="font" aria-label="Шрифт"></select>
   <div class="step"><button id="smaller" data-i="minus" aria-label="Мельче"></button>
@@ -41,7 +66,7 @@ const markup = `
   </div>
   <p>Перетащи поле на бланке или передвинь его стрелками клавиатуры.</p>
 </details>
-<button id="recover" hidden>Восстановить несохранённое оформление</button>`;
+<button id="recover" hidden>Восстановить несохранённое оформление</button></div>`;
 
 // Project the rendered certificate only while the main preview is out of reach.
 // No second renderer, text state or changes to the export canvas.
@@ -85,7 +110,7 @@ function followField({panel, shadow, view, hits, tabs, signal, selection, fieldI
   }
   function position() {
     frame = 0;
-    if (!media.matches || paper.hidden || view.hasAttribute('data-placing') || !panel.getClientRects().length) {
+    if (panel.hasAttribute('data-phone-open') || !media.matches || paper.hidden || view.hasAttribute('data-placing') || !panel.getClientRects().length) {
       card.hidden = true;
       return;
     }
@@ -163,7 +188,7 @@ function followField({panel, shadow, view, hits, tabs, signal, selection, fieldI
   return invalidate;
 }
 
-export async function openStudio({ host, view, marks, height, signal, editable, recoveryKey, layout, family, apply }) {
+export async function openStudio({ host, view, marks, height, signal, editable, recoveryKey, image, readRecord, setText, layout, family, apply }) {
   const R = window.MinutaCertificateRenderer;
   const panel = document.createElement('div');
   panel.dataset.certificateStudio = '';
@@ -185,15 +210,20 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
   const $ = id => shadow.getElementById(id);
   const all = s => [...shadow.querySelectorAll(s)];
   const icons = {
+    fit:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5', back:'M15 5 8 12l7 7',
+    sliders:'M4 7h3m4 0h9M4 17h9m4 0h3M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+    edit:'M15 5l4 4M4 20l4-1L21 6a2 2 0 0 0 0-2l-1-1a2 2 0 0 0-2 0L5 16Z',
     undo:'M9 5 3 11l6 6M4 11h10q7 0 7 8', redo:'M15 5l6 6-6 6M20 11H10q-7 0-7 8',
     minus:'M5 12h14', plus:'M5 12h14M12 5v14',
     frame:'M4 7V4h3m10 0h3v3M4 17v3h3m10 0h3v-3M8 9V8h8v1m-4-1v8m-2 0h4',
     left:'M3 5h18M3 10h12M3 15h18M3 20h10', center:'M3 5h18M6 10h12M3 15h18M7 20h10',
     rightalign:'M3 5h18M9 10h12M3 15h18M11 20h10'
   };
+  const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>';
+  shadow.querySelector('summary').insertAdjacentHTML('afterbegin',icon('sliders'));
   for (const b of all('button')) {
     b.type = 'button';
-    if (b.dataset.i) b.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[b.dataset.i]+'"/></svg>');
+    if (b.dataset.i) b.insertAdjacentHTML('afterbegin',icon(b.dataset.i));
     b.title = b.ariaLabel || b.textContent;
   }
   const keys = ['procedure', 'date', 'number'], tabs = all('#fields button');
@@ -286,10 +316,20 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     hit.setAttribute('aria-label','Выбрать поле «'+tabs[i].textContent+'»');
     hit.innerHTML = '<span></span><span></span>';
     marks.append(hit);
-    tabs[i].onclick = () => { choose(key); focusField(); };
-    hit.onclick = () => choose(key);
+    tabs[i].onclick = () => {
+      if (phone.open) enlarged = true;
+      choose(key);
+      if (!phone.open) focusField();
+    };
+    let moved = false;
+    hit.onclick = () => {
+      choose(key);
+      if (!moved && media.matches) openPhone(true);
+      moved = false;
+    };
     hit.onpointerdown = e => {
       if (e.button !== 0 || !editable() || drag) return;
+      moved = false;
       const edge = e.target.tagName === 'SPAN' && current === key ? (e.target === hit.firstChild ? -1 : 1) : 0;
       choose(key);
       hit.setPointerCapture(e.pointerId);
@@ -310,6 +350,7 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
           y:a.y+dy/marks.clientHeight},!drag.moved);
       }
       drag.moved ||= changed;
+      moved = true;
     };
     // Consume the drag gesture. Otherwise Chromium may treat it as a fling
     // and swallow the next tap on the toolbar to stop scrolling.
@@ -328,6 +369,216 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     hit.ondblclick = () => scale(zoom === 1 ? 2 : 1);
     return hit;
   });
+  // The original form owns all record values. A pending line only paints this
+  // dialog until Apply. Never turn a selected service into unlinked free text.
+  const phone = $('phone'), sheet = $('sheet'), stage = $('stage'), paper = $('paper');
+  const screen = paper.querySelector('canvas'), media = matchMedia('(max-width:600px)');
+  const controls = $('format'), heading = shadow.querySelector('.heading'), entry = $('entry');
+  const launch = host.closest('.certificate-layout').querySelector('[data-phone-editor]');
+  const viewport = window.visualViewport;
+  let editing = false, enlarged = false, folded = false, phoneFrame = 0;
+  let typedBack = [], typedForward = [], lastText;
+  const labels = keys.map((key,i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-label',tabs[i].textContent);
+    b.onclick = () => {
+      if (editing && !applyEntry()) return;
+      choose(key);
+      beginEntry();
+    };
+    paper.append(b);
+    return b;
+  });
+  function sizePhone() {
+    if (!phone.open) return;
+    const h = viewport?.height || innerHeight;
+    phone.style.top = (viewport?.offsetTop || 0)+'px';
+    phone.style.height = h+'px';
+    phone.classList.toggle('short',h<555);
+    const w = stage.clientWidth, area = stage.clientHeight, ratio = image.width/image.height;
+    const field = layout()[current];
+    let width = Math.max(1,Math.min(w-30,(area-30)*ratio));
+    if (enlarged) width = Math.max(width,Math.min(w*1.72,(w-34)/field.width));
+    const paperHeight = width/ratio;
+    const offset = (space, length, center) => length <= space ? (space-length)/2 :
+      clamp(space/2-center*length,space-length,0);
+    Object.assign(paper.style,{width:width+'px',height:paperHeight+'px',
+      left:offset(w,width,field.x)+'px', top:offset(area,paperHeight,field.y)+'px'});
+    $('fit').hidden = !enlarged;
+  }
+  function fieldText(record) {
+    return {procedure:record.procedure, date:record.issued_on, number:record.number}[current];
+  }
+  function renderPhone() {
+    if (!phone.open) return;
+    if (!editable() || view.hasAttribute('data-placing')) { closePhone(); return; }
+    const input = $(current), note = $('notice');
+    note.hidden = true;
+    let info = {}, problem = '';
+    try {
+      const record = readRecord();
+      const text = fieldText(record);
+      const linked = current==='procedure' && record.service_id != null;
+      const automatic = current==='number' && record.number_mode==='auto';
+      input.readOnly = linked || automatic;
+      if (editing) {
+        record[current==='date'?'issued_on':current] = input.value.trim();
+        $('count').textContent = input.maxLength>0 ? input.value.length+' / '+input.maxLength : '';
+      }
+      info = R.renderPreview(screen,image,record,record.layout,record.font_family);
+      if (!editing) {
+        $('editText').querySelector('span').textContent =
+          (current==='date' && text ? R.dateLabel(text) : text) || 'Добавить текст';
+      }
+      const field = layout()[current];
+      $('hint').textContent = linked ? 'Услуга из каталога. Изменить можно в форме выдачи.' :
+        automatic ? 'Номер назначается автоматически.' :
+        (field.font || family())+' · '+Math.round(info[current]?.size || field.size*height)+' px';
+    } catch {
+      problem = 'Проверь текст и размер поля. Надпись не помещается.';
+    }
+    note.textContent = problem;
+    note.hidden = !problem;
+    $('accept').disabled = !!problem;
+    $('finish').disabled = editing && !!problem;
+    labels.forEach((b,i)=>{
+      b.hidden = folded;
+      b.setAttribute('aria-pressed',String(current===keys[i]));
+      b.style.cssText = hits[i].style.cssText;
+      if (editing && current===keys[i]) {
+        const m = info[current], size = (m?.size || layout()[current].size*height)/height;
+        const extra = (m?.lines.length || 1)-1;
+        b.style.height = (size*(1.3+extra*1.12)+12/height)*100+'%';
+        b.style.top = (layout()[current].y-(.34+extra*.56)*size)*100+'%';
+      }
+    });
+    $('undo').disabled = editing ? !typedBack.length : !back.length;
+    $('redo').disabled = editing ? !typedForward.length : !forward.length;
+    sizePhone();
+  }
+  function refreshPhone() {
+    if (!phone.open || phoneFrame) return;
+    phoneFrame = requestAnimationFrame(()=>{ phoneFrame=0; renderPhone(); });
+  }
+  function mode(edit, fold=false) {
+    editing = edit;
+    folded = fold;
+    controls.hidden = edit || fold;
+    entry.hidden = !edit;
+    $('expand').hidden = !fold;
+    $('handle').setAttribute('aria-label',fold?'Развернуть настройки':'Свернуть настройки');
+    if (!edit && entry.contains(shadow.activeElement)) shadow.activeElement.blur();
+    sheet.scrollTop = 0;
+    renderPhone();
+  }
+  function beginEntry() {
+    if (!editable()) return;
+    let record;
+    try { record = readRecord(); } catch { renderPhone(); return; }
+    enlarged = true;
+    const input = $(current);
+    entry.querySelector('strong').textContent = tabs[keys.indexOf(current)].textContent;
+    keys.forEach(k=>$(k).hidden=k!==current);
+    lastText = input.value = fieldText(record);
+    typedBack = []; typedForward = [];
+    mode(true);
+    input.focus({preventScroll:true});
+    if (!input.readOnly && current!=='date') input.setSelectionRange(input.value.length,input.value.length);
+  }
+  function applyEntry() {
+    if (!editing) return true;
+    if (!editable()) return false;
+    renderPhone();
+    if ($('accept').disabled || !phone.open) return false;
+    const input = $(current);
+    if (!input.readOnly && input.value!==fieldText(readRecord())) setText(current,input.value);
+    enlarged = false;
+    mode(false);
+    return true;
+  }
+  function typeHistory(from,to) {
+    if (!from.length) return;
+    to.push(lastText);
+    lastText = $(current).value = from.pop();
+    renderPhone();
+  }
+  entry.oninput = () => {
+    typedBack.push(lastText);
+    if (typedBack.length>80) typedBack.shift();
+    typedForward.length = 0;
+    lastText = $(current).value;
+    refreshPhone();
+  };
+  function openPhone(edit=false) {
+    if (!media.matches || phone.open || !editable() || host.inert || view.hasAttribute('data-placing')) return;
+    panel.dataset.phoneOpen = '';
+    panel.style.minHeight = panel.offsetHeight+'px';
+    phone.querySelector('header').insertBefore($('undo'),$('finish'));
+    phone.querySelector('header').insertBefore($('redo'),$('finish'));
+    sheet.insertBefore(controls,entry);
+    enlarged = false;
+    $('follow').hidden = true;
+    phone.showModal();
+    mode(false);
+    if (edit) beginEntry();
+  }
+  function closePhone() {
+    if (!panel.hasAttribute('data-phone-open')) return;
+    delete panel.dataset.phoneOpen;
+    for (const k of keys) $(k).value = "";
+    typedBack = []; typedForward = []; lastText = "";
+    cancelAnimationFrame(phoneFrame);
+    phoneFrame = 0;
+    phone.close();
+    heading.insertBefore($('undo'),$('frames'));
+    heading.insertBefore($('redo'),$('frames'));
+    heading.after(controls);
+    controls.hidden = false;
+    panel.style.minHeight = '';
+    screen.width = screen.height = 0;
+    editing = folded = enlarged = false;
+    if (!signal.aborted) sync(metrics);
+  }
+  function leave() {
+    if (editing) { enlarged=false; mode(false); }
+    else closePhone();
+  }
+  launch.addEventListener('click',()=>openPhone(),{signal});
+  $('finish').onclick = ()=>{ if (applyEntry()) closePhone(); };
+  $('exit').onclick = leave;
+  phone.oncancel = event=>{ event.preventDefault(); leave(); };
+  phone.onclose = ()=>{ if (!phone.open) closePhone(); };
+  $('editText').onclick = beginEntry;
+  $('accept').onclick = applyEntry;
+  $('fit').onclick = ()=>{ enlarged=false; sizePhone(); };
+  function fold(value) {
+    if (!applyEntry()) return;
+    enlarged=false;
+    mode(false,value);
+  }
+  $('expand').onclick = ()=>fold(false);
+  let startY, swiped = false;
+  $('handle').onpointerdown = event=>{
+    startY=event.clientY; swiped=false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  $('handle').onpointerup = event=>{
+    swiped=Math.abs(event.clientY-startY)>18;
+    if (swiped) fold(event.clientY>startY);
+  };
+  $('handle').onclick = event=>{ if (!swiped || !event.detail) fold(!folded); };
+  const observer = new ResizeObserver(()=>{
+    sizePhone();
+    const target = shadow.activeElement;
+    if (phone.open && sheet.contains(target)) target.scrollIntoView({block:'nearest',behavior:'instant'});
+  });
+  observer.observe(stage);
+  viewport?.addEventListener('resize',sizePhone,{signal});
+  viewport?.addEventListener('scroll',sizePhone,{signal});
+  media.addEventListener('change',()=>{if (!media.matches && phone.open && applyEntry()) closePhone();},{signal});
+  signal.addEventListener('abort',()=>{ observer.disconnect(); closePhone(); },{once:true});
+
   const refreshPreview = followField({
     panel, shadow, view, hits, tabs, signal, selection:()=>keys.indexOf(current),
     fieldInfo(index) {
@@ -338,6 +589,7 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
   });
   function sync(info = {}) {
     refreshPreview();
+    refreshPhone();
     metrics = info;
     const fields = layout(), a = fields[current];
     const pressed = (b, value) => b.setAttribute('aria-pressed',String(!!value));
@@ -386,16 +638,16 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
   $('reset').onclick = () => {
     const {x,y,width} = R.fields[current];
     change({x,y,width,spacing:0});
-    focusField();
+    if (!phone.open) focusField();
   };
-  $('undo').onclick = () => restore(back,forward);
-  $('redo').onclick = () => restore(forward,back);
+  $('undo').onclick = () => editing ? typeHistory(typedBack,typedForward) : restore(back,forward);
+  $('redo').onclick = () => editing ? typeHistory(typedForward,typedBack) : restore(forward,back);
   $('minus').onclick = () => scale(zoom-.5);
   $('plus').onclick = () => scale(zoom+.5);
   $('zoom').onclick = () => scale(1);
   $('frames').onclick = () => { visible = !visible; sync(metrics); };
   function shortcut(event) {
-    if (!(event.ctrlKey || event.metaKey) || event.code !== 'KeyZ' || !editable()) return;
+    if (editing || !(event.ctrlKey || event.metaKey) || event.code !== 'KeyZ' || !editable()) return;
     event.preventDefault();
     if (event.shiftKey) restore(forward,back);
     else restore(back,forward);

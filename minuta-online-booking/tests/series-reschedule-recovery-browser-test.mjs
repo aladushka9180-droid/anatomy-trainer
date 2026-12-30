@@ -49,7 +49,7 @@ const lifecycle = ['bookingSeriesCancellationRevision','bookingEditorRevision','
 const resetHooks = [...source.matchAll(/^window\.addEventListener\('minuta:provider-session-reset', \(\) => (?:\{[\s\S]*?^\}\);|[^\n]*\);)/gm)]
   .map(match=>match[0]).join('\n');
 const orgStart = source.indexOf('  onActiveOrganizationChange: organization => {');
-const orgEnd = source.indexOf('    if (clientOrganizationChanged) {',orgStart);
+const orgEnd = source.indexOf("    if (clientOrganizationChanged) {\n      $('#priceListDialog')?.close();",orgStart);
 assert.ok(orgStart>=0&&orgEnd>orgStart,'Actual organization identity/epoch prefix');
 // Only the actual identity/epoch prefix, not sibling organization controllers.
 const orgHook = source.slice(orgStart,orgEnd).replace('  onActiveOrganizationChange: organization => {','function changeOrganization(organization) {')+'\n}';
@@ -108,6 +108,7 @@ async function fixture(holdAt = '') {
     var bookingEditTime='', bookingEditSlots=[], bookingEditHour='', editingOfflineBookingId='', newBookingHistoricalMode=false;
     var gestureClickSuppressedUntil=0, writesAllowed=true, trapPortfolioActionFocus=()=>false;
     var organizationFlowController=null;
+    var resetVisits=()=>{}; // Adjacent visitor renderer is outside this fixture.
     var resetClientCertificates=()=>{},certificateController=null;
     var freeSlotsController={invalidateScope(){}}, providerReadFetch={cancelPendingReads(){}};
     var SCHEDULE_BLOCK_PHONE='0000000000', bookingColors=new Map(), bookingNotes=new Map(), bookingOutcomes=new Map();

@@ -158,6 +158,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
       ctx.bookingSessionItems = new Map([['current', { actor: ctx.currentUser.id }]]);
       ctx.writesAllowed = true;
     },
+    resetVisits(){}, // Visitor panel projection is outside the refund fixture.
     resetClientCertificates(){}, certificateController:null, organizationFlowController: null,
     freeSlotsController: { invalidateScope() {} }, REPORT_DEMO_SLUG: 'fixture-demo',
   };
@@ -167,7 +168,7 @@ async function harness({ digestTicks = 0, initialEnabled = true } = {}) {
     'payrollController', 'benefitController', 'loyaltyController', 'inventoryController', 'retentionController', 'orgPlanLicenseController',
     'batchBookingsController', 'bookingPolicyController', 'dataGovernanceController']) ctx[name] = controllerStub();
   for (const name of ['renderProviderVerification', 'resetReportSessionState', 'stopLiveUpdates', 'restoreTelegramClientSettings',
-    'renderTelegramClientSettings', 'renderProviderPhoneState', 'renderProviderSocialState', 'setAuthTabImmediate', 'showFormError',
+    'renderTelegramClientSettings', 'syncTgForm', 'renderProviderPhoneState', 'renderProviderSocialState', 'setAuthTabImmediate', 'showFormError',
     'finishProviderBoot', 'loadBookingColors', 'loadBookingNotes', 'loadLocalClientLabels', 'loadPendingClientNotes', 'restoreServiceDurationDefaults',
     'applyDisplayPreferences', 'renderDisplayPreferencesForm', 'queueDisplayPreferencesSync', 'updateScheduleSaveState',
     'renderNotifications', 'startTopbarClock', 'stopTopbarClock', 'showRecoveryReset', 'closeBookingSheet',

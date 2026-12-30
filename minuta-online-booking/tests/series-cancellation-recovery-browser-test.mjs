@@ -34,7 +34,7 @@ function listenerContaining(startText, marker) {
   return source.slice(start, end + 4);
 }
 const functions = ['openBookingSeriesCancellation', 'cancelBookingSeries', 'closeBookingSheet',
-  'resetDisplaySyncStatus', 'resetClientProfileDialogs', 'closeClientProfileDialogs', 'clearClientBlockAccess', 'closeClientBlockConfirmation',
+  'vEl', 'resetDisplaySyncStatus', 'resetClientProfileDialogs', 'closeClientProfileDialogs', 'clearClientBlockAccess', 'closeClientBlockConfirmation',
   'sessionIsCurrent', 'requireWrites', 'applyWriteAvailability', 'bookingOutcome',
   'actionableSeriesBookings', 'seriesBookingCountLabel', 'bookingSeriesScopeMarkup',
   'seriesRpcErrorMessage', 'showFormError', 'clearFormError', 'escapeHtml'];
@@ -48,6 +48,8 @@ const resetHooks = [...source.matchAll(/window\.addEventListener\('minuta:provid
   .map(match => listener(resetPrefix, match.index));
 assert.ok(resetHooks.length, 'All actual session reset hooks must be loaded');
 const reset = resetHooks.join('\n');
+const visitorResetDeclarations=source.match(/^let visitorNotificationSaving=.*;$/m)?.[0];
+assert.ok(visitorResetDeclarations,'Actual visitor reset state declarations');
 const revisionDeclaration = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision',
   'clientProfileDetailsState', 'clientBlockRoleAllowed']
   .map(name => {
@@ -95,7 +97,7 @@ async function fixture() {
   await page.goto(fixtureUrl);
   await page.evaluate(({html,ids}) => {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
-    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog', 'passwordForm']) {
+    for (const id of ['bookingSheet', 'portfolioEditorDialog', 'clientRestrictions', 'clientBlockDialog', 'passwordForm', 'visitorAlertSettingsCard', 'telegramClientSettingsForm']) {
       const element = parsed.getElementById(id);
       if (!element) throw new Error(`Missing actual provider #${id}`);
       document.body.append(document.importNode(element, true));
@@ -120,6 +122,8 @@ async function fixture() {
     var businessTodayIso=()=> '2099-09-05', uiIcon=()=>'', applyClientHighlightClasses=()=>{}, resetServicePublicCardPhotoPreview=()=>{}, updateScheduleSaveState=()=>{};
     var resetEffects=[], providerReadFetch={cancelPendingReads(){resetEffects.push('reads');}}, REPORT_DEMO_SLUG='demo';
     var freeSlotsController={invalidateScope(){resetEffects.push('free-slots');}};
+    ${visitorResetDeclarations.replace(/^let /,'var ')}
+    var bookingPolicy={}, clientProfileWriteOwners=new WeakMap(), resetVisits=()=>{}; // Sibling panel rendering only.
     var governanceScopes=[], dataGovernanceController={setOrganization(value){governanceScopes.push(structuredClone(value));if(value===null)resetEffects.push('data-governance');}};
     var calls=[], notices=[], telegram=[], refreshes=0, holds=[], refreshHolds=[], holdRefresh=false;
     var notify=text=>notices.push(text), notifyTelegramClient=(id,event)=>telegram.push({id,event});

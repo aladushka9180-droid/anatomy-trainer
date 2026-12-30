@@ -123,9 +123,9 @@ try{
       await cert.locator('[data-step="-1"]').click();
       assert.equal(await cert.locator('[data-sessions]').inputValue(),'1');
       await cert.locator('[data-zoom]').click();
-      await cert.locator('dialog[open] canvas').waitFor();
-      await cert.locator('dialog button').click();
-      assert.equal(await cert.locator('dialog').isVisible(),false);
+      await cert.locator('dialog[data-enlarged][open] canvas').waitFor();
+      await cert.locator('dialog[data-enlarged] button').click();
+      assert.equal(await cert.locator('dialog[data-enlarged]').isVisible(),false);
       await cert.locator('[data-options]>summary').click();
       assert.equal(await cert.locator('[data-number-mode]').isVisible(),true);
       await cert.locator('[data-options]>summary').click();
