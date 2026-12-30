@@ -14,7 +14,7 @@ function declaration(name){
 }
 const functions=['clientIdentityLock','refreshClientIdentityControls','openBookingSheet','bookingDetailHeaderMarkup','bookingDetailClientMarkup',
   'bookingClientProfileActionMarkup','bookingDetailSeriesMarkup','bookingClientOverviewMarkup',
-  'clientCompletedVisits','clientNextBookingAfter','reportVisitWord','bookingSessionMarkup',
+  'visitZone','visitFormat','visitWall','bookingStart','clientCompletedVisits','clientNextBookingAfter','reportVisitWord','bookingSessionMarkup',
   'bookingClientLabelsMarkup','compactBookingColorPicker','bookingColorPicker','bookingClientResultMarkup',
   'addressForNotification','clientMessageButtonMarkup','providerConversationButtonMarkup','trapBookingSheetFocus','clientFramedAvatarMarkup','clientAvatarEditorMarkup'];
 function fixture(){
@@ -24,6 +24,7 @@ function fixture(){
 }
 function script(){return `
 var $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+var visitOrganization;
 var selectedClientPhone='',currentUser={id:'fixture'},clientIdentityLocks=new Map();
 var providerFour=async()=>{}; // This fixture isolates the existing booking card; optional tools have their own test.
 var fixtureBooking={id:'11111111-1111-4111-8111-111111111111',booking_date:'2026-09-27',booking_time:'16:00:00',status:'confirmed',duration_minutes:120,client_name:'Сергей',client_phone:'+7 (900) 000-00-01',services:{name:'Комплексный массаж всего тела',duration_minutes:120,price_rub:5800},total_price_rub:5800};
