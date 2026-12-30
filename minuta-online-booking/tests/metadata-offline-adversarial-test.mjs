@@ -29,8 +29,12 @@ const actual = section('function clientLabelStorageKey(', 'function clientLabel(
   + section('async function persistClientLabelValue(', 'async function saveClientLabels(');
 // Starts only AFTER the acknowledged historical CREATE. Preserve the real note
 // step and its guard/error/cache behavior, without inventing a second write path.
-const historicalNote = section('      const normalizedPhone = normalizePhone(phone);\n      if (note) {',
-  '      const colorSaved = await saveBookingColor(createdId, color, { rerender:false, isCurrent:formIsCurrent });');
+const historicalNoteStarts = [...source.matchAll(/^[\t ]*const normalizedPhone = normalizePhone\(phone\);\n[\t ]*if \(note\) \{/gm)];
+const historicalNoteEnds = [...source.matchAll(/^[\t ]*const colorSaved = await saveBookingColor\(createdId, color, \{ rerender:false, isCurrent:formIsCurrent \}\);$/gm)];
+assert.equal(historicalNoteStarts.length, 1, 'Expected one actual historical note start');
+assert.equal(historicalNoteEnds.length, 1, 'Expected one actual historical note end');
+assert.ok(historicalNoteEnds[0].index > historicalNoteStarts[0].index, 'Invalid actual historical note boundaries');
+const historicalNote = source.slice(historicalNoteStarts[0].index, historicalNoteEnds[0].index);
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function fixture(storage = new Map()) {
   const calls = [], notices = [], remoteClientNotes = new Map(), remoteBookingValues = new Map();
