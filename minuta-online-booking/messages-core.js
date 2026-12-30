@@ -95,7 +95,7 @@
       id,
       kind,
       title:text(item.title, 160).trim(),
-      summary:text(item.summary, 360).trim(),
+      summary:text(item.summary, 2000).trim(),
       confirm_label:text(item.confirm_label, 80).trim() || 'Подтвердить',
       state,
       requires_confirmation:true
@@ -212,8 +212,9 @@
     let entries = [];
 
     function persist() {
-      if (!storage) return;
-      try { storage.setItem(storageKey, JSON.stringify(entries)); } catch {}
+      if (!storage) return false;
+      try { storage.setItem(storageKey, JSON.stringify(entries)); return true; }
+      catch { return false; }
     }
 
     function hydrate() {
@@ -224,11 +225,13 @@
         entries = parsed.map(item => {
           const conversationId = identifier(item?.conversation_id);
           const clientRequestId = requestId(item?.client_request_id);
-          const status = LOCAL_STATUSES.has(item?.status) && item.status !== 'sent' ? item.status : 'failed';
+          // A new page cannot own the previous page's in-flight operation.
+          const interrupted = item?.status === 'sending' || item?.status === 'checking';
+          const status = item?.status === 'queued-offline' ? item.status : 'failed';
           const createdAt = iso(item?.created_at);
           const body = text(item?.body).trim();
           if (!conversationId || !clientRequestId || !createdAt || !body) return null;
-          return { conversation_id:conversationId, client_request_id:clientRequestId, author_kind:['provider','support'].includes(item.author_kind) ? item.author_kind : 'client', body, created_at:createdAt, status, error_code:text(item.error_code, 80), lost_ack:item.lost_ack === true };
+          return { conversation_id:conversationId, client_request_id:clientRequestId, author_kind:['provider','support'].includes(item.author_kind) ? item.author_kind : 'client', body, created_at:createdAt, status, error_code:interrupted ? 'ack_unknown' : text(item.error_code, 80), lost_ack:interrupted || item.lost_ack === true };
         }).filter(Boolean).slice(-100);
         persist();
       } catch { entries = []; }
@@ -254,9 +257,12 @@
         lost_ack:false
       };
       if (!requestId(entry.client_request_id)) throw new Error('invalid_request_id');
+      if (entries.length >= 100) throw new Error('message_outbox_full');
       entries.push(entry);
-      entries = entries.slice(-100);
-      persist();
+      if (storage && !persist()) {
+        entries.pop();
+        throw new Error('message_outbox_storage');
+      }
       return { ...entry };
     }
 
@@ -282,6 +288,13 @@
 
     hydrate();
     return Object.freeze({ storageKey, list, queue, update, acknowledge, clear });
+  }
+
+  function checkSendReceipt(data, conversationId, clientRequestId) {
+    if (!data || data.conversation_id !== conversationId || data.client_request_id !== clientRequestId
+      || (data.conversation !== undefined && data.conversation !== conversationId))
+      throw new Error('message_ack_unconfirmed');
+    return data;
   }
 
   function connectionFailure(error) {
@@ -331,7 +344,7 @@
   const api = Object.freeze({
     MESSAGE_KINDS, AUTHOR_KINDS, LOCAL_STATUSES, identifier, requestId, createRequestId,
     normalizeBookingContext, normalizeConversation, normalizeAction, normalizeMessage, normalizePage,
-    mergeMessages, createOutbox, connectionFailure, sendOutboxEntry, retryEntry
+    mergeMessages, createOutbox, checkSendReceipt, connectionFailure, sendOutboxEntry, retryEntry
   });
   global.MinutaMessagesCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

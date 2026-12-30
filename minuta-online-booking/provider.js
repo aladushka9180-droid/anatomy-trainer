@@ -12413,8 +12413,8 @@ async function createNewBooking(event) {
   const submittedForm = event.currentTarget || $('#newBookingForm');
   if (submittedForm?.dataset.historicalCreateState || submittedForm?.dataset.offlineSaving) return;
   if (submittedForm?.dataset.creationUncertain) {
-    showFormError('#newBookingError', 'Проверьте созданные записи в журнале. Для следующей записи откройте новую форму.');
-    return;
+	showFormError('#newBookingError', 'Проверьте созданные записи в журнале. Для следующей записи откройте новую форму.');
+	return;
   }
   if (!requireBookingWrites()) return;
   const userId = currentUser.id;
@@ -12444,8 +12444,8 @@ async function createNewBooking(event) {
   const historical = newBookingHistoricalMode || date < businessTodayIso() || (date === businessTodayIso() && newBookingTime && new Date(`${date}T${newBookingTime}:00`) < new Date());
   if(guest&&historical){showFormError('#newBookingError','Для гостя выберите будущий визит.');return;}
   const historicalPaymentMethod = ['cash','transfer','card','unpaid'].includes($('#newBookingHistoricalPaymentMethod')?.value)
-    ? $('#newBookingHistoricalPaymentMethod').value
-    : 'cash';
+	? $('#newBookingHistoricalPaymentMethod').value
+	: 'cash';
   const historicalAmountValue = $('#newBookingHistoricalAmount')?.value ?? '';
   const historicalAmount = historicalPaymentMethod === 'unpaid' ? 0 : historicalAmountValue === '' ? Number.NaN : Math.round(Number(historicalAmountValue));
   const repeatTotalPrice = repeatVisit ? Math.round(Number($('#repeatVisitTotalPrice')?.value)) : 0;
@@ -12454,88 +12454,88 @@ async function createNewBooking(event) {
   const rate = $('#newBookingMinuteRate');
   let visitTerms;
   if (!block && !repeatVisit && serviceModel && Number(serviceModel.duration_minutes) === 1
-    && rate && (rate.value !== '' || rate.validity.badInput)) {
-    const scope = dayContext || activeProviderBlockContext();
-    const minuteRateRub = rate.valueAsNumber;
-    const primaryAmountRub = minuteRateRub * durationMinutes;
-    const problem = historical || occurrenceCount > 1 || editingOfflineBookingId || dayException || bookingDeferredMode()
-      ? 'Индивидуальный тариф доступен онлайн для одной новой записи на будущее.'
-      : !scope.organizationId || !scope.locationId ? 'Для индивидуального тарифа нужен активный филиал.'
-        : !rate.validity.valid || !Number.isInteger(minuteRateRub) || primaryAmountRub > 1000000
-          ? 'Укажите тариф целым числом. Стоимость визита должна быть не больше 1 000 000 ₽.' : '';
-    if (problem) {
-      showFormError('#newBookingError', problem);
-      return;
-    }
-    visitTerms = Object.freeze({ organizationId:scope.organizationId, locationId:scope.locationId,
-      minuteRateRub, durationMinutes, primaryAmountRub });
+	&& rate && (rate.value !== '' || rate.validity.badInput)) {
+	const scope = dayContext || activeProviderBlockContext();
+	const minuteRateRub = rate.valueAsNumber;
+	const primaryAmountRub = minuteRateRub * durationMinutes;
+	const problem = historical || occurrenceCount > 1 || editingOfflineBookingId || dayException || bookingDeferredMode()
+	  ? 'Индивидуальный тариф доступен онлайн для одной новой записи на будущее.'
+	  : !scope.organizationId || !scope.locationId ? 'Для индивидуального тарифа нужен активный филиал.'
+		: !rate.validity.valid || !Number.isInteger(minuteRateRub) || primaryAmountRub > 1000000
+		  ? 'Укажите тариф целым числом. Стоимость визита должна быть не больше 1 000 000 ₽.' : '';
+	if (problem) {
+	  showFormError('#newBookingError', problem);
+	  return;
+	}
+	visitTerms = Object.freeze({ organizationId:scope.organizationId, locationId:scope.locationId,
+	  minuteRateRub, durationMinutes, primaryAmountRub });
   }
   if (historical && (submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden)) return;
   const validationError = name.length < 2
-    ? (block ? 'Укажите название перерыва.' : 'Укажите имя клиента.')
-    : (!block && normalizePhone(phone).length < 10)
-      ? 'Укажите полный номер телефона.'
-      : (!block && !service)
-        ? 'Выберите услугу.'
-        : !durationMinutes
-          ? 'Укажите длительность записи.'
-        : !date
-          ? 'Выберите дату.'
-          : !newBookingTime
-            ? 'Выберите время записи.'
-            : !historical && !(block ? isNewBookingFiveMinuteTime(newBookingTime) : isNewBookingGridTime(newBookingTime))
-              ? (block ? 'Выберите начало с шагом 5 минут.' : 'Выберите начало получасового интервала.')
-            : historical && (!Number.isInteger(historicalAmount) || historicalAmount < 0 || historicalAmount > 1000000)
-              ? 'Укажите полученную сумму от 0 до 1 000 000 ₽.'
-            : repeatVisit && (!Number.isInteger(repeatTotalPrice) || repeatTotalPrice < repeatAddonTotal || repeatTotalPrice > Math.min(10000000, repeatAddonTotal + 1000000))
-              ? `Укажите итоговую цену от ${money(repeatAddonTotal)} до ${money(Math.min(10000000, repeatAddonTotal + 1000000))}.`
-            : '';
+	? (block ? 'Укажите название перерыва.' : 'Укажите имя клиента.')
+	: (!block && normalizePhone(phone).length < 10)
+	  ? 'Укажите полный номер телефона.'
+	  : (!block && !service)
+		? 'Выберите услугу.'
+		: !durationMinutes
+		  ? 'Укажите длительность записи.'
+		: !date
+		  ? 'Выберите дату.'
+		  : !newBookingTime
+			? 'Выберите время записи.'
+			: !historical && !(block ? isNewBookingFiveMinuteTime(newBookingTime) : isNewBookingGridTime(newBookingTime))
+			  ? (block ? 'Выберите начало с шагом 5 минут.' : 'Выберите начало получасового интервала.')
+			: historical && (!Number.isInteger(historicalAmount) || historicalAmount < 0 || historicalAmount > 1000000)
+			  ? 'Укажите полученную сумму от 0 до 1 000 000 ₽.'
+			: repeatVisit && (!Number.isInteger(repeatTotalPrice) || repeatTotalPrice < repeatAddonTotal || repeatTotalPrice > Math.min(10000000, repeatAddonTotal + 1000000))
+			  ? `Укажите итоговую цену от ${money(repeatAddonTotal)} до ${money(Math.min(10000000, repeatAddonTotal + 1000000))}.`
+			: '';
   if (validationError) {
-    showFormError('#newBookingError', validationError);
-    return;
+	showFormError('#newBookingError', validationError);
+	return;
   }
   if (latestTime && (latestTime < newBookingTime || !/^([01]\d|2[0-3]):[0-5]\d$/.test(latestTime))) {
-    showFormError('#newBookingError', 'Укажите предел не раньше желаемого времени в тот же день.');
-    return;
+	showFormError('#newBookingError', 'Укажите предел не раньше желаемого времени в тот же день.');
+	return;
   }
   if (latestTime && (block || occurrenceCount > 1 || durationMinutes !== Number(serviceModel?.duration_minutes))) {
-    showFormError('#newBookingError', 'Гибкое время доступно для одной записи со стандартной длительностью услуги.');
-    return;
+	showFormError('#newBookingError', 'Гибкое время доступно для одной записи со стандартной длительностью услуги.');
+	return;
   }
   if (historical && block) {
-    showFormError('#newBookingError', 'В прошлом можно добавить только фактический визит клиента, но не блокировку времени.');
-    return;
+	showFormError('#newBookingError', 'В прошлом можно добавить только фактический визит клиента, но не блокировку времени.');
+	return;
   }
   if (historical && occurrenceCount > 1) {
-    showFormError('#newBookingError', 'В прошлом записи добавляются по одной, чтобы не создать лишние визиты.');
-    return;
+	showFormError('#newBookingError', 'В прошлом записи добавляются по одной, чтобы не создать лишние визиты.');
+	return;
   }
   if (historical && bookingDeferredMode()) {
-    showFormError('#newBookingError', 'Для записи в прошлом нужен интернет: сервер должен проверить права и пересечения.');
-    return;
+	showFormError('#newBookingError', 'Для записи в прошлом нужен интернет: сервер должен проверить права и пересечения.');
+	return;
   }
   if (occurrenceCount > 1) {
-    if (dayException || editingOfflineBookingId || submittedForm.dataset.dayException || submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden) {
-      showFormError('#newBookingError', 'Здесь доступна только одна запись.');
-      return;
-    }
-    if (!window.PrimeTimeSeriesProvider) {
-      showFormError('#newBookingError', 'Дождитесь загрузки выбора серии.');
-      return;
-    }
-    return window.PrimeTimeSeriesProvider.create(submittedForm);
+	if (dayException || editingOfflineBookingId || submittedForm.dataset.dayException || submittedForm !== $('#newBookingForm') || $('#bookingSheet').hidden) {
+	  showFormError('#newBookingError', 'Здесь доступна только одна запись.');
+	  return;
+	}
+	if (!window.PrimeTimeSeriesProvider) {
+	  showFormError('#newBookingError', 'Дождитесь загрузки выбора серии.');
+	  return;
+	}
+	return window.PrimeTimeSeriesProvider.create(submittedForm);
   }
   const serverConfirmedCurrentSlot = !historical && !block && newBookingSlots.includes(newBookingTime);
   const placementIssue = (serverConfirmedCurrentSlot || latestTime) ? '' : bookingPlacementIssue(
-    { id:'new-booking-validation', duration_minutes:durationMinutes, client_phone:phone },
-    date,
-    minutesFromTime(newBookingTime),
-    historical ? { allowPast:true, ignoreSchedule:true } : { respectAutomaticBreakReleases:true }
+	{ id:'new-booking-validation', duration_minutes:durationMinutes, client_phone:phone },
+	date,
+	minutesFromTime(newBookingTime),
+	historical ? { allowPast:true, ignoreSchedule:true } : { respectAutomaticBreakReleases:true }
   );
   if (placementIssue) {
-    showFormError('#newBookingError', `${placementIssue}. Выберите другое время или длительность.`);
-    await loadNewBookingSlots();
-    return;
+	showFormError('#newBookingError', `${placementIssue}. Выберите другое время или длительность.`);
+	await loadNewBookingSlots();
+	return;
   }
   const button = event.submitter || $('#newBookingSubmit');
   if (!button) return;
@@ -12544,376 +12544,376 @@ async function createNewBooking(event) {
   const note = block ? ($('#newBookingBlockNote')?.value.trim() || '') : $('#newBookingNote').value.trim();
   const unresolvedProviderAttempt = readProviderBookingAttempt(userId);
   if (unresolvedProviderAttempt && (editingOfflineBookingId || bookingDeferredMode() || historical || occurrenceCount > 1 || block)) {
-    button.disabled = false;
-    updateNewBookingSubmitCaption();
-    showFormError('#newBookingError', unresolvedProviderAttempt.legacyUncertain
-      ? 'Предыдущий ответ сервера не подтверждён. Сначала подключитесь и проверьте журнал: автоматически повторять старый запрос небезопасно.'
-      : 'Сначала подключитесь и завершите восстановление предыдущей записи с теми же данными. После этого откройте новую форму.');
-    return;
+	button.disabled = false;
+	updateNewBookingSubmitCaption();
+	showFormError('#newBookingError', unresolvedProviderAttempt.legacyUncertain
+	  ? 'Предыдущий ответ сервера не подтверждён. Сначала подключитесь и проверьте журнал: автоматически повторять старый запрос небезопасно.'
+	  : 'Сначала подключитесь и завершите восстановление предыдущей записи с теми же данными. После этого откройте новую форму.');
+	return;
   }
   if (bookingDeferredMode()) {
-    if (block || occurrenceCount > 1) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', block ? 'Без интернета можно отложить только запись клиента, но не блокировку времени.' : 'Без интернета можно отложить одну запись. Серии создаются после подключения.');
-      return;
-    }
+	if (block || occurrenceCount > 1) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', block ? 'Без интернета можно отложить только запись клиента, но не блокировку времени.' : 'Без интернета можно отложить одну запись. Серии создаются после подключения.');
+	  return;
+	}
   }
   if (editingOfflineBookingId || bookingDeferredMode()) {
-    const editor = bookingEditorRevision;
-    const editing = editingOfflineBookingId;
-    const time = newBookingTime;
-    const isCurrent = () => sessionIsCurrent(userId, generation) && bookingEditorRevision === editor
-      && submittedForm === $('#newBookingForm') && !$('#bookingSheet').hidden;
-    if (!isCurrent()) return;
-    submittedForm.dataset.offlineSaving = 'true';
-    let queued;
-    try {
-      queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time, latestTime, note, color });
-    } finally {
-      delete submittedForm.dataset.offlineSaving;
-    }
-    if (!isCurrent()) return;
-    button.disabled = false;
-    updateNewBookingSubmitCaption();
-    if (!queued.ok) {
-      showFormError('#newBookingError', !editing ? 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.'
-        : queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Правка не сохранена. Сверьте очередь в других вкладках. Ввод остался в форме.');
-      return;
-    }
-    clearNewBookingDraft(userId);
-    closeBookingSheet();
-    if (editing) {
-      notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
-      if (!bookingDeferredMode()) {
-        await synchronizeProvider();
-        if (sessionIsCurrent(userId, generation) && bookingCreationReady) await flushOfflineBookings();
-      }
-      return;
-    }
-    recordConnectionEvent('offline', `Запись на ${date} ${time} сохранена до подключения`);
-    notify(queued.duplicate ? 'Такая запись уже ожидает подключения' : 'Запись сохранена на устройстве · при подключении проверим время и создадим её');
-    return;
+	const editor = bookingEditorRevision;
+	const editing = editingOfflineBookingId;
+	const time = newBookingTime;
+	const isCurrent = () => sessionIsCurrent(userId, generation) && bookingEditorRevision === editor
+	  && submittedForm === $('#newBookingForm') && !$('#bookingSheet').hidden;
+	if (!isCurrent()) return;
+	submittedForm.dataset.offlineSaving = 'true';
+	let queued;
+	try {
+	  queued = await queueOfflineBooking({ clientName:name, clientPhone:phone, serviceId:service, serviceName:serviceModel?.name, durationMinutes, date, time, latestTime, note, color });
+	} finally {
+	  delete submittedForm.dataset.offlineSaving;
+	}
+	if (!isCurrent()) return;
+	button.disabled = false;
+	updateNewBookingSubmitCaption();
+	if (!queued.ok) {
+	  showFormError('#newBookingError', !editing ? 'Не удалось надёжно сохранить запись на устройстве. Не закрывайте форму и попробуйте ещё раз.'
+		: queued.duplicate ? 'Такая запись уже есть в очереди. Выберите другое время или удалите лишнюю карточку.' : 'Правка не сохранена. Сверьте очередь в других вкладках. Ввод остался в форме.');
+	  return;
+	}
+	clearNewBookingDraft(userId);
+	closeBookingSheet();
+	if (editing) {
+	  notify(bookingDeferredMode() ? 'Исправление сохранено на устройстве · проверим после подключения' : 'Исправление сохранено · проверяем запись на сервере');
+	  if (!bookingDeferredMode()) {
+		await synchronizeProvider();
+		if (sessionIsCurrent(userId, generation) && bookingCreationReady) await flushOfflineBookings();
+	  }
+	  return;
+	}
+	recordConnectionEvent('offline', `Запись на ${date} ${time} сохранена до подключения`);
+	notify(queued.duplicate ? 'Такая запись уже ожидает подключения' : 'Запись сохранена на устройстве · при подключении проверим время и создадим её');
+	return;
   }
   if (historical) {
-    const form = $('#newBookingForm');
-    const formRevision = bookingEditorRevision;
-    const contextIsCurrent = captureBookingMetadataContext();
-    const formIsCurrent = () => contextIsCurrent() && bookingEditorRevision === formRevision
-      && form === $('#newBookingForm') && !$('#bookingSheet').hidden;
-    if (!formIsCurrent() || (event.currentTarget && event.currentTarget !== form)) return;
-    let closedIsCurrent = null;
-    let createdId = '';
-    const organizationId = organizationController?.getActiveOrganization?.()?.id || '';
-    if (!organizationId) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', 'Не удалось определить организацию. Обновите страницу и попробуйте ещё раз.');
-      return;
-    }
-    form.dataset.historicalCreateState = 'pending';
-    try {
-      const { data, error } = await db.rpc('create_minuta_historical_booking', {
-        p_organization:organizationId,
-        p_service:service,
-        p_date:date,
-        p_time:`${newBookingTime}:00`,
-        p_duration_minutes:durationMinutes,
-        p_client_name:name,
-        p_client_phone:phone,
-        p_payment_method:historicalPaymentMethod,
-        p_amount_rub:historicalAmount
-      });
-      if (!formIsCurrent()) return;
-      if (error) {
-        const refusals = {
-          '42501':['authentication_required', 'organization_access_denied', 'historical_booking_denied'],
-          '22023':['invalid_historical_booking', 'invalid_client_data', 'invalid_historical_time', 'service_unavailable',
-            'invalid_service_terms', 'historical_duration_required', 'fixed_service_duration_mismatch',
-            'invalid_historical_price', 'invalid_historical_payment', 'invalid_location_timezone', 'invalid_historical_duration', 'historical_time_required'],
-          'P0001':['booking_location_unavailable'],
-          '23P01':['slot_unavailable']
-        };
-        if (!refusals[String(error.code || '')]?.includes(String(error.message || ''))) {
-          form.dataset.historicalCreateState = 'unknown';
-          showFormError('#newBookingError', 'Не удалось подтвердить создание записи в прошлом. Проверьте расписание перед повтором.');
-          return;
-        }
-        delete form.dataset.historicalCreateState;
-        button.disabled = false;
-        updateNewBookingSubmitCaption();
-        const reason = String(error.message || '');
-        const message = /slot_unavailable|overlap|conflict|exclude/i.test(reason)
-          ? 'Это время пересекается с другой записью. Выберите другое.'
-          : /historical_booking_denied|service_unavailable|organization_access_denied/i.test(reason)
-            ? 'Недостаточно прав для добавления этой записи.'
-          : /historical_time_required/i.test(reason)
-            ? 'Выбранное время ещё не прошло. Для будущей записи выберите свободное окно.'
-            : /invalid_client_data/i.test(reason)
-              ? 'Проверьте имя и номер телефона клиента.'
-              : /invalid_historical_booking/i.test(reason)
-                ? 'Проверьте выбранные услугу, дату и время.'
-                : /invalid_historical_payment/i.test(reason)
-                  ? 'Проверьте способ оплаты и полученную сумму.'
-                : /invalid_historical_duration|invalid_historical_price|invalid_historical_terms/i.test(reason)
-                  ? 'Проверьте длительность и рассчитанную стоимость записи.'
-                  : /booking_location_unavailable/i.test(reason)
-                    ? 'Не найден активный филиал. Настройте филиал организации и повторите попытку.'
-                    : /authentication_required|jwt|session/i.test(reason)
-                      ? 'Сессия завершилась. Войдите снова и повторите попытку.'
-            : /create_minuta_historical_booking|schema cache|could not find/i.test(reason)
-                        ? 'Сервер пока не поддерживает создание записей в прошлом. Обновите страницу или обратитесь к администратору.'
-                        : 'Не удалось создать запись в прошлом. Данные сохранены в форме, попробуйте ещё раз.';
-        showFormError('#newBookingError', message);
-        return;
-      }
-      const validAcknowledgement = data && typeof data === 'object'
-        && typeof data.booking_id === 'string' && typeof data.booking_code === 'string'
-        && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(data.booking_id)
-        && /^MIN-[0-9A-F]{10}$/.test(data.booking_code)
-        && Number.isInteger(data.duration_minutes) && data.duration_minutes >= 1 && data.duration_minutes <= 480
-        && Number.isInteger(data.unit_price_rub) && data.unit_price_rub >= 0 && data.unit_price_rub <= 1000000
-        && Number.isInteger(data.total_price_rub) && data.total_price_rub >= 0 && data.total_price_rub <= 10000000
-        && data.payment_required === false && data.notifications_suppressed === true
-        && data.visit_status === 'completed' && data.payment_method === historicalPaymentMethod
-        && Number.isInteger(data.amount_rub) && data.amount_rub === historicalAmount
-        && Number.isInteger(data.calculated_amount_rub) && data.calculated_amount_rub === data.total_price_rub;
-      if (!validAcknowledgement) {
-        form.dataset.historicalCreateState = 'unknown';
-        showFormError('#newBookingError', 'Сервер не вернул созданную запись. Обновите расписание и проверьте результат.');
-        return;
-      }
-      createdId = data.booking_id;
-      form.dataset.historicalCreateState = 'created';
-      const normalizedPhone = normalizePhone(phone);
-      if (note) {
-        const noteSaved = await saveClientNoteValue(normalizedPhone, note, { isCurrent:formIsCurrent, optimistic:false });
-        if (!formIsCurrent()) return;
-        if (!noteSaved) {
-          showFormError('#newBookingError', 'Запись в прошлом создана, но сохранение заметки не подтверждено. Проверьте запись перед повтором.');
-          return;
-        }
-      }
-      const colorSaved = await saveBookingColor(createdId, color, { rerender:false, isCurrent:formIsCurrent });
-      if (!formIsCurrent()) return;
-      if (!colorSaved) {
-        showFormError('#newBookingError', 'Запись в прошлом создана, но сохранение цвета не подтверждено. Проверьте запись перед повтором.');
-        return;
-      }
-      selectScheduleDate(date);
-      clearNewBookingDraft(userId);
-      closeBookingSheet();
-      const closedRevision = bookingEditorRevision;
-      closedIsCurrent = () => contextIsCurrent() && bookingEditorRevision === closedRevision && $('#bookingSheet').hidden;
-      const refreshed = await refreshAfterWrite();
-      if (!closedIsCurrent()) return;
-      if (refreshed === false) {
-        notify('Запись в прошлом создана, но обновление расписания не подтверждено. Проверьте запись перед повтором.');
-        return;
-      }
-      focusCreatedBooking(createdId);
-      notify(historicalPaymentMethod === 'unpaid'
-        ? 'Прошедший визит добавлен · отмечен как неоплаченный'
-        : `Прошедший визит добавлен · ${money(historicalAmount)} учтено в статистике`);
-    } catch {
-      if (!(closedIsCurrent ? closedIsCurrent() : formIsCurrent())) return;
-      if (!createdId) form.dataset.historicalCreateState = 'unknown';
-      const message = createdId
-        ? 'Запись в прошлом создана, но завершение обновления не подтверждено. Проверьте запись перед повтором.'
-        : 'Не удалось подтвердить создание записи в прошлом. Проверьте расписание перед повтором.';
-      if (closedIsCurrent) notify(message);
-      else showFormError('#newBookingError', message);
-    } finally {
-      if (formIsCurrent()) {
-        updateNewBookingSubmitCaption();
-      }
-    }
-    return;
+	const form = $('#newBookingForm');
+	const formRevision = bookingEditorRevision;
+	const contextIsCurrent = captureBookingMetadataContext();
+	const formIsCurrent = () => contextIsCurrent() && bookingEditorRevision === formRevision
+	  && form === $('#newBookingForm') && !$('#bookingSheet').hidden;
+	if (!formIsCurrent() || (event.currentTarget && event.currentTarget !== form)) return;
+	let closedIsCurrent = null;
+	let createdId = '';
+	const organizationId = organizationController?.getActiveOrganization?.()?.id || '';
+	if (!organizationId) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', 'Не удалось определить организацию. Обновите страницу и попробуйте ещё раз.');
+	  return;
+	}
+	form.dataset.historicalCreateState = 'pending';
+	try {
+	  const { data, error } = await db.rpc('create_minuta_historical_booking', {
+		p_organization:organizationId,
+		p_service:service,
+		p_date:date,
+		p_time:`${newBookingTime}:00`,
+		p_duration_minutes:durationMinutes,
+		p_client_name:name,
+		p_client_phone:phone,
+		p_payment_method:historicalPaymentMethod,
+		p_amount_rub:historicalAmount
+	  });
+	  if (!formIsCurrent()) return;
+	  if (error) {
+		const refusals = {
+		  '42501':['authentication_required', 'organization_access_denied', 'historical_booking_denied'],
+		  '22023':['invalid_historical_booking', 'invalid_client_data', 'invalid_historical_time', 'service_unavailable',
+			'invalid_service_terms', 'historical_duration_required', 'fixed_service_duration_mismatch',
+			'invalid_historical_price', 'invalid_historical_payment', 'invalid_location_timezone', 'invalid_historical_duration', 'historical_time_required'],
+		  'P0001':['booking_location_unavailable'],
+		  '23P01':['slot_unavailable']
+		};
+		if (!refusals[String(error.code || '')]?.includes(String(error.message || ''))) {
+		  form.dataset.historicalCreateState = 'unknown';
+		  showFormError('#newBookingError', 'Не удалось подтвердить создание записи в прошлом. Проверьте расписание перед повтором.');
+		  return;
+		}
+		delete form.dataset.historicalCreateState;
+		button.disabled = false;
+		updateNewBookingSubmitCaption();
+		const reason = String(error.message || '');
+		const message = /slot_unavailable|overlap|conflict|exclude/i.test(reason)
+		  ? 'Это время пересекается с другой записью. Выберите другое.'
+		  : /historical_booking_denied|service_unavailable|organization_access_denied/i.test(reason)
+			? 'Недостаточно прав для добавления этой записи.'
+		  : /historical_time_required/i.test(reason)
+			? 'Выбранное время ещё не прошло. Для будущей записи выберите свободное окно.'
+			: /invalid_client_data/i.test(reason)
+			  ? 'Проверьте имя и номер телефона клиента.'
+			  : /invalid_historical_booking/i.test(reason)
+				? 'Проверьте выбранные услугу, дату и время.'
+				: /invalid_historical_payment/i.test(reason)
+				  ? 'Проверьте способ оплаты и полученную сумму.'
+				: /invalid_historical_duration|invalid_historical_price|invalid_historical_terms/i.test(reason)
+				  ? 'Проверьте длительность и рассчитанную стоимость записи.'
+				  : /booking_location_unavailable/i.test(reason)
+					? 'Не найден активный филиал. Настройте филиал организации и повторите попытку.'
+					: /authentication_required|jwt|session/i.test(reason)
+					  ? 'Сессия завершилась. Войдите снова и повторите попытку.'
+			: /create_minuta_historical_booking|schema cache|could not find/i.test(reason)
+						? 'Сервер пока не поддерживает создание записей в прошлом. Обновите страницу или обратитесь к администратору.'
+						: 'Не удалось создать запись в прошлом. Данные сохранены в форме, попробуйте ещё раз.';
+		showFormError('#newBookingError', message);
+		return;
+	  }
+	  const validAcknowledgement = data && typeof data === 'object'
+		&& typeof data.booking_id === 'string' && typeof data.booking_code === 'string'
+		&& /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(data.booking_id)
+		&& /^MIN-[0-9A-F]{10}$/.test(data.booking_code)
+		&& Number.isInteger(data.duration_minutes) && data.duration_minutes >= 1 && data.duration_minutes <= 480
+		&& Number.isInteger(data.unit_price_rub) && data.unit_price_rub >= 0 && data.unit_price_rub <= 1000000
+		&& Number.isInteger(data.total_price_rub) && data.total_price_rub >= 0 && data.total_price_rub <= 10000000
+		&& data.payment_required === false && data.notifications_suppressed === true
+		&& data.visit_status === 'completed' && data.payment_method === historicalPaymentMethod
+		&& Number.isInteger(data.amount_rub) && data.amount_rub === historicalAmount
+		&& Number.isInteger(data.calculated_amount_rub) && data.calculated_amount_rub === data.total_price_rub;
+	  if (!validAcknowledgement) {
+		form.dataset.historicalCreateState = 'unknown';
+		showFormError('#newBookingError', 'Сервер не вернул созданную запись. Обновите расписание и проверьте результат.');
+		return;
+	  }
+	  createdId = data.booking_id;
+	  form.dataset.historicalCreateState = 'created';
+	  const normalizedPhone = normalizePhone(phone);
+	  if (note) {
+		const noteSaved = await saveClientNoteValue(normalizedPhone, note, { isCurrent:formIsCurrent, optimistic:false });
+		if (!formIsCurrent()) return;
+		if (!noteSaved) {
+		  showFormError('#newBookingError', 'Запись в прошлом создана, но сохранение заметки не подтверждено. Проверьте запись перед повтором.');
+		  return;
+		}
+	  }
+	  const colorSaved = await saveBookingColor(createdId, color, { rerender:false, isCurrent:formIsCurrent });
+	  if (!formIsCurrent()) return;
+	  if (!colorSaved) {
+		showFormError('#newBookingError', 'Запись в прошлом создана, но сохранение цвета не подтверждено. Проверьте запись перед повтором.');
+		return;
+	  }
+	  selectScheduleDate(date);
+	  clearNewBookingDraft(userId);
+	  closeBookingSheet();
+	  const closedRevision = bookingEditorRevision;
+	  closedIsCurrent = () => contextIsCurrent() && bookingEditorRevision === closedRevision && $('#bookingSheet').hidden;
+	  const refreshed = await refreshAfterWrite();
+	  if (!closedIsCurrent()) return;
+	  if (refreshed === false) {
+		notify('Запись в прошлом создана, но обновление расписания не подтверждено. Проверьте запись перед повтором.');
+		return;
+	  }
+	  focusCreatedBooking(createdId);
+	  notify(historicalPaymentMethod === 'unpaid'
+		? 'Прошедший визит добавлен · отмечен как неоплаченный'
+		: `Прошедший визит добавлен · ${money(historicalAmount)} учтено в статистике`);
+	} catch {
+	  if (!(closedIsCurrent ? closedIsCurrent() : formIsCurrent())) return;
+	  if (!createdId) form.dataset.historicalCreateState = 'unknown';
+	  const message = createdId
+		? 'Запись в прошлом создана, но завершение обновления не подтверждено. Проверьте запись перед повтором.'
+		: 'Не удалось подтвердить создание записи в прошлом. Проверьте расписание перед повтором.';
+	  if (closedIsCurrent) notify(message);
+	  else showFormError('#newBookingError', message);
+	} finally {
+	  if (formIsCurrent()) {
+		updateNewBookingSubmitCaption();
+	  }
+	}
+	return;
   }
   let bookingRpcResult = null;
   let providerAttempt = null;
   let error = null;
   if (block) {
-    const context = activeProviderBlockContext($('#newBookingLocation')?.value || '');
-    if (!context.organizationId || !context.locationId) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', 'Не найден активный филиал. Настройте его в разделе «Организация».');
-      return;
-    }
-    const requestId = submittedForm.dataset.blockRequestId || createOfflineBookingId();
-    submittedForm.dataset.blockRequestId = requestId;
-    const payload = JSON.stringify({ organization:context.organizationId, location:context.locationId, date, time:newBookingTime, durationMinutes, name, note });
-    if (submittedForm.dataset.blockRequestPayload && submittedForm.dataset.blockRequestPayload !== payload) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', 'После неопределённого ответа данные изменились. Проверьте журнал и откройте новую форму, чтобы не создать лишний перерыв.');
-      return;
-    }
-    submittedForm.dataset.blockRequestPayload = payload;
-    ({ data:bookingRpcResult, error } = await db.rpc(dayException?'block_minuta_day_exception_v192':'create_provider_block_v141',{
-      p_organization:context.organizationId,
-      p_location:context.locationId,
-      p_date:date,
-      p_time:`${newBookingTime}:00`,
-      p_duration:durationMinutes,
-      p_request_id:requestId,
-      p_title:name,
-      p_note:note
-    }));
-    if (!sessionIsCurrent(userId, generation)) return;
-    const confirmed = !error && bookingRpcResult?.booking_id === requestId
-      && Number(bookingRpcResult?.duration_minutes) === durationMinutes
-      && bookingRpcResult?.payment_required === false
-      && bookingRpcResult?.notifications_suppressed === true;
-    if (!error && !confirmed) {
-      submittedForm.dataset.creationUncertain = 'true';
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', 'Время могло быть занято, но ответ сервера неполный. Проверьте журнал перед повтором.');
-      return;
-    }
+	const context = activeProviderBlockContext($('#newBookingLocation')?.value || '');
+	if (!context.organizationId || !context.locationId) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', 'Не найден активный филиал. Настройте его в разделе «Организация».');
+	  return;
+	}
+	const requestId = submittedForm.dataset.blockRequestId || createOfflineBookingId();
+	submittedForm.dataset.blockRequestId = requestId;
+	const payload = JSON.stringify({ organization:context.organizationId, location:context.locationId, date, time:newBookingTime, durationMinutes, name, note });
+	if (submittedForm.dataset.blockRequestPayload && submittedForm.dataset.blockRequestPayload !== payload) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', 'После неопределённого ответа данные изменились. Проверьте журнал и откройте новую форму, чтобы не создать лишний перерыв.');
+	  return;
+	}
+	submittedForm.dataset.blockRequestPayload = payload;
+	({ data:bookingRpcResult, error } = await db.rpc(dayException?'block_minuta_day_exception_v192':'create_provider_block_v141',{
+	  p_organization:context.organizationId,
+	  p_location:context.locationId,
+	  p_date:date,
+	  p_time:`${newBookingTime}:00`,
+	  p_duration:durationMinutes,
+	  p_request_id:requestId,
+	  p_title:name,
+	  p_note:note
+	}));
+	if (!sessionIsCurrent(userId, generation)) return;
+	const confirmed = !error && bookingRpcResult?.booking_id === requestId
+	  && Number(bookingRpcResult?.duration_minutes) === durationMinutes
+	  && bookingRpcResult?.payment_required === false
+	  && bookingRpcResult?.notifications_suppressed === true;
+	if (!error && !confirmed) {
+	  submittedForm.dataset.creationUncertain = 'true';
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', 'Время могло быть занято, но ответ сервера неполный. Проверьте журнал перед повтором.');
+	  return;
+	}
   } else {
-    const write = await submitProviderBookingAttempt({
-      surface:repeatVisit ? 'repeat-booking' : 'new-booking', service, date, time:newBookingTime, name, phone,
-      durationMinutes, note, color, dayException, dayContext, guest,
-      visitTerms,
-      repeatSourceId:repeatVisit?.source_booking_id || '',
-      repeatSourceSignature:repeatVisit?.source_signature || '',
-      repeatTotalPrice,
-      repeatComment
-    });
-    if (!sessionIsCurrent(userId, generation)) return;
-    const recoveredLegacyBooking = !visitTerms && !write.ok && write.legacyUncertain
-      ? findCreatedBooking({ service, date, time:newBookingTime, phone })
-        || await ensureCreatedBookingVisible({ service, date, time:newBookingTime, phone })
-      : null;
-    if (!sessionIsCurrent(userId, generation)) return;
-    if (!write.ok && !write.definite && !recoveredLegacyBooking) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      if (write.busy) {
-        showFormError('#newBookingError', 'Запрос уже отправляется. Дождитесь ответа сервера.');
-      } else if (write.storageUnavailable) {
-        showFormError('#newBookingError', 'Не удалось сохранить защитный номер запроса на устройстве. Запись не отправлена или её результат не подтверждён — обновите журнал перед повтором.');
-      } else if (write.conflict) {
-        showFormError('#newBookingError', 'Данные изменились после неподтверждённой попытки. Верните прежние данные и повторите для безопасного восстановления либо сначала проверьте журнал.');
-      } else if (write.legacyUncertain) {
-        showFormError('#newBookingError', 'Старая версия сервера могла создать запись, но ответ потерян. Автоматический повтор отключён: проверьте журнал перед новой записью.');
-      } else if (write.stale) {
-        showFormError('#newBookingError', 'Сессия изменилась во время запроса. Обновите журнал перед повтором.');
-      } else {
-        recordConnectionEvent('warning', 'Создание записи: ответ не подтверждён');
-        showFormError('#newBookingError', 'Ответ сервера не подтверждён. Данные сохранены: повторите без изменений — будет использован тот же защитный номер запроса.');
-      }
-      return;
-    }
-    bookingRpcResult = recoveredLegacyBooking
-      ? { booking_id:recoveredLegacyBooking.id, booking_code:recoveredLegacyBooking.booking_code }
-      : write.data;
-    providerAttempt = write.attempt;
-    error = recoveredLegacyBooking ? null : write.error || null;
+	const write = await submitProviderBookingAttempt({
+	  surface:repeatVisit ? 'repeat-booking' : 'new-booking', service, date, time:newBookingTime, name, phone,
+	  durationMinutes, note, color, dayException, dayContext, guest,
+	  visitTerms,
+	  repeatSourceId:repeatVisit?.source_booking_id || '',
+	  repeatSourceSignature:repeatVisit?.source_signature || '',
+	  repeatTotalPrice,
+	  repeatComment
+	});
+	if (!sessionIsCurrent(userId, generation)) return;
+	const recoveredLegacyBooking = !visitTerms && !write.ok && write.legacyUncertain
+	  ? findCreatedBooking({ service, date, time:newBookingTime, phone })
+		|| await ensureCreatedBookingVisible({ service, date, time:newBookingTime, phone })
+	  : null;
+	if (!sessionIsCurrent(userId, generation)) return;
+	if (!write.ok && !write.definite && !recoveredLegacyBooking) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  if (write.busy) {
+		showFormError('#newBookingError', 'Запрос уже отправляется. Дождитесь ответа сервера.');
+	  } else if (write.storageUnavailable) {
+		showFormError('#newBookingError', 'Не удалось сохранить защитный номер запроса на устройстве. Запись не отправлена или её результат не подтверждён — обновите журнал перед повтором.');
+	  } else if (write.conflict) {
+		showFormError('#newBookingError', 'Данные изменились после неподтверждённой попытки. Верните прежние данные и повторите для безопасного восстановления либо сначала проверьте журнал.');
+	  } else if (write.legacyUncertain) {
+		showFormError('#newBookingError', 'Старая версия сервера могла создать запись, но ответ потерян. Автоматический повтор отключён: проверьте журнал перед новой записью.');
+	  } else if (write.stale) {
+		showFormError('#newBookingError', 'Сессия изменилась во время запроса. Обновите журнал перед повтором.');
+	  } else {
+		recordConnectionEvent('warning', 'Создание записи: ответ не подтверждён');
+		showFormError('#newBookingError', 'Ответ сервера не подтверждён. Данные сохранены: повторите без изменений — будет использован тот же защитный номер запроса.');
+	  }
+	  return;
+	}
+	bookingRpcResult = recoveredLegacyBooking
+	  ? { booking_id:recoveredLegacyBooking.id, booking_code:recoveredLegacyBooking.booking_code }
+	  : write.data;
+	providerAttempt = write.attempt;
+	error = recoveredLegacyBooking ? null : write.error || null;
   }
   if (error) {
-    button.disabled = false;
-    button.textContent = block ? 'Занять время' : 'Создать запись';
-    const reason = String(error.message || '');
-    const connectionError = !navigator.onLine || /failed to fetch|network|load failed|timed? out|fetch/i.test(reason);
-    if (connectionError) recordConnectionEvent('error', 'Создание записи: связь прервалась');
-    if (!connectionError) delete submittedForm.dataset.blockRequestPayload;
-    const message = connectionError
-      ? (block ? 'Связь прервалась. Данные сохранены в форме: повторите попытку без изменений — сервер не создаст второй перерыв.' : 'Связь прервалась: создание не подтверждено. Данные остались в форме. Подключитесь и проверьте журнал перед повторным созданием.')
-      : block && /create_provider_block_v141|schema cache|could not find|does not exist/i.test(reason)
-        ? 'Обновление безопасного занятия времени ещё не установлено. Обновите страницу через несколько минут.'
-      : block && reason.includes('block_request_conflict')
-        ? 'Параметры изменились после предыдущей попытки. Проверьте журнал и откройте новую форму.'
-      : block && reason.includes('block_schedule_changed')
-        ? 'Расписание изменяется в другой вкладке. Обновите журнал и повторите попытку.'
-      : reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict')
-      ? (reason.includes('booking_buffer_conflict') ? 'Это время попадает в перерыв до или после другой записи. Выберите другое.' : 'Это время уже занято. Выберите другое.')
-      : reason.includes('repeat_source_changed')
-        ? 'Исходный визит изменился. Закройте форму и снова нажмите «Повторить запись», чтобы увидеть свежий состав.'
-      : reason.includes('repeat_service_unavailable')
-        ? 'Одна из услуг исходного визита отключена или удалена. Обновите состав исходного визита перед повтором.'
-      : reason.includes('repeat_material_unavailable')
-        ? 'Один из материалов исходного визита больше недоступен. Обновите нормы расхода и повторите.'
-      : reason.includes('invalid_repeat_price')
-        ? 'Итоговая цена не соответствует составу визита. Проверьте сумму и повторите.'
-      : /provider_repeat_appointment_v164|schema cache|could not find/i.test(reason)
-        ? 'Сервер пока не поддерживает полный повтор визита. Обновите страницу или обратитесь к администратору.'
-      : reason.includes('service_unavailable')
-        ? 'Услуга недоступна для записи. Обновите список услуг.'
-        : reason === 'individual_visit_rate_unavailable'
-          ? 'Сервер пока не поддерживает индивидуальный тариф. Запись не создана.'
-        : reason.includes('invalid_client_data')
-        ? (block ? 'Не удалось занять время.' : 'Проверьте имя и номер телефона клиента.')
-          : 'Не удалось создать запись. Обновите страницу и попробуйте ещё раз.';
-    if (!connectionError) await loadNewBookingSlots();
-    showFormError('#newBookingError', message);
-    return;
+	button.disabled = false;
+	button.textContent = block ? 'Занять время' : 'Создать запись';
+	const reason = String(error.message || '');
+	const connectionError = !navigator.onLine || /failed to fetch|network|load failed|timed? out|fetch/i.test(reason);
+	if (connectionError) recordConnectionEvent('error', 'Создание записи: связь прервалась');
+	if (!connectionError) delete submittedForm.dataset.blockRequestPayload;
+	const message = connectionError
+	  ? (block ? 'Связь прервалась. Данные сохранены в форме: повторите попытку без изменений — сервер не создаст второй перерыв.' : 'Связь прервалась: создание не подтверждено. Данные остались в форме. Подключитесь и проверьте журнал перед повторным созданием.')
+	  : block && /create_provider_block_v141|schema cache|could not find|does not exist/i.test(reason)
+		? 'Обновление безопасного занятия времени ещё не установлено. Обновите страницу через несколько минут.'
+	  : block && reason.includes('block_request_conflict')
+		? 'Параметры изменились после предыдущей попытки. Проверьте журнал и откройте новую форму.'
+	  : block && reason.includes('block_schedule_changed')
+		? 'Расписание изменяется в другой вкладке. Обновите журнал и повторите попытку.'
+	  : reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict')
+	  ? (reason.includes('booking_buffer_conflict') ? 'Это время попадает в перерыв до или после другой записи. Выберите другое.' : 'Это время уже занято. Выберите другое.')
+	  : reason.includes('repeat_source_changed')
+		? 'Исходный визит изменился. Закройте форму и снова нажмите «Повторить запись», чтобы увидеть свежий состав.'
+	  : reason.includes('repeat_service_unavailable')
+		? 'Одна из услуг исходного визита отключена или удалена. Обновите состав исходного визита перед повтором.'
+	  : reason.includes('repeat_material_unavailable')
+		? 'Один из материалов исходного визита больше недоступен. Обновите нормы расхода и повторите.'
+	  : reason.includes('invalid_repeat_price')
+		? 'Итоговая цена не соответствует составу визита. Проверьте сумму и повторите.'
+	  : /provider_repeat_appointment_v164|schema cache|could not find/i.test(reason)
+		? 'Сервер пока не поддерживает полный повтор визита. Обновите страницу или обратитесь к администратору.'
+	  : reason.includes('service_unavailable')
+		? 'Услуга недоступна для записи. Обновите список услуг.'
+		: reason === 'individual_visit_rate_unavailable'
+		  ? 'Сервер пока не поддерживает индивидуальный тариф. Запись не создана.'
+		: reason.includes('invalid_client_data')
+		? (block ? 'Не удалось занять время.' : 'Проверьте имя и номер телефона клиента.')
+		  : 'Не удалось создать запись. Обновите страницу и попробуйте ещё раз.';
+	if (!connectionError) await loadNewBookingSlots();
+	showFormError('#newBookingError', message);
+	return;
   }
   if (block) {
     // The protected block RPC returns its exact booking ID. Persist the chosen
     // color against that ID even if the following journal refresh is delayed.
-    await saveBookingColor(bookingIdFromRpcResult(bookingRpcResult), color, {
-      rerender:false,
-      isCurrent:() => sessionIsCurrent(userId, generation)
-    });
-    if (!sessionIsCurrent(userId, generation)) return;
-    if (rememberBreakColor) saveFutureBreakColor(color);
+	await saveBookingColor(bookingIdFromRpcResult(bookingRpcResult), color, {
+	  rerender:false,
+	  isCurrent:() => sessionIsCurrent(userId, generation)
+	});
+	if (!sessionIsCurrent(userId, generation)) return;
+	if (rememberBreakColor) saveFutureBreakColor(color);
   }
   const createdCriteria = {
-    id:bookingIdFromRpcResult(bookingRpcResult),
-    bookingCode:bookingCodeFromRpcResult(bookingRpcResult),
-    service:block ? '' : service,
-    date,
-    time:newBookingTime,
-    phone
+	id:bookingIdFromRpcResult(bookingRpcResult),
+	bookingCode:bookingCodeFromRpcResult(bookingRpcResult),
+	service:block ? '' : service,
+	date,
+	time:newBookingTime,
+	phone
   };
   let createdBooking = null;
   if (!block) {
-    createdBooking = findCreatedBooking(createdCriteria) || await ensureCreatedBookingVisible(createdCriteria);
-    if (!sessionIsCurrent(userId, generation)) return;
-    if (!createdBooking || (visitTerms && (
-      createdBooking.organization_id !== visitTerms.organizationId || createdBooking.location_id !== visitTerms.locationId
-      || Number(createdBooking.original_price_rub) !== visitTerms.minuteRateRub
-      || Number(createdBooking.duration_minutes) !== visitTerms.durationMinutes
-      || Number(createdBooking.total_price_rub) !== visitTerms.primaryAmountRub
-    ))) {
-      button.disabled = false;
-      updateNewBookingSubmitCaption();
-      showFormError('#newBookingError', 'Сервер подтвердил запись, но точную строку журнала получить не удалось. Данные сохранены: повторите без изменений для безопасного восстановления.');
-      return;
-    }
+	createdBooking = findCreatedBooking(createdCriteria) || await ensureCreatedBookingVisible(createdCriteria);
+	if (!sessionIsCurrent(userId, generation)) return;
+	if (!createdBooking || (visitTerms && (
+	  createdBooking.organization_id !== visitTerms.organizationId || createdBooking.location_id !== visitTerms.locationId
+	  || Number(createdBooking.original_price_rub) !== visitTerms.minuteRateRub
+	  || Number(createdBooking.duration_minutes) !== visitTerms.durationMinutes
+	  || Number(createdBooking.total_price_rub) !== visitTerms.primaryAmountRub
+	))) {
+	  button.disabled = false;
+	  updateNewBookingSubmitCaption();
+	  showFormError('#newBookingError', 'Сервер подтвердил запись, но точную строку журнала получить не удалось. Данные сохранены: повторите без изменений для безопасного восстановления.');
+	  return;
+	}
   }
   if (!block && !repeatVisit && !visitTerms && !dayException && !dayContext && Number(serviceModel?.duration_minutes) === 1 && durationMinutes > 1) {
-    const adjusted = await applyPerMinuteBookingTerms([createdBooking.id], serviceModel, durationMinutes);
-    if (!adjusted.ok) {
-      const rollback = await rollbackCreatedBookings([createdBooking.id]);
-      await loadBookings({ silent:true });
-      button.disabled = false;
-      button.textContent = 'Создать запись';
-      if (rollback.ok) clearProviderBookingAttempt(providerAttempt?.requestId || '', userId);
-      else submittedForm.dataset.creationUncertain = 'true';
-      showFormError('#newBookingError', rollback.ok ? 'Окно не вмещает выбранную длительность. Созданная запись удалена — выберите другое время или длительность.' : 'Не удалось подтвердить удаление записи после ошибки длительности. Проверьте журнал перед повторным созданием.');
-      await loadNewBookingSlots();
-      return;
-    }
+	const adjusted = await applyPerMinuteBookingTerms([createdBooking.id], serviceModel, durationMinutes);
+	if (!adjusted.ok) {
+	  const rollback = await rollbackCreatedBookings([createdBooking.id]);
+	  await loadBookings({ silent:true });
+	  button.disabled = false;
+	  button.textContent = 'Создать запись';
+	  if (rollback.ok) clearProviderBookingAttempt(providerAttempt?.requestId || '', userId);
+	  else submittedForm.dataset.creationUncertain = 'true';
+	  showFormError('#newBookingError', rollback.ok ? 'Окно не вмещает выбранную длительность. Созданная запись удалена — выберите другое время или длительность.' : 'Не удалось подтвердить удаление записи после ошибки длительности. Проверьте журнал перед повторным созданием.');
+	  await loadNewBookingSlots();
+	  return;
+	}
   }
   const normalizedPhone = normalizePhone(phone);
   if (!block && note) {
-    await saveClientNoteValue(normalizedPhone, note, { isCurrent:() => sessionIsCurrent(userId, generation) });
-    if (!sessionIsCurrent(userId, generation)) return;
+	await saveClientNoteValue(normalizedPhone, note, { isCurrent:() => sessionIsCurrent(userId, generation) });
+	if (!sessionIsCurrent(userId, generation)) return;
   }
   if (createdBooking) {
-    await saveBookingColor(createdBooking.id, color, { rerender:false });
-    if (!sessionIsCurrent(userId, generation)) return;
+	await saveBookingColor(createdBooking.id, color, { rerender:false });
+	if (!sessionIsCurrent(userId, generation)) return;
   }
   if (!block && (!providerAttempt?.requestId || !clearProviderBookingAttempt(providerAttempt.requestId, userId))) {
-    button.disabled = false;
-    updateNewBookingSubmitCaption();
-    showFormError('#newBookingError', 'Запись создана, но локальную защиту повтора не удалось завершить. Не меняйте данные и повторите ещё раз.');
-    return;
+	button.disabled = false;
+	updateNewBookingSubmitCaption();
+	showFormError('#newBookingError', 'Запись создана, но локальную защиту повтора не удалось завершить. Не меняйте данные и повторите ещё раз.');
+	return;
   }
   selectScheduleDate(date);
   clearNewBookingDraft(userId);
@@ -12923,14 +12923,14 @@ async function createNewBooking(event) {
   createdBooking ||= await ensureCreatedBookingVisible(createdCriteria);
   let clientTelegramResult = null;
   if (createdBooking) {
-    if (!block) {
-      clientTelegramResult = await deliverTelegramClientNotification(createdBooking.id, 'confirmation');
-    }
-    focusCreatedBooking(createdBooking.id);
+	if (!block) {
+	  clientTelegramResult = await deliverTelegramClientNotification(createdBooking.id, 'confirmation');
+	}
+	focusCreatedBooking(createdBooking.id);
   }
   notify(block
-    ? 'Время занято'
-    : 'Новая запись создана · ' + (clientTelegramResult?.detail || 'Результат уведомления не подтверждён. Проверьте журнал.'));
+	? 'Время занято'
+	: 'Новая запись создана · ' + (clientTelegramResult?.detail || 'Результат уведомления не подтверждён. Проверьте журнал.'));
 }
 
 function closeBookingSheet() {
@@ -18517,6 +18517,21 @@ document.addEventListener('click', async event => {
   if (releaseAutomaticBreakButton) { await releaseAutomaticBreak(releaseAutomaticBreakButton); return; }
   if (openAutomaticBreakSettingsButton) { await openAutomaticBreakSettings(); return; }
   if (disableAutomaticBreaksButton) { await disableAutomaticBookingBreaks(disableAutomaticBreaksButton); return; }
+  const messageVisit = event.target.closest('#providerMessagesRoot [data-message-booking-link]');
+  if (messageVisit && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    const code = new URL(messageVisit.href).searchParams.get('booking');
+    const organizationId = organizationController?.getActiveOrganization?.()?.id;
+    const matches = bookingSourceItems().filter(item => code && organizationId
+      && item.organization_id === organizationId && item.booking_code === code && !isScheduleBlock(item));
+    if (matches.length !== 1) { notify('Запись недоступна в текущем журнале.'); return; }
+    const visit = matches[0];
+    await Promise.resolve(setProviderView('bookings'));
+    if (organizationController?.getActiveOrganization?.()?.id !== organizationId) return;
+    selectScheduleDate(visit.booking_date);
+    openBookingSheet(visit.id);
+    return;
+  }
   if (openBooking) openBookingSheet(openBooking.dataset.openBooking);
   const shareReview = event.target.closest('[data-share-review]');
   if (shareReview) await shareBookingReviewLink(shareReview.dataset.shareReview);

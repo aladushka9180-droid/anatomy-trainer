@@ -64,7 +64,7 @@
     if (!item) return null;
     const kind = item.action_type || item.action?.action_type || item.action?.kind;
     return {
-      id:item.action_id || item.id,
+      id:item.action_id || item.action?.action_id || item.action?.id || item.id,
       kind,
       title:item.action_title || item.action?.title || item.action?.payload?.title,
       summary:item.action_summary || item.action?.summary || item.action?.payload?.summary || item.action?.payload?.body
@@ -110,6 +110,9 @@
 
   function normalizeTimelineEnvelope(data, conversationId) {
     const source = unwrap(data);
+    const mismatched = item => (item?.conversation_id !== undefined && item.conversation_id !== conversationId)
+      || (item?.conversation !== undefined && item.conversation !== conversationId);
+    if (mismatched(source) || rows(source).some(mismatched)) throw new Error('timeline_response_invalid');
     const messages = rows(source).map(item => messageFromRow({ ...item, conversation_id:conversationId }));
     if (messages.some(item => !item || item.conversation_id !== conversationId)) throw new Error('timeline_response_invalid');
     return {
@@ -184,7 +187,8 @@
           p_request_id:client_request_id,
           p_body:body
         }));
-        const message = messageFromRow({ ...data, body, client_request_id, author_kind, entry_kind:'message' });
+        core.checkSendReceipt(data, conversation_id, client_request_id);
+        const message = messageFromRow({ ...data, body, author_kind, entry_kind:'message' });
         if (!message) throw new Error('message_ack_unconfirmed');
         return message;
       },
@@ -249,9 +253,9 @@
     }
     if (item.kind === 'action' && item.action) {
       const requiresConfirmation = item.action.kind === 'propose_time';
-      const actionable = requiresConfirmation && item.action.state === 'available';
+      const actionable = requiresConfirmation && actorKind === 'client' && item.action.state === 'available';
       const footer = requiresConfirmation
-        ? `<button type="button" data-message-action="${escapeHtml(item.action.id)}" ${actionable ? '' : 'disabled'}>${escapeHtml(actionable ? item.action.confirm_label : item.action.state === 'applied' ? 'Выполнено' : 'Недоступно')}</button>`
+        ? `<button type="button" data-message-action="${escapeHtml(item.action.id)}" ${actionable ? '' : 'disabled'}>${escapeHtml(actionable ? item.action.confirm_label : item.action.state === 'applied' ? 'Выполнено' : item.action.state === 'available' ? 'Ожидает подтверждения клиента' : 'Недоступно')}</button>`
         : '<span class="message-center-action-note">Информация по записи</span>';
       return `<li class="message-center-entry" data-author="${escapeHtml(actorSide(item, actorKind))}"><article class="message-center-action-card"><small>Действие по записи</small><strong>${escapeHtml(item.action.title || ACTION_LABELS[item.action.kind] || 'Предложение')}</strong><p>${escapeHtml(item.action.summary || item.body)}</p>${footer}</article></li>`;
     }
@@ -279,7 +283,16 @@
     if (!isActive()) throw new Error('message_center_context_stale');
     const scope = core.identifier(options.scope) || actorKind;
     const canManageSettings = actorKind === 'provider' && options.canManageSettings === true && typeof bridge.setCapability === 'function';
-    const outbox = core.createOutbox({ storage:options.storage || global.sessionStorage, scope });
+    let storage = options.storage;
+    try { storage ||= global.sessionStorage; } catch { /* the composer keeps unsaved text */ }
+    const outbox = core.createOutbox({ storage, scope });
+    const drafts = new Map();
+    let draftId = '';
+    let composing = false;
+    let openRevision = 0;
+    let awaitingBooking = Boolean(options.pendingBooking);
+    let listRevision = 0;
+    let flushing = false;
     // Core persists before deliver resumes, so retirement must guard those writes too.
     const deliveryOutbox = Object.freeze({
       update:(requestId, patch) => isActive() ? outbox.update(requestId, patch) : null,
@@ -300,8 +313,9 @@
     let query = '';
     let unreadOnly = false;
     let conversationKind = actorKind === 'support' ? 'support' : 'client';
-    let pendingSupport = null;
-    let supportBookingContext = '';
+    const supportDrafts = new Map();
+    let supportForm = null;
+    let supportBookingContext = null;
     const pendingSupportOperations = new Map();
     let pollTimer = null;
     let lastDialogTrigger = null;
@@ -315,6 +329,10 @@
     function destroy() {
       if (destroyed) return;
       destroyed = true;
+      drafts.clear();
+      unbindInput();
+      supportDrafts.clear();
+      supportForm = null;
       timelineRevision += 1;
       clearTimeout(pollTimer);
       callbacks.forEach(clearTimeout);
@@ -345,7 +363,7 @@
     const timelineNode = find('[data-message-timeline]');
     const workspace = find('[data-message-workspace]');
     const composer = find('[data-message-composer]');
-    const input = find('[data-message-input]');
+    let input = find('[data-message-input]');
 
     function setConnection(state, label) {
       if (!isActive()) return;
@@ -364,7 +382,7 @@
 
     function visibleConversations() {
       return conversations.filter(item => item.kind === conversationKind && (!unreadOnly || item.unread_count > 0)
-        && (!query || `${conversationTitle(item)} ${item.subtitle} ${item.preview}`.toLocaleLowerCase('ru-RU').includes(query)));
+        && (!query || `${conversationTitle(item)} ${item.subtitle} ${item.preview} ${item.booking?.booking_code || ''}`.toLocaleLowerCase('ru-RU').includes(query)));
     }
 
     function renderConversationList() {
@@ -375,6 +393,10 @@
       const items = visibleConversations();
       find('[data-message-total]').textContent = String(items.length);
       if (!items.length) {
+        if (conversationCursor) {
+          listNode.innerHTML = '<li class="message-center-empty"><div><strong>Среди загруженных диалогов совпадений нет</strong><p>Загрузите следующую страницу.</p></div></li>';
+          return;
+        }
         listNode.innerHTML = `<li class="message-center-empty"><div><strong>${query || unreadOnly ? 'Ничего не найдено' : conversationKind === 'support' ? 'Обращений пока нет' : 'Диалогов пока нет'}</strong><p>${query || unreadOnly ? 'Измените поиск или фильтр.' : conversationKind === 'support' ? actorKind === 'support' ? 'Здесь появятся доступные вам обращения.' : capability.support_enabled ? 'Опишите вопрос, чтобы начать разговор с поддержкой.' : 'Обращения в поддержку пока выключены.' : 'Переписка появится после открытия диалога по записи.'}</p></div></li>`;
         return;
       }
@@ -385,11 +407,13 @@
       return conversations.find(item => item.id === selectedId) || null;
     }
 
-    function renderTimeline({ preserveScroll = false } = {}) {
+    function renderTimeline({ preserveScroll = false, prepend = false } = {}) {
       if (!isActive()) return;
       const conversation = selectedConversation();
       const merged = core.mergeMessages(messages.filter(item => item.conversation_id === selectedId), outbox.list(selectedId));
-      const previousBottom = timelineNode.scrollHeight - timelineNode.scrollTop;
+      const previousTop = timelineNode.scrollTop;
+      const previousBottom = timelineNode.scrollHeight - previousTop;
+      const following = previousBottom <= timelineNode.clientHeight + 2;
       if (!conversation) {
         timelineNode.innerHTML = '<li class="message-center-empty"><div><strong>Выберите диалог</strong><p>Здесь появится переписка и контекст записи.</p></div></li>';
         return;
@@ -397,14 +421,35 @@
       timelineNode.innerHTML = merged.length
         ? merged.map(item => messageMarkup(item, actorKind)).join('')
         : '<li class="message-center-empty"><div><strong>Начните разговор</strong><p>Сообщение появится только после подтверждения сервером.</p></div></li>';
-      if (preserveScroll) timelineNode.scrollTop = Math.max(0, timelineNode.scrollHeight - previousBottom);
+      if (prepend) timelineNode.scrollTop = Math.max(0, timelineNode.scrollHeight - previousBottom);
+      else if (preserveScroll && !following) timelineNode.scrollTop = previousTop;
       else timelineNode.scrollTop = timelineNode.scrollHeight;
     }
 
     function renderThreadHeader() {
       if (!isActive()) return;
       const conversation = selectedConversation();
-      if (conversation?.kind === 'client' && conversation.booking?.booking_code) supportBookingContext = conversation.booking.booking_code;
+      if (draftId !== selectedId) {
+        if (draftId && input.value) drafts.set(draftId, input.value);
+        else drafts.delete(draftId);
+        // Chromium can refocus a blurred textarea on a late IME commit. Retire that node.
+        if (composing) {
+          unbindInput();
+          const next = input.cloneNode(false);
+          input.replaceWith(next);
+          input = next;
+          composing = false;
+          bindInput();
+        }
+        draftId = selectedId;
+        input.value = drafts.get(draftId) || '';
+        find('[data-message-provider-actions]').open = false;
+        if (preparedAction) {
+          preparedAction = null;
+          closeDialog(find('[data-message-confirm-dialog]'));
+        }
+      }
+      if (conversation?.kind === 'client') supportBookingContext = conversation.booking?.booking_code || '';
       find('[data-message-older]').hidden = !conversation || !beforeSequence;
       find('#messageThreadTitle').textContent = conversationTitle(conversation) || 'Выберите диалог';
       find('[data-message-thread-subtitle]').textContent = conversation?.subtitle || (conversation?.kind === 'support' ? 'Отдельный канал поддержки' : '');
@@ -426,44 +471,50 @@
       }
     }
 
-    const panelHidden = () => !!root.closest('[data-provider-panel][hidden]');
+    // Includes [data-provider-panel][hidden] and hidden hosts of the client and support views.
+    const panelHidden = () => !!root.closest?.('[hidden]');
     async function loadConversations({ keepSelection = true, more = false, poll = false } = {}) {
-      if (loading || !isActive()) return false;
+      if (!isActive() || (loading && (poll || more))) return false;
+      const request = ++listRevision;
+      const selection = openRevision;
       loading = true;
       setConnection(navigator.onLine ? 'loading' : 'offline', navigator.onLine ? 'Обновляем…' : 'Нет сети');
       try {
         if (!navigator.onLine) throw new Error('offline');
         const previous = selectedId, revision = timelineRevision, requestedQuery = query;
         const response = await bridge.listConversations({ query:query.trim(),beforeActivity:more ? conversationCursor?.before_activity : null,beforeId:more ? conversationCursor?.before_id : null });
-        if (!isActive()) return false;
-        if (poll && (panelHidden() || revision !== timelineRevision || selectedId !== previous || requestedQuery !== query)) return false;
+        if (!isActive() || request !== listRevision || (poll && !panelVisible())) return false;
+        if (requestedQuery !== query || selection !== openRevision || (poll && (revision !== timelineRevision || selectedId !== previous))) {
+          setConnection(navigator.onLine ? 'online' : 'offline', navigator.onLine ? 'Синхронизировано' : 'Нет сети');
+          return false;
+        }
         const preservePages = listExpanded && keepSelection && !more;
         conversations = more || preservePages ? [...new Map([...conversations,...response.items].map(item => [item.id,item])).values()] : response.items;
         if (!preservePages) conversationCursor = response.next_cursor;
         if (more) listExpanded = true;
         find('[data-message-more-conversations]').hidden = !conversationCursor;
         if (!keepSelection || !conversations.some(item => item.id === selectedId && item.kind === conversationKind)) {
-          selectedId = visibleConversations()[0]?.id || ''; messages = []; afterSequence = 0; beforeSequence = null;
+          selectedId = awaitingBooking ? '' : visibleConversations()[0]?.id || ''; messages = []; afterSequence = 0; beforeSequence = null;
         }
         renderConversationList();
         renderThreadHeader();
         setNotice();
         setConnection('online', 'Синхронизировано');
-        if (selectedId && !panelHidden()) await loadTimeline({ focus:false, incremental:poll && selectedId === previous });
+        if (selectedId && panelVisible()) await loadTimeline({ focus:false, incremental:poll && selectedId === previous, poll });
         else renderTimeline();
         return true;
       } catch (error) {
-        if (!isActive()) return false;
+        if (!isActive() || request !== listRevision || (poll && !panelVisible())) return false;
         const offline = !navigator.onLine || core.connectionFailure(error);
         setConnection(offline ? 'offline' : 'error', offline ? 'Нет сети' : 'Не удалось обновить');
         setNotice(offline ? 'Работаем без сети' : 'Сообщения временно недоступны', offline ? 'Черновик можно сохранить. Отправка продолжится после подключения.' : `Другие разделы ${productName} продолжают работать.`);
         if (!conversations.length) listNode.innerHTML = `<li class="message-center-error"><div><strong>${offline ? 'Нет соединения' : 'Не удалось загрузить диалоги'}</strong><p>Повторите безопасно: сообщения не будут дублироваться.</p><button type="button" data-message-reload>Повторить</button></div></li>`;
         return false;
-      } finally { loading = false; }
+      } finally { if (request === listRevision) loading = false; }
     }
 
-    async function loadTimeline({ focus = false, incremental = false, older = false } = {}) {
-      if (!isActive()) return false;
+    async function loadTimeline({ focus = false, incremental = false, older = false, poll = false } = {}) {
+      if (!isActive() || !panelVisible()) return false;
       const conversation = selectedConversation();
       const revision = ++timelineRevision;
       const isCurrent = () => isActive() && revision === timelineRevision && conversation?.id === selectedId;
@@ -478,7 +529,7 @@
       timelineNode.setAttribute('aria-busy', 'true');
       try {
         const response = await bridge.timeline({ conversationId:conversation.id, afterSequence:incremental ? afterSequence : null,beforeSequence:incremental ? null : older ? beforeSequence : Number.MAX_SAFE_INTEGER });
-        if (!isCurrent()) return false;
+        if (!isCurrent() || (poll && !panelVisible())) return false;
         messages = core.mergeMessages([...messages, ...response.items]);
         if (!incremental) beforeSequence = response.before_sequence;
         find('[data-message-older]').hidden = !beforeSequence;
@@ -486,10 +537,14 @@
         for (const entry of outbox.list(conversation.id)) {
           if (messages.some(item => item.client_request_id === entry.client_request_id)) outbox.acknowledge(entry.client_request_id);
         }
-        renderTimeline({ preserveScroll:incremental || older });
-        if (focus) find('#messageThreadTitle').focus({ preventScroll:true });
+        if (!incremental || response.items.length) renderTimeline({ preserveScroll:incremental, prepend:older });
+        if (focus) {
+          find('#messageThreadTitle').focus({ preventScroll:true });
+          // A queued conversation can be outside the first page on reconnect.
+          if (outbox.list(conversation.id).some(item => item.status === 'queued-offline')) void flushOutbox();
+        }
         const highest = messages.at(-1)?.sequence || 0;
-        if (highest && conversation.unread_count) {
+        if (highest && conversation.unread_count && threadVisible() && typeof bridge.markRead === 'function') {
           void bridge.markRead({ conversationId:conversation.id, sequence:highest }).then(() => {
             if (!isCurrent()) return;
             conversations = conversations.map(item => item.id === conversation.id ? Object.freeze({ ...item, unread_count:0 }) : item);
@@ -498,7 +553,7 @@
         }
         return true;
       } catch {
-        if (!isCurrent()) return false;
+        if (!isCurrent() || (poll && !panelVisible())) return false;
         setNotice('Не удалось обновить диалог', 'Текст не потерян. Повторите после восстановления связи.');
         renderTimeline();
         return false;
@@ -508,7 +563,15 @@
       }
     }
 
-    async function deliver(entry) {
+    function panelVisible() {
+      return !document.hidden && !panelHidden();
+    }
+
+    function threadVisible() {
+      return panelVisible() && (workspace.dataset.mobilePane === 'thread' || !global.matchMedia?.('(max-width: 760px)').matches);
+    }
+
+    async function deliver(entry, batch = false) {
       if (!isActive()) return null;
       const result = await core.sendOutboxEntry({
         entry,
@@ -524,8 +587,9 @@
         }
       });
       if (!isActive()) return null;
-      if (result?.id && !result.local && entry.conversation_id === selectedId) messages = core.mergeMessages([...messages, result]);
-      renderTimeline();
+      if (entry.conversation_id !== selectedId) return result;
+      if (result?.id && !result.local) messages = core.mergeMessages([...messages, result]);
+      if (!batch) renderTimeline();
       if (result?.status === 'failed') setNotice('Отправка не подтверждена', 'Проверьте связь и нажмите «Повторить безопасно»: используется тот же номер запроса.');
       else if (result?.id) setNotice();
       return result;
@@ -536,8 +600,17 @@
       if (!isActive()) return;
       const conversation = selectedConversation();
       const body = input.value.trim();
-      if (!conversation?.can_send || !body) return;
-      const entry = outbox.queue(conversation.id, body, actorKind, navigator.onLine);
+      if (composing || !conversation?.can_send || !body || composer.hidden || draftId !== conversation.id) return;
+      let entry;
+      try {
+        if (!storage) throw new Error('message_outbox_storage');
+        entry = outbox.queue(conversation.id, body, actorKind, navigator.onLine);
+      } catch (error) {
+        setNotice(error.message === 'message_outbox_full' ? 'В очереди уже 100 сообщений' : 'Не удалось сохранить сообщение',
+          'Текст остался в поле ввода. Освободите место и повторите отправку.');
+        return;
+      }
+      drafts.delete(conversation.id);
       input.value = '';
       renderTimeline();
       await deliver(entry);
@@ -545,6 +618,8 @@
 
     async function retryMessage(clientRequestId) {
       if (!isActive()) return;
+      const pending = outbox.list(selectedId).find(item => item.client_request_id === clientRequestId);
+      if (composer.hidden || pending?.status !== 'failed') return;
       const entry = core.retryEntry(outbox, clientRequestId, navigator.onLine);
       if (!entry) return;
       renderTimeline();
@@ -559,13 +634,14 @@
 
     async function prepareMessageAction(actionId, trigger) {
       if (!isActive() || actorKind !== 'client' || typeof bridge.prepareAction !== 'function') return;
+      const target = selectedId;
       lastDialogTrigger = trigger;
       trigger.disabled = true;
       try {
         const prepared = await bridge.prepareAction({ actionId, requestId:core.createRequestId() });
-        if (!isActive()) return;
+        if (!isActive() || target !== selectedId) return;
         if (!prepared?.confirmation_token || !prepared?.summary) throw new Error('action_confirmation_unavailable');
-        preparedAction = { ...prepared, actionId, requestId:core.createRequestId(), mode:'apply' };
+        preparedAction = { ...prepared, target, actionId, requestId:core.createRequestId(), mode:'apply' };
         find('[data-message-confirm-summary]').textContent = prepared.summary;
         find('[data-message-confirm-submit]').textContent = prepared.confirm_label || 'Подтвердить изменение';
         find('[data-message-confirm-error]').hidden = true;
@@ -583,12 +659,14 @@
       const conversation = selectedConversation();
       if (actorKind !== 'provider' || !conversation?.booking || typeof bridge.proposeAction !== 'function') return;
       lastDialogTrigger = trigger;
-      preparedAction = { mode:'propose', actionType, requestId:core.createRequestId() };
+      preparedAction = { target:selectedId, mode:'propose', actionType, requestId:core.createRequestId() };
       find('[data-message-confirm-summary]').textContent = `${ACTION_LABELS[actionType]}. Карточка появится в диалоге только после подтверждения сервером.`;
       find('[data-message-confirm-submit]').textContent = 'Отправить предложение';
       find('[data-message-confirm-error]').hidden = true;
       find('[data-message-proposed-time]').hidden = actionType !== 'propose_time';
       find('[data-message-action-note]').hidden = actionType === 'propose_time';
+      find('[data-message-action-date]').value = '';
+      find('[data-message-action-time]').value = '';
       find('[data-message-action-date]').required = actionType === 'propose_time';
       find('[data-message-action-time]').required = actionType === 'propose_time';
       find('[data-message-action-note-input]').required = actionType !== 'propose_time';
@@ -607,7 +685,10 @@
       const submit = find('[data-message-confirm-submit]');
       const errorNode = find('[data-message-confirm-error]');
       const conversation = selectedConversation();
-      if (!preparedAction || !conversation) return;
+      const operation = preparedAction;
+      if (submit.disabled || !operation || !conversation || operation.target !== conversation.id) return;
+      if (operation.mode === 'propose' && operation.actionType === 'propose_time'
+        && (!find('[data-message-action-date]').value || !find('[data-message-action-time]').value)) return;
       submit.disabled = true;
       errorNode.hidden = true;
       try {
@@ -617,8 +698,13 @@
             confirmationToken:preparedAction.confirmation_token,
             requestId:preparedAction.requestId
           });
-          if (!isActive()) return;
-          if (result?.applied !== true) throw new Error(result?.error_code || 'action_not_applied');
+          if (!isActive() || preparedAction !== operation) return;
+          if (result?.applied !== true) {
+            if (result?.status === 'failed') await loadTimeline();
+            throw new Error(result?.error_code || 'action_not_applied');
+          }
+          messages = messages.map(item => item.action?.id === operation.actionId
+            ? { ...item, action:{ ...item.action, state:'applied' } } : item);
         } else {
           const payload = preparedAction.actionType === 'propose_time' ? {
             target_date:find('[data-message-action-date]').value,
@@ -634,15 +720,15 @@
             actionType:preparedAction.actionType,
             payload
           });
-          if (!isActive()) return;
+          if (!isActive() || preparedAction !== operation) return;
           if (!result?.action_id && !result?.id) throw new Error('proposal_not_confirmed');
         }
         closeDialog(find('[data-message-confirm-dialog]'));
         preparedAction = null;
-        await loadTimeline({ incremental:true });
+        await loadTimeline({ incremental:operation.mode !== 'apply' });
       } catch {
-        if (!isActive()) return;
-        errorNode.textContent = 'Сервер не применил действие. Обновите запись: время или доступность могли измениться.';
+        if (!isActive() || preparedAction !== operation) return;
+        errorNode.textContent = 'Действие не подтверждено. Обновите запись и проверьте время и доступность.';
         errorNode.hidden = false;
       } finally { if (isActive()) submit.disabled = false; }
     }
@@ -652,10 +738,22 @@
       return Array.isArray(supplied) ? supplied.filter(item => item && item.label && item.value).slice(0, 8) : [];
     }
 
+    function supportContext(preview) {
+      const bookingCode = selectedConversation()?.booking?.booking_code || (supportBookingContext
+        ?? (typeof options.supportBookingCode === 'function' ? options.supportBookingCode() : ''));
+      if (!supportDrafts.has(bookingCode)) supportDrafts.set(bookingCode, { text:'', pending:null, sending:false });
+      return { bookingCode, draft:supportDrafts.get(bookingCode), diagnostics:preview.map(item => ({ ...item })) };
+    }
+
     function openSupport(trigger) {
       if (!isActive()) return;
       lastDialogTrigger = trigger;
       const preview = diagnosticsPreview();
+      const field = find('[data-message-support-text]');
+      if (supportForm) supportForm.draft.text = field.value;
+      supportForm = supportContext(preview);
+      field.value = supportForm.draft.text;
+      find('[data-message-support-form]').querySelector('button[type="submit"]').disabled = supportForm.draft.sending;
       find('[data-message-diagnostics]').innerHTML = preview.length
         ? preview.map(item => `<li>${escapeHtml(item.label)}: ${escapeHtml(item.value)}</li>`).join('')
         : '<li>Диагностика не будет приложена</li>';
@@ -673,16 +771,21 @@
       const consent = find('[data-message-diagnostics-consent]').checked;
       const errorNode = find('[data-message-support-error]');
       const submit = form.querySelector('button[type="submit"]');
-      if (!message) return;
+      if (!supportForm && actorKind === 'provider') supportForm = supportContext([]);
+      if (!message || submit.disabled || !supportForm) return;
+      const context = supportForm;
+      const { bookingCode, draft } = context;
+      if (draft.sending) return;
+      draft.text = find('[data-message-support-text]').value;
+      draft.sending = true;
       submit.disabled = true;
       errorNode.hidden = true;
       try {
-        const diagnostics = consent ? diagnosticsPreview() : [];
-        const bookingCode = selectedConversation()?.booking?.booking_code || supportBookingContext || (typeof options.supportBookingCode === 'function' ? options.supportBookingCode() : '');
+        const diagnostics = consent ? context.diagnostics : [];
         const payload = JSON.stringify({message,diagnostics,consent,bookingCode});
-        if (!pendingSupport || pendingSupport.payload !== payload) pendingSupport = {payload,requestId:core.createRequestId()};
+        if (draft.pending?.payload !== payload) draft.pending = {payload,requestId:core.createRequestId()};
         const result = await bridge.openSupport({
-          requestId:pendingSupport.requestId,
+          requestId:draft.pending.requestId,
           message,
           diagnostics,
           diagnosticsConsent:consent,
@@ -691,24 +794,52 @@
         if (!isActive()) return;
         const conversationId = core.identifier(result?.conversation_id || result?.id);
         if (!conversationId) throw new Error('support_not_confirmed');
-        pendingSupport = null;
+        draft.pending = null;
+        const field = find('[data-message-support-text]');
+        const currentDraft = supportForm?.draft === draft;
+        if (currentDraft) draft.text = field.value;
+        if (draft.text.trim() !== message) return;
+        draft.text = '';
+        if (currentDraft) field.value = '';
+        if (supportForm !== context || !find('[data-message-support-dialog]').open) return;
+        const selection = openRevision;
         closeDialog(find('[data-message-support-dialog]'));
-        find('[data-message-support-text]').value = '';
         await loadConversations({ keepSelection:false });
-        controller.select(conversationId);
+        if (supportForm === context && selection === openRevision) controller.select(conversationId);
       } catch {
-        if (!isActive()) return;
+        if (!isActive() || supportForm !== context) return;
         errorNode.textContent = navigator.onLine ? 'Обращение не подтверждено сервером. Ничего не было отмечено как отправленное.' : 'Нет соединения. Текст сохранён в поле; отправьте после подключения.';
         errorNode.hidden = false;
-      } finally { if (isActive()) submit.disabled = false; }
+      } finally {
+        draft.sending = false;
+        if (isActive() && supportForm?.draft === draft) submit.disabled = false;
+      }
     }
 
     async function flushOutbox() {
-      if (!isActive() || !navigator.onLine) return;
-      for (const entry of outbox.list()) {
-        if (!isActive()) return;
-        if (entry.status === 'sending') continue;
-        await deliver(core.retryEntry(outbox, entry.client_request_id, true));
+      if (flushing || !isActive() || !navigator.onLine) return;
+      flushing = true;
+      let dirty = false;
+      let lastPaint = Date.now();
+      try {
+        for (const queued of outbox.list()) {
+          if (!isActive() || !navigator.onLine) break;
+          const entry = outbox.list().find(item => item.client_request_id === queued.client_request_id);
+          if (entry?.status !== 'queued-offline') continue;
+          const target = conversations.find(item => item.id === entry.conversation_id);
+          if (!target?.can_send || !(target.kind === 'support' && actorKind !== 'support' ? capability.support_enabled : capability.enabled)) continue;
+          await deliver(core.retryEntry(outbox, entry.client_request_id, true), true);
+          if (!isActive()) break;
+          dirty ||= entry.conversation_id === selectedId;
+          if (dirty && Date.now() - lastPaint >= 100) {
+            renderTimeline();
+            lastPaint = Date.now();
+            dirty = false;
+          }
+        }
+      } finally {
+        flushing = false;
+        if (dirty && isActive()) renderTimeline();
       }
     }
 
@@ -717,7 +848,7 @@
       if (!isActive()) return;
       pollTimer = setTimeout(async () => {
         // Pro polling must not supersede the selected conversation's pending read.
-        if (!document.hidden && !panelHidden() && navigator.onLine && !pendingTimelineRevision) {
+        if (panelVisible() && navigator.onLine && !pendingTimelineRevision) {
           await loadConversations({poll:true});
         }
         schedulePoll();
@@ -747,9 +878,9 @@
         return false;
       }
       if (!capability.enabled && capability.support_enabled) conversationKind = 'support';
-      await loadConversations();
+      const refreshed = await loadConversations();
       if (!isActive()) return false;
-      await flushOutbox();
+      if (refreshed) await flushOutbox();
       if (!isActive()) return false;
       schedulePoll();
       return true;
@@ -791,6 +922,8 @@
       if (!isActive()) return;
       const kind = event.target.closest('[data-message-kind]');
       if (kind) {
+        openRevision += 1;
+        awaitingBooking = false;
         conversationKind = kind.dataset.messageKind; selectedId = ''; messages = []; afterSequence = 0; beforeSequence = null;
         workspace.dataset.mobilePane = 'list'; renderConversationList(); renderThreadHeader(); renderTimeline();
         return;
@@ -810,6 +943,8 @@
       }
       const conversation = event.target.closest('[data-message-conversation]');
       if (conversation) {
+        openRevision += 1;
+        awaitingBooking = false;
         selectedId = conversation.dataset.messageConversation;
         messages = [];
         afterSequence = 0;
@@ -842,7 +977,23 @@
       if (close) closeDialog(close.closest('dialog'));
     });
     listen(composer, 'submit', sendMessage);
-    listen(input, 'keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); composer.requestSubmit(); } });
+    const inputHandlers = {
+      compositionstart:() => { composing = true; },
+      compositionend:() => { composing = false; },
+      keydown:event => {
+        if (event.key === 'Enter' && !composing && !event.shiftKey && !event.isComposing && !event.repeat && event.keyCode !== 229) {
+          event.preventDefault();
+          composer.requestSubmit();
+        }
+      }
+    };
+    function bindInput() {
+      for (const [type, handler] of Object.entries(inputHandlers)) input.addEventListener(type, handler);
+    }
+    function unbindInput() {
+      for (const [type, handler] of Object.entries(inputHandlers)) input.removeEventListener(type, handler);
+    }
+    bindInput();
     listen(find('[data-message-confirm-form]'), 'submit', submitAction);
     listen(find('[data-message-support-form]'), 'submit', submitSupport);
     listen(find('[data-message-settings-form]'), 'submit', submitSettingsActivation);
@@ -851,10 +1002,13 @@
       query = event.target.value.trim().toLocaleLowerCase('ru-RU');
       listExpanded = false;
       renderConversationList();
-      callbacks.set('search', setTimeout(() => { void loadConversations({keepSelection:false}); }, 300));
+      const selection = openRevision;
+      callbacks.set('search', setTimeout(() => {
+        if (selection === openRevision) void loadConversations({keepSelection:false});
+      }, 300));
     });
     listen(find('[data-message-unread]'), 'change', event => { unreadOnly = event.target.checked; renderConversationList(); });
-    const onlineHandler = () => { setConnection('loading', 'Восстанавливаем связь…'); void loadConversations().then(flushOutbox); };
+    const onlineHandler = () => { setConnection('loading', 'Восстанавливаем связь…'); void loadConversations().then(refreshed => refreshed && flushOutbox()); };
     const offlineHandler = () => { setConnection('offline', 'Нет сети'); setNotice('Работаем без сети', 'Новое сообщение останется в очереди на этом устройстве до повторной отправки.'); };
     const sessionResetHandler = () => { outbox.clear(); destroy(); root.innerHTML = ""; };
     listen(global, 'online', onlineHandler);
@@ -867,41 +1021,49 @@
       isActive,
       reload:() => initialize(),
       async openBooking(bookingId) {
-        if (!isActive() || actorKind !== 'provider' || !core.identifier(bookingId) || capability.enabled !== true) return false;
+        if (!isActive() || actorKind === 'support' || !bookingId || capability.enabled !== true) return false;
+        const attempt = ++openRevision;
+        const current = () => isActive() && attempt === openRevision;
+        awaitingBooking = true;
+        selectedId = '';
+        messages = [];
+        renderConversationList(); renderThreadHeader(); renderTimeline();
         const opened = await bridge.openConversation({ bookingCode:bookingId, requestId:core.createRequestId() });
-        if (!isActive()) return false;
+        if (!current()) return false;
         const conversationId = core.identifier(opened?.conversation_id || opened?.id);
         if (!conversationId) throw new Error('conversation_open_unconfirmed');
-        const refreshed = await loadConversations({ keepSelection:false });
-        if (!isActive()) return false;
-        // An existing acknowledged dialog may be older than the first page.
-        // Find real metadata using the current read API; the visible list's
-        // query/cursor stays intact and the ACK never becomes a fake card.
-        if (!conversations.some(item => item.id === conversationId)) {
-          let cursor = refreshed && !query ? conversationCursor : null;
-          const seen = new Set();
-          let search = !refreshed || Boolean(query) || Boolean(cursor);
-          while (search && isActive()) {
-            const key = JSON.stringify(cursor);
-            if (seen.has(key)) break;
-            seen.add(key);
-            const response = await bridge.listConversations({ query:'', beforeActivity:cursor?.before_activity || null, beforeId:cursor?.before_id || null });
-            if (!isActive()) return false;
-            const target = response.items.find(item => item.id === conversationId);
-            if (target) {
-              conversations = [...conversations, target];
+        // The receipt identifies a target. Only real list metadata enables the composer.
+        let cursor = null;
+        const seen = new Set();
+        do {
+          const key = JSON.stringify(cursor);
+          if (seen.has(key)) break;
+          seen.add(key);
+          const response = await bridge.listConversations({ query:'', beforeActivity:cursor?.before_activity || null, beforeId:cursor?.before_id || null });
+          if (!current()) return false;
+          const target = response.items.find(item => item.id === conversationId && item.kind === 'client');
+          if (target) {
+            const reference = actorKind === 'client' ? target.booking?.booking_code : target.booking?.booking_id;
+            if (reference && reference !== bookingId) return false;
+            if (!cursor && !query && !listExpanded) {
+              conversations = response.items;
+              conversationCursor = response.next_cursor;
+              find('[data-message-more-conversations]').hidden = !conversationCursor;
+            } else {
+              conversations = [...new Map([...conversations, target].map(item => [item.id, item])).values()];
               listExpanded = true;
-              break;
             }
-            cursor = response.next_cursor;
-            search = Boolean(cursor);
+            return this.select(conversationId);
           }
-        }
-        return this.select(conversationId);
+          cursor = response.next_cursor;
+        } while (cursor);
+        return false;
       },
       select:conversationId => {
         if (!isActive()) return false;
         if (!conversations.some(item => item.id === conversationId)) return false;
+        openRevision += 1;
+        awaitingBooking = false;
         selectedId = conversationId; conversationKind = selectedConversation().kind; messages = []; afterSequence = 0; beforeSequence = null;
         workspace.dataset.mobilePane = 'thread';
         renderConversationList(); renderThreadHeader(); void loadTimeline({ focus:true }); return true;
