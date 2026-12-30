@@ -47,7 +47,7 @@ begin
    insert into public.client_marketing_consents(organization_id,client_account_id,status,source,changed_at)
     values(org,s.client_account_id,case when p_value=1 then 'granted' else 'revoked' end,'client',now())
     on conflict(organization_id,client_account_id) do update set status=excluded.status,source='client',
-       changed_at=now(),changed_by=null,note=null where client_marketing_consents.status<>excluded.status;
+       changed_at=now(),changed_by=null where client_marketing_consents.status<>excluded.status;
  elsif p_action is distinct from 'read' or p_value is not null then raise exception 'invalid_choice';
  end if;
  select c.minutes into minutes_before from public.client_reminder_choices_v235 c

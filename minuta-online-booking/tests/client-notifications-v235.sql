@@ -53,7 +53,14 @@ begin
  assert r->>'marketing'='true' and r->>'minutes'='0';
  assert (select count(*)=1 from public.notification_outbox where booking_id=booking and status='cancelled' and audience='client' and kind='booking_reminder');
  assert (select count(*)=2 from public.notification_outbox where booking_id=booking and status='pending');
+ update public.client_marketing_consents set note='existing evidence' where organization_id=org;
  r:=public.client_notifications_v235('test',ref,'marketing',0);
+ assert (select note='existing evidence' from public.client_marketing_consents where organization_id=org);
+ begin perform public.client_notifications_v235('test',ref,'reminder',10); raise exception 'accepted invalid minutes';
+ exception when raise_exception then assert sqlerrm='invalid_choice'; end;
+ update public.mock_session set session_scope='booking';
+ begin perform public.client_notifications_v235('test',ref,'marketing',1); raise exception 'accepted booking access';
+ exception when raise_exception then assert sqlerrm='account_required'; end;
  assert r->>'marketing'='false' and r->>'minutes'='0';
  assert not has_table_privilege('anon','public.client_reminder_choices_v235','select');
 end $test$;
