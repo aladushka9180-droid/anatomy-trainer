@@ -106,7 +106,9 @@ body.provider-body[data-provider-theme] #newBookingServiceSearch:focus{ outline:
 .new-booking-service-list>button{ display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:65px; padding:8px 3px; border:0; border-top:1px solid var(--ref-l); background:var(--ref-w); color:var(--ref-i); cursor:pointer; text-align:left}
 .new-booking-service-list>button[hidden]{ display:none}
 .new-booking-service-list>button[aria-checked="true"]{ padding-inline:12px; border-radius:11px; background:var(--ref-s)}
-.new-booking-service-list strong,.new-booking-service-list small{ display:block}
+.new-booking-service-list strong,.new-booking-service-list small{ display:block; overflow-wrap:anywhere}
+@media(min-width:761px){[data-provider-theme="sage"] .new-booking-service-list small{ color:color-mix(in srgb,var(--ref-m) 84%,var(--ref-i))}}
+[data-provider-theme="sage"] .new-booking-service-list [aria-checked="true"] small{ color:color-mix(in srgb,var(--ref-m) 74%,var(--ref-i))}
 .new-booking-service-list strong{ font-size:15px; font-weight:550; line-height:1.3}
 .new-booking-service-list small{ margin-top:3px; color:var(--ref-m); font-size:13px}
 .new-booking-service-list i{ width:18px; height:18px; flex:none; border:2px solid var(--ref-a); border-radius:50%}
@@ -199,7 +201,7 @@ body.provider-body[data-provider-theme] .booking-sheet.new-booking-sheet .bookin
   .new-booking-service-search input{ min-height:44px; padding-left:42px; font-size:14px; font-weight:400}
   .new-booking-service-search input::placeholder{ font-weight:400}
   .new-booking-service-list{ display:flex; flex:1; flex-direction:column; min-height:0; max-height:none; overflow-y:auto}
-  .new-booking-service-list>button{ flex:1 0 55px; max-height:82px; min-height:55px; padding:7px 2px; gap:8px}
+  .new-booking-service-list>button{ flex:1 0 55px; max-height:82px; min-height:min-content; padding:7px 2px; gap:8px}
   .new-booking-service-list>button[aria-checked="true"]{ padding-inline:8px}
   .new-booking-service-list strong{ font-size:15px; font-weight:550; line-height:1.22}
   .new-booking-service-list small{ margin-top:3px; font-size:12px}

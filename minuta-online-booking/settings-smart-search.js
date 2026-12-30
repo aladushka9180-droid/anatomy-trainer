@@ -956,11 +956,12 @@
   }
 
   const sectionsSearch = initializeSectionsSearch();
-  // The help workspace owns return focus and scroll on these history entries.
+  // Help and the sections overlay each restore their own focus and scroll.
   window.addEventListener('popstate', event => {
-    if (!window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.(event)) {
-      requestAnimationFrame(() => requestAnimationFrame(restoreSettingsRoute));
-    }
+    if (window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.(event) || event.state?.providerMobileMore) return;
+    requestAnimationFrame(() => {
+      if (!event.providerOverlayReturn) requestAnimationFrame(restoreSettingsRoute);
+    });
   }, true);
   requestAnimationFrame(() => requestAnimationFrame(restoreSettingsRoute));
   window.MinutaSettingsSearch = Object.freeze({

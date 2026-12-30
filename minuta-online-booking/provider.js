@@ -2392,7 +2392,14 @@ function navigationForRole(role) {
   }
   return menus[normalizeProviderRole(role)];
 }
-function viewOrderForRole(role=activeProviderRole()) { return normalizeProviderViewOrder(displayPreferences.view_order_by_role?.[normalizeProviderRole(role)]); }
+function viewOrderForRole(role=activeProviderRole()) {
+  const key = normalizeProviderRole(role);
+  const order = normalizeProviderViewOrder(displayPreferences.view_order_by_role?.[key]);
+  // The original role presets were always displayed in category order.
+  return order.join() === DEFAULT_DISPLAY_PREFERENCES.view_order_by_role[key].join()
+    ? ['bookings','clients','messages','notifications','waitlist','schedule','services','organization','analytics','portfolio','settings']
+    : order;
+}
 function normalizeAnalyticsGoals(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
   const bounded = (candidate, fallback, minimum, maximum) => {
@@ -2412,7 +2419,7 @@ function normalizeAnalyticsGoalsByScope(value = {}) {
 }
 function normalizeDisplayPreferences(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
-  const preferencesVersion = Number(source.preferences_version ?? source.version ?? 8);
+  const preferencesVersion = Number(source.preferences_version ?? source.version ?? 9);
   const storedTheme = String(source.theme || '');
   const storedLayout = String(source.layout || '');
   const storedTextScale = String(source.text_scale || source.textScale || '');
@@ -2574,6 +2581,8 @@ function queueDisplayPreferencesSync(delay = 350) {
   const goalsStatus = $('#reportGoalsSyncStatus');
   const setStatus = (message, goalsMessage = message) => {
     if (status) status.textContent = message;
+    const navigationStatus = $('#providerNavigationStatus');
+    if (navigationStatus) navigationStatus.textContent = message;
     if (goalsStatus && !goalsStatus.hidden) goalsStatus.textContent = goalsMessage;
   };
   if (!displayPreferencesPending) return;
@@ -2635,20 +2644,23 @@ function renderMobileNavigation() {
   if (!nav) return;
   const selected = navigationForRole();
   const activeView = $('#dashboard')?.dataset.activeView || 'bookings';
-  nav.innerHTML = `${selected.map(key => {
-    if (!key) return '<button type="button" disabled aria-label="Загрузка раздела">…</button>';
-    const item = PROVIDER_MOBILE_NAV_ITEMS.find(entry => entry.key === key);
-    const badge = key === 'notifications' ? '<b class="mobile-nav-badge" data-mobile-notification-badge hidden>0</b>' : '';
-    return `<button type="button" data-provider-view="${item.key}">${uiIcon(item.icon)}<span>${item.label}</span>${badge}</button>`;
-  }).join('')}<button type="button" data-provider-view="more">${uiIcon('more')}<span>Разделы</span></button>`;
+  if (nav.children.length !== selected.length + 1
+    || selected.some((key, index) => (nav.children[index].dataset.providerView ?? '') !== key)) {
+    nav.innerHTML = `${selected.map(key => {
+      if (!key) return '<button type="button" disabled aria-label="Загрузка раздела">…</button>';
+      const item = PROVIDER_MOBILE_NAV_ITEMS.find(entry => entry.key === key);
+      const badge = key === 'notifications' ? '<b class="mobile-nav-badge" data-mobile-notification-badge hidden>0</b>' : '';
+      return `<button type="button" data-provider-view="${item.key}">${uiIcon(item.icon)}<span>${item.label}</span>${badge}</button>`;
+    }).join('')}<button type="button" data-provider-view="more">${uiIcon('more')}<span>Разделы</span></button>`;
+  }
   const pending = $('#notificationBadge');
   nav.querySelectorAll('[data-mobile-notification-badge]').forEach(badge => {
     badge.textContent = pending?.textContent || '0';
     badge.hidden = pending?.hidden !== false;
   });
+  const current = providerMobileMoreIsOpen() || !selected.includes(activeView) ? 'more' : activeView;
   nav.querySelectorAll('[data-provider-view]').forEach(button => {
-    const active = button.dataset.providerView === activeView
-      || (button.dataset.providerView === 'more' && (providerMobileMoreIsOpen() || !selected.includes(activeView)));
+    const active = button.dataset.providerView === current;
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -2658,10 +2670,9 @@ function renderMobileNavigation() {
   });
 }
 function applyRoleViewOrder() {
-  const order=viewOrderForRole(),more=$('.mobile-more-grid');
-  if(more)order.forEach(key=>{const button=more.querySelector(`[data-provider-view="${key}"]`);if(button)more.append(button);});
+  groupMobileMoreNavigation(viewOrderForRole());
 }
-function groupMobileMoreNavigation() {
+function groupMobileMoreNavigation(order) {
   const holder = $('.mobile-more-grid');
   if (!holder) return;
   [...holder.querySelectorAll(':scope>.mobile-more-group')].forEach(section => {
@@ -2674,20 +2685,35 @@ function groupMobileMoreNavigation() {
     { title:'Развитие', keys:['analytics','portfolio'], extras:['.mobile-master-profile-link'] },
     { title:'Система', keys:['feedback-inbox','settings'], extras:['.mobile-help-shortcut','[data-open-product-feedback]'] }
   ];
-  groups.forEach(({ title, keys, extras = [] }) => {
-    const nodes = [
-      ...keys.map(key => holder.querySelector(`[data-provider-view="${key}"]`)).filter(Boolean),
-      ...extras.map(selector => holder.querySelector(selector)).filter(Boolean)
-    ];
-    if (!nodes.length) return;
-    const section = document.createElement('section');
-    section.className = 'mobile-more-group';
-    section.hidden = nodes.every(node => node.hidden);
-    const heading = document.createElement('h3');
-    heading.textContent = title;
-    section.append(heading, ...nodes);
-    holder.append(section);
-  });
+  const keys = order || groups.flatMap(group => group.keys).filter(key => key !== 'feedback-inbox');
+  const items = keys.map(key => holder.querySelector(`[data-provider-view="${key}"]`)).filter(Boolean);
+  const feedback = holder.querySelector('[data-provider-view="feedback-inbox"]');
+  const settings = items.findIndex(item => item.dataset.providerView === 'settings');
+  if (feedback) items.splice(settings < 0 ? items.length : settings, 0, feedback);
+  let section;
+  const last = new Map();
+  const append = (group, node) => {
+    if (!node || !group) return;
+    if (section?.firstChild.textContent !== group.title) {
+      section = document.createElement('section');
+      section.className = 'mobile-more-group';
+      const heading = document.createElement('h3');
+      heading.textContent = group.title;
+      section.append(heading);
+      section.hidden = true;
+      last.set(group, section);
+      holder.append(section);
+    }
+    if (!node.hidden) section.hidden = false;
+    section.append(node);
+  };
+  for (const item of items) {
+    if (!item.hidden) append(groups.find(group => group.keys.includes(item.dataset.providerView)), item);
+  }
+  for (const group of groups) {
+    section = last.get(group);
+    for (const selector of group.extras || []) append(group, holder.querySelector(selector));
+  }
 }
 function renderMobileNavigationPreview(selectedKeys = displayPreferences.mobile_nav) {
   const preview = $('#mobileNavigationPreview');
@@ -2767,7 +2793,6 @@ function applyDisplayPreferences() {
   renderProviderAppearanceMenu(colorState);
   renderMobileNavigation();
   applyRoleViewOrder();
-  groupMobileMoreNavigation();
 }
 
 function setProviderColorMode(nextMode) {
@@ -2866,6 +2891,9 @@ function renderDisplayPreferencesForm() {
   $('#showBookingClientLabels').checked = displayPreferences.show_client_labels;
   $('#showBookingNotes').checked = displayPreferences.show_notes;
   $('#iosTransitionsEnabled').checked = displayPreferences.ios_transitions;
+  renderNavigationForm();
+}
+function renderNavigationForm() {
   const roleSelect=$('#providerPreferenceRole');
   const currentRole=activeProviderRole();
   const roleScope=`${organizationController?.getActiveOrganization?.()?.id||''}:${currentRole}`;
@@ -12277,11 +12305,27 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
     scheduleNewBookingClientSuggestions(newBookingNameInput.value);
   });
   newBookingPhoneInput.addEventListener('input', handleNewBookingPhoneInput);
+  const suggestions = $('#newBookingClientSuggestions');
+  let lookupInput;
+  $('#newBookingClientFields').addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || suggestions.hidden || suggestions.dataset.recent) return;
+    if (event.target !== lookupInput && !suggestions.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    hideNewBookingClientSuggestions();
+    lookupInput?.focus();
+    clearTimeout(newBookingClientSuggestionTimer);
+  });
   [newBookingNameInput, newBookingPhoneInput].forEach(input => {
-    input.addEventListener('focus', () => scheduleNewBookingClientSuggestions(input.value));
+    input.addEventListener('focus', () => {
+      lookupInput = input;
+      scheduleNewBookingClientSuggestions(input.value);
+    });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Escape') hideNewBookingClientSuggestions();
-      if (event.key === 'ArrowDown') { const first = $('#newBookingClientSuggestions button'); if (first) { event.preventDefault(); first.focus(); } }
+      if (event.key === 'ArrowDown' && !suggestions.hidden) {
+        const first = suggestions.querySelector('button');
+        if (first) { event.preventDefault(); first.focus(); }
+      }
     });
     input.addEventListener('blur', () => setTimeout(() => {
       if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput
@@ -12291,7 +12335,10 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
   $('#newBookingClientSuggestions').addEventListener('pointerdown', event => event.preventDefault());
   $('#newBookingClientSuggestions').addEventListener('click', event => {
     const button = event.target.closest('[data-new-booking-client]');
-    if (button) selectNewBookingClient(button.dataset.newBookingClient);
+    if (!button) return;
+    const keyboard = !event.detail && !suggestions.dataset.recent;
+    selectNewBookingClient(button.dataset.newBookingClient);
+    if (keyboard) $('#newBookingSelectedClient button')?.focus();
   });
   globalThis.providerDayRuntime?.prepare($('#newBookingForm'),preset.dayException);
   setNewBookingMode(newBookingMode);
@@ -12844,6 +12891,10 @@ async function createNewBooking(event) {
 		? 'Параметры изменились после предыдущей попытки. Проверьте журнал и откройте новую форму.'
 	  : block && reason.includes('block_schedule_changed')
 		? 'Расписание изменяется в другой вкладке. Обновите журнал и повторите попытку.'
+      : !block && error.code === 'P0001' && reason === 'booking_performer_unavailable'
+        ? 'Специалист сейчас недоступен для записи.'
+      : !block && error.code === '23P01' && reason === 'booking_outside_active_shift'
+        ? 'Это время вне смены или попадает на перерыв. Выберите другое время.'
 	  : reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict')
 	  ? (reason.includes('booking_buffer_conflict') ? 'Это время попадает в перерыв до или после другой записи. Выберите другое.' : 'Это время уже занято. Выберите другое.')
 	  : reason.includes('repeat_source_changed')
@@ -18883,7 +18934,7 @@ document.addEventListener('keydown', event => {
     if (next) activateClientProfileJump(next.dataset.clientProfileJump, { scroll:false });
     return;
   }
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || $('#newBookingServiceDialog')?.open) return;
   if ($('#portfolioActionDialog')?.open) { event.preventDefault(); closePortfolioActions(); }
   else if ($('#portfolioCameraDialog')?.open) { event.preventDefault(); window.MinutaPortfolioCamera?.close?.(); }
   else if ($('#portfolioPhotoSourceDialog')?.open) { event.preventDefault(); closePortfolioPhotoSource(); }
@@ -20296,12 +20347,42 @@ const handleProviderSystemColorChange = () => {
 };
 if (typeof providerColorSchemeQuery.addEventListener === 'function') providerColorSchemeQuery.addEventListener('change', handleProviderSystemColorChange);
 else providerColorSchemeQuery.addListener?.(handleProviderSystemColorChange);
+function saveNavigationPreferences(reorder = false) {
+  const role = editedProviderRole();
+  const slots = $$('[data-mobile-nav-slot]').map(select => select.value);
+  const mobile = { ...displayPreferences.mobile_nav_by_role, [role]:slots };
+  const order = { ...displayPreferences.view_order_by_role };
+  if (reorder) {
+    const rows = $$('#providerRoleViewOrder [data-role-view-order]');
+    order[role] = mergeVisibleRoleViewOrder(viewOrderForRole(role), slots, rows.map(row => row.dataset.roleViewOrder));
+    rows.forEach((row, i) => {
+      row.querySelector('[data-move-role-view=up]').disabled = i === 0;
+      row.querySelector('[data-move-role-view=down]').disabled = i === rows.length - 1;
+    });
+  }
+  displayPreferences = { ...displayPreferences, mobile_nav:mobile[activeProviderRole()], mobile_nav_by_role:mobile, view_order_by_role:order };
+  displayPreferencesUpdatedAt = Math.max(Date.now(), displayPreferencesUpdatedAt + 1);
+  displayPreferencesPending = true;
+  persistLocalDisplayPreferences();
+  if (role === activeProviderRole()) {
+    if (!reorder) renderMobileNavigation();
+    applyRoleViewOrder();
+  }
+  if (!reorder) renderNavigationForm();
+  queueDisplayPreferencesSync();
+}
 function handleDisplayPreferencesClick(event) {
   const move = event.target.closest('[data-move-role-view]');
   if (move) {
     const row=move.closest('[data-role-view-order]');
     const sibling=move.dataset.moveRoleView==='up'?row?.previousElementSibling:row?.nextElementSibling;
-    if(row&&sibling){if(move.dataset.moveRoleView==='up')row.parentElement.insertBefore(row,sibling);else row.parentElement.insertBefore(sibling,row);saveDisplayPreferences();}
+    if (row && sibling) {
+      const direction = move.dataset.moveRoleView;
+      if (direction === 'up') sibling.before(row);
+      else sibling.after(row);
+      saveNavigationPreferences(true);
+      (move.disabled ? row.querySelector('button:enabled') : move)?.focus({ preventScroll:true });
+    }
     return;
   }
   const button = event.target.closest('[data-provider-theme-filter]');
@@ -20309,7 +20390,11 @@ function handleDisplayPreferencesClick(event) {
   applyProviderThemeFilter(button.dataset.providerThemeFilter, { focus:true });
 }
 function handleDisplayPreferencesChange(event) {
-  if(event.target.id==='providerPreferenceRole'){renderDisplayPreferencesForm();return;}
+  if (event.target.id === 'providerPreferenceRole') { renderNavigationForm(); return; }
+  if (event.target.matches('[data-mobile-nav-slot]')) {
+    saveNavigationPreferences();
+    return;
+  }
   if(event.target.matches('input[name="providerTheme"]')) {
     const selectedTheme = window.MinutaThemeCatalog.theme(event.target.value);
     displayPreferences = normalizeDisplayPreferences({ ...displayPreferences, color_mode:selectedTheme.palette.dark ? 'dark' : 'light' });
@@ -20705,13 +20790,17 @@ if (typeof providerSectionMobileQuery.addEventListener === 'function') providerS
 else providerSectionMobileQuery.addListener?.(handleProviderMobileMoreBreakpoint);
 window.addEventListener('popstate', event => {
   if (!currentUser || $('#dashboard').hidden) return;
-  if (window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.()) return;
+  if (window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.()) {
+    event.providerOverlayReturn = true;
+    return;
+  }
   if (event.state?.providerMobileMore === true && providerSectionMobileQuery.matches) {
     openProviderMobileMore({ historyMode:'none', returnView:event.state.providerMobileMoreReturnView });
     return;
   }
-  const closedMobileMore = closeProviderMobileMore({ restoreFocus:false });
+  const closedMobileMore = closeProviderMobileMore({ restoreFocus:true });
   const preserveMobileMoreScroll = closedMobileMore || providerMobileMoreHistoryDismissed;
+  if (preserveMobileMoreScroll) event.providerOverlayReturn = true;
   providerMobileMoreHistoryDismissed = false;
   const nextFilter = restoreScheduleFilter();
   currentFilter = nextFilter;

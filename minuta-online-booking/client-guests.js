@@ -16,6 +16,14 @@
   // Use the same list order and visible booking data in history and the picker.
   // The label must never become the guest's name in a booking request.
   function guestLabels(guests) {
+    const ids=new Set();
+    if(!Array.isArray(guests))throw Error('guest_read_failed');
+    for(const guest of guests){
+      if(typeof guest?.id!=='string'||!guest.id.trim()||ids.has(guest.id)||
+         typeof guest.name!=='string'||!guest.name.trim()||!Array.isArray(guest.bookings)||
+         guest.bookings.some(b=>!b?.booking_date||!b.booking_time||!b.status))throw Error('guest_read_failed');
+      ids.add(guest.id);
+    }
     const counts=new Map(),seen=new Map();
     const key=guest=>guest.name.trim().toLocaleLowerCase('ru');
     for(const guest of guests)counts.set(key(guest),(counts.get(key(guest))||0)+1);
@@ -40,7 +48,7 @@
     const selectLabel=node('label','Гость'),nameLabel=node('label','Имя гостя');selectLabel.append(select);nameLabel.append(name);
     const status=node('p','',{role:'status'});group.append(toggleLabel,selectLabel,nameLabel,status);container.append(group);
     let phone='',known=false,epoch=0,available=true,newId='',scope='',disposed=false;
-    const key=()=>{const c=getScope();return c?.organizationId&&c?.userId?JSON.stringify([c.organizationId,c.userId,c.generation]):'';};
+    const key=()=>{const c=getScope();return c?.organizationId&&c?.userId?JSON.stringify([c.organizationId,c.userId,c.generation,c.role]):'';};
     const option=(value,title)=>{const o=node('option',title);o.value=value;return o;};
     const clear=()=>{epoch++;scope=key();available=true;newId='';toggle.checked=false;select.replaceChildren(option('new','Новый гость'));name.value='';name.readOnly=false;name.disabled=true;select.disabled=true;name.required=false;status.textContent='История гостя хранится отдельно. Контакт и оплата остаются у заказчика.';};
     async function load() {
@@ -48,23 +56,29 @@
       const current=++epoch,snapshot=key();scope=snapshot;available=false;select.disabled=true;name.disabled=true;
       if (!/^7\d{10}$/.test(phone)||!snapshot) {status.textContent='Сначала укажите полный телефон контактного клиента.';return;}
       newId=crypto.randomUUID();select.replaceChildren(option('new','Новый гость'));name.value='';name.readOnly=false;
+      const currentScope=()=>{
+        if(disposed||current!==epoch)return false;
+        if(key()===snapshot)return true;
+        status.textContent='Доступ изменился. Откройте запись заново.';
+        return false;
+      };
       if (known) {
         status.textContent='Загружаем гостей…';
         try {
           const result=await db.rpc('get_minuta_client_guests_v207',{p_organization:getScope().organizationId,p_phone:phone});
-          if(disposed||current!==epoch||key()!==snapshot)return;
+          if(!currentScope())return;
           if(result.error||result.data?.organization_id!==getScope().organizationId)throw Error('guest_read_failed');
-          const guests=result.data.guests||[], labels=guestLabels(guests);
+          const guests=result.data.guests, labels=guestLabels(guests);
           for(const [index,guest] of guests.entries()) {
             const o=option(guest.id,labels[index]);o.dataset.guestName=guest.name;select.append(o);
           }
-        } catch {if(current===epoch&&key()===snapshot)status.textContent='Гости не загрузились. Выключите и снова включите выбор гостя, чтобы повторить.';return;}
+        } catch {if(currentScope())status.textContent='Гости не загрузились. Выключите и снова включите выбор гостя, чтобы повторить.';return;}
       }
       if(disposed||current!==epoch||key()!==snapshot)return;
       available=true;select.disabled=false;name.disabled=false;name.required=true;
       status.textContent='История гостя хранится отдельно. Контакт и оплата остаются у заказчика.';
     }
-    toggle.addEventListener('change',async()=>{if(toggle.checked)await load();else clear();onChange();});
+    toggle.addEventListener('change',async()=>{if(toggle.checked)await load();else clear();if(!disposed&&scope===key())onChange();});
     select.addEventListener('change',()=>{
       if(select.value==='new'){newId=crypto.randomUUID();name.value='';name.readOnly=false;}
       else {name.value=select.selectedOptions[0]?.dataset.guestName||'';name.readOnly=true;}
@@ -94,8 +108,8 @@
 
   function history(container,groups) {
     const doc=container.ownerDocument;container.replaceChildren();
-    const labels=guestLabels(groups||[]);
-    for(const [index,guest] of (groups||[]).entries()) {
+    const labels=guestLabels(groups);
+    for(const [index,guest] of groups.entries()) {
       const section=doc.createElement('details'),heading=doc.createElement('summary');heading.textContent=labels[index];section.append(heading);
       const list=doc.createElement('ul');for(const booking of guest.bookings||[]){const item=doc.createElement('li');item.textContent=`${booking.booking_date} · ${String(booking.booking_time).slice(0,5)} · ${booking.status==='cancelled'?'Отменена':'Запись'}`;list.append(item);}
       section.append(list);container.append(section);

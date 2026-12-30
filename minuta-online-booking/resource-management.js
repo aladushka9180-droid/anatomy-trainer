@@ -373,7 +373,7 @@
         const sheet = document.createElement('link');
         sheet.id = 'resourceSoftMinimalismStyles';
         sheet.rel = 'stylesheet';
-        sheet.href = 'resources-soft-minimalism.css?v=1';
+        sheet.href = 'resources-soft-minimalism.css?v=1204';
         document.head.append(sheet);
       }
       const head = panel.querySelector('.panel-head');
