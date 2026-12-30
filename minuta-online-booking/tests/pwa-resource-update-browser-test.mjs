@@ -199,7 +199,7 @@ function providerStatusThemeRequests(release) {
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
     {"file": "code-scanner.js", "request": "code-scanner.js?v=1203", "bytes": 8245, "sha256": "8b03dbb01852c523ef3d4b75483988098e57a89db1150d45ea7f0deb72eec3c4"},
-    {"file": "statistics-audit-provider.js", "request": "statistics-audit-provider.js?v=1203", "bytes": 76608, "sha256": "7c015aedb3451112ed12695abc338393558ed7407d9bebc5775bf443c0c2047a"},
+    {"file": "statistics-audit-provider.js", "request": "statistics-audit-provider.js?v=1203", "bytes": 77085, "sha256": "32f4d278cbde7194b405a9c5bcd51a3f5bdbfc1bfa03784c37c85c59480e5548"},
     {"file": "statistics-audit-ui.css", "request": "statistics-audit-ui.css?v=1203", "bytes": 43057, "sha256": "7d98111e2fff5c1530c625b5ba56f2bda36e669684486022749db20edeaef263"},
     {"file": "report-export-provider.js", "request": "report-export-provider.js?v=1203", "bytes": 26894, "sha256": "aef5e5fdec494877ba61a367a4db5b5d0dba5bb2657b7a8e8a68379cb6110e91"},
 
