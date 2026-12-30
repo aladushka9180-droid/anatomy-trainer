@@ -222,14 +222,14 @@ function providerStatusThemeRequests(release) {
       {
         "file": "client-profile-card.js",
         "request": "client-profile-card.js?v=1206",
-        "bytes": 29104,
-        "sha256": "e6aaf95a35bc55c66620b5428e3f626857d7f70d5f9c8b31d073d51dabb9e630"
+        "bytes": 31162,
+        "sha256": "ae6b6aa912beb4730c646e040decee9d11920e74d48601adee9798623f08d5cb"
       },
       {
         "file": "client-profile-card.css",
         "request": "client-profile-card.css?v=1206",
-        "bytes": 49800,
-        "sha256": "fc5d9943040ba8c869ce1bcfe5fb5c2609ffc4cc1666c0c951c9c9b50b44e60a"
+        "bytes": 50087,
+        "sha256": "eabd6c86f33d9d53d59bd824f406e91e5098a7797fc08fb8df0583d3f0dfbd71"
       },
       {
         "file": "client-directory-soft.js",

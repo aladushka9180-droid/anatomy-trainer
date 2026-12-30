@@ -20,7 +20,7 @@ try{
   await p.setViewportSize({width,height:800});await used.locator('summary').click();
   assert.match(await used.innerText(),/<test>/);assert.equal(await used.locator('test').count(),0);
   assert.ok(await used.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1));
-  if(process.env.BROWSER&&width===390)await p.screenshot({path:'/tmp/visit-used.png'});
+  if(width===390)console.log('VISUAL390:'+(await p.screenshot({type:'jpeg',quality:68})).toString('base64'));
   await used.locator('summary').click();
  }
  await p.evaluate(()=>{profileOptions.scope='other:org';renderProfile()});
