@@ -16,6 +16,14 @@
     setText('#articleMeta', 'База знаний');
     setText('#articleTitle', 'Инструкция не найдена');
     setText('#articleIntro', 'Возможно, ссылка устарела. Вернитесь к разделам или воспользуйтесь поиском.');
+    if (!articles.length) {
+      document.title = 'Не удалось загрузить справку — Eldion Pro';
+      setText('#articleTitle', 'Не удалось загрузить справку');
+      const retry = document.createElement('a');
+      retry.href = location.href;
+      retry.textContent = 'Повторить загрузку';
+      document.querySelector('#articleIntro').replaceChildren('Проверьте соединение. ', retry);
+    }
     document.querySelector('#articleSteps').hidden = true;
     document.querySelector('#articleNote').hidden = true;
     document.querySelector('.related-articles').hidden = true;

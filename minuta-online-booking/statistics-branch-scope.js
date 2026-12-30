@@ -18,9 +18,10 @@
    if(!backendAccepted)throw new Error('branch_backend_not_accepted');
    const c=snapshot(range),key=cacheKey(source,c);
    if(cursor&&cursor.clientScope!==key)throw new Error('stale_branch_cursor');
-   records.set(key,{status:'loading',scope:c,data:null});
+   const pending={status:'loading',scope:c,data:null};
+   records.set(key,pending);
    let response;try{response=await rpc('get_minuta_statistics_branch_candidate',{p_organization:c.organizationId,p_start:c.start,p_end:c.end,p_performer:c.performerId,p_location:c.locationId,p_source:source,p_limit:limit,p_cursor:cursor?.server||null})}catch(error){response={error}}
-   if(!current(c))throw new Error('stale_branch_reply');
+   if(!current(c)||(source==='bookings'&&records.get(key)!==pending))throw new Error('stale_branch_reply');
    if(response?.error){records.set(key,{status:'error',scope:c,data:null,error:response.error});throw response.error}
    if(!envelopeValid(response?.data,source,c)){records.set(key,{status:'error',scope:c,data:null});throw new Error('branch_echo_mismatch')}
    const value=response.data;

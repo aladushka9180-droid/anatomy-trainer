@@ -4512,7 +4512,12 @@ async function loadReportScopedBookings(range, performerId) {
   const generation = sessionGeneration;
   const organizationId = reportOrganizationId();
   const key = reportSessionKey(organizationId, range.start, range.end, performerId);
-  if (!organizationId || reportScopedBookingsState.key === key && ['loading','ready'].includes(reportScopedBookingsState.status)) return;
+  if (!organizationId) return;
+  if (reportScopedBookingsState.key === key) {
+    const { status, offline } = reportScopedBookingsState;
+    // Rendering the employee filter after a failure must not start another read.
+    if (status === 'loading' || status === 'ready' || (status === 'failed' && !(offline && navigator.onLine))) return;
+  }
   if (bookingUsesDemoData() && reportDemoBaseReady) {
     const applied = applyReportDemoLiveRows(reportRange(), range);
     if (applied.result) {
@@ -4544,7 +4549,8 @@ async function loadReportScopedBookings(range, performerId) {
     }
     return;
   }
-  reportScopedBookingsState = { key, status:'loading', rows:[] };
+  const request = reportScopedBookingsState = { key, status:'loading', rows:[] };
+  const stillCurrent = () => sessionIsCurrent(userId, generation) && reportScopedBookingsState === request && request.key === key;
   document.body.classList.add('report-scope-loading');
   const select = $('#reportPerformerFilter');
   const exportButton = $('#exportBookings');
@@ -4555,10 +4561,14 @@ async function loadReportScopedBookings(range, performerId) {
   const maxRows = 100000;
   let error = navigator.onLine ? null : new Error('offline');
   let rpcName = 'get_minuta_staff_report_bookings_v97';
+  const readPage = async params => {
+    try { return await db.rpc(rpcName, params); }
+    catch (cause) { return { error:cause || new Error('report_read_failed') }; }
+  };
   const windows = error ? [] : reportQueryWindows(range);
   for (const queryWindow of windows) {
     for (let offset = 0; offset <= maxRows; offset += pageSize) {
-      let response = await db.rpc(rpcName, {
+      let response = await readPage({
         p_organization:organizationId,
         p_start:queryWindow.start,
         p_end:queryWindow.end,
@@ -4566,13 +4576,15 @@ async function loadReportScopedBookings(range, performerId) {
         p_limit:pageSize,
         p_offset:offset
       });
+      if (!stillCurrent()) return;
       const missingRpc = candidate => candidate?.error && (candidate.error.code === 'PGRST202' || /could not find.*get_minuta_staff_report_bookings|function .* does not exist/i.test(candidate.error.message || ''));
       if (offset === 0 && missingRpc(response)) {
         rpcName = 'get_minuta_staff_report_bookings';
-        response = await db.rpc(rpcName, { p_organization:organizationId, p_start:queryWindow.start, p_end:queryWindow.end, p_performer:performerId === 'all' ? null : performerId, p_limit:pageSize, p_offset:offset });
-        if (missingRpc(response)) response = await db.rpc(rpcName, { p_organization:organizationId, p_start:queryWindow.start, p_end:queryWindow.end, p_performer:performerId === 'all' ? null : performerId });
+        response = await readPage({ p_organization:organizationId, p_start:queryWindow.start, p_end:queryWindow.end, p_performer:performerId === 'all' ? null : performerId, p_limit:pageSize, p_offset:offset });
+        if (!stillCurrent()) return;
+        if (missingRpc(response)) response = await readPage({ p_organization:organizationId, p_start:queryWindow.start, p_end:queryWindow.end, p_performer:performerId === 'all' ? null : performerId });
       }
-      if (!sessionIsCurrent(userId, generation) || reportScopedBookingsState.key !== key) return;
+      if (!stillCurrent()) return;
       const data = response.data;
       error = response.error;
       if (error) break;
@@ -4582,13 +4594,13 @@ async function loadReportScopedBookings(range, performerId) {
     }
     if (error) break;
   }
-  if (!sessionIsCurrent(userId, generation) || reportScopedBookingsState.key !== key) return;
+  if (!stillCurrent()) return;
   if (bookingUsesDemoData()) {
     if (!error) reportDemoBaseRows = mergeReportDemoRows(rows);
     reportDemoBaseReady = !error;
     const applied = applyReportDemoLiveRows(reportRange(), range);
-    reportScopedBookingsState = applied.result ? { key, status:'ready', rows:applied.rows } : { key, status:error ? 'failed' : 'ready', rows };
-  } else if (error) reportScopedBookingsState = { key, status:'failed', rows:[] };
+    reportScopedBookingsState = applied.result ? { key, status:'ready', rows:applied.rows } : { key, status:error ? 'failed' : 'ready', rows, offline:!navigator.onLine };
+  } else if (error) reportScopedBookingsState = { key, status:'failed', rows:[], offline:!navigator.onLine };
   else reportScopedBookingsState = { key, status:'ready', rows, receivedAt:new Date().toISOString() };
   document.body.classList.remove('report-scope-loading');
   if (select) select.disabled = false;
@@ -4605,6 +4617,7 @@ async function loadReportScopedBookings(range, performerId) {
 function retryReportScopedBookings() {
   if (reportScopedBookingsState.status !== 'failed') return;
   if (!navigator.onLine) { notify('Нет подключения. Проверьте сеть и повторите загрузку.'); return; }
+  reportScopedBookingsState = { key:'', status:'idle', rows:[] };
   const range = reportRange();
   const previous = previousReportRange(range);
   void loadReportScopedBookings({ start:previous?.start || range.start, end:reportForecastEnd(range) }, reportPerformerFilter);
@@ -5493,6 +5506,8 @@ function renderAnalytics() {
   const loadState = $('#reportLoadState');
   const scopedStatus = reportUsesScopedBookings() ? reportScopedBookingsState.status
     : outcomesIncomplete || sessionItemsIncomplete || bookingsSnapshotFromCache ? 'partial' : 'ready';
+  const exportControl = $('#exportBookings');
+  if (exportControl) exportControl.disabled = scopedStatus !== 'ready';
   if (analyticsPanel) {
     analyticsPanel.dataset.reportLoadState = scopedStatus;
     analyticsPanel.setAttribute('aria-busy', String(scopedStatus === 'loading'));

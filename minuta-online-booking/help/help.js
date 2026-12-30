@@ -20,6 +20,24 @@
     // The audience switch remains usable when storage is unavailable.
   }
 
+  if (!articles.length || !categories.length) {
+    const retry = document.createElement('a');
+    retry.href = location.href;
+    retry.textContent = 'Загрузить справку ещё раз';
+    const message = document.querySelector('#helpIntroCopy');
+    message.textContent = 'Не удалось загрузить инструкции. ';
+    message.append(retry);
+    document.querySelectorAll('.audience-switch, #helpSearch, .quick-start, #sections, #popularGuides').forEach(el => { el.hidden = true; });
+    document.querySelector('#popularGuides')?.closest('section')?.setAttribute('hidden', '');
+    if (audience === 'client') {
+      for (const link of [productLink, footerProductLink]) {
+        link.href = navigate('../index.html');
+        (link.querySelector('span') || link).textContent = 'К онлайн-записи';
+      }
+    }
+    return;
+  }
+
   function articleUrl(article) {
     return navigate(`article.html?slug=${encodeURIComponent(article.slug)}`);
   }
@@ -145,7 +163,7 @@
       [/отмен|перен[ео]|поменять время/, 'reschedule'],
       [/не приш.*(?:уведом|напомин)|нет (?:уведом|напомин)/, 'client-reminder'],
       [/нет времени/, 'join-booking-waitlist'],
-      [/нет (?:свободн.*)?(?:мест|окон)|все занято|нет дат/, 'client-no-slots'],
+      [/нет (?:свободн.*)?(?:мест|окон|окошек)|все занято|нет дат/, 'client-no-slots'],
       [/где (?:моя |мои )?(?:запис|визит)|мои записи|найти запись/, 'find-booking'],
       [/посмотреть свободн|когда (?:можно|есть)/, 'client-free-time'],
       [/написать мастеру|связаться с мастером/, 'contact-specialist'],
@@ -168,7 +186,7 @@
       [/клиент.*передумал|отмен.*(?:запис|визит|сери)|удалить запись/, 'confirm-or-delete-booking'],
       [/где (?:мне )?(?:взять|найти|скопировать) ссылку(?: на (?:онлайн[- ]?)?запись)?[?!.]*$|ссылка для записи/, 'booking-widget'],
       [/^(?:как начать|с чего начать)(?: работу)?[?!.]*$/, 'first-booking'],
-      [/не вид.*(?:услуг|врем|окн|мастер)|нет свободн.*(?:врем|окн|окон)|услуг.*не вид/, 'booking-visibility-diagnostics'],
+      [/не вид.*(?:услуг|врем|окн|мастер)|нет (?:свободн.*(?:врем|окн|окон|окошек)|окошек)|услуг.*не вид/, 'booking-visibility-diagnostics'],
       [/перв.*(?:клиент|запис)/, 'first-booking'],
       [/мои записи|личн.*распис|мое расписание/, 'personal-calendar'],
       [/написать клиент|ответить клиент/, 'message-booking'],
@@ -349,7 +367,7 @@
     if (event.key === 'Escape') {
       input.value = '';
       renderSearch();
-      input.blur();
+      event.preventDefault();
     }
   });
   document.addEventListener('keydown', event => {
@@ -381,4 +399,22 @@
   });
 
   applyAudience(audience);
+
+  // Keep the submitted search on this history entry only, never in a URL.
+  if (window === window.top && input) {
+    results?.addEventListener('click', event => {
+      if (!event.target.closest('a') || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      history.replaceState({ ...history.state, helpReturn: { audience, value: input.value } }, '');
+    });
+    window.addEventListener('pageshow', () => {
+      const saved = history.state?.helpReturn;
+      if (!saved) return;
+      const { helpReturn, ...state } = history.state;
+      history.replaceState(state, '');
+      if (saved.audience !== audience || typeof saved.value !== 'string') return;
+      input.value = saved.value;
+      input.focus({ preventScroll:true });
+      renderSearch();
+    });
+  }
 }());

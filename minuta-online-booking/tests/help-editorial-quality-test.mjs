@@ -10,8 +10,17 @@ const article = slug => articles.find(item => item.slug === slug);
 assert.equal(articles.length, 110);
 assert.equal(new Set(articles.map(item => item.slug)).size, 110);
 assert.equal(help.window.MINUTA_HELP_CATEGORIES.length, 16);
-assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 52);
-assert.equal(articles.filter(item => item.updatedAt === '27 декабря 2026').length, 37);
+assert.equal(articles.filter(item => item.updatedAt === '26 декабря 2026').length, 49);
+assert.equal(articles.filter(item => item.updatedAt === '27 декабря 2026').length, 34);
+assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '29 декабря 2026'), item => item.slug).sort(),
+  ['add-service', 'book-online', 'create-recurring-booking-series', 'find-booking', 'first-booking', 'test-exchange', 'yookassa-refund']);
+assert.match(article('yookassa-refund').prerequisites[0], /владельца или администратора.*включённый приём оплаты.*от 1 ₽.*обрабатывается/);
+assert.match(article('test-exchange').steps[3].text, /Шагах стенда.*Журнал ошибок.*Последние события.*если.*выбранного соединения/);
+assert.match(article('book-online').steps[3].text, /Заявка отправлена.*подтверждения ещё нет.*Запись подтверждена/);
+assert.match(article('add-service').steps[1].text, /Своя услуга/);
+assert.match(article('add-service').steps[2].text, /Фиксированная.*За минуту/);
+assert.match(article('first-booking').steps[1].text, /Применить часы.*Сохранить/);
+assert.match(article('create-recurring-booking-series').steps[3].text, /перенесите его в плане/);
 const revised = articles.filter(item => item.updatedAt === '6 октября 2026');
 assert.equal(revised.length, 2, 'Unchanged instructions retain their 6 October editorial date');
 assert.deepEqual(Array.from(articles.filter(item => item.updatedAt === '8 октября 2026'), item => item.slug).sort(),

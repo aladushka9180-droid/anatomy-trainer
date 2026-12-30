@@ -23,6 +23,14 @@
     document.title = 'Раздел не найден — Eldion Pro';
     setText('#categoryTitle', 'Раздел не найден');
     setText('#categoryDescription', 'Возможно, ссылка устарела. Вернитесь к списку разделов базы знаний.');
+    if (!categories.length) {
+      document.title = 'Не удалось загрузить справку — Eldion Pro';
+      setText('#categoryTitle', 'Не удалось загрузить справку');
+      const retry = document.createElement('a');
+      retry.href = location.href;
+      retry.textContent = 'Повторить загрузку';
+      document.querySelector('#categoryDescription').replaceChildren('Проверьте соединение. ', retry);
+    }
     document.querySelector('.category-articles')?.setAttribute('hidden', '');
     document.querySelector('#categoryIcon')?.setAttribute('hidden', '');
     return;
