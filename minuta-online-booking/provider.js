@@ -1957,14 +1957,14 @@ function renderDayFocus() {
     open.removeAttribute('data-open-booking');
     return;
   }
-  const today = businessTodayIso();
+  const today = businessTodayIso(now,next.item);
   const tomorrowDate = parseLocalIsoDate(today);
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
   const dateLabel = next.item.booking_date === today
     ? 'Сегодня'
     : next.item.booking_date === localIsoDate(tomorrowDate)
       ? 'Завтра'
-      : next.start.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day:'numeric', month:'long' });
+      : next.start.toLocaleDateString('ru-RU', { timeZone:visitZone(next.item), day:'numeric', month:'long' });
   label.textContent = next.start <= now ? 'Сейчас идёт' : 'Ближайшая запись';
   title.textContent = `${String(next.item.booking_time || '').slice(0, 5)} · ${next.item.client_name || 'Клиент'}`;
   details.textContent = `${dateLabel} · ${serviceName(next.item.services?.name || 'Услуга')}`;
@@ -2009,23 +2009,37 @@ function localIsoDate(date) {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
-function businessTodayIso(date = new Date()) {
-  const formatter = businessTodayIso.formatter ??= new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Samara', year: 'numeric', month: '2-digit', day: '2-digit'
-  });
-  const parts = formatter.formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
+// Bind after controller startup. Legacy personal calendars have no location.
+var visitOrganization;
+function visitZone(item) {
+  const org=visitOrganization?.();
+  const locations=org?.locations || [];
+  const location=item?.location_id
+    ? locations.find(row=>row.id===item.location_id && (!item.organization_id||org.id===item.organization_id))
+    : locations.find(row=>row.is_primary) || (locations.length===1 ? locations[0] : null);
+  const zone=item?.location_timezone || item?.locations?.timezone || location?.timezone;
+  if(zone) {
+    try { visitFormat(zone); return zone; } catch { /* stale offline location */ }
+  }
+  return 'Europe/Samara';
+}
+function visitFormat(zone) {
+  const formats=visitFormat.cache ??= new Map();
+  if(!formats.has(zone)) formats.set(zone,new Intl.DateTimeFormat('en-CA',{
+    timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+  }));
+  return formats.get(zone);
+}
+function visitWall(date,zone) {
+  const p=Object.fromEntries(visitFormat(zone).formatToParts(date).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second;
+}
+function businessTodayIso(date = new Date(),item) {
+  return visitWall(date,visitZone(item)).slice(0,10);
 }
 function businessClock(date = new Date()) {
-  const formatter = businessClock.formatter ??= new Intl.DateTimeFormat('en-GB', {
-    timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
-  });
-  const parts = formatter.formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  const hour = String(values.hour || '00').padStart(2, '0');
-  const minute = String(values.minute || '00').padStart(2, '0');
-  return { minutes:(Number(hour) * 60) + Number(minute), label:`${hour}:${minute}` };
+  const label=visitWall(date,visitZone()).slice(11,16);
+  return { minutes:Number(label.slice(0,2))*60+Number(label.slice(3)),label };
 }
 function scheduleNowMarkerMarkup(date, start, end, hourHeight, className) {
   if (date !== businessTodayIso()) return '';
@@ -2052,15 +2066,17 @@ function updateScheduleNowMarkers(now = new Date()) {
 function renderTopbarDateTime() {
   const now = new Date();
   if (businessTodayIso(now) !== renderedBusinessToday) refreshBusinessDay();
+  const zone=visitZone();
+  if(renderTopbarDateTime.zone!==zone){renderTopbarDateTime.zone=zone;renderTopbarDateTime.date=renderTopbarDateTime.time=null;}
   const dateLabel = $('#todayLabel');
   const timeLabel = $('#currentTimeLabel');
   if (dateLabel) {
-    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', weekday:'long', day:'numeric', month:'long' });
+    const format = renderTopbarDateTime.date ??= new Intl.DateTimeFormat('ru-RU', { timeZone:zone, weekday:'long', day:'numeric', month:'long' });
     const text = format.format(now);
     if (dateLabel.textContent !== text) dateLabel.textContent = text;
   }
   if (timeLabel) {
-    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+    const format = renderTopbarDateTime.time ??= new Intl.DateTimeFormat('ru-RU', { timeZone:zone, hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
     // Keep the text node so the dashboard's childList observer only reacts to structural changes.
     const text = format.format(now);
     if (timeLabel.firstChild?.nodeType === 3 && !timeLabel.firstChild.nextSibling) timeLabel.firstChild.data = text;
@@ -3216,13 +3232,7 @@ function bookingNotePresenceMarkup(note, className = 'booking-note-presence') {
 function bookingColorStorageKey(userId = currentUser?.id) { return `massage-booking-colors-v1:${userId || 'anonymous'}`; }
 function bookingColorPendingStorageKey(userId = currentUser?.id) { return `massage-booking-colors-pending-v1:${userId || 'anonymous'}`; }
 function validBookingColor(value) { return BOOKING_COLOR_KEYS.includes(String(value)) ? String(value) : BOOKING_COLOR_DEFAULT; }
-function businessMomentIso(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'
-  }).formatToParts(date);
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${businessTodayIso(date)}T${values.hour}:${values.minute}:${values.second}`;
-}
+function businessMomentIso(date = new Date()) { return visitWall(date,visitZone()); }
 function automaticBreakColorOverrideKey(dateIso, startTime, endTime, fingerprint = '') {
   return `${dateIso}|${String(startTime).slice(0, 5)}|${String(endTime).slice(0, 5)}|${fingerprint}`;
 }
@@ -3690,8 +3700,7 @@ function completedOutcomeDraft(item, completionSource = 'auto') {
   return record;
 }
 function bookingSessionEnd(item) {
-  const time = String(item.booking_time || '00:00').slice(0, 5);
-  const start = new Date(`${item.booking_date}T${time}:00+04:00`);
+  const start = bookingStart(item);
   const duration = Number(item.duration_minutes || item.services?.duration_minutes || 60);
   return new Date(start.getTime() + duration * 60000);
 }
@@ -6242,13 +6251,24 @@ function renderAutomaticNotifications() {
 async function retryAutomaticNotification(id, button) {
   if(!requireWrites())return;if(!notificationOutboxRemoteAvailable||!currentUser||button.disabled)return;const t=notificationOutbox.find((t=>t.id===id));if(!t||t.status!=='failed'||String(t.last_error_code||'').includes('delivery_unknown'))return;const i=currentUser.id,n=sessionGeneration;const e=organizationController?.getActiveOrganization?.()?.id;const r=retryAutomaticNotification.pending??=new Set;if(r.has(id))return;r.add(id);button.disabled=true;button.textContent='Ставим в очередь…';let o;try{o=await db.rpc('retry_notification_outbox',{p_outbox:id})}catch{o=null}finally{r.delete(id)}if(!sessionIsCurrent(i,n)||organizationController?.getActiveOrganization?.()?.id!==e)return;if(o?.error||o?.data!=='pending'){button.disabled=false;button.textContent='Повторить';notify(o?.error?'Не удалось повторить отправку':'Сервер не подтвердил повтор уведомления. Проверьте журнал.');return}if(notificationOutbox.includes(t)){t.status='pending';t.last_error_code=null;t.last_error=null}renderNotifications();notify('Уведомление возвращено в серверную очередь');await loadBookingSettings()
 }
-function bookingStart(item) { return new Date(`${item.booking_date}T${String(item.booking_time).slice(0, 5)}:00+04:00`); }
+function bookingStart(item) {
+  const zone=visitZone(item), wall=item?.booking_date+'T'+String(item?.booking_time).slice(0,5)+':00';
+  const ms=Date.parse(wall+'Z');
+  if(!Number.isFinite(ms))return new Date(NaN);
+  // Later occurrence on an autumn fold, matching PostgreSQL. Skip missing times.
+  for(const probe of [ms+86400000,ms-86400000]){
+    const at=ms+probe-Date.parse(visitWall(probe,zone)+'Z');
+    if(visitWall(at,zone)===wall)return new Date(at);
+  }
+  return new Date(NaN);
+}
 function buildNotificationTasks() {
   const now = new Date();
   const tasks = [];
   allBookings.forEach(item => {
     if (isScheduleBlock(item)) return;
     const start = bookingStart(item);
+    if (!Number.isFinite(+start)) return;
     if (item.status === 'cancelled') {
       if (start > now) tasks.push({ item, type: 'cancellation', title: 'Сообщить об отмене', dueAt: new Date(), key: notificationTaskKey(item, 'cancellation') });
       return;
@@ -6263,13 +6283,13 @@ function buildNotificationTasks() {
 function notificationDueLabel(task) {
   const now = new Date();
   if (task.dueAt <= now) return 'Сейчас';
-  return `${task.dueAt.toLocaleDateString('ru-RU', { timeZone:'Europe/Samara', day: 'numeric', month: 'short' })}, ${task.dueAt.toLocaleTimeString('ru-RU', { timeZone:'Europe/Samara', hour: '2-digit', minute: '2-digit' })}`;
+  return `${task.dueAt.toLocaleDateString('ru-RU', { timeZone:visitZone(task.item), day: 'numeric', month: 'short' })}, ${task.dueAt.toLocaleTimeString('ru-RU', { timeZone:visitZone(task.item), hour: '2-digit', minute: '2-digit' })}`;
 }
 function renderNotificationTemplates() {
   if($('#notificationTemplatesDialog')?.open)return;const e=notificationTemplates();if($('#templateConfirmation'))$('#templateConfirmation').value=e.confirmation;if($('#templateReminder'))$('#templateReminder').value=e.reminder;if($('#templateCancellation'))$('#templateCancellation').value=e.cancellation
 }
 function renderNotifications() {
-  const t=$('#notificationList');if(!t||!currentUser)return;renderImportantNotifications();renderAutomaticNotifications();const n=new Date;const i=notificationMarks();const e=buildNotificationTasks().map((t=>({...t,mark:i[t.key]||'',isDue:t.dueAt<=n})));const o=e.filter((t=>t.isDue&&t.mark!=='sent')).length;t.dataset.pendingCount=o;const a=importantNotificationRows(),c=importantNotificationUnreadRows().length;const s=a.filter((t=>importantNotificationDay(t)===businessTodayIso())).length;const r=notificationOutbox.filter((t=>t.status==='failed')).length;const l=o+c+r;$('#notificationPendingCount').textContent=String(c);$('#notificationSoonCount').textContent=String(s);$('#notificationSentCount').textContent=String(r);$('#notificationCount').textContent=String(l);$('#notificationBadge').textContent=l>9?'9+':String(l);$('#notificationBadge').hidden=l===0;$$('[data-mobile-notification-badge]').forEach((t=>{t.textContent=l>9?'9+':String(l);t.hidden=l===0}));const f=$('#markAllNotificationsSent');if(f){f.hidden=o===0||notificationFilter==='sent';f.textContent=o?`Отметить все · ${o}`:'Отметить все'}const d=e.filter((t=>{if(notificationFilter==='sent')return t.mark==='sent';if(notificationFilter==='pending')return t.isDue&&t.mark!=='sent';return true}));const p=t.dataset.softLimit==='4';t.dataset.manualTotal=String(d.length);const u=p&&t.dataset.softExpanded!=='true'?d.slice(0,4):d;if(!d.length){t.innerHTML=`<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('check')}</span><strong>${notificationFilter==='sent'?'Отправленных пока нет':notificationFilter==='all'?'Уведомлений пока нет':'Всё отправлено'}</strong><small>${notificationFilter==='pending'?'Новых сообщений, требующих внимания, сейчас нет.':'Здесь появятся сообщения по записям клиентов.'}</small></div>`;return}const m={confirmation:'Подтверждение',reminder:'Напоминание',cancellation:'Отмена'};t.innerHTML=u.map((t=>{const n=t.item;const i=bookingStart(n);const e=composeNotificationMessage(t.type,n);const o=escapeHtml(whatsappLink(n,t.type));const a=t.mark==='sent'?'Отмечено отправленным':t.isDue?'К отправке':'Позже';return`<article class="notification-card notification-${t.type} status-${t.mark||(t.isDue?'due':'scheduled')}">\n      <span class="notification-card-icon">${uiIcon(t.type==='cancellation'?'close':t.type==='reminder'?'clock':'check')}</span>\n      <div class="notification-card-main"><div class="notification-card-head"><span>${m[t.type]}</span><b>${a}</b></div><h3>${escapeHtml(n.client_name)}</h3><p>${escapeHtml(serviceName(n.services?.name||'Услуга'))} · ${i.toLocaleDateString('ru-RU',{timeZone:'Europe/Samara',day:'numeric',month:'short'})} в ${String(n.booking_time).slice(0,5)} · ${notificationDueLabel(t)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(e).replace(/\n/g,'<br>')}</blockquote></details></div>\n      <div class="notification-card-actions">${o?`<a class="whatsapp-action" href="${o}" target="_blank" rel="noopener noreferrer" data-open-notification="${escapeHtml(t.key)}">Открыть WhatsApp</a>`:'<span class="notification-phone-error">Проверьте телефон</span>'}${t.mark==='sent'?`<button class="notification-restore-button" type="button" data-restore-notification="${escapeHtml(t.key)}">Вернуть</button>`:`<button class="notification-done-button" type="button" data-sent-notification="${escapeHtml(t.key)}" aria-label="Отметить отправленным" title="Отметить отправленным">${uiIcon('check')}</button>`}</div>\n    </article>`})).join('')
+  const t=$('#notificationList');if(!t||!currentUser)return;renderImportantNotifications();renderAutomaticNotifications();const n=new Date;const i=notificationMarks();const e=buildNotificationTasks().map((t=>({...t,mark:i[t.key]||'',isDue:t.dueAt<=n})));const o=e.filter((t=>t.isDue&&t.mark!=='sent')).length;t.dataset.pendingCount=o;const a=importantNotificationRows(),c=importantNotificationUnreadRows().length;const s=a.filter((t=>importantNotificationDay(t)===businessTodayIso())).length;const r=notificationOutbox.filter((t=>t.status==='failed')).length;const l=o+c+r;$('#notificationPendingCount').textContent=String(c);$('#notificationSoonCount').textContent=String(s);$('#notificationSentCount').textContent=String(r);$('#notificationCount').textContent=String(l);$('#notificationBadge').textContent=l>9?'9+':String(l);$('#notificationBadge').hidden=l===0;$$('[data-mobile-notification-badge]').forEach((t=>{t.textContent=l>9?'9+':String(l);t.hidden=l===0}));const f=$('#markAllNotificationsSent');if(f){f.hidden=o===0||notificationFilter==='sent';f.textContent=o?`Отметить все · ${o}`:'Отметить все'}const d=e.filter((t=>{if(notificationFilter==='sent')return t.mark==='sent';if(notificationFilter==='pending')return t.isDue&&t.mark!=='sent';return true}));const p=t.dataset.softLimit==='4';t.dataset.manualTotal=String(d.length);const u=p&&t.dataset.softExpanded!=='true'?d.slice(0,4):d;if(!d.length){t.innerHTML=`<div class="provider-empty notification-empty"><span class="provider-empty-icon">${uiIcon('check')}</span><strong>${notificationFilter==='sent'?'Отправленных пока нет':notificationFilter==='all'?'Уведомлений пока нет':'Всё отправлено'}</strong><small>${notificationFilter==='pending'?'Новых сообщений, требующих внимания, сейчас нет.':'Здесь появятся сообщения по записям клиентов.'}</small></div>`;return}const m={confirmation:'Подтверждение',reminder:'Напоминание',cancellation:'Отмена'};t.innerHTML=u.map((t=>{const n=t.item;const i=bookingStart(n);const e=composeNotificationMessage(t.type,n);const o=escapeHtml(whatsappLink(n,t.type));const a=t.mark==='sent'?'Отмечено отправленным':t.isDue?'К отправке':'Позже';return`<article class="notification-card notification-${t.type} status-${t.mark||(t.isDue?'due':'scheduled')}">\n      <span class="notification-card-icon">${uiIcon(t.type==='cancellation'?'close':t.type==='reminder'?'clock':'check')}</span>\n      <div class="notification-card-main"><div class="notification-card-head"><span>${m[t.type]}</span><b>${a}</b></div><h3>${escapeHtml(n.client_name)}</h3><p>${escapeHtml(serviceName(n.services?.name||'Услуга'))} · ${i.toLocaleDateString('ru-RU',{timeZone:visitZone(n),day:'numeric',month:'short'})} в ${String(n.booking_time).slice(0,5)} · ${notificationDueLabel(t)}</p><details class="notification-preview"><summary>Посмотреть текст</summary><blockquote>${escapeHtml(e).replace(/\n/g,'<br>')}</blockquote></details></div>\n      <div class="notification-card-actions">${o?`<a class="whatsapp-action" href="${o}" target="_blank" rel="noopener noreferrer" data-open-notification="${escapeHtml(t.key)}">Открыть WhatsApp</a>`:'<span class="notification-phone-error">Проверьте телефон</span>'}${t.mark==='sent'?`<button class="notification-restore-button" type="button" data-restore-notification="${escapeHtml(t.key)}">Вернуть</button>`:`<button class="notification-done-button" type="button" data-sent-notification="${escapeHtml(t.key)}" aria-label="Отметить отправленным" title="Отметить отправленным">${uiIcon('check')}</button>`}</div>\n    </article>`})).join('')
 }
 async function markAllDueNotificationsSent(button) {
   if(button.disabled||!requireWrites())return;const t=notificationMarks();const e=buildNotificationTasks().filter((e=>e.dueAt<=new Date&&t[e.key]!=='sent'));if(!e.length)return;button.disabled=true;const n=button.textContent;button.textContent='Отмечаем…';try{const t=await Promise.allSettled(e.map((t=>setNotificationMark(t.key,'sent'))));const n=t.filter((t=>t.status==='fulfilled'&&t.value===true)).length;renderNotifications();notify(n===e.length?`Отмечено отправленными: ${n}`:`Сохранено отметок: ${n} из ${e.length}. Неотмеченные сообщения остались в списке — повторите попытку.`)}finally{button.disabled=false;if(button.isConnected&&!button.hidden&&button.textContent==='Отмечаем…')button.textContent=n}
@@ -8169,7 +8189,7 @@ function timelineMoveRestriction(item) {
   if (item.series_id) return 'Для серии выберите область переноса в карточке записи';
   if (item.status === 'cancelled') return 'Отменённую запись нельзя переносить';
   if (bookingIsCompleted(item) || ['completed', 'no_show'].includes(item.status)) return 'Завершённую запись нельзя переносить';
-  if (bookingMoveTimeIsPast(item.booking_date, String(item.booking_time).slice(0, 5))) return 'Начавшуюся или прошедшую запись нельзя переносить';
+  if (bookingMoveTimeIsPast(item.booking_date, String(item.booking_time).slice(0, 5), item)) return 'Начавшуюся или прошедшую запись нельзя переносить';
   return '';
 }
 
@@ -9424,16 +9444,16 @@ function clientRelationshipFacts(client, completedVisits = clientCompletedVisits
 }
 
 function clientNextBookingAfter(client, currentItem, now = new Date()) {
-  const currentStart = new Date(`${currentItem?.booking_date || ''}T${String(currentItem?.booking_time || '').slice(0,5)}:00+04:00`);
+  const currentStart = bookingStart(currentItem);
   const threshold = Number.isNaN(currentStart.getTime()) || currentStart < now ? now : currentStart;
   return (client?.bookings || [])
     .filter(candidate => {
       if (String(candidate.id || '') === String(currentItem?.id || '')) return false;
       if (candidate.is_imported_history || candidate.status === 'cancelled' || bookingOutcome(candidate).visit_status !== 'scheduled') return false;
-      const candidateStart = new Date(`${candidate.booking_date}T${String(candidate.booking_time).slice(0,5)}:00+04:00`);
+      const candidateStart = bookingStart(candidate);
       return !Number.isNaN(candidateStart.getTime()) && candidateStart > threshold;
     })
-    .sort((left, right) => `${left.booking_date}T${left.booking_time}`.localeCompare(`${right.booking_date}T${right.booking_time}`))[0] || null;
+    .sort((left, right) => bookingStart(left)-bookingStart(right))[0] || null;
 }
 
 function bookingClientOverviewMarkup(item, now = new Date()) {
@@ -9618,7 +9638,7 @@ function attachHistoryView(panel,key,bookingId='') {
       const opts = {db,organization,isCurrent,getOrganization};
       active.view = materials ? module.mountVisitMaterials(host,{...opts,bookingId})
         : named ? module.mountNamedRoles(host,opts) : module.mountHistory(host,{
-        ...opts,bookingId:bookingId||undefined,timezone:'Europe/Samara',period:{start:localIsoDate(start),end}
+        ...opts,bookingId:bookingId||undefined,timezone:visitZone(),period:{start:localIsoDate(start),end}
       });
       await active.view.ready;
       if (!isCurrent()) active.view.destroy();
@@ -10482,8 +10502,8 @@ async function loadBookingEditSlots(id, preserveCurrent = false) {
     if (!isCurrent()) return;
     if (error) throw error;
     const currentTime = String(item.booking_time).slice(0, 5);
-    const times = (data || []).map(slot => String(slot.booking_time).slice(0, 5)).filter(time => !bookingMoveTimeIsPast(date, time));
-    if (movesSeveral && !times.includes(currentTime) && !bookingMoveTimeIsPast(date, currentTime)) times.unshift(currentTime);
+    const times = (data || []).map(slot => String(slot.booking_time).slice(0, 5)).filter(time => !bookingMoveTimeIsPast(date, time, item));
+    if (movesSeveral && !times.includes(currentTime) && !bookingMoveTimeIsPast(date, currentTime, item)) times.unshift(currentTime);
     if (!times.length) {
       bookingEditTime = '';
       bookingEditHour = '';
@@ -10869,12 +10889,10 @@ async function updateBookingAtExpectedState(item, changes, userId) {
     : { error:{ code:'MINUTA_BOOKING_UNCONFIRMED', message:'provider_reschedule_unconfirmed' } };
 }
 
-function bookingMoveTimeIsPast(date, time) {
-  const today = businessTodayIso();
-  if (date !== today) return date < today;
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23' }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${time}:00` <= `${values.hour}:${values.minute}:${values.second}`;
+function bookingMoveTimeIsPast(date, time, item) {
+  const now=new Date(), today=businessTodayIso(now,item);
+  if(date!==today)return date<today;
+  return String(time).slice(0,5)<=visitWall(now,visitZone(item)).slice(11,16);
 }
 
 function bookingDateLabel(dateIso, { year = false } = {}) {
@@ -10990,7 +11008,7 @@ async function saveBookingChanges(event) {
     showFormError('#bookingEditError', block ? 'Выберите длительность, дату и свободное время.' : 'Выберите услугу, дату и свободное время.');
     return;
   }
-  if (bookingMoveTimeIsPast(date, bookingEditTime)) { showFormError('#bookingEditError', 'Это время уже прошло. Выберите новое время.'); return; }
+  if (bookingMoveTimeIsPast(date, bookingEditTime, item)) { showFormError('#bookingEditError', 'Это время уже прошло. Выберите новое время.'); return; }
   const button = event.submitter || form.querySelector('button[type="submit"]');
   if (!button) {
     showFormError('#bookingEditError', 'Не удалось запустить перенос. Закройте форму и попробуйте ещё раз.');
@@ -13300,8 +13318,8 @@ function buildClients(sort = true) {
 function clientUpcoming(client, now = new Date()) {
   return client.bookings
     .filter(item => !item.is_imported_history && item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'scheduled'
-      && new Date(`${item.booking_date}T${String(item.booking_time).slice(0,5)}:00+04:00`) >= now)
-    .sort((left, right) => `${left.booking_date}T${left.booking_time}`.localeCompare(`${right.booking_date}T${right.booking_time}`))[0] || null;
+      && bookingStart(item) >= now)
+    .sort((left, right) => bookingStart(left)-bookingStart(right))[0] || null;
 }
 
 let clientDirectoryController = null;
@@ -14363,13 +14381,13 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
     const received = Number(outcome.amount_rub || 0);
     const unknown = globalThis.MinutaReportReconciliation.paymentUnknown(item, outcome);
     const debt = !unknown && item.status !== 'cancelled' && outcome.visit_status === 'completed' ? Math.max(0,bookingCalculatedValue(item)-received) : 0;
-    return {id:item.id,at:`${item.booking_date}T${String(item.booking_time).slice(0,8)}+04:00`,
+    return {id:item.id,at:bookingStart(item).toJSON(),
       title:serviceName(item.services?.name || 'Услуга'),status:bookingStatus(item),
       payment:unknown ? 'Оплата неизвестна' + (item.is_imported_history ? ' · Из импортированной истории' : '')
         : `Получено ${money(received)}${debt ? ` · Долг ${money(debt)}` : ''}${item.is_imported_history ? ' · Из импортированной истории' : ''}`};
   })});
   if (clientChanged) activateClientProfileJump('history', { scroll:false });
-  window.PrimeTimeClientProfileCard?.render({client,visits,
+  window.PrimeTimeClientProfileCard?.render({client,visits,bookingStart,
     scope:`${currentUser?.id || ''}:${activeClientOrganizationId || ''}`,
     outcome:bookingOutcome,status:bookingStatus,value:bookingCalculatedValue,money,serviceName});
 }
@@ -19497,6 +19515,7 @@ const organizationController = window.MinutaOrganization.createController({
   }
 });
 organizationController.bind();
+visitOrganization=()=>organizationController?.getActiveOrganization?.();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
  today:businessTodayIso,render:renderBookingData,refresh:refreshAfterWrite,
@@ -19565,9 +19584,7 @@ function providerAssistantNumber(value, fallback = 0, minimum = 0, maximum = Num
 }
 
 function providerAssistantCurrentMinute() {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone:'Europe/Samara', hour:'2-digit', minute:'2-digit', hour12:false }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return (Number(values.hour) * 60) + Number(values.minute);
+  return businessClock().minutes;
 }
 
 function providerAssistantLexiconKey() {
@@ -20006,9 +20023,9 @@ window.MinutaProviderAssistant = Object.freeze({
     if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return { ok:false, reason:'invalid_request', windows:[] };
     const date = providerAssistantIsoDate(plan.date);
     const today = businessTodayIso();
-    const latest = new Date(`${today}T12:00:00+04:00`);
+    const latest = new Date(`${today}T12:00:00Z`);
     latest.setUTCDate(latest.getUTCDate() + 730);
-    if (!date || date < today || date > businessTodayIso(latest)) return { ok:false, reason:'invalid_request', windows:[] };
+    if (!date || date < today || date > latest.toISOString().slice(0,10)) return { ok:false, reason:'invalid_request', windows:[] };
     const { data:sessionData, error:sessionError } = await db.auth.getSession();
     if (sessionError || !sessionIsCurrent(userId, generation) || sessionData?.session?.user?.id !== userId) return { ok:false, reason:'stale_session', windows:[] };
     try {
@@ -20067,9 +20084,9 @@ window.MinutaProviderAssistant = Object.freeze({
     const service = ownServices.find(item => item.active && String(item.id) === String(plan.serviceId || ''));
     const date = providerAssistantIsoDate(plan.date);
     const today = businessTodayIso();
-    const latest = new Date(`${today}T12:00:00+04:00`);
+    const latest = new Date(`${today}T12:00:00Z`);
     latest.setUTCDate(latest.getUTCDate() + 730);
-    if (!service || !date || date < today || date > businessTodayIso(latest)) return { ok:false, reason:'invalid_request', slots:[] };
+    if (!service || !date || date < today || date > latest.toISOString().slice(0,10)) return { ok:false, reason:'invalid_request', slots:[] };
     const fixedDuration = providerAssistantNumber(service.duration_minutes, 60, 1, 480);
     const requestedDuration = Number(service.duration_minutes) === 1 ? Number(plan.durationMinutes || serviceDefaultDuration(service.id)) : fixedDuration;
     if (!Number.isFinite(requestedDuration) || !Number.isInteger(requestedDuration) || requestedDuration < 1 || requestedDuration > 480) return { ok:false, reason:'invalid_request', slots:[] };

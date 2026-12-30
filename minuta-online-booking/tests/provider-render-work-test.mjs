@@ -42,7 +42,7 @@ const fn = name => {
   const context = {allBookings:list,SCHEDULE_BLOCK_PHONE:'0000000000',VISIT_WINDOW_MS:30*86400000,REGULAR_CLIENT_COMPLETED_VISITS:10,
     bookingOutcome:b=>({visit_status:b.status==='cancelled'?'scheduled':'completed'})};
   vm.createContext(context);
-  vm.runInContext(['classifyVisitHistory','isScheduleBlock','bookingStart','bookingVisitContext','bookingCountsAsCompletedVisit','normalizePhone'].map(fn).join('\n'),context);
+  vm.runInContext(source.slice(source.indexOf('var visitOrganization;'),source.indexOf('function businessTodayIso('))+['classifyVisitHistory','isScheduleBlock','bookingStart','bookingVisitContext','bookingCountsAsCompletedVisit','normalizePhone'].map(fn).join('\n'),context);
   const visits={};
   assert.equal(context.bookingVisitContext(list[2],visits).visitNumber,3);
   assert.equal(context.bookingVisitContext(list[1],visits).visitNumber,2);
@@ -201,7 +201,7 @@ const fn = name => {
     $:key=>key==='#todayLabel'?date:time, $$:()=>[marker],
     refreshBusinessDay(){box.renderedBusinessToday=box.businessTodayIso();days++}
   });
-  vm.runInContext(['businessTodayIso','businessClock','renderTopbarDateTime','updateScheduleNowMarkers'].map(fn).join('\n'),box);
+  vm.runInContext(source.slice(source.indexOf('var visitOrganization;'),source.indexOf('function businessTodayIso('))+['businessTodayIso','businessClock','renderTopbarDateTime','updateScheduleNowMarkers'].map(fn).join('\n'),box);
   box.renderedBusinessToday=box.businessTodayIso();
   box.renderTopbarDateTime();
   replacements=0;
