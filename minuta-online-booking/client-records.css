@@ -101,6 +101,7 @@
 .client-birthday-info strong { margin-top:3px; font-size:12px; }
 .client-birthday-info button { min-height:38px; padding:0 10px; border:0; border-radius:9px; background:transparent; color:var(--theme-accent,var(--green)); cursor:pointer; font:750 10px/1 inherit; }
 .client-profile-dialog { width:min(390px,calc(100% - 28px)); max-height:calc(100dvh - 28px); padding:18px; overflow:auto; border:1px solid var(--theme-line,var(--line)); border-radius:18px; background:var(--theme-surface,var(--white)); color:var(--theme-ink,var(--ink)); box-shadow:0 24px 70px color-mix(in srgb,var(--theme-shadow,rgba(25,55,40,.22)) 72%,transparent); }
+html:has(#clientIdentityDialog:modal){overflow:hidden}
 .client-profile-dialog::backdrop { background:rgba(10,22,16,.42); backdrop-filter:blur(4px); }
 .client-profile-dialog-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
 .client-profile-dialog-head small { display:block; color:var(--theme-muted,var(--muted)); font-size:8px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
