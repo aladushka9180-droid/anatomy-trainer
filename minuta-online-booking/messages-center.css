@@ -210,6 +210,22 @@
   .message-center-dialog-actions button { width:100%; }
 }
 
+/* Keep long conversation history inside its own scroll container. */
+.message-center-workspace { height:clamp(460px, calc(100dvh - 230px), 850px); }
+.message-center-conversations { min-height:0; }
+.message-center-action-card p { overflow-wrap:anywhere; white-space:pre-wrap; }
+.message-center-timeline { scroll-behavior:auto; overflow-anchor:none; }
+@media (max-width:1024px) {
+  .message-center-thread-head { flex-wrap:wrap; }
+  .message-center-thread-title { flex:1 1 150px; max-height:6em; overflow:auto; }
+}
+@media (max-width:760px) {
+  .message-center-heading { flex-wrap:wrap; }
+  .message-center-heading-copy { flex:1 1 265px; }
+  .message-center-workspace { height:clamp(400px, calc(100dvh - 140px), 850px); min-height:0; }
+  .message-center-workspace .message-center-conversations,
+  .message-center-workspace .message-center-thread { height:100%; min-height:0; }
+}
 @media (prefers-reduced-motion:reduce) {
   .message-center * { scroll-behavior:auto!important; animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; }
 }

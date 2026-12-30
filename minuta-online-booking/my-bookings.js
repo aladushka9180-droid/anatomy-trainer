@@ -136,6 +136,19 @@ async function loadBookings() {
   $('#clientBookingsLoading').hidden = true;
   if (error) { showError($('#clientBookingsError'), navigator.onLine ? 'Не удалось загрузить записи. Повторите попытку.' : 'Нет соединения с интернетом.'); return false; }
   renderBookings(data || []);
+  const url = new URL(location.href);
+  const code = url.searchParams.get('booking');
+  if (code && Array.isArray(data)) {
+    const matches = data.filter(item => item.booking_code === code);
+    const card = matches.length === 1 && $('#clientBookingsList').children[data.indexOf(matches[0])];
+    if (card) {
+      card.tabIndex = -1;
+      card.focus({ preventScroll:true });
+      card.scrollIntoView({ block:'center' });
+      url.searchParams.delete('booking');
+      history.replaceState(history.state, '', url);
+    }
+  }
   return true;
 }
 

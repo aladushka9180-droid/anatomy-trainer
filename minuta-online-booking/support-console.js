@@ -20,6 +20,7 @@
       },
       async send({conversation_id,client_request_id,body}){
         const data=await call('send',{p_conversation:conversation_id,p_request_id:client_request_id,p_body:body});
+        core.checkSendReceipt(data,conversation_id,client_request_id);
         const item=ui.normalizeTimelineEnvelope({items:[{...data,entry_kind:'message',body,client_request_id,author_kind:'support'}]},conversation_id).items[0];
         if(!item)throw new Error('message_ack_unconfirmed');return item;
       },

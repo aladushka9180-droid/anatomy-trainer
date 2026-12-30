@@ -72,7 +72,8 @@
         const data = unwrap(await call('send', {
           p_session_token:token, p_conversation:conversation_id, p_request_id:client_request_id, p_body:body
         }));
-        return core.normalizeMessage({ ...data, conversation_id, client_request_id, body, author_kind,
+        core.checkSendReceipt(data, conversation_id, client_request_id);
+        return core.normalizeMessage({ ...data, body, author_kind,
           entry_kind:'message', created_at:data?.sent_at || data?.created_at });
       },
       async lookup({ conversationId, requestId }) {
@@ -130,7 +131,7 @@
       const controller = providerUi.createMessageCenter({ ...options, root, bridge, actorKind:'client',
         scope:`client:${sessionDigest}`, storage:options.storage || global.sessionStorage,
         bookingReturnUrl:'my-bookings.html', supportBookingCode:() => bookingCode,
-        initialConversationId:new URLSearchParams(global.location.search).get('conversation') || '',
+        pendingBooking:Boolean(bookingCode), initialConversationId:new URLSearchParams(global.location.search).get('conversation') || '',
         diagnosticsPreview:() => [
           { key:'online', label:'Соединение', value:navigator.onLine },
           { key:'platform', label:'Экран', value:global.innerWidth <= 420 ? 'компактный' : global.innerWidth <= 800 ? 'средний' : 'широкий' },
@@ -139,11 +140,7 @@
       });
       await controller.initialize();
       if (bookingCode) {
-        const opened = await bridge.openConversation({ bookingCode, requestId:core.createRequestId() }).catch(() => null);
-        if (opened?.conversation_id) {
-          await controller.reload();
-          controller.select(opened.conversation_id);
-        }
+        await controller.openBooking(bookingCode).catch(() => false);
       }
       return controller;
     } catch {
