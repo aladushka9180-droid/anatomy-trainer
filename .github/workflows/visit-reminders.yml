@@ -1,0 +1,41 @@
+name: Visit history and reminders
+on:
+  push:
+    branches: ['codex/eldion-bookings-release-1229']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - working-directory: minuta-online-booking
+        run: |
+          node --test tests/visit-clock.test.mjs tests/visit-notes-preview-unit.mjs tests/notification-edge-integration-test.mjs tests/notification-center-save-lifecycle-noio-test.mjs tests/notification-receipt-edge-test.mjs
+          TZ=Pacific/Honolulu node tests/visit-clock.test.mjs
+      - run: npm install --prefix . --ignore-scripts --no-save --package-lock=false playwright@1.55.1
+      - run: node_modules/.bin/playwright install chromium
+      - run: node minuta-online-booking/tests/visit-notes-preview-browser.mjs
+  sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: minuta-online-booking
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb visit_clock_synthetic
+          arena=$(mktemp -d)
+          mkdir "$arena/tests" "$arena/recovery"
+          cp tests/visit-timezone-isolated.sql "$arena/tests/"
+          cp recovery/visit-timezone-{candidate,rollback}.sql "$arena/recovery/"
+          sudo chown -R postgres:postgres "$arena"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d visit_clock_synthetic -f "$arena/tests/visit-timezone-isolated.sql"

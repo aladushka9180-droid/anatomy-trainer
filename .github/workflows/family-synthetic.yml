@@ -1,0 +1,44 @@
+name: Family synthetic checks
+on:
+  push:
+    branches: ['codex/eldion-bookings-release-1229']
+permissions:
+  contents: read
+jobs:
+  atomic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test in disposable local PostgreSQL
+        working-directory: minuta-online-booking/tests
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb family_v233_synthetic
+          tempdir=$(mktemp -d)
+          mkdir "$tempdir/tests" "$tempdir/recovery"
+          cp family-v233-isolated.sql "$tempdir/tests/"
+          # Exercise the actual guest schema and RPCs. The independent v134 CRM
+          # rename migration is outside this disposable database's scope.
+          sed '/^-- CRM_V134_COMPAT_BEGIN$/,/^-- CRM_V134_COMPAT_END$/d' ../supabase-migration-v207-client-guests.sql > "$tempdir/guest-fixture.sql"
+          cp ../supabase-migration-v233-family.sql "$tempdir/"
+          cp ../recovery/disable-family-v233.sql "$tempdir/recovery/"
+          sudo chown -R postgres:postgres "$tempdir"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d family_v233_synthetic -f "$tempdir/tests/family-v233-isolated.sql"
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --prefix . --ignore-scripts --no-save --package-lock=false playwright@1.55.1
+      - run: node_modules/.bin/playwright install chromium
+      - run: node minuta-online-booking/tests/family-bookings-browser.mjs
+      - run: node minuta-online-booking/tests/visit-notes-preview-browser.mjs
+        if: always()

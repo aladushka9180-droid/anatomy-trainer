@@ -299,7 +299,7 @@
     if (!events.length && !changes.length) return 'Изменений пока нет';
     const date = new Date(Math.max(Date.parse(events[0]?.occurred_at) || 0,Date.parse(changes[0]?.created_at) || 0));
     if (!date.getTime()) return;
-    const zone = {timeZone:'Europe/Samara'};
+    const zone = {timeZone:window.visitZone?.(item) || 'Europe/Samara'};
     const day = d => d.toLocaleDateString('ru-RU',zone);
     return 'Изменено ' + (day(date) === day(new Date()) ? 'сегодня' : day(date)) + ' в ' +
       date.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});

@@ -47,6 +47,11 @@ try{
     ${declaration('openClientProfileFromBooking')}
     ${declaration('openSelectedNewBookingClientProfile')}
     ${declaration('returnFromClientProfile')}
+    var visitOrganization;
+    ${declaration('visitZone')}
+    ${declaration('visitFormat')}
+    ${declaration('visitWall')}
+    ${declaration('bookingStart')}
     ${declaration('clientUpcoming')}
     ${declaration('clientCompletedVisits')}
     ${declaration('clientNextBookingAfter')}

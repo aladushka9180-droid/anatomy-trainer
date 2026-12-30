@@ -28,7 +28,9 @@
     const dates = completed.map(b => b.booking_date).filter(Boolean);
     if (client.imported?.last_visit_on) dates.push(client.imported.last_visit_on);
     const last = dates.slice().sort().at(-1) || '';
-    const future = client.bookings.filter(b => !b.is_imported_history && b.status !== 'cancelled' && outcome(b).visit_status === 'scheduled' && new Date(stamp(b) + '+04:00') >= now).sort((a,b) => stamp(a).localeCompare(stamp(b)))[0];
+    const future = client.bookings.filter(b => !b.is_imported_history && b.status !== 'cancelled' && outcome(b).visit_status === 'scheduled')
+      .map(b=>window.bookingStart ? window.bookingStart(b) : new Date(stamp(b)))
+      .filter(at=>at>=now).sort((a,b)=>a-b)[0];
     const visited = new Map();
     for (const b of completed) {
       const raw = b.services?.name || '';
@@ -38,7 +40,7 @@
       const key = service ? `id:${service.id}` : `name:${name}`;
       if (service || name) visited.set(key, service?.name || raw);
     }
-    return { client, count, dates, last, next:future ? stamp(future) : '', visited };
+    return { client, count, dates, last, next:future?.toISOString() || '', visited };
   }
   function serviceOptions(rows, index, nameKey) {
     const options = new Map(rows.flatMap(row => [...row.visited]));

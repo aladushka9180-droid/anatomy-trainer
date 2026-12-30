@@ -1,0 +1,27 @@
+name: Client reminder and consent rehearsal
+on:
+  push:
+    branches: ['codex/eldion-client-preferences-1230', 'codex/eldion-bookings-release-1229']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - working-directory: minuta-online-booking
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb visit_clock_synthetic
+          arena=$(mktemp -d)
+          mkdir "$arena/tests" "$arena/recovery"
+          cp tests/visit-timezone-isolated.sql "$arena/tests/"
+          cp recovery/visit-timezone-{candidate,rollback}.sql "$arena/recovery/"
+          cp tests/client-notifications-v235.sql "$arena/tests/"
+          cp recovery/client-notifications-v235*.sql "$arena/recovery/"
+          sudo chown -R postgres:postgres "$arena"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d visit_clock_synthetic -f "$arena/tests/visit-timezone-isolated.sql"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d visit_clock_synthetic -f "$arena/tests/client-notifications-v235.sql"

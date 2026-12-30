@@ -113,8 +113,9 @@ function plainMessage(job: NotificationJob): { subject: string; text: string } {
     if (payload.client_phone) lines.push(`Телефон: ${String(payload.client_phone)}`);
   }
   lines.push(`Услуга: ${String(payload.service_name || "Услуга")}`);
-  lines.push(`Дата: ${dateText(payload.booking_date)}`);
-  lines.push(`Время: ${String(payload.booking_time || "").slice(0, 5)}`);
+  const display = visitDisplay(job);
+  lines.push(`Дата: ${display.date}`);
+  lines.push(`Время: ${display.time}`);
   lines.push(`Исполнитель: ${String(payload.performer_name || "Специалист")}`);
   if (payload.booking_code) lines.push(`Код: ${String(payload.booking_code)}`);
   if (job.kind === "booking_confirmation_request") {
@@ -168,21 +169,7 @@ export function reminderPostcard(job: NotificationJob): PostcardModel {
     rows.push({ label: "Мастер", value: clippedTelegramText(payload.performer_name, 60) || "Специалист" });
     rows.push({ label: "Адрес", value: reminderAddress(payload) });
   }
-  let date = clippedTelegramText(dateText(payload.booking_date), 24);
-  let time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
-  if (!provider) {
-    const rawTime = String(payload.booking_time || "").slice(0, 5);
-    const day = reminderDay(payload.booking_date);
-    const clientZone = reminderClientTimeZone(payload);
-    const visitInstant = day && /^\d{2}:\d{2}$/.test(rawTime)
-      ? zonedWallInstant(day.stamp, rawTime, REMINDER_TIME_ZONE) : null;
-    if (visitInstant && clientZone && clientZone !== REMINDER_TIME_ZONE) {
-      const clientClock = zoneClock(visitInstant, clientZone);
-      const [year, month, dayOfMonth] = clientClock.stamp.split("-");
-      date = `${dayOfMonth}.${month}.${year}`;
-      time = clientClock.time;
-    }
-  }
+  const { date, time } = visitDisplay(job);
   return {
     badge: provider ? "Скоро визит" : "Ждём вас",
     title: "Напоминание о записи",
@@ -236,8 +223,34 @@ function zoneClock(date: Date, timeZone: string): ZoneClock {
   return { stamp: `${pick("year")}-${pick("month")}-${pick("day")}`, time: `${pick("hour")}:${pick("minute")}` };
 }
 
+function visitDisplay(job: NotificationJob) {
+  const payload = job.message_payload || {};
+  let date = clippedTelegramText(dateText(payload.booking_date), 24);
+  let time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
+  if (job.audience === "client") {
+    const rawTime = String(payload.booking_time || "").slice(0, 5);
+    const day = reminderDay(payload.booking_date);
+    const clientZone = reminderClientTimeZone(payload);
+    const visitInstant = day && /^\d{2}:\d{2}$/.test(rawTime)
+      ? zonedWallInstant(day.stamp, rawTime, visitZone(payload)) : null;
+    if (visitInstant && clientZone && clientZone !== visitZone(payload)) {
+      const clientClock = zoneClock(visitInstant, clientZone);
+      const [year, month, dayOfMonth] = clientClock.stamp.split("-");
+      date = `${dayOfMonth}.${month}.${year}`;
+      time = clientClock.time;
+    }
+  }
+  return {date, time};
+}
+
+function visitZone(payload: Record<string, unknown>): string {
+  return validZone(payload.location_timezone) || REMINDER_TIME_ZONE;
+}
 function reminderClientTimeZone(payload: Record<string, unknown>): string {
-  const raw = String(payload.client_timezone ?? "").trim();
+  return validZone(payload.client_timezone);
+}
+function validZone(value: unknown): string {
+  const raw = String(value ?? "").trim();
   if (!raw || raw.length > 64 || !/^[A-Za-z][A-Za-z0-9_+.-]*(\/[A-Za-z0-9_+.-]+)*$/.test(raw)) return "";
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: raw });
@@ -253,16 +266,19 @@ function zoneOffsetMs(instant: number, timeZone: string): number {
   return wall - Math.floor(instant / 60000) * 60000;
 }
 
-// Samara local wall time from the booking → the exact UTC instant of the visit.
+// Branch local wall time from the booking → the exact UTC instant of the visit.
 function zonedWallInstant(stamp: string, time: string, timeZone: string): Date | null {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(stamp);
   const clock = /^(\d{1,2}):(\d{2})$/.exec(time);
   if (!day || !clock) return null;
   const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]));
-  let instant = wall - zoneOffsetMs(wall, timeZone);
-  const refined = wall - zoneOffsetMs(instant, timeZone);
-  if (refined !== instant) instant = refined;
-  return new Date(instant);
+  // Same fold policy as PostgreSQL. A missing wall time must not be shifted silently.
+  for (const probe of [wall + 86400000, wall - 86400000]) {
+    const instant = new Date(wall - zoneOffsetMs(probe, timeZone));
+    const local = zoneClock(instant, timeZone);
+    if (local.stamp === stamp && local.time === time.padStart(5, "0")) return instant;
+  }
+  return null;
 }
 
 function reminderRelativeDay(stamp: string, today: string): string {
@@ -275,7 +291,7 @@ function reminderWhenText(job: NotificationJob, now: Date): string {
   const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
   const day = reminderDay(payload.booking_date);
   const label = day ? day.label : reminderShortDate(payload.booking_date);
-  const relative = day ? reminderRelativeDay(day.stamp, zoneClock(now, REMINDER_TIME_ZONE).stamp) : "";
+  const relative = day ? reminderRelativeDay(day.stamp, zoneClock(now, visitZone(payload)).stamp) : "";
   return [relative, label, time ? `в ${time}` : ""].filter(Boolean).join(", ");
 }
 
@@ -284,8 +300,8 @@ function reminderClientWhenText(job: NotificationJob, now: Date): string {
   const time = clippedTelegramText(String(payload.booking_time || "").slice(0, 5), 12);
   const day = reminderDay(payload.booking_date);
   const clientZone = reminderClientTimeZone(payload);
-  const visitInstant = day && /^\d{2}:\d{2}$/.test(time) ? zonedWallInstant(day.stamp, time, REMINDER_TIME_ZONE) : null;
-  if (!day || !visitInstant || !clientZone || clientZone === REMINDER_TIME_ZONE) {
+  const visitInstant = day && /^\d{2}:\d{2}$/.test(time) ? zonedWallInstant(day.stamp, time, visitZone(payload)) : null;
+  if (!day || !visitInstant || !clientZone || clientZone === visitZone(payload)) {
     return reminderWhenText(job, now);
   }
   const clientClock = zoneClock(visitInstant, clientZone);

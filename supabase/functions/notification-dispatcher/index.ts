@@ -240,6 +240,26 @@ Deno.serve(async request => {
         || jobs[0].event_key !== test.eventKey || jobs[0].channel !== test.channel))) {
       throw new Error("invalid_claim_scope");
     }
+    // Validate the entire batch before the first external send. Only an exact
+    // replay of one lease may collapse. Never combine two visits by phone.
+    if (jobs.length > limit) throw new Error("claim_overflow");
+    const leases = new Map<string, NotificationJob>();
+    const events = new Set<string>();
+    for (const job of jobs) {
+      if (!job.outbox_id || !job.lock_token || !job.event_key || !job.organization_id) {
+        throw new Error("missing_claim_identity");
+      }
+      const prior = leases.get(job.outbox_id);
+      if (prior) {
+        if (JSON.stringify(prior) !== JSON.stringify(job)) throw new Error("conflicting_lease");
+        continue;
+      }
+      const key = JSON.stringify([job.organization_id, job.channel, job.audience, job.event_key]);
+      if (events.has(key)) throw new Error("conflicting_event");
+      leases.set(job.outbox_id, job);
+      events.add(key);
+    }
+    jobs = Array.from(leases.values());
   } catch {
     return json({ ok: false, error: "claim_failed" }, 502);
   }

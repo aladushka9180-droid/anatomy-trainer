@@ -80,3 +80,32 @@ for(const receipt of [false,true])test(`gateway delivered requires receipt evide
   assert.equal(f.requests[0].body.outbox_id,job.outbox_id);assert.equal(f.requests[0].body.event_key,job.event_key);
   assert.deepEqual(f.requests[0].body.metadata,{outbox_id:job.outbox_id,event_key:job.event_key,organization_id:job.organization_id,booking_id:job.booking_id});
 });
+
+test('bulk claim keeps independent visits on one phone, collapses identical leases',async()=>{
+  const jobs=Array.from({length:50},(_,i)=>({...job,outbox_id:id(100+i),booking_id:id(200+i),lock_token:id(300+i),event_key:'visit-'+i}));
+  const f=fixture({jobs:[...jobs,...jobs]});
+  const response=await f.call({limit:100},{'x-worker-secret':secret});
+  assert.equal((await response.json()).sent,50);
+  assert.equal(f.requests.filter(r=>r.url.includes('api.telegram.org')).length,50);
+  assert.equal(new Set(f.requests.filter(r=>r.url.endsWith('ack_minuta_notification_outbox_v114')).map(r=>r.body.p_outbox)).size,50);
+});
+test('conflicting keys, excess claims or missing identity block the batch before sending',async()=>{
+  for(const jobs of [[job,{...job,outbox_id:id(31)}],[job,{...job,lock_token:id(90)}],[job,{...job,event_key:''}],Array(101).fill(job)]){
+    const f=fixture({jobs});const response=await f.call({limit:100},{'x-worker-secret':secret});
+    assert.equal(response.status,502);
+    assert.equal(f.requests.some(r=>r.url.includes('api.telegram.org')),false);
+  }
+});
+test('client reminder and postcard follow venue and client dates across midnight',()=>{
+  const {reminderPostcard,reminderCaption}=edgeFixture('notification-dispatcher/adapters.ts').exported;
+  const reminder={...job,kind:'booking_reminder',message_payload:{booking_date:'2027-01-01',booking_time:'00:15:00',location_timezone:'Asia/Yekaterinburg',client_timezone:'Europe/Moscow'}};
+  const client=reminderPostcard(reminder);
+  assert.equal(client.date,'31.12.2026');assert.equal(client.time,'22:15');
+  const caption=reminderCaption(reminder,{now:new Date('2026-12-31T17:00Z')});
+  assert.match(caption,/сегодня.*31 декабря.*22:15/);
+  assert.equal(reminderPostcard({...reminder,audience:'provider'}).time,'00:15');
+  reminder.message_payload.location_timezone='bad/zone';
+  assert.equal(reminderPostcard(reminder).time,'23:15');
+  reminder.message_payload.client_timezone='bad/zone';
+  assert.equal(reminderPostcard(reminder).time,'00:15');
+});

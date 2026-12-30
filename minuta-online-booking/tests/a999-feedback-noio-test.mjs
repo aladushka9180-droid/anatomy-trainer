@@ -10,7 +10,7 @@ function fixture() {
       addEventListener() {}, dataset:{}, value:'', files:[], textContent:'', focus() {},
       reset() { $('#productFeedbackMessage').value = ''; $('#productFeedbackScreenshot').files = []; },
       close() { this.open = false; }, showModal() { this.open = true; },
-      getAttribute() { return selector.includes('provider.js') ? 'provider.js?v=1178' : 'styles.css?v=1203'; },
+      getAttribute() { return selector.includes('provider.js') ? 'provider.js?v=1178' : 'styles.css?v=1205'; },
       classList:{ toggle() {} }, setAttribute() {}
     });
     return nodes.get(selector);

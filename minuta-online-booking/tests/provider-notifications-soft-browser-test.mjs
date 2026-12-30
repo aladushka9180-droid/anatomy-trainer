@@ -11,7 +11,7 @@ const output = process.env.MINUTA_NOTIFICATIONS_SOFT_OUTPUT;
 if (output) mkdirSync(output, { recursive:true });
 const source = readFileSync(resolve(root, 'provider.js'), 'utf8');
 const automatic = source.slice(source.indexOf('function renderAutomaticNotifications()'), source.indexOf('async function retryAutomaticNotification('));
-const manual = source.slice(source.indexOf('function renderNotifications()'), source.indexOf('async function markAllDueNotificationsSent('));
+const manual = source.slice(source.indexOf('var visitOrganization;'),source.indexOf('function businessTodayIso('))+source.slice(source.indexOf('function renderNotifications()'), source.indexOf('async function markAllDueNotificationsSent('));
 const markAll = source.slice(source.indexOf('async function markAllDueNotificationsSent('), source.indexOf('async function saveNotificationTemplates('));
 assert.ok(automatic && manual, 'Use the application renderers with isolated data');
 const html = readFileSync(resolve(root, 'provider.html'), 'utf8')
