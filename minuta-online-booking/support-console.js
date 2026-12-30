@@ -36,6 +36,29 @@
     const catalog=global.MinutaThemeCatalog,settings=catalog?.readPersonalSettings();
     if(settings)catalog.applyClientTheme(document.body,settings.theme_key,settings);
     const controller=ui.createMessageCenter({root,bridge:createBridge({db}),actorKind:'support',scope:`support:${core.identifier(userId)||'preview'}`});
+    // Keep private images only in the selected authenticated thread.
+    let active='',generation=0;
+    const observer=new MutationObserver(()=>{
+      const chosen=root.querySelector('[data-message-conversation][aria-current="true"]');
+      const id=chosen?.dataset.messageConversation||'';
+      if(id===active)return;
+      active=id;generation++;
+      root.querySelector('[data-private-photo]')?.remove();
+      const anchor=root.querySelector('#messageThreadTitle');
+      if(!id||!anchor)return;
+      const seq=generation;
+      void (async()=>{
+        const {data,error}=await db.rpc('support_image_read_v236',{p_thread:id});
+        if(error||seq!==generation||!anchor.isConnected||typeof data!=='string'||!data.startsWith('/9j/'))return;
+        const block=document.createElement('details');block.dataset.privatePhoto='';
+        const caption=document.createElement('summary');caption.textContent='Скриншот клиента';
+        const img=document.createElement('img');img.alt='Скриншот обращения';img.width=260;
+        img.src='data:image/jpeg;base64,'+data;
+        block.append(caption,img);anchor.after(block);
+      })().catch(()=>{});
+    });
+    observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-current']});
+    global.addEventListener('pagehide',()=>{generation++;observer.disconnect();root.querySelector('[data-private-photo]')?.remove()},{once:true});
     onController?.(controller);
     await controller.initialize();return controller;
   }

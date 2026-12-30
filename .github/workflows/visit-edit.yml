@@ -22,3 +22,20 @@ jobs:
           cp recovery/visit-edit-v236*.sql "$arena/recovery/"
           sudo chown -R postgres:postgres "$arena"
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d visit_fixture -f "$arena/tests/visit-edit-v236.sql"
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --ignore-scripts --no-save --package-lock=false playwright@1.55.1
+      - run: node_modules/.bin/playwright install chromium
+      - working-directory: minuta-online-booking
+        run: |
+          node client-url-redirect-test.mjs
+          node tests/visit-notes-preview-browser.mjs
+          node tests/visit-used-browser.mjs
