@@ -48,6 +48,11 @@
   let originScrollY = 0;
   let originUrl = null;
   let frameRouteUrl = '';
+  const loadedFrames = new WeakMap();
+  const seenDocuments = new WeakSet();
+  let stepSession = {};
+  let pendingStep = null;
+  let readyStep = null;
   let suspendedForLogin = false;
 
   function routeFromProviderUrl(url = new URL(window.location.href)) {
@@ -134,7 +139,41 @@
     } else loading.hidden = true;
   }
 
-  function openWorkspace(route, { focus = true } = {}) {
+  // A hidden iframe may have traversed back to a previous article. Do not
+  // expose its lazy images while the next article is committing. Leave the
+  // iframe's viewport intact for the new document's responsive breakpoints.
+  let releaseArticle = null;
+  function coverPreviousArticle(route) {
+    if (route.type !== 'article' || !frameRouteUrl) return false;
+    const doc = frame.contentDocument;
+    const root = doc?.documentElement;
+    const view = doc?.defaultView;
+    const previous = doc && routeFromHelpUrl(doc.URL);
+    if (!root || !view || doc.readyState !== 'complete' ||
+        previous?.type !== 'article' || previous.slug === route.slug) return false;
+    const navigation = view.navigation;
+    const display = root.style.getPropertyValue('display');
+    const priority = root.style.getPropertyPriority('display');
+    function release(event) {
+      if ((event && !event.isTrusted) || releaseArticle !== release) return;
+      releaseArticle = null;
+      view.removeEventListener('pagehide', release);
+      frame.removeEventListener('error', release);
+      navigation?.removeEventListener('navigateerror', release);
+      if (display) root.style.setProperty('display', display, priority);
+      else root.style.removeProperty('display');
+    }
+    releaseArticle = release;
+    view.addEventListener('pagehide', release);
+    frame.addEventListener('error', release);
+    navigation?.addEventListener('navigateerror', release);
+    root.style.setProperty('display', 'none', 'important');
+    return true;
+  }
+
+  function openWorkspace(route, { focus = true, restore = null } = {}) {
+    const ready = readyStep;
+    readyStep = pendingStep = null;
     if (dashboard.hidden) {
       suspendedForLogin = true;
       return;
@@ -147,16 +186,28 @@
       window.history.replaceState(cleanHelpState(state), '', originUrl);
       window.history.pushState(stateForRoute(route, 1, true), '', providerUrlForRoute(route));
     }
+    releaseArticle?.();
+    const replacing = focus && workspace.hidden && coverPreviousArticle(route);
     workspace.hidden = false;
     document.body.classList.add('provider-help-open');
     dashboard.setAttribute('aria-hidden', 'true');
-    updateFrame(route);
+    try {
+      updateFrame(route, { force:replacing });
+    } catch (error) {
+      releaseArticle?.();
+      throw error;
+    }
+    if (ready) ready(restore);
+    else pendingStep = restore;
     if (focus) requestAnimationFrame(() => backButton.focus({ preventScroll:true }));
   }
 
   function hideWorkspace({ restoreFocus = true, restoreScroll = true } = {}) {
+    readyStep = pendingStep = null;
+    stepSession = {};
     if (workspace.hidden) return;
     workspace.hidden = true;
+    releaseArticle?.();
     document.body.classList.remove('provider-help-open');
     dashboard.removeAttribute('aria-hidden');
     activeRoute = null;
@@ -215,10 +266,19 @@
     openWorkspace(route);
   }
 
-  function prepareFrame() {
+  function prepareFrame(load) {
+    if (!load?.isTrusted) return;
     let doc;
-    try { doc = frame.contentDocument; } catch { return; }
+    try { doc = frame.contentDocument; } catch {}
+    if (doc && seenDocuments.has(doc)) {
+      pendingStep = null;
+      return;
+    }
+    const restore = pendingStep;
+    readyStep = pendingStep = null;
     if (!doc) return;
+    seenDocuments.add(doc);
+    const initialY = doc.defaultView?.scrollY;
     doc.body?.setAttribute('data-provider-embedded', 'true');
     const input = doc.querySelector('#helpSearchInput');
     if (input && lastSearch && !workspace.hidden) {
@@ -226,7 +286,41 @@
       input.focus();
       input.dispatchEvent(new Event('input'));
     }
+    const record = { url:frameRouteUrl, view:frame.contentWindow, session:stepSession };
+    // Keep the child identity in memory only. Never change the parent history.
+    const child = doc.defaultView;
+    const childEntry = child.navigation?.currentEntry;
+    let releaseMode = null;
+    function protectStep(proof) {
+      if (early || !childEntry?.key || !childEntry.id ||
+          proof.childKey !== childEntry.key || proof.childId !== childEntry.id) return;
+      function sameChild() {
+        return frame.contentDocument === doc && doc.defaultView === child &&
+          child.navigation?.currentEntry === childEntry;
+      }
+      function release() {
+        if (releaseMode !== release) return;
+        releaseMode = null;
+        if (sameChild() && child.history.scrollRestoration === 'manual') {
+          child.history.scrollRestoration = 'auto';
+        }
+      }
+      if (!sameChild() || child.history.scrollRestoration !== 'auto') return;
+      // Only the synchronous traversal load, through the next rendering opportunity.
+      // The callback restores the mode only. It never scrolls or refocuses the user.
+      window.requestAnimationFrame(release);
+      releaseMode = release;
+      child.history.scrollRestoration = 'manual';
+    }
+    let untouched = true;
+    function cancel() {
+      releaseMode?.();
+      untouched = false;
+      record.step = null;
+      record.kept = false;
+    }
     doc.addEventListener('click', event => {
+      if (event.isTrusted) cancel();
       const link = event.target.closest?.('a[href]');
       if (!link) return;
       const href = link.getAttribute('href');
@@ -234,6 +328,10 @@
         const target = doc.getElementById(href.slice(1));
         if (!target) return;
         event.preventDefault();
+        if (event.isTrusted && link.matches('#articleToc nav a') && /^step-[1-9]\d*$/.test(target.id) &&
+            target.matches('#articleSteps > .article-step') && currentArticle()) {
+          record.step = target.id;
+        }
         if (target.tagName === 'DETAILS') target.open = true;
         target.tabIndex = -1;
         target.focus({ preventScroll:true });
@@ -259,6 +357,88 @@
       }
     }, true);
     loading.hidden = true;
+    const entry = window.navigation?.currentEntry;
+    function currentArticle() {
+      const route = routeFromProviderUrl();
+      return entry && entry === window.navigation?.currentEntry &&
+        loadedFrames.get(entry) === record && record.session === stepSession &&
+        !workspace.hidden && !dashboard.hidden && window.history.state?.providerHelpWorkspace &&
+        route?.type === 'article' && activeRoute?.type === 'article' && route.slug === activeRoute.slug &&
+        window.history.state.providerHelpType === 'article' && record.url === helpUrl(activeRoute) &&
+        record.url === frameRouteUrl && record.view === frame.contentWindow &&
+        frame.contentDocument === doc && doc.defaultView === record.view && doc.readyState === 'complete' &&
+        doc.URL === new URL(record.url, window.location.href).href;
+    }
+    if (!entry || !activeRoute || !window.history.state?.providerHelpWorkspace) return;
+    const previous = loadedFrames.get(entry);
+    const route = routeFromProviderUrl();
+    const traversal = doc.defaultView?.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'back_forward';
+    const early = !restore && traversal && !workspace.hidden && !dashboard.hidden &&
+      previous?.session === stepSession && previous.view === record.view &&
+      route?.type === 'article' && previous.url === helpUrl(route) &&
+      doc.URL === new URL(previous.url, window.location.href).href;
+    if (early) record.url = previous.url;
+    else {
+      if (doc.URL !== new URL(frameRouteUrl, window.location.href).href) return;
+      loadedFrames.set(entry, record);
+      if (!currentArticle()) return;
+    }
+
+    // A scroll event can come from the anchor itself. Cancel on user input instead.
+    function userInput(event) {
+      if (!event.isTrusted || (event.type === 'pointerdown' && event.button > 2)) return;
+      if (event.type === 'keydown' && (['Alt', 'Meta'].includes(event.key) ||
+          ((event.altKey || event.metaKey) && ['ArrowLeft', 'ArrowRight'].includes(event.key)))) return;
+      cancel();
+    }
+    for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+      doc.addEventListener(name, userInput, { capture:true, passive:true });
+    }
+    // A scrollbar drag need not deliver a pointer event to the document.
+    doc.defaultView.addEventListener('pagehide', event => {
+      if (!event.isTrusted) return;
+      releaseMode?.();
+      if (!record.step) return;
+      const target = doc.getElementById(record.step);
+      const margin = target && doc.defaultView?.getComputedStyle(target).scrollMarginTop;
+      const top = target?.getBoundingClientRect().top;
+      record.kept = !!target && /^\d+(?:\.\d+)?px$/.test(margin) &&
+        Math.abs(top - parseFloat(margin)) < 0.5;
+      if (!record.kept) cancel();
+      else {
+        record.alignedY = doc.defaultView.scrollY;
+        if (childEntry && child.navigation?.currentEntry === childEntry) {
+          record.childKey = childEntry.key;
+          record.childId = childEntry.id;
+        }
+      }
+    });
+    // Claim this selection once. A different Document cannot inherit a pending claim.
+    const step = previous?.kept && previous.step;
+    if (step) previous.step = null;
+    function finish(proof) {
+      if (early) {
+        if (proof !== previous || loadedFrames.get(entry) !== previous || frame.contentDocument !== doc ||
+            entry !== window.navigation?.currentEntry || record.url !== frameRouteUrl) return;
+        loadedFrames.set(entry, record);
+      }
+      if (!step || !untouched || previous !== proof || proof.session !== stepSession ||
+          proof.url !== record.url || proof.view !== record.view || !currentArticle() ||
+          !traversal) return;
+      const target = doc.getElementById(step);
+      if (!target?.matches('#articleSteps > .article-step')) return;
+      // History can restore the exact previous offset against a shorter article layout.
+      const y = doc.defaultView.scrollY;
+      // Only correct a nonzero offset synchronously in load. A later pop can hide a scrollbar round trip.
+      if (y !== initialY) return;
+      if (y !== 0 && (early || !(y > 0 && y === proof.alignedY && target.getBoundingClientRect().top < 0))) return;
+      protectStep(proof);
+      record.step = target.id;
+      if (target.tagName === 'DETAILS') target.open = true;
+      target.scrollIntoView({ block:'start', behavior:'instant' });
+    }
+    if (early) readyStep = finish;
+    else finish(restore);
   }
 
   document.addEventListener('click', event => {
@@ -284,8 +464,16 @@
   window.addEventListener('popstate', event => {
     const route = routeFromProviderUrl();
     if (route || !workspace.hidden) helpTransitions.add(event);
-    if (route) openWorkspace(route, { focus:false });
-    else hideWorkspace();
+    if (!route) return hideWorkspace();
+    // Back/Forward already restores the child of a completed entry in this workspace.
+    let restore = null;
+    const loaded = loadedFrames.get(window.navigation?.currentEntry);
+    if (event.isTrusted && event.state?.providerHelpWorkspace && activeRoute &&
+        loaded?.url === helpUrl(route) && loaded.view === frame.contentWindow) {
+      frameRouteUrl = loaded.url;
+      if (route.type === 'article' && loaded.session === stepSession) restore = loaded;
+    }
+    openWorkspace(route, { focus:false, restore });
   });
 
   const sessionObserver = new MutationObserver(() => {
