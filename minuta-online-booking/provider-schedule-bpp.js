@@ -382,10 +382,11 @@
     head.append(button('‹','Предыдущий месяц',()=>move(-1)),create('strong','',fmt(month,{month:'long',year:'numeric'}).replace(/ г\.$/,'')),button('›','Следующий месяц',()=>move(1)));
     const grid=create('div','bpp-month');
     for(const wd of ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'])grid.append(create('small','',wd));
+    const dayName=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long'});
     for(let i=0;i<42;i++){
       const iso=offset(first,i);
       if(i>=28&&i%7===0&&iso.slice(0,7)!==month.slice(0,7))break;
-      const day=button(String(Number(iso.slice(-2))),fmt(iso,{weekday:'long',day:'numeric',month:'long'})+(counts.has(iso)?', записей '+counts.get(iso):''),()=>{
+      const day=button(String(Number(iso.slice(-2))),dayName.format(parseLocalIsoDate(iso))+(counts.has(iso)?', записей '+counts.get(iso):''),()=>{
         three=false;
         cursor='';
         setCalendarView('day');
@@ -463,7 +464,9 @@
       organization?.current_role,organization?.locations,typeof providerBookingRenderRevision==='number'?providerBookingRenderRevision:0,
       scheduleStateForDate(iso),items.map(i=>[i.id,i.booking_time,i.duration_minutes,i.status])]);
     if(cacheKey===key)return;
-    if(recentWindows?.key!==key || performance.now()-recentWindows.at>15000)recentWindows=null;
+    const same = recentWindows?.key===key;
+    const previous = same ? free.querySelector('.bpp-windows') : null;
+    if(!same || performance.now()-recentWindows.at>15000)recentWindows=null;
     clearWindows();
     cacheKey=key;
     const ticket=revision;
@@ -482,7 +485,14 @@
     if(!navigator.onLine||!bookingCreationReady||bookingsSnapshotFromCache){message('Доступно после синхронизации');return;}
     if(!scheduleStateForDate(iso).working){message('Выходной');return;}
     list.setAttribute('aria-busy','true');
-    message('Проверяем свободное время…');
+    if(previous?.querySelector('button')){
+      // Keep only the preview. Old handlers must never book a stale slot.
+      for(const row of previous.querySelectorAll('button')){
+        const preview=row.cloneNode(true);
+        preview.disabled=true;
+        list.append(preview);
+      }
+    }else message('Проверяем свободное время…');
     timer=setTimeout(async()=>{
       const read=recentWindows ??= {key,at:performance.now(),
         promise:Promise.resolve().then(()=>window.MinutaProviderAssistant.findGeneralAvailability({date:iso})).catch(()=>null)};
@@ -520,7 +530,7 @@
         }
         list.append(row);
       }
-    },recentWindows?0:420);
+    },recentWindows?0:80);
   }
 
   // Enhance native buttons, including filtered lists, without changing their actions.
@@ -785,6 +795,17 @@
     const personal=personalContext();
     hidePreview();
     arrangeHeader(personal);
+    // Switching sections hides the native day. Invalidate outstanding callbacks
+    // but keep the same-day DOM until the next context check.
+    if(!dashboard.hidden && dashboard.dataset.activeView!=='bookings' &&
+        dashboard.dataset.scheduleLook==='soft' && card.classList.contains('bpp-personal') &&
+        calendarView==='day' && journalMode==='timeline' && !teamCalendarController?.isTeamMode &&
+        !bookingAnalyticsScope && !bookingUsesDemoData()){
+      clearTimeout(timer);
+      revision++;
+      cacheKey='';
+      return;
+    }
     decorateList();
     side.hidden=!personal;
     syncCertificate();
@@ -880,7 +901,7 @@
     const badge=one('#bppFree .bpp-link span');
     if(badge)badge.textContent=one('#waitlistBadge:not([hidden])')?.textContent||'›';
   }).observe(one('#waitlistBadge'),{childList:true,attributes:true,attributeFilter:['hidden']});
-  new MutationObserver(()=>{
+  function syncView(){
     // Return the shared bar before the next section paints, even inside a frame callback.
     if(personalContext()){
       cancelAnimationFrame(pending);
@@ -890,7 +911,13 @@
     }
     if(dashboard.dataset.activeView!=='bookings' && bar.parentElement===actions)arrangeHeader(false);
     schedule();
-  }).observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
+  }
+  const viewObserver=new MutationObserver(syncView);
+  viewObserver.observe(dashboard,{attributes:true,attributeFilter:['hidden','data-active-view','data-schedule-look']});
+  dashboard.addEventListener('bpp-return',()=>{
+    // Fold the pending view update into the layout used by scroll restoration.
+    if(personalContext()&&calendarView==='day'&&journalMode==='timeline'&&card.classList.contains('bpp-personal')&&viewObserver.takeRecords().length)syncView();
+  });
   for(const media of [compact,mobile])media.addEventListener('change',schedule);
   for(const event of ['offline','online','minuta:provider-session-reset'])window.addEventListener(event,()=>{recentWindows=null;clearWindows();schedule();});
   schedule();

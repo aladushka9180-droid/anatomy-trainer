@@ -148,13 +148,19 @@
       return error.code === 'PGRST202' || error.code === '42883';
     }
 
-    function startLoading() {
-      $('#organizationLoading').hidden = false;
+    let loadingTimer;
+    function startLoading(quiet = false) {
+      clearTimeout(loadingTimer);
+      const show = () => { $('#organizationLoading').hidden = false; };
+      if (quiet) loadingTimer = setTimeout(show, 450);
+      else show();
       $('#organizationLoading').setAttribute('aria-busy', 'true');
       $('#organizationUnavailable').hidden = true;
     }
 
     function finishLoading() {
+      clearTimeout(loadingTimer);
+      loadingTimer = null;
       $('#organizationLoading').hidden = true;
       $('#organizationLoading').removeAttribute('aria-busy');
     }
@@ -165,7 +171,7 @@
       const generation = getSessionGeneration();
       const revision = ++requestRevision;
       if (!userId) return { ok: false, optional: true };
-      startLoading();
+      startLoading(overview === true && availability === 'ready');
       if (availability !== 'ready') $('#organizationWorkspace').hidden = true;
       let response;
       try { response = await db.rpc('get_minuta_workspace'); }
@@ -343,7 +349,7 @@
       if (!requireWrites()) return false;
       const userId = getCurrentUser()?.id;
       const generation = getSessionGeneration();
-      const interruptedRead = !$('#organizationLoading').hidden;
+      const interruptedRead = !$('#organizationLoading').hidden || Boolean(loadingTimer);
       ++requestRevision;
       if (!userId) return false;
       const text = button?.textContent;

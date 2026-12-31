@@ -200,3 +200,10 @@ body.provider-body #dashboard #shiftsPanel[data-team-schedule-ready] .ts-drawer 
   #shiftsPanel[data-team-schedule-ready] .shift-toolbar { grid-template-columns: 1fr 1fr; }
   #shiftsPanel[data-team-schedule-ready] .ts-navigation { grid-column: 1 / -1; }
 }
+@media (min-width: 601px) {
+  #shiftsPanel[data-team-schedule-ready] .ts-filter-bar { flex-wrap: wrap; }
+  #shiftsPanel[data-team-schedule-ready] .ts-filter-bar .ts-filters { flex: 1 1 460px; }
+}
+@media (max-width: 360px) {
+  #shiftsPanel[data-team-schedule-ready] .ts-copy-action { max-width: 50%; }
+}

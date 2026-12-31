@@ -633,3 +633,30 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard[da
 
 #dashboard #bppFree .bpp-start {display:block;color:var(--theme-ink);font-weight:600;line-height:1.45}
 #dashboard[data-schedule-look="soft"] .calendar-week-axis .calendar-week-time[hidden] {display:none!important}
+/* Keep the navigation rail anchored while the workspace changes. Folded
+   mode and the team/classic schedule retain their own dimensions. */
+@media(min-width:1160px) {
+  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard.provider-app[data-schedule-look="soft"][data-active-view]:not(.bpp-folded):not([hidden]) {
+    & > .provider-sidebar {
+      top:18px!important; align-self:start!important;
+      height:calc(100dvh - 36px)!important; min-height:0!important; max-height:calc(100dvh - 36px)!important;
+      padding:14px 10px!important; gap:8px!important;
+    }
+    &[data-active-view="bookings"]:has(.bpp-personal) {padding-top:18px!important}
+    &[data-active-view="clients"] > .provider-sidebar {
+      margin:18px 0 0 18px!important; width:calc(100% - 18px)!important;
+      padding-top:15px!important;
+    }
+    & .provider-sidebar .provider-brand {
+      min-height:48px!important; margin:0!important; padding:2px 4px 2px 8px!important;
+      display:flex!important; align-items:center;
+    }
+    & .provider-sidebar .provider-nav {gap:1px!important; margin:0!important; padding:0!important}
+    & .provider-sidebar .provider-nav-group-label {
+      line-height:16px!important; margin:8px 0 4px!important; padding:0 11px!important;
+    }
+    & .provider-sidebar .provider-nav button {
+      min-height:38px!important; padding:5px 10px!important; gap:9px!important;
+    }
+  }
+}

@@ -119,3 +119,9 @@
 @media (prefers-reduced-motion:reduce) {
   #resourcesPanel.resources-soft-minimalism .resource-chevron { transition:none; }
 }
+@media (max-width:360px) {
+  #resourcesPanel.resources-soft-minimalism .resource-search-row { gap:8px; }
+  #resourcesPanel.resources-soft-minimalism .resource-search svg { left:9px; }
+  #resourcesPanel.resources-soft-minimalism #resourceListSearch { padding-left:34px; padding-right:6px; }
+  #resourcesPanel.resources-soft-minimalism #resourceFiltersToggle { padding-inline:8px; }
+}

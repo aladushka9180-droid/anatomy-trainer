@@ -2408,7 +2408,14 @@ function navigationForRole(role) {
   }
   return menus[normalizeProviderRole(role)];
 }
-function viewOrderForRole(role=activeProviderRole()) { return normalizeProviderViewOrder(displayPreferences.view_order_by_role?.[normalizeProviderRole(role)]); }
+function viewOrderForRole(role=activeProviderRole()) {
+  const key = normalizeProviderRole(role);
+  const order = normalizeProviderViewOrder(displayPreferences.view_order_by_role?.[key]);
+  // The original role presets were always displayed in category order.
+  return order.join() === DEFAULT_DISPLAY_PREFERENCES.view_order_by_role[key].join()
+    ? ['bookings','clients','messages','notifications','waitlist','schedule','services','organization','analytics','portfolio','settings']
+    : order;
+}
 function normalizeAnalyticsGoals(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
   const bounded = (candidate, fallback, minimum, maximum) => {
@@ -2428,7 +2435,7 @@ function normalizeAnalyticsGoalsByScope(value = {}) {
 }
 function normalizeDisplayPreferences(value = {}) {
   const source = value && typeof value === 'object' ? value : {};
-  const preferencesVersion = Number(source.preferences_version ?? source.version ?? 8);
+  const preferencesVersion = Number(source.preferences_version ?? source.version ?? 9);
   const storedTheme = String(source.theme || '');
   const storedLayout = String(source.layout || '');
   const storedTextScale = String(source.text_scale || source.textScale || '');
@@ -2590,6 +2597,8 @@ function queueDisplayPreferencesSync(delay = 350) {
   const goalsStatus = $('#reportGoalsSyncStatus');
   const setStatus = (message, goalsMessage = message) => {
     if (status) status.textContent = message;
+    const navigationStatus = $('#providerNavigationStatus');
+    if (navigationStatus) navigationStatus.textContent = message;
     if (goalsStatus && !goalsStatus.hidden) goalsStatus.textContent = goalsMessage;
   };
   if (!displayPreferencesPending) return;
@@ -2651,20 +2660,23 @@ function renderMobileNavigation() {
   if (!nav) return;
   const selected = navigationForRole();
   const activeView = $('#dashboard')?.dataset.activeView || 'bookings';
-  nav.innerHTML = `${selected.map(key => {
-    if (!key) return '<button type="button" disabled aria-label="Загрузка раздела">…</button>';
-    const item = PROVIDER_MOBILE_NAV_ITEMS.find(entry => entry.key === key);
-    const badge = key === 'notifications' ? '<b class="mobile-nav-badge" data-mobile-notification-badge hidden>0</b>' : '';
-    return `<button type="button" data-provider-view="${item.key}">${uiIcon(item.icon)}<span>${item.label}</span>${badge}</button>`;
-  }).join('')}<button type="button" data-provider-view="more">${uiIcon('more')}<span>Разделы</span></button>`;
+  if (nav.children.length !== selected.length + 1
+    || selected.some((key, index) => (nav.children[index].dataset.providerView ?? '') !== key)) {
+    nav.innerHTML = `${selected.map(key => {
+      if (!key) return '<button type="button" disabled aria-label="Загрузка раздела">…</button>';
+      const item = PROVIDER_MOBILE_NAV_ITEMS.find(entry => entry.key === key);
+      const badge = key === 'notifications' ? '<b class="mobile-nav-badge" data-mobile-notification-badge hidden>0</b>' : '';
+      return `<button type="button" data-provider-view="${item.key}">${uiIcon(item.icon)}<span>${item.label}</span>${badge}</button>`;
+    }).join('')}<button type="button" data-provider-view="more">${uiIcon('more')}<span>Разделы</span></button>`;
+  }
   const pending = $('#notificationBadge');
   nav.querySelectorAll('[data-mobile-notification-badge]').forEach(badge => {
     badge.textContent = pending?.textContent || '0';
     badge.hidden = pending?.hidden !== false;
   });
+  const current = providerMobileMoreIsOpen() || !selected.includes(activeView) ? 'more' : activeView;
   nav.querySelectorAll('[data-provider-view]').forEach(button => {
-    const active = button.dataset.providerView === activeView
-      || (button.dataset.providerView === 'more' && (providerMobileMoreIsOpen() || !selected.includes(activeView)));
+    const active = button.dataset.providerView === current;
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -2674,10 +2686,9 @@ function renderMobileNavigation() {
   });
 }
 function applyRoleViewOrder() {
-  const order=viewOrderForRole(),more=$('.mobile-more-grid');
-  if(more)order.forEach(key=>{const button=more.querySelector(`[data-provider-view="${key}"]`);if(button)more.append(button);});
+  groupMobileMoreNavigation(viewOrderForRole());
 }
-function groupMobileMoreNavigation() {
+function groupMobileMoreNavigation(order) {
   const holder = $('.mobile-more-grid');
   if (!holder) return;
   [...holder.querySelectorAll(':scope>.mobile-more-group')].forEach(section => {
@@ -2690,20 +2701,35 @@ function groupMobileMoreNavigation() {
     { title:'Развитие', keys:['analytics','portfolio'], extras:['.mobile-master-profile-link'] },
     { title:'Система', keys:['feedback-inbox','settings'], extras:['.mobile-help-shortcut','[data-open-product-feedback]'] }
   ];
-  groups.forEach(({ title, keys, extras = [] }) => {
-    const nodes = [
-      ...keys.map(key => holder.querySelector(`[data-provider-view="${key}"]`)).filter(Boolean),
-      ...extras.map(selector => holder.querySelector(selector)).filter(Boolean)
-    ];
-    if (!nodes.length) return;
-    const section = document.createElement('section');
-    section.className = 'mobile-more-group';
-    section.hidden = nodes.every(node => node.hidden);
-    const heading = document.createElement('h3');
-    heading.textContent = title;
-    section.append(heading, ...nodes);
-    holder.append(section);
-  });
+  const keys = order || groups.flatMap(group => group.keys).filter(key => key !== 'feedback-inbox');
+  const items = keys.map(key => holder.querySelector(`[data-provider-view="${key}"]`)).filter(Boolean);
+  const feedback = holder.querySelector('[data-provider-view="feedback-inbox"]');
+  const settings = items.findIndex(item => item.dataset.providerView === 'settings');
+  if (feedback) items.splice(settings < 0 ? items.length : settings, 0, feedback);
+  let section;
+  const last = new Map();
+  const append = (group, node) => {
+    if (!node || !group) return;
+    if (section?.firstChild.textContent !== group.title) {
+      section = document.createElement('section');
+      section.className = 'mobile-more-group';
+      const heading = document.createElement('h3');
+      heading.textContent = group.title;
+      section.append(heading);
+      section.hidden = true;
+      last.set(group, section);
+      holder.append(section);
+    }
+    if (!node.hidden) section.hidden = false;
+    section.append(node);
+  };
+  for (const item of items) {
+    if (!item.hidden) append(groups.find(group => group.keys.includes(item.dataset.providerView)), item);
+  }
+  for (const group of groups) {
+    section = last.get(group);
+    for (const selector of group.extras || []) append(group, holder.querySelector(selector));
+  }
 }
 function renderMobileNavigationPreview(selectedKeys = displayPreferences.mobile_nav) {
   const preview = $('#mobileNavigationPreview');
@@ -2783,7 +2809,6 @@ function applyDisplayPreferences() {
   renderProviderAppearanceMenu(colorState);
   renderMobileNavigation();
   applyRoleViewOrder();
-  groupMobileMoreNavigation();
 }
 
 function setProviderColorMode(nextMode) {
@@ -2882,6 +2907,9 @@ function renderDisplayPreferencesForm() {
   $('#showBookingClientLabels').checked = displayPreferences.show_client_labels;
   $('#showBookingNotes').checked = displayPreferences.show_notes;
   $('#iosTransitionsEnabled').checked = displayPreferences.ios_transitions;
+  renderNavigationForm();
+}
+function renderNavigationForm() {
   const roleSelect=$('#providerPreferenceRole');
   const currentRole=activeProviderRole();
   const roleScope=`${organizationController?.getActiveOrganization?.()?.id||''}:${currentRole}`;
@@ -7179,12 +7207,12 @@ async function openProviderMessageForBooking(bookingId) {
 function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
-  $('#dashboard').dataset.activeView = view;
+  const d=$('#dashboard'),back=view==='bookings'&&d.dataset.activeView==='clients';
+  d.dataset.activeView=view;
   if (view === 'bookings' && bookingUsesDemoData()) {
     prepareDemoBookingContext();
     providerBookingViewRevisions.delete('bookings');
   }
-  // Reports and notifications render after their panel is visible below.
   if (view !== 'analytics' && view !== 'notifications') renderProviderBookingView(view);
   $$('[data-provider-view]').forEach(button => {
     const active = button.dataset.providerView === view;
@@ -7235,7 +7263,8 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
   }
   renderBookingDataSourceNotice();
   refreshSectionNavigation();
-  window.scrollTo({ top:returnTop, left:0, behavior:returnTop || view==='analytics' ? 'instant' : 'auto' });
+  if(back)d.dispatchEvent(new Event('bpp-return'));
+  window.scrollTo({top:returnTop,left:0,behavior:returnTop||view==='analytics'?'instant':'auto'});
   if (document.scrollingElement) document.scrollingElement.scrollLeft = 0;
   document.body.scrollLeft = 0;
   if (focusHeading) focusProviderViewHeading(view);
@@ -12047,59 +12076,14 @@ function setNewBookingMode(mode) {
   loadNewBookingSlots();
 }
 
-function normalizeRepeatVisitPreview(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const items = Array.isArray(value.items) ? value.items.map(entry => ({
-    kind:entry?.kind === 'primary' ? 'primary' : 'addon',
-    service_id:String(entry?.service_id || ''),
-    title:String(entry?.title || '').trim().slice(0, 120),
-    duration_minutes:Math.round(Number(entry?.duration_minutes || 0)),
-    price_rub:Math.round(Number(entry?.price_rub || 0)),
-    extends_duration:entry?.kind === 'primary' ? true : Boolean(entry?.extends_duration)
-  })) : [];
-  const materials = Array.isArray(value.materials) ? value.materials.map(entry => ({
-    inventory_item_id:String(entry?.inventory_item_id || ''),
-    name:String(entry?.name || '').trim().slice(0, 120),
-    unit:String(entry?.unit || '').trim().slice(0, 30),
-    quantity:Number(entry?.quantity || 0)
-  })) : [];
-  const primary = items.find(entry => entry.kind === 'primary');
-  const duration = Math.round(Number(value.duration_minutes || 0));
-  const price = Math.round(Number(value.total_price_rub || 0));
-  if (!/^[0-9a-f-]{36}$/i.test(String(value.source_booking_id || ''))
-    || !/^[0-9a-f]{64}$/i.test(String(value.source_signature || ''))
-    || !primary?.service_id || items.length > 20 || duration < 1 || duration > 480
-    || price < 0 || price > 10000000
-    || items.some(entry => !entry.title || entry.duration_minutes < 0 || entry.duration_minutes > 480 || entry.price_rub < 0 || entry.price_rub > 1000000)
-    || materials.some(entry => !entry.inventory_item_id || !entry.name || !(entry.quantity > 0))) return null;
-  return {
-    source_booking_id:String(value.source_booking_id),
-    source_signature:String(value.source_signature),
-    client_name:String(value.client_name || '').trim().slice(0, 80),
-    client_phone:String(value.client_phone || '').trim().slice(0, 40),
-    primary_service_id:primary.service_id,
-    duration_minutes:duration,
-    total_price_rub:price,
-    comment:String(value.comment || '').trim().slice(0, 1000),
-    items,
-    materials
-  };
-}
+function normalizeRepeatVisitPreview(a){if(!a||typeof a!=='object'||Array.isArray(a))return null;const items=Array.isArray(a.items)?a.items.map(b=>({kind:b?.kind==='primary'?'primary':'addon',service_id:String(b?.service_id||''),title:String(b?.title||'').trim().slice(0,120),duration_minutes:Math.round(Number(b?.duration_minutes||0)),price_rub:Math.round(Number(b?.price_rub||0)),extends_duration:b?.kind==='primary'?true:Boolean(b?.extends_duration)})):[];const materials=Array.isArray(a.materials)?a.materials.map(c=>({inventory_item_id:String(c?.inventory_item_id||''),name:String(c?.name||'').trim().slice(0,120),unit:String(c?.unit||'').trim().slice(0,30),quantity:Number(c?.quantity||0)})):[];const d=items.find(e=>e.kind==='primary');const f=Math.round(Number(a.duration_minutes||0));const g=Math.round(Number(a.total_price_rub||0));if(!/^[0-9a-f-]{36}$/i.test(String(a.source_booking_id||''))||!/^[0-9a-f]{64}$/i.test(String(a.source_signature||''))||!d?.service_id||items.length>20||f<1||f>480||g<0||g>10000000||items.some(h=>!h.title||h.duration_minutes<0||h.duration_minutes>480||h.price_rub<0||h.price_rub>1000000)||materials.some(i=>!i.inventory_item_id||!i.name||!(i.quantity>0)))return null;return{source_booking_id:String(a.source_booking_id),source_signature:String(a.source_signature),client_name:String(a.client_name||'').trim().slice(0,80),client_phone:String(a.client_phone||'').trim().slice(0,40),primary_service_id:d.service_id,duration_minutes:f,total_price_rub:g,comment:String(a.comment||'').trim().slice(0,1000),items,materials};}
 
-function repeatVisitPreviewMarkup(repeat) {
-  if (!repeat) return '';
-  const addonTotal = repeat.items.filter(entry => entry.kind === 'addon').reduce((sum, entry) => sum + entry.price_rub, 0);
-  const services = repeat.items.map(entry => `<div class="repeat-visit-row"><span><strong>${escapeHtml(entry.title)}</strong><small>${entry.kind === 'primary' ? 'Основная услуга' : entry.extends_duration ? `Дополнительно · +${entry.duration_minutes} мин` : 'Дополнительно · без увеличения времени'}</small></span><b>${money(entry.price_rub)}</b></div>`).join('');
-  const materials = repeat.materials.length
-    ? repeat.materials.map(entry => `<li><span>${escapeHtml(entry.name)}</span><b>${escapeHtml(new Intl.NumberFormat('ru-RU', { maximumFractionDigits:3 }).format(entry.quantity))} ${escapeHtml(entry.unit)}</b></li>`).join('')
-    : '<li class="repeat-visit-empty">Для услуг не заданы нормы расхода</li>';
-  return `<section class="repeat-visit-preview" id="repeatVisitPreview" aria-labelledby="repeatVisitPreviewTitle">
+function repeatVisitPreviewMarkup(repeat){if(!repeat)return'';const addonTotal=repeat.items.filter(a=>a.kind==='addon').reduce((b,c)=>b+c.price_rub,0);const services=repeat.items.map(entry=>`<div class="repeat-visit-row"><span><strong>${escapeHtml(entry.title)}</strong><small>${entry.kind === 'primary' ? 'Основная услуга' : entry.extends_duration ? `Дополнительно · +${entry.duration_minutes} мин` : 'Дополнительно · без увеличения времени'}</small></span><b>${money(entry.price_rub)}</b></div>`).join('');const materials=repeat.materials.length?repeat.materials.map(entry=>`<li><span>${escapeHtml(entry.name)}</span><b>${escapeHtml(new Intl.NumberFormat('ru-RU', { maximumFractionDigits:3 }).format(entry.quantity))} ${escapeHtml(entry.unit)}</b></li>`).join(''):'<li class="repeat-visit-empty">Для услуг не заданы нормы расхода</li>';return`<section class="repeat-visit-preview" id="repeatVisitPreview" aria-labelledby="repeatVisitPreviewTitle">
     <div class="repeat-visit-heading"><div><small>Копия исходного визита</small><strong id="repeatVisitPreviewTitle">${repeat.items.length} ${repeat.items.length === 1 ? 'услуга' : repeat.items.length < 5 ? 'услуги' : 'услуг'} · ${repeat.duration_minutes} мин</strong></div><span>Проверим ещё раз при создании</span></div>
     <div class="repeat-visit-services">${services}</div>
     <details class="repeat-visit-materials" ${repeat.materials.length ? 'open' : ''}><summary>Материалы <small>${repeat.materials.length ? `${repeat.materials.length} поз.` : 'нет норм'}</small></summary><ul>${materials}</ul><p>Количество сохранено из исходного визита; остаток проверится при завершении новой записи.</p></details>
     <div class="repeat-visit-fields"><label>Итоговая цена, ₽<input id="repeatVisitTotalPrice" type="number" inputmode="numeric" min="${addonTotal}" max="${Math.min(10000000, addonTotal + 1000000)}" step="1" value="${repeat.total_price_rub}" required></label><label>Комментарий к визиту<textarea id="repeatVisitComment" maxlength="1000" rows="3" placeholder="Комментарий из исходного визита">${escapeHtml(repeat.comment)}</textarea></label></div>
-  </section>`;
-}
+  </section>`;}
 
 function mountNewBookingSeries(form, draft) {
   const userId = currentUser?.id, generation = sessionGeneration;
@@ -12123,41 +12107,7 @@ function mountNewBookingSeries(form, draft) {
     });
 }
 
-function openNewBookingSheet(preferredTime = '', preset = {}) {
-  if (bookingUsesDemoData()) { notify('Демо-записи доступны только для просмотра'); return; }
-  delete $('#bookingSheet').dataset.bookingId;
-  $('#bookingSheet').dataset.assistantContext = 'new-booking';
-  const services = ownServices.filter(item => item.active);
-  newBookingRepeatVisit = normalizeRepeatVisitPreview(preset.repeatVisit);
-  const draft = preset.clientName || preset.dayException ? null : readNewBookingDraft();
-  const blockContext = activeProviderBlockContext(draft?.locationId || '');
-  const selectedService = services.find(item => item.id === (preset.serviceId || draft?.serviceId)) || services[0];
-  const defaultDate = /^\d{4}-\d{2}-\d{2}$/.test(String(selectedDate || '')) ? selectedDate : businessTodayIso();
-  const presetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(preset.date || '')) ? preset.date : '';
-  const date = presetDate || defaultDate;
-  const initialDuration = normalizePerMinuteDuration(preset.durationMinutes || draft?.durationMinutes || serviceDefaultDuration(selectedService?.id), 60);
-  const initialHistoricalPaymentMethod = normalizedOutcomePaymentMethod(draft?.historicalPaymentMethod || bookingPolicy.auto_complete_payment_method || 'cash');
-  const initialHistoricalAmount = Math.min(1000000, Math.max(0, Math.round(Number(draft?.historicalAmount ?? (Number(selectedService?.duration_minutes) === 1
-    ? Number(selectedService?.price_rub || 0) * initialDuration
-    : Number(selectedService?.price_rub || 0))))));
-  newBookingModeState = {
-    client:{ serviceId:selectedService?.id || draft?.serviceId || '', durationMinutes:initialDuration, color:validBookingColor(draft?.mode === 'client' ? draft.color : preset.color) },
-    block:{ durationMinutes:Number(draft?.blockDurationMinutes || (draft?.mode === 'block' ? draft?.durationMinutes : 60) || 60), color:validBookingColor(preset.color || (draft?.mode === 'block' ? draft.color : displayPreferences.break_color_default)) }
-  };
-  newBookingTime = '';
-  newBookingSlots = [];
-  newBookingHour = '';
-  newBookingPreferredTime = /^\d{2}:\d{2}$/.test(String(preferredTime || '')) ? String(preferredTime) : '';
-  const requestedHistorical = Boolean(preset.historical);
-  newBookingHistoricalMode = date < businessTodayIso() || (date === businessTodayIso() && requestedHistorical);
-  newBookingMode = preset.mode === 'block' || !services.length ? 'block' : 'client';
-  newBookingAutoFilledPhone = '';
-  newBookingAutoFilledName = '';
-  newBookingClientBaseTitle = preset.offlineEdit ? 'Исправить запись' : preset.clientName ? 'Повторная запись' : 'Новая запись';
-  newBookingClientBaseSubtitle = preset.offlineEdit ? 'Измените данные и снова отправьте на проверку' : preset.clientName ? 'Клиент и услуга уже выбраны' : 'Имя, номер целиком или последние 4 цифры';
-  $('#bookingSheet').classList.add('booking-sheet-wide', 'new-booking-sheet');
-  applyClientHighlightClasses($('#bookingSheet'), '', 'booking-sheet-');
-  $('#bookingSheetContent').innerHTML = `<small class="booking-sheet-kicker sr-only">${preset.offlineEdit ? 'Отложенная запись' : preset.clientName ? 'Повторный визит' : 'Расписание'}</small><h2 id="bookingSheetTitle"><span id="newBookingSheetTitle">${preset.offlineEdit ? 'Исправить запись' : preset.clientName ? 'Повторная запись' : `Новая запись${newBookingPreferredTime ? `<span class="new-booking-heading-context"> · ${escapeHtml(bookingDateLabel(date))}, ${escapeHtml(newBookingPreferredTime)}</span>` : ''}`}</span></h2>
+function openNewBookingSheet(a='',preset={}){if(bookingUsesDemoData()){notify('Демо-записи доступны только для просмотра');return;}delete $('#bookingSheet').dataset.bookingId;$('#bookingSheet').dataset.assistantContext='new-booking';const services=ownServices.filter(b=>b.active);newBookingRepeatVisit=normalizeRepeatVisitPreview(preset.repeatVisit);const draft=preset.clientName||preset.dayException?null:readNewBookingDraft();const blockContext=activeProviderBlockContext(draft?.locationId||'');const selectedService=services.find(c=>c.id===(preset.serviceId||draft?.serviceId))||services[0];const d=/^\d{4}-\d{2}-\d{2}$/.test(String(selectedDate||''))?selectedDate:businessTodayIso();const e=/^\d{4}-\d{2}-\d{2}$/.test(String(preset.date||''))?preset.date:'';const date=e||d;const initialDuration=normalizePerMinuteDuration(preset.durationMinutes||draft?.durationMinutes||serviceDefaultDuration(selectedService?.id),60);const initialHistoricalPaymentMethod=normalizedOutcomePaymentMethod(draft?.historicalPaymentMethod||bookingPolicy.auto_complete_payment_method||'cash');const initialHistoricalAmount=Math.min(1000000,Math.max(0,Math.round(Number(draft?.historicalAmount??(Number(selectedService?.duration_minutes)===1?Number(selectedService?.price_rub||0)*initialDuration:Number(selectedService?.price_rub||0))))));newBookingModeState={client:{serviceId:selectedService?.id||draft?.serviceId||'',durationMinutes:initialDuration,color:validBookingColor(draft?.mode==='client'?draft.color:preset.color)},block:{durationMinutes:Number(draft?.blockDurationMinutes||(draft?.mode==='block'?draft?.durationMinutes:60)||60),color:validBookingColor(preset.color||(draft?.mode==='block'?draft.color:displayPreferences.break_color_default))}};newBookingTime='';newBookingSlots=[];newBookingHour='';newBookingPreferredTime=/^\d{2}:\d{2}$/.test(String(a||''))?String(a):'';const f=Boolean(preset.historical);newBookingHistoricalMode=date<businessTodayIso()||(date===businessTodayIso()&&f);newBookingMode=preset.mode==='block'||!services.length?'block':'client';newBookingAutoFilledPhone='';newBookingAutoFilledName='';newBookingClientBaseTitle=preset.offlineEdit?'Исправить запись':preset.clientName?'Повторная запись':'Новая запись';newBookingClientBaseSubtitle=preset.offlineEdit?'Измените данные и снова отправьте на проверку':preset.clientName?'Клиент и услуга уже выбраны':'Имя, номер целиком или последние 4 цифры';$('#bookingSheet').classList.add('booking-sheet-wide','new-booking-sheet');applyClientHighlightClasses($('#bookingSheet'),'','booking-sheet-');$('#bookingSheetContent').innerHTML=`<small class="booking-sheet-kicker sr-only">${preset.offlineEdit ? 'Отложенная запись' : preset.clientName ? 'Повторный визит' : 'Расписание'}</small><h2 id="bookingSheetTitle"><span id="newBookingSheetTitle">${preset.offlineEdit ? 'Исправить запись' : preset.clientName ? 'Повторная запись' : `Новая запись${newBookingPreferredTime ? `<span class="new-booking-heading-context"> · ${escapeHtml(bookingDateLabel(date))}, ${escapeHtml(newBookingPreferredTime)}</span>` : ''}`}</span></h2>
     <form class="booking-editor-form new-booking-form" id="newBookingForm">
       <p class="new-booking-readiness" id="newBookingReadiness" role="status" aria-live="polite" hidden></p>
       <div class="new-booking-mode-toggle" id="newBookingModeToggle" role="group" aria-label="Тип записи"><button class="active" type="button" data-new-booking-mode="client" aria-pressed="true">Клиент</button><button type="button" data-new-booking-mode="block" aria-pressed="false">Занять время</button></div>
@@ -12205,146 +12155,63 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
         </section>
       </div>
       <div class="booking-sheet-submit-bar"><p class="form-error" id="newBookingError" role="alert" aria-live="assertive" hidden></p><button class="primary new-booking-submit" id="newBookingSubmit" type="submit">Создать запись</button></div>
-    </form>`;
-  $('#bookingSheet').hidden = false;
-  document.body.classList.add('booking-sheet-open');
-  $('#newBookingName').value = String(preset.clientName || draft?.name || '');
-  $('#newBookingPhone').value = String(preset.clientPhone || draft?.phone || '');
-  $('#newBookingNote').value = String(preset.note || draft?.note || (preset.clientPhone ? clientNotes.get(normalizePhone(preset.clientPhone)) : '') || '');
-  const blockTitleDetails = $('#newBookingBlockFields');
-  const blockTitleInput = $('#newBookingBlockTitle');
-  const blockTitleSummary = $('#newBookingBlockTitleSummary');
-  const savedBlockTitle = String(draft?.blockTitle || '').trim();
-  blockTitleInput.value = savedBlockTitle === 'Перерыв' ? '' : savedBlockTitle;
-  blockTitleDetails.open = Boolean(blockTitleInput.value.trim());
-  const updateBlockTitleDisclosure = () => {
-    const value = blockTitleInput.value.trim();
-    blockTitleSummary.textContent = blockTitleDetails.open ? 'Название перерыва' : value ? `Название: ${value}` : 'Добавить название';
-    blockTitleDetails.classList.toggle('has-value', Boolean(value));
-  };
-  blockTitleInput.addEventListener('input', updateBlockTitleDisclosure);
-  blockTitleDetails.addEventListener('toggle', updateBlockTitleDisclosure);
-  updateBlockTitleDisclosure();
-  $('#newBookingBlockNote').value = String(draft?.blockNote || '');
-  $('#newBookingBlockDuration').value = String([15,30,45,60,90,120].includes(Number(newBookingModeState.block.durationMinutes)) ? Number(newBookingModeState.block.durationMinutes) : 60);
-  $('#newBookingBlockDuration').addEventListener('change', () => { saveNewBookingDraft(); loadNewBookingSlots(); });
-  $('#newBookingLocation')?.addEventListener('change', () => { newBookingTime = ''; saveNewBookingDraft(); loadNewBookingSlots(); });
-  $('#newBookingForm').dataset.blockRequestId = /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(draft?.blockRequestId || '')) ? draft.blockRequestId : createOfflineBookingId();
-  $('#newBookingOccurrences').value = String(draft?.occurrences || '1');
-  $('#newBookingInterval').value = String(draft?.interval || '1');
-  const draftColor = $(`[name="newBookingColor"][value="${newBookingModeState[newBookingMode].color}"]`);
-  if (draftColor) draftColor.checked = true;
-  if (newBookingRepeatVisit) {
-    $('#newBookingModeToggle').hidden = true;
-    $('#newBookingService').disabled = true;
-    $('#newBookingService').closest('label').hidden = true;
-  }
-  $('#newBookingContactPicker')?.addEventListener('click', chooseNewBookingContact);
-  $('#newBookingRecentCalls')?.addEventListener('click', chooseNewBookingRecentCall);
-  refreshNewBookingContactPicker();
-  refreshNewBookingRecentCalls();
-  $$('[data-new-booking-mode]').forEach(button => button.addEventListener('click', () => { setNewBookingMode(button.dataset.newBookingMode); saveNewBookingDraft(); }));
-  $('#newBookingService').addEventListener('change', () => { newBookingTime = ''; updateNewBookingDurationControl({ reset:true }); saveNewBookingDraft(); loadNewBookingSlots(); });
-  $('#newBookingDuration').addEventListener('input', () => updateNewBookingDurationControl());
-  $('#newBookingDuration').addEventListener('change', () => { updateNewBookingDurationControl(); saveNewBookingDraft(); loadNewBookingSlots(); });
-  $('#newBookingMinuteRate').addEventListener('input', () => { updateNewBookingDurationControl(); refreshNewBookingCard(); });
-  $$('[data-new-booking-duration]').forEach(button => button.addEventListener('click', () => {
-    $('#newBookingDuration').value = button.dataset.newBookingDuration;
-    updateNewBookingDurationControl();
-    saveNewBookingDraft();
-    loadNewBookingSlots();
-  }));
-  $$('[data-new-booking-duration-step]').forEach(button => button.addEventListener('click', () => {
-    $('#newBookingDuration').value = String(normalizePerMinuteDuration(Number($('#newBookingDuration').value || 1) + Number(button.dataset.newBookingDurationStep || 0)));
-    updateNewBookingDurationControl();
-    saveNewBookingDraft();
-    loadNewBookingSlots();
-  }));
-  $('#newBookingDate').addEventListener('change', () => { newBookingTime = ''; newBookingPreferredTime = ''; newBookingHistoricalMode = $('#newBookingDate').value < businessTodayIso(); updateNewBookingHeading(); saveNewBookingDraft(); updateNewBookingConnectivity(); loadNewBookingSlots(); });
-  $('#newBookingFlexibleEnd').addEventListener('change', () => { updateNewBookingSubmitCaption(); saveNewBookingDraft(); });
-  $('#newBookingHistoricalPaymentMethod').addEventListener('change', () => { updateNewBookingHistoricalPayment(); saveNewBookingDraft(); });
-  $('#newBookingHistoricalAmount').addEventListener('input', event => {
-    event.currentTarget.dataset.userEdited = 'true';
-    event.currentTarget.dataset.paidAmount = event.currentTarget.value;
-    updateNewBookingSubmitCaption();
-    saveNewBookingDraft();
-  });
-  $('#newBookingOccurrences').addEventListener('change', () => { updateNewBookingSubmitCaption(); saveNewBookingDraft(); });
-  $('#newBookingForm').dataset.guestExpected=draft?.guest?'true':'';
-  void providerFour('booking', $('#newBookingForm'), draft?.guest);
-  $('#newBookingForm').addEventListener('submit', createNewBooking);
-  $('#newBookingForm').addEventListener('input', saveNewBookingDraft);
-  $('#newBookingForm').addEventListener('change', saveNewBookingDraft);
-  $('#newBookingForm').addEventListener('input', refreshNewBookingCard);
-  $('#newBookingForm').addEventListener('change', refreshNewBookingCard);
-  const newBookingNameInput = $('#newBookingName');
-  const newBookingPhoneInput = $('#newBookingPhone');
-  newBookingNameInput.addEventListener('input', () => {
-    if (newBookingNameInput.value.trim() !== newBookingAutoFilledName) {
-      newBookingAutoFilledPhone = '';
-      newBookingAutoFilledName = '';
-      const phone = normalizePhone(newBookingPhoneInput.value);
-      const knownPhone = phone && newBookingClientCandidates(newBookingPhoneInput.value).some(client => client.phone === phone);
-      if (knownPhone) {
-        $('#newBookingClientFields').dataset.clientLookupState = 'manual-name';
-        $('#newBookingSectionSubtitle').textContent = 'Клиент найден — введённое имя сохранено';
-      } else {
-        restoreNewBookingClientLookupStatus();
-      }
-    }
-    scheduleNewBookingClientSuggestions(newBookingNameInput.value);
-  });
-  newBookingPhoneInput.addEventListener('input', handleNewBookingPhoneInput);
-  [newBookingNameInput, newBookingPhoneInput].forEach(input => {
-    input.addEventListener('focus', () => scheduleNewBookingClientSuggestions(input.value));
-    input.addEventListener('keydown', event => {
-      if (event.key === 'Escape') hideNewBookingClientSuggestions();
-      if (event.key === 'ArrowDown') { const first = $('#newBookingClientSuggestions button'); if (first) { event.preventDefault(); first.focus(); } }
-    });
-    input.addEventListener('blur', () => setTimeout(() => {
-      if (document.activeElement !== newBookingNameInput && document.activeElement !== newBookingPhoneInput
-        && !$('#newBookingClientSuggestions')?.contains(document.activeElement)) hideNewBookingClientSuggestions();
-    }, 120));
-  });
-  $('#newBookingClientSuggestions').addEventListener('pointerdown', event => event.preventDefault());
-  $('#newBookingClientSuggestions').addEventListener('click', event => {
-    const button = event.target.closest('[data-new-booking-client]');
-    if (button) selectNewBookingClient(button.dataset.newBookingClient);
-  });
-  globalThis.providerDayRuntime?.prepare($('#newBookingForm'),preset.dayException);
-  setNewBookingMode(newBookingMode);
-  updateNewBookingDurationControl();
-  updateNewBookingConnectivity();
-  if (preset.clientName) {
-    $('#newBookingSheetTitle').textContent = preset.offlineEdit ? 'Исправить запись' : 'Повторная запись';
-    $('#newBookingSectionSubtitle').textContent = preset.offlineEdit ? 'Измените данные и снова отправьте на проверку' : 'Клиент и услуга уже выбраны';
-    if (preset.clientPhone) $('#newBookingClientFields').dataset.clientLookupState = 'found';
-  }
-  refreshNewBookingCard();
-  void mountNewBookingSeries($('#newBookingForm'), draft);
-  setTimeout(() => {
-    const target = preset.clientName
-      ? (newBookingPreferredTime && !newBookingRepeatVisit ? ($('#bookingSheet').classList.contains('new-booking-card') ? $('#newBookingServiceOpen') : $('#newBookingService')) : $('#newBookingDate'))
-      : $('#newBookingName');
-    target?.focus();
-  }, 0);
-}
+    </form>`;$('#bookingSheet').hidden=false;document.body.classList.add('booking-sheet-open');$('#newBookingName').value=String(preset.clientName||draft?.name||'');$('#newBookingPhone').value=String(preset.clientPhone||draft?.phone||'');$('#newBookingNote').value=String(preset.note||draft?.note||(preset.clientPhone?clientNotes.get(normalizePhone(preset.clientPhone)):'')||'');const g=$('#newBookingBlockFields');const h=$('#newBookingBlockTitle');const i=$('#newBookingBlockTitleSummary');const j=String(draft?.blockTitle||'').trim();h.value=j==='Перерыв'?'':j;g.open=Boolean(h.value.trim());const updateBlockTitleDisclosure=()=>{const value=h.value.trim();i.textContent=g.open?'Название перерыва':value?`Название: ${value}`:'Добавить название';g.classList.toggle('has-value',Boolean(value));};h.addEventListener('input',updateBlockTitleDisclosure);g.addEventListener('toggle',updateBlockTitleDisclosure);updateBlockTitleDisclosure();$('#newBookingBlockNote').value=String(draft?.blockNote||'');$('#newBookingBlockDuration').value=String([15,30,45,60,90,120].includes(Number(newBookingModeState.block.durationMinutes))?Number(newBookingModeState.block.durationMinutes):60);$('#newBookingBlockDuration').addEventListener('change',()=>{saveNewBookingDraft();loadNewBookingSlots();});$('#newBookingLocation')?.addEventListener('change',()=>{newBookingTime='';saveNewBookingDraft();loadNewBookingSlots();});$('#newBookingForm').dataset.blockRequestId=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(draft?.blockRequestId||''))?draft.blockRequestId:createOfflineBookingId();$('#newBookingOccurrences').value=String(draft?.occurrences||'1');$('#newBookingInterval').value=String(draft?.interval||'1');const k=$(`[name="newBookingColor"][value="${newBookingModeState[newBookingMode].color}"]`);if(k)k.checked=true;if(newBookingRepeatVisit){$('#newBookingModeToggle').hidden=true;$('#newBookingService').disabled=true;$('#newBookingService').closest('label').hidden=true;}$('#newBookingContactPicker')?.addEventListener('click',chooseNewBookingContact);$('#newBookingRecentCalls')?.addEventListener('click',chooseNewBookingRecentCall);refreshNewBookingContactPicker();refreshNewBookingRecentCalls();$$('[data-new-booking-mode]').forEach(l=>l.addEventListener('click',()=>{setNewBookingMode(l.dataset.newBookingMode);saveNewBookingDraft();}));$('#newBookingService').addEventListener('change',()=>{newBookingTime='';updateNewBookingDurationControl({reset:true});saveNewBookingDraft();loadNewBookingSlots();});$('#newBookingDuration').addEventListener('input',()=>updateNewBookingDurationControl());$('#newBookingDuration').addEventListener('change',()=>{updateNewBookingDurationControl();saveNewBookingDraft();loadNewBookingSlots();});$('#newBookingMinuteRate').addEventListener('input',()=>{updateNewBookingDurationControl();refreshNewBookingCard();});$$('[data-new-booking-duration]').forEach(m=>m.addEventListener('click',()=>{$('#newBookingDuration').value=m.dataset.newBookingDuration;updateNewBookingDurationControl();saveNewBookingDraft();loadNewBookingSlots();}));$$('[data-new-booking-duration-step]').forEach(n=>n.addEventListener('click',()=>{$('#newBookingDuration').value=String(normalizePerMinuteDuration(Number($('#newBookingDuration').value||1)+Number(n.dataset.newBookingDurationStep||0)));updateNewBookingDurationControl();saveNewBookingDraft();loadNewBookingSlots();}));$('#newBookingDate').addEventListener('change',()=>{newBookingTime='';newBookingPreferredTime='';newBookingHistoricalMode=$('#newBookingDate').value<businessTodayIso();updateNewBookingHeading();saveNewBookingDraft();updateNewBookingConnectivity();loadNewBookingSlots();});$('#newBookingFlexibleEnd').addEventListener('change',()=>{updateNewBookingSubmitCaption();saveNewBookingDraft();});$('#newBookingHistoricalPaymentMethod').addEventListener('change',()=>{updateNewBookingHistoricalPayment();saveNewBookingDraft();});$('#newBookingHistoricalAmount').addEventListener('input',o=>{o.currentTarget.dataset.userEdited='true';o.currentTarget.dataset.paidAmount=o.currentTarget.value;updateNewBookingSubmitCaption();saveNewBookingDraft();});$('#newBookingOccurrences').addEventListener('change',()=>{updateNewBookingSubmitCaption();saveNewBookingDraft();});$('#newBookingForm').dataset.guestExpected=draft?.guest?'true':'';void providerFour('booking',$('#newBookingForm'),draft?.guest);$('#newBookingForm').addEventListener('submit',createNewBooking);$('#newBookingForm').addEventListener('input',saveNewBookingDraft);$('#newBookingForm').addEventListener('change',saveNewBookingDraft);$('#newBookingForm').addEventListener('input',refreshNewBookingCard);$('#newBookingForm').addEventListener('change',refreshNewBookingCard);const p=$('#newBookingName');const q=$('#newBookingPhone');p.addEventListener('input',()=>{if(p.value.trim()!==newBookingAutoFilledName){newBookingAutoFilledPhone='';newBookingAutoFilledName='';const r=normalizePhone(q.value);const s=r&&newBookingClientCandidates(q.value).some(t=>t.phone===r);if(s){$('#newBookingClientFields').dataset.clientLookupState='manual-name';$('#newBookingSectionSubtitle').textContent='Клиент найден — введённое имя сохранено';}else{restoreNewBookingClientLookupStatus();}}scheduleNewBookingClientSuggestions(p.value);});q.addEventListener('input',handleNewBookingPhoneInput);const u=$('#newBookingClientSuggestions');let v;$('#newBookingClientFields').addEventListener('keydown',w=>{if(w.key!=='Escape'||u.hidden||u.dataset.recent)return;if(w.target!==v&&!u.contains(w.target))return;w.preventDefault();w.stopPropagation();hideNewBookingClientSuggestions();v?.focus();clearTimeout(newBookingClientSuggestionTimer);});[p,q].forEach(x=>{x.addEventListener('focus',()=>{v=x;scheduleNewBookingClientSuggestions(x.value);});x.addEventListener('keydown',y=>{if(y.key==='ArrowDown'&&!u.hidden){const z=u.querySelector('button');if(z){y.preventDefault();z.focus();}}});x.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==p&&document.activeElement!==q&&!$('#newBookingClientSuggestions')?.contains(document.activeElement))hideNewBookingClientSuggestions();},120));});$('#newBookingClientSuggestions').addEventListener('pointerdown',A=>A.preventDefault());$('#newBookingClientSuggestions').addEventListener('click',B=>{const C=B.target.closest('[data-new-booking-client]');if(!C)return;const D=!B.detail&&!u.dataset.recent;selectNewBookingClient(C.dataset.newBookingClient);if(D)$('#newBookingSelectedClient button')?.focus();});globalThis.providerDayRuntime?.prepare($('#newBookingForm'),preset.dayException);setNewBookingMode(newBookingMode);updateNewBookingDurationControl();updateNewBookingConnectivity();if(preset.clientName){$('#newBookingSheetTitle').textContent=preset.offlineEdit?'Исправить запись':'Повторная запись';$('#newBookingSectionSubtitle').textContent=preset.offlineEdit?'Измените данные и снова отправьте на проверку':'Клиент и услуга уже выбраны';if(preset.clientPhone)$('#newBookingClientFields').dataset.clientLookupState='found';}refreshNewBookingCard();void mountNewBookingSeries($('#newBookingForm'),draft);self.proWeek?.()||setTimeout(()=>{const E=preset.clientName?(newBookingPreferredTime&&!newBookingRepeatVisit?($('#bookingSheet').classList.contains('new-booking-card')?$('#newBookingServiceOpen'):$('#newBookingService')):$('#newBookingDate')):$('#newBookingName');E?.focus();},0);}
 
-async function openRepeatBookingFromSheet(id) {
-  if (!requireBookingWrites()) return;
+async function openRepeatBookingFromSheet(button) {
+  const id = button.dataset.repeatBooking;
+  if (!id || button.getAttribute('aria-busy') === 'true' || !requireBookingWrites()) return;
   const item = allBookings.find(booking => booking.id === id);
   if (!item || isScheduleBlock(item)) return;
   if (!navigator.onLine) {
     notify('Для полного повтора нужно подключение: перед созданием проверим услуги, материалы и цену.');
     return;
   }
-  const userId = currentUser?.id;
-  const generation = sessionGeneration;
-  const organizationId = activeClientOrganizationId;
-  await loadOwnServices({ silent:true });
-  if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId) return;
-  const { data, error } = await db.rpc('get_provider_repeat_visit_v164', { p_booking:id });
-  if (!sessionIsCurrent(userId, generation) || activeClientOrganizationId !== organizationId) return;
+  const phone = normalizePhone(item.client_phone);
+  const inline = button.matches('.visit-repeat');
+  const scope = captureBookingMetadataContext();
+  const revision = organizationFeatureContextRevision, editor = bookingEditorRevision;
+  const org = () => organizationController?.getActiveOrganization?.();
+  const role = org()?.current_role;
+  const current = () => {
+    const sheet = $('#bookingSheet'), active = org(), organizationId = activeClientOrganizationId;
+    if (!scope() || revision !== organizationFeatureContextRevision || editor !== bookingEditorRevision
+      || (active?.id || '') !== organizationId || active?.current_role !== role
+      || (organizationId && !PROVIDER_ROLE_KEYS.includes(role))
+      || !navigator.onLine || !(writesAllowed || bookingCreationReady) || bookingUsesDemoData()
+      || !phone || !allBookings.includes(item) || item.id !== id || item.status === 'cancelled'
+      || isScheduleBlock(item) || item.is_imported_history || (item.organization_id || '') !== organizationId
+      || (item.performer_id && item.performer_id !== currentUser.id)
+      || normalizePhone(item.client_phone) !== phone || button.dataset.repeatBooking !== id
+      || !button.isConnected || button.matches(':disabled') || button.closest('[hidden],[inert]')
+      || !button.getClientRects().length || getComputedStyle(button).visibility !== 'visible') return false;
+    if (!inline) return !sheet.hidden && sheet.dataset.bookingId === id
+      && $('#bookingSheet #bookingSheetContent .booking-repeat-action[data-repeat-booking]') === button;
+    const quick = $('#clientQuickRepeat');
+    if (!organizationId || !sheet.hidden || selectedClientPhone !== phone || quick.dataset.quickRepeatClient !== phone
+      || quick.hidden || quick.disabled || quick.parentElement !== button.parentElement
+      || $('#clientProfileContent .visit-repeat[data-repeat-booking]') !== button) return false;
+    const client = buildClients(false).find(row => row.phone === phone);
+    if (!client) return false;
+    const {past,upcoming} = window.PrimeTimeClientProfileCard.historyGroups(client.bookings,bookingOutcome);
+    const result = bookingOutcome(item);
+    return !upcoming.length && past.find(row => row.status !== 'cancelled' && bookingOutcome(row).visit_status === 'completed') === item
+      && result.completion_source !== 'imported' && !result._sync_pending
+      && item.booking_date >= (client.imported?.last_visit_on || '') && item.booking_date <= businessTodayIso();
+  };
+  if (!current()) return;
+  let data, error;
+  button.setAttribute('aria-busy','true');
+  try {
+    const loaded = await loadOwnServices({ silent:true });
+    if (!current()) return;
+    if (!loaded?.ok) return notify('Не удалось обновить услуги. Повторите попытку.');
+    ({ data, error } = await db.rpc('get_provider_repeat_visit_v164', { p_booking:id }));
+  } catch (failure) {
+    error = failure || {};
+  } finally {
+    button.removeAttribute('aria-busy');
+  }
+  if (!current()) return;
   if (error) {
     const reason = String(error.message || '');
     notify(reason.includes('repeat_service_unavailable')
@@ -12357,7 +12224,7 @@ async function openRepeatBookingFromSheet(id) {
     return;
   }
   const repeatVisit = normalizeRepeatVisitPreview(data);
-  if (!repeatVisit) {
+  if (!repeatVisit || repeatVisit.source_booking_id !== id || normalizePhone(repeatVisit.client_phone) !== phone) {
     notify('Сервер вернул неполный состав визита. Запись не создавалась.');
     return;
   }
@@ -12862,6 +12729,10 @@ async function createNewBooking(event) {
 		? 'Параметры изменились после предыдущей попытки. Проверьте журнал и откройте новую форму.'
 	  : block && reason.includes('block_schedule_changed')
 		? 'Расписание изменяется в другой вкладке. Обновите журнал и повторите попытку.'
+      : !block && error.code === 'P0001' && reason === 'booking_performer_unavailable'
+        ? 'Специалист сейчас недоступен для записи.'
+      : !block && error.code === '23P01' && reason === 'booking_outside_active_shift'
+        ? 'Это время вне смены или попадает на перерыв. Выберите другое время.'
 	  : reason.includes('slot_unavailable') || reason.includes('booking_buffer_conflict')
 	  ? (reason.includes('booking_buffer_conflict') ? 'Это время попадает в перерыв до или после другой записи. Выберите другое.' : 'Это время уже занято. Выберите другое.')
 	  : reason.includes('repeat_source_changed')
@@ -14387,8 +14258,7 @@ function renderClientDetail(phone, { preserveReturn = false } = {}) {
         : `Получено ${money(received)}${debt ? ` · Долг ${money(debt)}` : ''}${item.is_imported_history ? ' · Из импортированной истории' : ''}`};
   })});
   if (clientChanged) activateClientProfileJump('history', { scroll:false });
-  window.PrimeTimeClientProfileCard?.render({client,visits,bookingStart,
-    scope:`${currentUser?.id || ''}:${activeClientOrganizationId || ''}`,
+  window.PrimeTimeClientProfileCard?.render({client,visits,bookingStart,businessTodayIso,scope:`${currentUser?.id || ''}:${activeClientOrganizationId || ''}`,
     outcome:bookingOutcome,status:bookingStatus,value:bookingCalculatedValue,money,serviceName});
 }
 
@@ -16693,7 +16563,10 @@ function shortTime(value, fallback) { return value ? String(value).slice(0, 5) :
 // Working hours. Compact local names for the offline shell. Preserve top-level functions and selectors.
 function defaultScheduleRows(a){return Array.from({length:7},(_,b)=>({performer_id:a,weekday:b+1,enabled:b>0,start_time:'10:00',end_time:'20:00',break_start:null,break_end:null,slot_interval_minutes:5}));
 }
-function comparableSchedule(c){return c.map(d=>({weekday:Number(d.weekday),enabled:Boolean(d.enabled),start_time:shortTime(d.start_time,''),end_time:shortTime(d.end_time,''),break_start:shortTime(d.break_start,''),break_end:shortTime(d.break_end,''),slot_interval_minutes:Number(d.slot_interval_minutes||5)})).sort((a,b)=>a.weekday-b.weekday);
+function comparableSchedule(c){
+const s=x=>shortTime(x,''),t=z=>/^([01]\d|2[0-3]):[0-5]\d(:00(\.0+)?)?$/.test(z);
+if(c.some(r=>r.slot_interval_minutes!==c[0].slot_interval_minutes||![5,10,15,20,30,45,60].includes(r.slot_interval_minutes)||!t(r.start_time)||!t(r.end_time)||(r.break_start!=null||r.break_end!=null)&&(!r.enabled||!t(r.break_start)||!t(r.break_end))))return null;
+return c.map(d=>({weekday:Number(d.weekday),enabled:Boolean(d.enabled),start_time:s(d.start_time),end_time:s(d.end_time),break_start:s(d.break_start),break_end:s(d.break_end),slot_interval_minutes:Number(d.slot_interval_minutes||5)})).sort((a,b)=>a.weekday-b.weekday);
 }
 function normalizeScheduleMonth(a){const b=/^(\d{4})-(\d{2})$/.exec(String(a||''));if(!b)return businessTodayIso().slice(0,7);
 const c=Number(b[1]);const d=Number(b[2]);return c>=2000&&c<=2100&&d>=1&&d<=12?`${b[1]}-${b[2]}`:businessTodayIso().slice(0,7);
@@ -16701,10 +16574,14 @@ const c=Number(b[1]);const d=Number(b[2]);return c>=2000&&c<=2100&&d>=1&&d<=12?`
 function shiftScheduleMonth(a,b){const c=normalizeScheduleMonth(a);const[d,e]=c.split('-').map(Number);const f=new Date(d,e-1+Number(b||0),1,12);
 return`${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}`;
 }
-function scheduleRowsFromForm(){const a=$$('[data-schedule-day]');if(a.length!==7)return scheduleRows;const b=Number($('#slotInterval')?.value||scheduleRows[0]?.slot_interval_minutes||5);
-return a.map(c=>{const d=c.querySelector('[data-schedule-enabled]').checked;const e=d&&c.querySelector('[data-schedule-break]').checked;
-return{performer_id:currentUser?.id||c.dataset.performerId||'',weekday:Number(c.dataset.scheduleDay),enabled:d,start_time:c.querySelector('[data-schedule-start]').value,end_time:c.querySelector('[data-schedule-end]').value,break_start:e?c.querySelector('[data-break-start]').value:null,break_end:e?c.querySelector('[data-break-end]').value:null,slot_interval_minutes:b};});
+function scheduleRowsFromForm(){const s=Number($('#slotInterval')?.value);return weekCards().map(([c,o,a,b,p,f,t])=>{const enabled=o.checked,r=enabled&&p.checked;return{performer_id:currentUser?.id||c.dataset.performerId||'',weekday:Number(c.dataset.scheduleDay),enabled,start_time:a.value,end_time:b.value,break_start:r?f.value:null,break_end:r?t.value:null,slot_interval_minutes:s}})
 }
+const weekError=()=>{$('#scheduleWeekEditor').open=true;showFormError('#scheduleError','Нельзя сохранить неделю без потери данных.');};
+const weekCards=()=>{
+const a=$$('#weeklySchedule [data-schedule-day]');
+if(a.length!==7||a.map(c=>c.dataset.scheduleDay).sort().join()!=='1,2,3,4,5,6,7')return [];
+const b=a.map(c=>[c,...['schedule-enabled','schedule-start','schedule-end','schedule-break','break-start','break-end'].map(k=>c.querySelector('[data-'+k+']'))]);
+return b.every(r=>r.every(Boolean)&&r[0].querySelector('.day-off-label')&&r[0].querySelector('.break-hours'))?b:[]};
 function scheduleDayRangeLabel(c){const d=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];const e=[...new Set(c.map(Number).filter(f=>f>=1&&f<=7))].sort((a,b)=>a-b);
 if(!e.length)return'Нет рабочих дней';const g=e.every((f,h)=>h===0||f===e[h-1]+1);if(g&&e.length>2)return`${d[e[0]-1]}–${d[e.at(-1)-1]}`;
 return e.map(f=>d[f-1]).join(', ');
@@ -16760,13 +16637,12 @@ $('#scheduleQuickBreakTimes').hidden=!e;
 function syncScheduleDayCard(a,b){a.classList.toggle('disabled',!b);a.querySelectorAll('input[type="time"], [data-schedule-break]').forEach(c=>{c.disabled=!b;});
 a.querySelector('.day-off-label').hidden=b;a.querySelector('.break-hours').hidden=!b||!a.querySelector('[data-schedule-break]').checked;
 }
-function applyQuickSchedule(){clearFormError('#scheduleError');const a=$('#scheduleQuickStatus');const b=schedulePresetDays('custom');
-const c=$('#scheduleQuickStart').value;const d=$('#scheduleQuickEnd').value;const e=$('#scheduleQuickBreak').checked;
-const f=$('#scheduleQuickBreakStart').value;const g=$('#scheduleQuickBreakEnd').value;if(!b.length){a.textContent='Выберите хотя бы один рабочий день.';
+function applyQuickSchedule(){clearFormError('#scheduleError');const q=z=>$('#scheduleQuick'+z),a=q('Status'),b=schedulePresetDays('custom'),c=q('Start').value,d=q('End').value,e=q('Break').checked,f=q('BreakStart').value,g=q('BreakEnd').value;if(!b.length){a.textContent='Выберите хотя бы один рабочий день.';
 a.dataset.state='error';return;}if(!c||!d||d<=c||(e&&(!f||!g||g<=f||f<c||g>d))){a.textContent='Проверьте рабочие часы и перерыв.';
-a.dataset.state='error';return;}const h=new Set(b);$$('[data-schedule-day]').forEach(i=>{const j=h.has(Number(i.dataset.scheduleDay));
-i.querySelector('[data-schedule-enabled]').checked=j;if(j){i.querySelector('[data-schedule-start]').value=c;i.querySelector('[data-schedule-end]').value=d;
-i.querySelector('[data-schedule-break]').checked=e;if(e){i.querySelector('[data-break-start]').value=f;i.querySelector('[data-break-end]').value=g;}}syncScheduleDayCard(i,j);});
+a.dataset.state='error';return;}const h=new Set(b),k=weekCards();
+if(!k.length||!comparableSchedule(scheduleRows))return weekError();
+k.forEach(([i,l,m,n,o,p,r])=>{const j=h.has(Number(i.dataset.scheduleDay));
+l.checked=j;if(j){m.value=c;n.value=d;o.checked=e;if(e){p.value=f;r.value=g;}}syncScheduleDayCard(i,j);});
 setScheduleDirty(true);a.textContent='Шаблон применён. Сохраните изменения.';a.dataset.state='ready';renderMonthlySchedule();
 }
 function renderMonthlyScheduleDetails(){const a=$('#monthlyScheduleDetails');if(!a)return;const b=selectedMonthlyScheduleDate;
@@ -16810,12 +16686,14 @@ if(current())b.disabled=false;}
 }
 async function restoreMonthlyScheduleDate(a,b){return toggleMonthlyScheduleDay(a,b,true);
 }
-function renderSchedule(){const a=$('#weeklySchedule');const b=scheduleRows.length&&scheduleRows.length<7?defaultScheduleRows(currentUser.id).map(c=>scheduleRows.find(d=>Number(d.weekday)===c.weekday)||{...c,enabled:false}):scheduleRows;
-a.innerHTML=b.map(d=>{const e=Boolean(d.enabled);const f=Boolean(d.break_start&&d.break_end);return`<article class="schedule-day ${e?'':'disabled'}" data-schedule-day="${d.weekday}">
-      <label class="day-toggle"><input type="checkbox" data-schedule-enabled ${e?'checked':''}><span></span><strong>${weekdayNames[d.weekday-1]}</strong></label>
-      <div class="day-hours"><label>С<input type="time" data-schedule-start value="${shortTime(d.start_time,'10:00')}" ${e?'':'disabled'}></label><label>До<input type="time" data-schedule-end value="${shortTime(d.end_time,'20:00')}" ${e?'':'disabled'}></label></div>
-      <label class="break-toggle"><input type="checkbox" data-schedule-break ${f?'checked':''} ${e?'':'disabled'}><span>Перерыв</span></label>
-      <div class="break-hours" ${f&&e?'':'hidden'}><input type="time" data-break-start aria-label="Начало перерыва, ${weekdayNames[d.weekday-1]}" value="${shortTime(d.break_start,'13:00')}"><span>—</span><input type="time" data-break-end aria-label="Конец перерыва, ${weekdayNames[d.weekday-1]}" value="${shortTime(d.break_end,'14:00')}"></div>
+function renderSchedule(){const a=$('#weeklySchedule');
+if(!comparableSchedule(scheduleRows)){if(!scheduleDirty){a.replaceChildren();$('#weeklyScheduleSummary').textContent='';}renderMonthlySchedule();return weekError();}
+clearFormError('#scheduleError');const b=scheduleRows.length&&scheduleRows.length<7?defaultScheduleRows(currentUser.id).map(c=>scheduleRows.find(d=>Number(d.weekday)===c.weekday)||{...c,enabled:false}):scheduleRows;
+a.innerHTML=b.map(d=>{const e=Boolean(d.enabled),g=()=>e?'':'disabled',h=()=>weekdayNames[d.weekday-1],f=Boolean(d.break_start&&d.break_end);return`<article class="schedule-day ${g()}" data-schedule-day="${d.weekday}">
+      <label class="day-toggle"><input type="checkbox" data-schedule-enabled ${e?'checked':''}><span></span><strong>${h()}</strong></label>
+      <div class="day-hours"><label>С<input type="time" data-schedule-start value="${shortTime(d.start_time,'10:00')}" ${g()}></label><label>До<input type="time" data-schedule-end value="${shortTime(d.end_time,'20:00')}" ${g()}></label></div>
+      <label class="break-toggle"><input type="checkbox" data-schedule-break ${f?'checked':''} ${g()}><span>Перерыв</span></label>
+      <div class="break-hours" ${f&&e?'':'hidden'}><input type="time" data-break-start aria-label="Начало перерыва, ${h()}" value="${shortTime(d.break_start,'13:00')}"><span>—</span><input type="time" data-break-end aria-label="Конец перерыва, ${h()}" value="${shortTime(d.break_end,'14:00')}"></div>
       <small class="day-off-label" ${e?'hidden':''}>Выходной</small>
     </article>`;}).join('');
 if($('#scheduleQuickStatus')?.dataset.state!=='pending')syncScheduleQuickControls();updateWeeklyScheduleSummary(scheduleRows);
@@ -16833,27 +16711,25 @@ scheduleRows=g;const h=$('#scheduleQuickStatus');const i=h.dataset.state==='pend
 if(!i){if(!d?.length)h.dataset.state='initial';else delete h.dataset.state;}$('#slotInterval').value=String(scheduleRows[0]?.slot_interval_minutes||5);
 syncSlotIntervalOptions();renderSchedule();renderBookings();return{ok:true};
 }
-async function saveSchedule(){if(!requireWrites()||$('#saveSchedule').dataset.operationDisabled==='true')return;const a=currentUser.id;
-const b=sessionGeneration;clearFormError('#scheduleError');const c=scheduleRowsFromForm().map(d=>({...d,performer_id:a}));
+async function saveSchedule(){if(!requireWrites()||$('#saveSchedule').dataset.operationDisabled==='true')return;const a=currentUser.id,b=sessionGeneration,q=()=>sessionIsCurrent(a,b),t=x=>showFormError('#scheduleError',x),s=x=>JSON.stringify(comparableSchedule(x));
+clearFormError('#scheduleError');const c=scheduleRowsFromForm().map(d=>({...d,performer_id:a}));
+if(!c.length||!comparableSchedule(scheduleRows))return weekError();
 const e=c.length!==7||c.some(d=>!d.start_time||!d.end_time||d.end_time<=d.start_time||((d.break_start!=null||d.break_end!=null)&&(!d.break_start||!d.break_end||d.break_end<=d.break_start||d.break_start<d.start_time||d.break_end>d.end_time)));
 if(e){$('#scheduleWeekEditor').open=true;$('#weeklyScheduleDetails').open=true;setScheduleSaveError('Проверьте расписание');
-showFormError('#scheduleError','Проверьте рабочие часы и время перерыва.');return;}const f=$('#saveSchedule');f.dataset.operationDisabled='true';
-f.textContent='Проверяем…';updateScheduleSaveState();const persist=async()=>{if(!sessionIsCurrent(a,b))return;const{data:g,error:h}=await db.from('provider_schedule').select('*').eq('performer_id',a).order('weekday');
-if(!sessionIsCurrent(a,b))return;if(h){delete f.dataset.operationDisabled;f.textContent='Сохранить';updateScheduleSaveState();
-setScheduleSaveError();showFormError('#scheduleError','Не удалось проверить актуальность расписания. Изменения не сохранены.');
-return;}const i=g?.length?g:defaultScheduleRows(a);const alreadySaved=g?.length===7&&JSON.stringify(comparableSchedule(i))===JSON.stringify(comparableSchedule(c));
-if(!alreadySaved&&JSON.stringify(comparableSchedule(i))!==JSON.stringify(comparableSchedule(scheduleRows))){delete f.dataset.operationDisabled;
-f.textContent='Сохранить';updateScheduleSaveState();setScheduleSaveError('Изменено на другом устройстве');showFormError('#scheduleError','Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
-return;}f.textContent='Сохраняем…';updateScheduleSaveState();if(!requireWrites()){delete f.dataset.operationDisabled;
-f.textContent='Сохранить';updateScheduleSaveState();return;}const{error:j}=alreadySaved?{error:null}:await db.from('provider_schedule').upsert(c,{onConflict:'performer_id,weekday'});
-if(!sessionIsCurrent(a,b))return;delete f.dataset.operationDisabled;f.textContent='Сохранить';if(j){updateScheduleSaveState();
-setScheduleSaveError();showFormError('#scheduleError','Не удалось сохранить расписание.');return;}scheduleRows=c;
-const newer=JSON.stringify(comparableSchedule(scheduleRowsFromForm()))!==JSON.stringify(comparableSchedule(c));setScheduleDirty(newer);
-await saveProviderCache('schedule',scheduleRows,a);if(!sessionIsCurrent(a,b))return;const k=$('#scheduleQuickStatus');
-const l=['pending','error'].includes(k?.dataset.state);if(k&&!l){k.textContent=scheduleDirty?'Новые изменения ещё не сохранены.':'Расписание сохранено.';
+t('Проверьте рабочие часы и время перерыва.');return;}if(!comparableSchedule(c))return weekError();const f=$('#saveSchedule'),u=()=>{delete f.dataset.operationDisabled;f.textContent='Сохранить'},w=()=>updateScheduleSaveState(),v=()=>{u();w()};f.dataset.operationDisabled='true';f.textContent='Проверяем…';w();const persist=async()=>{if(!q())return;const{data:g,error:h}=await db.from('provider_schedule').select('*').eq('performer_id',a).order('weekday');
+if(!q())return;if(h||!comparableSchedule(g||[])){v();
+if(!h)return weekError();
+setScheduleSaveError();t('Не удалось проверить актуальность расписания. Изменения не сохранены.');
+return;}const i=g?.length?g:defaultScheduleRows(a),m=g?.length===7&&s(i)===s(c);
+if(!m&&s(i)!==s(scheduleRows)){v();setScheduleSaveError('Изменено на другом устройстве');t('Расписание изменилось на другом устройстве. Обновите данные и внесите изменения заново.');
+return;}f.textContent='Сохраняем…';w();if(!requireWrites()){v();return;}const{error:j}=m?{error:null}:await db.from('provider_schedule').upsert(c,{onConflict:'performer_id,weekday'});
+if(!q())return;u();if(j){w();
+setScheduleSaveError();t('Не удалось сохранить расписание.');return;}scheduleRows=c;
+const n=JSON.stringify(comparableSchedule(scheduleRowsFromForm()))!==s(c);setScheduleDirty(n);
+await saveProviderCache('schedule',scheduleRows,a);if(!q())return;const k=$('#scheduleQuickStatus'),l=['pending','error'].includes(k?.dataset.state);if(k&&!l){k.textContent=scheduleDirty?'Новые изменения ещё не сохранены.':'Расписание сохранено.';
 k.dataset.state=scheduleDirty?'ready':'saved';}renderMonthlySchedule();notify(scheduleDirty?'Предыдущая версия сохранена. Есть новые изменения.':l?'Неделя сохранена без неприменённого шаблона.':'Расписание сохранено');};
-try{if(!globalThis.navigator?.locks?.request)return await persist();return await navigator.locks.request('provider-schedule:'+a,persist);}catch{if(!sessionIsCurrent(a,b))return;
-delete f.dataset.operationDisabled;f.textContent='Сохранить';updateScheduleSaveState();setScheduleSaveError('Не удалось подтвердить сохранение');}
+try{if(!globalThis.navigator?.locks?.request)return await persist();return await navigator.locks.request('provider-schedule:'+a,persist);}catch{if(!q())return;
+v();setScheduleSaveError('Не удалось подтвердить сохранение');}
 }
 function renderDaysOff(){const a=$('#daysOffList');const summary=$('#dateExceptionsSummary');if(summary){const count=daysOff.length;
 summary.textContent = count ?`${count} ${count%10===1&&count%100!==11?'изменение':count%10>=2&&count%10<=4&&(count%100<12||count%100>14)?'изменения':'изменений'}`:'Исключений нет';}if(!daysOff.length){a.innerHTML=`<div class="days-off-empty"><span>${uiIcon('check')}</span><div><strong>Исключений нет</strong><small>Онлайн-запись работает по обычному расписанию.</small></div></div>`;
@@ -18572,7 +18448,7 @@ document.addEventListener('click', async event => {
   if (commerceClientSale) await openCommerceSale({ clientId:commerceClientSale.dataset.commerceClientSale || '' });
   if (openClientProfile) openClientProfileFromBooking(openClientProfile.dataset.clientBookingId, openClientProfile.dataset.openClientProfile);
   if (event.target.closest('[data-open-selected-client]')) { await openSelectedNewBookingClientProfile(); return; }
-  if (repeatBookingButton) openRepeatBookingFromSheet(repeatBookingButton.dataset.repeatBooking);
+  if (repeatBookingButton) openRepeatBookingFromSheet(repeatBookingButton);
   if (quickCompleteBookingButton) await quickCompleteBookingOutcome(quickCompleteBookingButton);
   if (openAutoCompleteSettingsButton) await openAutoCompleteSettings();
   if (quickRepeatClient) openQuickRepeatForClient(quickRepeatClient.dataset.quickRepeatClient);
@@ -18901,7 +18777,7 @@ document.addEventListener('keydown', event => {
     if (next) activateClientProfileJump(next.dataset.clientProfileJump, { scroll:false });
     return;
   }
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || $('#newBookingServiceDialog')?.open) return;
   if ($('#portfolioActionDialog')?.open) { event.preventDefault(); closePortfolioActions(); }
   else if ($('#portfolioCameraDialog')?.open) { event.preventDefault(); window.MinutaPortfolioCamera?.close?.(); }
   else if ($('#portfolioPhotoSourceDialog')?.open) { event.preventDefault(); closePortfolioPhotoSource(); }
@@ -19140,6 +19016,7 @@ function prepareOrganizationFeatures(organization) {
   if (organizationFeatureContext !== context) {
     organizationFeatureContext = context;
     organizationFeatureContextRevision += 1;
+    window.PrimeTimeClientProfileCard?.clearVisitMaterials?.();
     resetHistoryViews();
     organizationFeatureRequests.clear();
     // A role change can leave the same card open without another detail render.
@@ -20313,12 +20190,42 @@ const handleProviderSystemColorChange = () => {
 };
 if (typeof providerColorSchemeQuery.addEventListener === 'function') providerColorSchemeQuery.addEventListener('change', handleProviderSystemColorChange);
 else providerColorSchemeQuery.addListener?.(handleProviderSystemColorChange);
+function saveNavigationPreferences(reorder = false) {
+  const role = editedProviderRole();
+  const slots = $$('[data-mobile-nav-slot]').map(select => select.value);
+  const mobile = { ...displayPreferences.mobile_nav_by_role, [role]:slots };
+  const order = { ...displayPreferences.view_order_by_role };
+  if (reorder) {
+    const rows = $$('#providerRoleViewOrder [data-role-view-order]');
+    order[role] = mergeVisibleRoleViewOrder(viewOrderForRole(role), slots, rows.map(row => row.dataset.roleViewOrder));
+    rows.forEach((row, i) => {
+      row.querySelector('[data-move-role-view=up]').disabled = i === 0;
+      row.querySelector('[data-move-role-view=down]').disabled = i === rows.length - 1;
+    });
+  }
+  displayPreferences = { ...displayPreferences, mobile_nav:mobile[activeProviderRole()], mobile_nav_by_role:mobile, view_order_by_role:order };
+  displayPreferencesUpdatedAt = Math.max(Date.now(), displayPreferencesUpdatedAt + 1);
+  displayPreferencesPending = true;
+  persistLocalDisplayPreferences();
+  if (role === activeProviderRole()) {
+    if (!reorder) renderMobileNavigation();
+    applyRoleViewOrder();
+  }
+  if (!reorder) renderNavigationForm();
+  queueDisplayPreferencesSync();
+}
 function handleDisplayPreferencesClick(event) {
   const move = event.target.closest('[data-move-role-view]');
   if (move) {
     const row=move.closest('[data-role-view-order]');
     const sibling=move.dataset.moveRoleView==='up'?row?.previousElementSibling:row?.nextElementSibling;
-    if(row&&sibling){if(move.dataset.moveRoleView==='up')row.parentElement.insertBefore(row,sibling);else row.parentElement.insertBefore(sibling,row);saveDisplayPreferences();}
+    if (row && sibling) {
+      const direction = move.dataset.moveRoleView;
+      if (direction === 'up') sibling.before(row);
+      else sibling.after(row);
+      saveNavigationPreferences(true);
+      (move.disabled ? row.querySelector('button:enabled') : move)?.focus({ preventScroll:true });
+    }
     return;
   }
   const button = event.target.closest('[data-provider-theme-filter]');
@@ -20326,7 +20233,11 @@ function handleDisplayPreferencesClick(event) {
   applyProviderThemeFilter(button.dataset.providerThemeFilter, { focus:true });
 }
 function handleDisplayPreferencesChange(event) {
-  if(event.target.id==='providerPreferenceRole'){renderDisplayPreferencesForm();return;}
+  if (event.target.id === 'providerPreferenceRole') { renderNavigationForm(); return; }
+  if (event.target.matches('[data-mobile-nav-slot]')) {
+    saveNavigationPreferences();
+    return;
+  }
   if(event.target.matches('input[name="providerTheme"]')) {
     const selectedTheme = window.MinutaThemeCatalog.theme(event.target.value);
     displayPreferences = normalizeDisplayPreferences({ ...displayPreferences, color_mode:selectedTheme.palette.dark ? 'dark' : 'light' });
@@ -20722,32 +20633,40 @@ if (typeof providerSectionMobileQuery.addEventListener === 'function') providerS
 else providerSectionMobileQuery.addListener?.(handleProviderMobileMoreBreakpoint);
 window.addEventListener('popstate', event => {
   if (!currentUser || $('#dashboard').hidden) return;
-  if (window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.()) return;
+  if (window.MinutaProviderHelpWorkspace?.handlesCurrentHistory?.()) {
+    event.providerOverlayReturn = true;
+    return;
+  }
   if (event.state?.providerMobileMore === true && providerSectionMobileQuery.matches) {
     openProviderMobileMore({ historyMode:'none', returnView:event.state.providerMobileMoreReturnView });
     return;
   }
-  const closedMobileMore = closeProviderMobileMore({ restoreFocus:false });
-  const preserveMobileMoreScroll = closedMobileMore || providerMobileMoreHistoryDismissed;
-  providerMobileMoreHistoryDismissed = false;
-  const nextFilter = restoreScheduleFilter();
-  currentFilter = nextFilter;
-  calendarView = nextFilter === 'day' ? restoreCalendarView() : 'day';
-  journalMode = restoreJournalMode();
-  selectedDate = restoreSelectedDate();
+  const closed=closeProviderMobileMore({ restoreFocus:true });
+  const keep=closed||providerMobileMoreHistoryDismissed;
+  if (keep) event.providerOverlayReturn=true;
+  providerMobileMoreHistoryDismissed=false;
+  const f=currentFilter,r=calendarView,m=journalMode,d=selectedDate;
+  const next=restoreScheduleFilter();
+  currentFilter=next;
+  calendarView=next==='day'?restoreCalendarView():'day';
+  journalMode=restoreJournalMode();
+  selectedDate=restoreSelectedDate();
   $$('[data-filter]').forEach(button => {
     const active = button.dataset.filter === currentFilter;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
-  const historyView = providerViewFromLocation();
-  if (!(preserveMobileMoreScroll && $('#dashboard').dataset.activeView === historyView)) {
-    setProviderView(historyView, { historyMode:'none', focusHeading:true, returnToSchedule:true });
+  const view=providerViewFromLocation();
+  const same=keep&&$('#dashboard').dataset.activeView===view;
+  if (!same) {
+    setProviderView(view,{ historyMode:'none',focusHeading:true,returnToSchedule:true });
   }
   updateCalendarViewControls();
   renderDateStrip();
-  renderBookings();
-  if (preserveMobileMoreScroll) requestAnimationFrame(() => window.scrollTo({ top:providerMobileMoreScrollTop, left:0, behavior:'instant' }));
+  if (!closed||!same||view!=='settings'
+    ||f!==currentFilter||r!==calendarView||m!==journalMode||d!==selectedDate
+    ||providerBookingRenderFrame) renderBookings();
+  if (keep) requestAnimationFrame(() => window.scrollTo({ top:providerMobileMoreScrollTop,left:0,behavior:'instant' }));
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
   if (event.data?.type === 'open-provider-view' && PROVIDER_VIEW_ORDER.includes(event.data.view) && currentUser) setProviderView(event.data.view);

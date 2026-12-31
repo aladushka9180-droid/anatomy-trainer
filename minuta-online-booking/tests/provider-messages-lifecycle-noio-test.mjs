@@ -265,3 +265,36 @@ test('provider can select B during a held A page and polling retains B ownership
   assert.doesNotMatch(html,/Body a/);assert.match(html,/Body b 20/);assert.match(html,/Body b 21/);
   assert.equal(w.state.network,0);controller.destroy();
 });
+
+test('a phone reads only the list until the thread becomes visible',async()=>{
+  const w=world(),b=bridge(),media=new Events();
+  media.matches=true;
+  w.global.matchMedia=()=>media;
+  const controller=await mounted(w,b);
+  await controller.reload();
+  assert.equal(b.calls.capability,2);
+  assert.equal(b.calls.timeline.length,0);
+  assert.equal(b.calls.markRead,0);
+  media.matches=false;
+  media.emit('change');
+  await settle();
+  assert.equal(b.calls.timeline.length,1);
+  assert.match(w.root.querySelector('[data-message-timeline]').innerHTML,/Body a/);
+  controller.destroy();
+  media.emit('change');
+  assert.equal(b.calls.timeline.length,1);
+});
+
+test('a late capability response cannot reopen a denied conversation',async()=>{
+  const w=world(),b=bridge(),controller=await mounted(w,b),pending=deferred();
+  b.value.capability=()=>pending.promise;
+  const slow=controller.reload();
+  b.value.capability=async()=>({enabled:false,support_enabled:false});
+  await controller.reload();
+  pending.resolve({enabled:true});
+  await slow;
+  assert.equal(b.calls.list,1);
+  assert.equal(controller.snapshot().selectedId,'');
+  assert.doesNotMatch(w.root.querySelector('[data-message-timeline]').innerHTML,/Body a/);
+  controller.destroy();
+});

@@ -97,3 +97,21 @@
     }
   }
 }
+/* Two rows on short screens. Keep native scrolling and all hit targets. */
+@media (min-width:351px) and (max-width:760px) and (min-height:541px) and (max-height:680px) {
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingForm[data-quick-visit="1"]:has(#newBookingTimes[data-qv-picker] .qv-grid > button:nth-child(4)):has(.qv-pages[hidden]):has(#newBookingError[hidden]):has(#newBookingAdvanced:not([open])) {
+    & .new-booking-mode-toggle {margin-bottom:5px}
+    & #newBookingServiceOpen {padding-block:3px}
+    & #newBookingDateTimeEditor:not([hidden]) {row-gap:2px}
+    & #newBookingTimes[data-qv-picker] {
+      padding-top:0;
+      & .qv-grid {margin-top:4px;row-gap:4px}
+    }
+    & #newBookingAdvanced {margin-top:2px}
+    & .booking-sheet-submit-bar {
+      margin-top:0;
+      padding-top:4px;
+      padding-bottom:max(6px,env(safe-area-inset-bottom));
+    }
+  }
+}

@@ -1,0 +1,48 @@
+/* Scoped to the repeat editor. Keep the original price and material controls. */
+#bookingSheet .repeat-week {
+  display:grid;gap:9px;min-width:0;margin:8px 0;padding:0;
+  color:var(--theme-ink);touch-action:pan-y pinch-zoom;overflow-wrap:anywhere;
+}
+#bookingSheet .repeat-week .rw-head {display:flex;justify-content:space-between;align-items:center;gap:4px}
+#bookingSheet .repeat-week .rw-month {text-align:center;min-width:0;font-size:15px}
+#bookingSheet .repeat-week .rw-month small {display:block;color:var(--theme-muted);font-size:12px;line-height:1.4}
+#bookingSheet .repeat-week .rw-days {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+#bookingSheet .repeat-week .rw-times {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#bookingSheet .repeat-week button {
+  display:grid;place-content:center;gap:2px;min-width:0;min-height:46px;padding:6px 1px;
+  background:transparent;border:0;border-radius:11px;
+  font:inherit;font-size:14px;font-weight:600;line-height:1.3;color:inherit;text-align:center;white-space:normal;
+}
+#bookingSheet .repeat-week .rw-head button {min-width:44px;min-height:44px;font-size:24px;color:var(--theme-accent)}
+#bookingSheet .repeat-week button:disabled {color:var(--theme-muted);opacity:.65}
+#bookingSheet .repeat-week button b {font-size:16px}
+#bookingSheet .repeat-week .rw-days button {font-size:12px;grid-template-rows:auto auto 14px;align-content:start}
+#bookingSheet .repeat-week .rw-days .rw-other-month {grid-row:4;font-size:10px}
+#bookingSheet .repeat-week .rw-mark {font-size:14px;line-height:14px;font-weight:700}
+#bookingSheet .repeat-week .rw-free .rw-mark {font-size:10px;color:var(--theme-accent)}
+#bookingSheet .repeat-week .rw-legend {display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:center;font-size:12px;color:var(--theme-muted)}
+#bookingSheet .repeat-week .rw-legend>span {display:flex;gap:4px;align-items:center}
+#bookingSheet .repeat-week .rw-days :is(.rw-off,.rw-full):not([aria-pressed=true]) {color:var(--theme-muted)}
+#bookingSheet .repeat-week .rw-off b {text-decoration:line-through}
+#bookingSheet .repeat-week .rw-times button {min-height:52px;background:color-mix(in srgb,var(--theme-ink) 5%,var(--theme-surface));font-size:15px}
+#bookingSheet .repeat-week .rw-times button.rw-preferred {background:var(--theme-accent-soft);color:var(--theme-accent)}
+#bookingSheet .repeat-week .rw-status {padding-top:9px;border-top:1px solid var(--theme-line);color:var(--theme-muted);font-size:13px}
+#bookingSheet .repeat-week button[aria-pressed=true] {
+  color:var(--theme-accent);background:var(--theme-accent-soft);border-color:currentColor;
+  box-shadow:inset 0 0 0 2px currentColor;
+}
+#bookingSheet .repeat-week .rw-times button[aria-pressed=true] {color:var(--theme-ink);box-shadow:inset 0 0 0 2px var(--theme-accent);background:var(--theme-accent-soft)}
+#bookingSheet .repeat-week .rw-times button[aria-pressed=true]::before {content:'✓';position:absolute;inset-inline-start:5px;top:3px;font-size:11px}
+#bookingSheet .repeat-week .rw-times button {position:relative}
+#bookingSheet .repeat-week button:focus-visible {outline:2px solid var(--theme-accent);outline-offset:1px}
+#bookingSheet .repeat-week button small {font-size:11px;color:inherit}
+#bookingSheet .repeat-week .rw-note {display:grid;gap:6px;padding:10px;border-radius:12px;background:var(--theme-accent-soft)}
+#bookingSheet #newBookingForm.has-repeat-week :is(#newBookingWhen,#newBookingDateTimeSection) {display:none}
+#bookingSheet #newBookingForm.has-repeat-week #compactRepeatDetails {margin-block:8px}
+#bookingSheet #newBookingForm.has-repeat-week .rw-visit-info {display:block;font-size:13px;color:var(--theme-muted)}
+@media (max-width:380px) {
+  #bookingSheet .repeat-week .rw-days {gap:1px}
+  #bookingSheet .repeat-week .rw-times {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+#bookingSheet {--rw-ready:yes}
