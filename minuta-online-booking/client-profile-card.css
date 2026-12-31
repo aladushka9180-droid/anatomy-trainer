@@ -556,3 +556,6 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
 .profile-visit-note[open] summary::before {content:"Свернуть заметку";font-size:14px}
 .profile-visit-note p {margin:0;white-space:pre-wrap;color:var(--theme-ink)}
 @media print {.profile-visit-note {display:none!important}}
+.profile-card-visit .profile-visit-used{margin:0 12px 10px;min-width:0;grid-column:1/-1;overflow-wrap:anywhere;font-size:14px;line-height:1.45;color:var(--theme-ink)}
+.profile-visit-used summary{cursor:pointer;padding-block:8px}
+@media print{.profile-visit-used{display:none!important}}

@@ -388,6 +388,39 @@
       body.textContent = note;
     }
   }
+  let materialsRevision = 0;
+  async function showMaterials(root, past) {
+    const seq=++materialsRevision, scope=current.scope, key=clientKey;
+    const org=scope?.split(':')[1];
+    const allowed=()=>seq===materialsRevision && key===clientKey && current?.scope===scope
+      && typeof currentUser!=='undefined' && scope===currentUser?.id+':'+activeClientOrganizationId;
+    root.querySelectorAll('.profile-visit-used').forEach(el=>el.remove());
+    if(!org || typeof db==='undefined' || !allowed())return;
+    const ids=past.slice(0,limit).filter(v=>!v.is_imported_history && v.status!=='cancelled' && current.outcome(v).visit_status==='completed').map(v=>v.id);
+    const buttons=new Map([...root.querySelectorAll('.profile-card-visit-open')].map(el=>[el.dataset.openBooking,el]));
+    for(let page=0; page<ids.length; page+=48){
+      try {
+        const part=ids.slice(page,page+48);
+        const {data,error}=await db.rpc('history_materials_v236',{p_org:org,p_ids:part});
+        if(error||!data||!allowed())return;
+        for(const id of part){
+          const button=buttons.get(id);
+          if(!button?.isConnected || !Array.isArray(data[id]))continue;
+          const labels=data[id].filter(m=>m.name&&Number(m.quantity)>0).map(m=>m.name+' · '+Number(m.quantity).toLocaleString('ru-RU',{maximumFractionDigits:6})+' '+m.unit);
+          if(!labels.length)continue;
+          const line=document.createElement(labels.length>2?'details':'div');
+          line.className='profile-visit-used';
+          const title=document.createElement(labels.length>2?'summary':'span');
+          title.textContent='Расходники · '+labels.slice(0,2).join(', ')+(labels.length>2?' · ещё '+(labels.length-2):'');
+          line.append(title);
+          if(labels.length>2){
+            const more=document.createElement('div');more.textContent=labels.slice(2).join(', ');line.append(more);
+          }
+          button.parentElement.append(line);
+        }
+      }catch{return}
+    }
+  }
   function renderHistory(extend = false) {
     if(!current)return;
     const history=$('#clientProfileVisitHistory');
@@ -416,14 +449,14 @@
       if(head.length>previous.head.length)boundary.insertAdjacentHTML('beforebegin',head.slice(previous.head.length).join(''));
       if(tail.length>previous.tail.length)button.insertAdjacentHTML('beforebegin',tail.slice(previous.tail.length).join(''));
       if(!more)button.remove();
-      paintVisitNotes();
+      paintVisitNotes();void showMaterials(root,past);
       return;
     }
     root.innerHTML=`${head.join('')}
       ${tail.length&&head.length?`<h4 data-past-heading>${pastTitle}</h4>`:''}${tail.join('')}
       ${!head.length&&!tail.length?`<p class="profile-card-empty">${filter==='all'?'История появится после первой записи.':'Нет подходящих визитов.'}</p>`:''}
       ${more?'<button type="button" class="profile-card-history-more" data-profile-history-more>Показать ещё</button>':''}`;
-    paintVisitNotes();
+    paintVisitNotes();void showMaterials(root,past);
   }
 
   function render(options) {
