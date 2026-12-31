@@ -50,11 +50,29 @@
       void (async()=>{
         const {data,error}=await db.rpc('support_image_read_v236',{p_thread:id});
         if(error||seq!==generation||!anchor.isConnected||typeof data!=='string'||!data.startsWith('/9j/'))return;
-        const block=document.createElement('details');block.dataset.privatePhoto='';
-        const caption=document.createElement('summary');caption.textContent='Скриншот клиента';
-        const img=document.createElement('img');img.alt='Скриншот обращения';img.width=260;
+        const block=document.createElement('div');block.dataset.privatePhoto='';
+        const open=document.createElement('button');open.type='button';open.textContent='Скриншот клиента';
+        open.setAttribute('aria-haspopup','dialog');
+        const viewer=document.createElement('dialog');viewer.setAttribute('aria-label','Скриншот клиента');
+        const bar=document.createElement('header');
+        const zoom=document.createElement('button'),close=document.createElement('button');
+        zoom.type=close.type='button';zoom.textContent='Увеличить';close.textContent='Закрыть';
+        const pane=document.createElement('div');pane.tabIndex=0;
+        const img=document.createElement('img');img.alt='Скриншот обращения';
         img.src='data:image/jpeg;base64,'+data;
-        block.append(caption,img);anchor.after(block);
+        const setZoom=expanded=>{
+          pane.classList.toggle('photo-large',expanded);
+          zoom.textContent=expanded?'Уместить':'Увеличить';
+          pane.scrollTo(0,0);
+        };
+        zoom.addEventListener('click',()=>setZoom(!pane.classList.contains('photo-large')));
+        close.addEventListener('click',()=>viewer.close());
+        open.addEventListener('click',()=>{
+          if(seq!==generation || !block.isConnected || viewer.open)return;
+          viewer.showModal();setZoom(false);close.focus();
+        });
+        bar.append(zoom,close);pane.append(img);viewer.append(bar,pane);
+        block.append(open,viewer);anchor.after(block);
       })().catch(()=>{});
     });
     observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-current']});

@@ -5,12 +5,33 @@
   <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self' https://cawexmmrqjvothcbgjxr.supabase.co wss://cawexmmrqjvothcbgjxr.supabase.co; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Техподдержка — Eldion Pro</title>
-  <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="styles.css?v=1206"><link rel="stylesheet" href="messages-center.css?v=1206">
+  <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="stylesheet" href="styles.css?v=1207"><link rel="stylesheet" href="messages-center.css?v=1207">
+  <style>
+    #supportMessagesRoot .message-center-thread-title:has([data-private-photo]) {max-height:none;overflow:visible}
+    [data-private-photo] button {min-height:44px;cursor:pointer;color:var(--mc-ink);border:1px solid var(--mc-line);border-radius:12px;background:var(--mc-surface);padding:8px 12px;font-weight:650}
+    [data-private-photo] > button {padding:0;border:none;background:transparent;color:var(--mc-ink);text-decoration:underline;text-underline-offset:4px;text-align:left}
+    [data-private-photo] dialog {width:min(94vw,900px);max-width:100vw;max-height:94dvh;overflow:hidden;margin:auto;border:0;border-radius:18px;background:var(--mc-surface);padding:10px;color:var(--mc-ink)}
+    [data-private-photo] dialog::backdrop {background:rgba(16,18,22,.7)}
+    [data-private-photo] dialog header {display:flex;justify-content:space-between;gap:6px;padding-bottom:10px}
+    [data-private-photo] dialog header button:last-child {background:var(--mc-accent);color:var(--mc-contrast);border:0}
+    [data-private-photo] dialog > div {overflow:auto;max-height:calc(94dvh - 76px);overscroll-behavior:contain;border-radius:10px}
+    [data-private-photo] img {display:block;width:100%;height:auto;max-height:calc(94dvh - 76px);object-fit:contain;margin:auto}
+    [data-private-photo] .photo-large img {width:max(165%,min(1280px,250%));max-width:none;max-height:none}
+    @media(max-width:760px) {
+      #supportMessagesRoot .message-center-shell:has([data-mobile-pane="thread"]) {gap:0}
+      #supportMessagesRoot .message-center-shell:has([data-mobile-pane="thread"]) :is(.message-center-heading,.message-center-toolbar) {display:none}
+      #supportMessagesRoot .message-center-thread-head {gap:8px}
+      #supportMessagesRoot .message-center-thread-title {flex:1 1 calc(100% - 60px)}
+      #supportMessagesRoot .message-center-thread-head > button:is([data-message-claim],[data-message-resolve]) {flex:1 1 100px;padding:7px;font-size:13px}
+      #supportMessagesRoot .message-center-thread-head > button[data-message-claim] {background:var(--mc-accent);color:var(--mc-contrast);border:0}
+      #supportMessagesRoot .message-center-workspace[data-mobile-pane="thread"] {height:calc(100dvh - 72px)}
+    }
+  </style>
 </head>
 <body class="messages-page"><header class="messages-page-header"><strong>Eldion Pro · Техподдержка</strong><a href="provider.html">В кабинет</a></header>
   <main class="messages-page-main"><div id="supportMessagesRoot">Проверяем доступ сотрудника поддержки…</div></main>
   <script src="vendor/supabase-2.112.4.min.js" integrity="sha384-yiVMs0R/Jyz7OhoXa/DsEMUSBLjEhr/QJta2ONO+zB6I8/GmNg/7AUFrZmAJV7KV"></script>
-  <script src="config.js?v=1115"></script><script src="theme-catalog.js?v=886"></script><script src="messages-core.js?v=1206"></script>
-  <script src="provider-messages-center.js?v=1206"></script><script src="support-console.js?v=1206"></script>
-<script src="site-update.js?v=1206" defer></script>
+  <script src="config.js?v=1115"></script><script src="theme-catalog.js?v=886"></script><script src="messages-core.js?v=1207"></script>
+  <script src="provider-messages-center.js?v=1207"></script><script src="support-console.js?v=1207"></script>
+<script src="site-update.js?v=1207" defer></script>
 </body></html>
