@@ -46,7 +46,13 @@ try{
  await p.waitForFunction(()=>!!window.PrimeTimeClientProfileCard);
  await p.evaluate(()=>{
   const profile=document.querySelector('.client-profile');
-  document.body.replaceChildren(profile);document.body.className='provider-body client-profile-detail-open';
+  // This isolated profile has no provider session or bootstrap script.
+  document.documentElement.classList.remove('provider-booting','requires-top-level');
+  const main=document.createElement('main');main.append(profile);
+  document.body.replaceChildren(main);document.body.className='provider-body client-profile-detail-open';
+  document.body.dataset.providerLayout='standard';document.body.dataset.providerTheme='pink-porcelain';
+  document.querySelector('#clientRecords').hidden=false;
+  document.querySelector('#clientRecords').innerHTML='<div data-cr-view="history"></div>';
   document.querySelector('#clientProfileContent').hidden=false;
   document.querySelector('#clientProfileEmpty').hidden=true;
   profile.hidden=false;
