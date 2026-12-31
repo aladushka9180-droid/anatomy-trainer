@@ -75,17 +75,17 @@ for (const [html, files] of [
   const refs = [...newFile(html).toString('utf8').matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)]
     .map(match => match[1].replace(/^\.\//, ''));
   for (const file of files) {
-    const url = file + '?v=1206';
+    const url = file + '?v=1207';
     assert.deepEqual(refs.filter(ref => ref.split('?')[0] === file), [url], html + ': ' + file);
     organizationRequests[file] = './' + url;
   }
 }
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('provider-telegram-access.js')"));
-organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1206';
+organizationRequests['provider-telegram-access.js'] = './provider-telegram-access.js?v=1207';
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('telegram-account-qr.js')"));
-organizationRequests['telegram-account-qr.js'] = './telegram-account-qr.js?v=1206';
+organizationRequests['telegram-account-qr.js'] = './telegram-account-qr.js?v=1207';
 assert.ok(newFile('provider.js').toString('utf8').includes("loadProviderFeatureScript('settings-smart-search.js')"));
-organizationRequests['settings-smart-search.js'] = './settings-smart-search.js?v=1206';
+organizationRequests['settings-smart-search.js'] = './settings-smart-search.js?v=1207';
 const organizationModules = Object.keys(organizationRequests);
 // Serve existing optional bytes for the real worker's warmup only. This list
 // never chooses the request keys asserted by the regression below.
@@ -198,42 +198,42 @@ function providerStatusThemeRequests(release) {
   // Independent consumer contracts pin the reviewed presentation bytes/queries.
   // A worker release does not require every unchanged explicit consumer to change.
   const contracts = [
-    {"file": "code-scanner.js", "request": "code-scanner.js?v=1206", "bytes": 8245, "sha256": "8b03dbb01852c523ef3d4b75483988098e57a89db1150d45ea7f0deb72eec3c4"},
-    {"file": "statistics-audit-provider.js", "request": "statistics-audit-provider.js?v=1206", "bytes": 77085, "sha256": "32f4d278cbde7194b405a9c5bcd51a3f5bdbfc1bfa03784c37c85c59480e5548"},
-    {"file": "statistics-audit-ui.css", "request": "statistics-audit-ui.css?v=1206", "bytes": 43057, "sha256": "7d98111e2fff5c1530c625b5ba56f2bda36e669684486022749db20edeaef263"},
-    {"file": "report-export-provider.js", "request": "report-export-provider.js?v=1206", "bytes": 26894, "sha256": "aef5e5fdec494877ba61a367a4db5b5d0dba5bb2657b7a8e8a68379cb6110e91"},
+    {"file": "code-scanner.js", "request": "code-scanner.js?v=1207", "bytes": 8245, "sha256": "8b03dbb01852c523ef3d4b75483988098e57a89db1150d45ea7f0deb72eec3c4"},
+    {"file": "statistics-audit-provider.js", "request": "statistics-audit-provider.js?v=1207", "bytes": 77085, "sha256": "32f4d278cbde7194b405a9c5bcd51a3f5bdbfc1bfa03784c37c85c59480e5548"},
+    {"file": "statistics-audit-ui.css", "request": "statistics-audit-ui.css?v=1207", "bytes": 43057, "sha256": "7d98111e2fff5c1530c625b5ba56f2bda36e669684486022749db20edeaef263"},
+    {"file": "report-export-provider.js", "request": "report-export-provider.js?v=1207", "bytes": 26894, "sha256": "aef5e5fdec494877ba61a367a4db5b5d0dba5bb2657b7a8e8a68379cb6110e91"},
 
-    {"file": "finance-center.js", "request": "finance-center.js?v=1206", "bytes": 124498, "sha256": "15e07bb6fde1d498ea982ad39fc7c6a5e6ce4fd71215b2c4bf8ff3a905df610c"},
-    {"file": "finance-center.css", "request": "finance-center.css?v=1206", "bytes": 63500, "sha256": "cedcb7178683892ddf9e429847183912944e3429ee1f06e4bf5fc97397116461"},
-    {"file": "provider-schedule-type.css", "request": "provider-schedule-type.css?v=1206", "bytes": 32940, "sha256": "34421cea0e2f07cc47ee094428e906e96c406b7e8592aad7cbe179004470a41e"},
-    {"file": "settings-mobile-minimalism.css", "request": "settings-mobile-minimalism.css?v=1206", "bytes": 18857, "sha256": "ba0c6438cd480c92a657433f4c54722bc6ee5ecb26ca6fe773b3eb0d7547a07f"},
-    {"file": "subscription-pricing.css", "request": "subscription-pricing.css?v=1206", "bytes": 29651, "sha256": "141f531d673ef79632ef11e8a1f789aaf930e21d5b6f53df273067b75029ca8f"},
-    {"core": true, "file": "batch-bookings.js", "request": "batch-bookings.js?v=1206", "bytes": 29333, "sha256": "9012b6750a948cf2ca791533d2f9dbe34579c7f644b99d45022c7b9d217cbeed"},
-    {"file": "client-records.css", "request": "client-records.css?v=1206", "bytes": 38961, "sha256": "1d1160e39d317c8bdc9b9c23eb5dd22acc0090a807c0724c4c62b73fad26e9d2"},
-    {"file": "client-records.js", "request": "client-records.js?v=1206", "bytes": 32125, "sha256": "056b98f0394ece1cc2d99e72c941f0b41dc489cc6ece0cf8a891b18f2850e321"},
-    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1206", "bytes": 23140, "sha256": "59723619a6d15fa9c7b1ec01ce3057f45bfe635e8d267c59e261c17c186d31f6"},
-    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1206", "bytes": 28942, "sha256": "e644fc87264c1be8d6c5796c50e49c4d11f8f831e55c1c94af7ce7763f63561c"},
-    {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1206", "bytes": 22669, "sha256": "984308df2959b27496d6a3143fa97c0389328a046b09d1771d09813e9556037a"},
-    {"file": "service-presets.js", "request": "service-presets.js?v=1206", "bytes": 28002, "sha256": "fc1971992c0168e515989a5101fa1136a8a4eed8f1c477bb7ac9a7026c0a5f9c"},
-    {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1206", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
-    {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1206", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
-    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1206',
+    {"file": "finance-center.js", "request": "finance-center.js?v=1207", "bytes": 124498, "sha256": "15e07bb6fde1d498ea982ad39fc7c6a5e6ce4fd71215b2c4bf8ff3a905df610c"},
+    {"file": "finance-center.css", "request": "finance-center.css?v=1207", "bytes": 63500, "sha256": "cedcb7178683892ddf9e429847183912944e3429ee1f06e4bf5fc97397116461"},
+    {"file": "provider-schedule-type.css", "request": "provider-schedule-type.css?v=1207", "bytes": 32940, "sha256": "34421cea0e2f07cc47ee094428e906e96c406b7e8592aad7cbe179004470a41e"},
+    {"file": "settings-mobile-minimalism.css", "request": "settings-mobile-minimalism.css?v=1207", "bytes": 18857, "sha256": "ba0c6438cd480c92a657433f4c54722bc6ee5ecb26ca6fe773b3eb0d7547a07f"},
+    {"file": "subscription-pricing.css", "request": "subscription-pricing.css?v=1207", "bytes": 29651, "sha256": "141f531d673ef79632ef11e8a1f789aaf930e21d5b6f53df273067b75029ca8f"},
+    {"core": true, "file": "batch-bookings.js", "request": "batch-bookings.js?v=1207", "bytes": 29333, "sha256": "9012b6750a948cf2ca791533d2f9dbe34579c7f644b99d45022c7b9d217cbeed"},
+    {"file": "client-records.css", "request": "client-records.css?v=1207", "bytes": 38961, "sha256": "1d1160e39d317c8bdc9b9c23eb5dd22acc0090a807c0724c4c62b73fad26e9d2"},
+    {"file": "client-records.js", "request": "client-records.js?v=1207", "bytes": 32125, "sha256": "056b98f0394ece1cc2d99e72c941f0b41dc489cc6ece0cf8a891b18f2850e321"},
+    {"file": "certificate-designer.css", "request": "certificate-designer.css?v=1207", "bytes": 23140, "sha256": "59723619a6d15fa9c7b1ec01ce3057f45bfe635e8d267c59e261c17c186d31f6"},
+    {"file": "provider-service-studio.js", "request": "provider-service-studio.js?v=1207", "bytes": 28942, "sha256": "e644fc87264c1be8d6c5796c50e49c4d11f8f831e55c1c94af7ce7763f63561c"},
+    {"file": "provider-service-studio.css", "request": "provider-service-studio.css?v=1207", "bytes": 22669, "sha256": "984308df2959b27496d6a3143fa97c0389328a046b09d1771d09813e9556037a"},
+    {"file": "service-presets.js", "request": "service-presets.js?v=1207", "bytes": 28002, "sha256": "fc1971992c0168e515989a5101fa1136a8a4eed8f1c477bb7ac9a7026c0a5f9c"},
+    {"file": "client-loyalty-frames.css", "request": "client-loyalty-frames.css?v=1207", "bytes": 7342, "sha256": "b48011d16daf3e2e6c7063610d1440c68673e1ff1d686e65351200a1aee14bee"},
+    {"file": "client-loyalty-frames.js", "request": "client-loyalty-frames.js?v=1207", "bytes": 7010, "sha256": "a0e5a0879c917f2cfde2dea2830e69797e573a41e85471a87140afdaa6929242"},
+    { file:'provider-service-actions.css', request:'provider-service-actions.css?v=1207',
       bytes:28858, sha256:'20b4f048cbc770b5ca2dd6814454fdba0a3ac080dabdf528497b33c43862f2ad', core:true },
       {
         "file": "client-profile-card.js",
-        "request": "client-profile-card.js?v=1206",
+        "request": "client-profile-card.js?v=1207",
         "bytes": 31162,
         "sha256": "ae6b6aa912beb4730c646e040decee9d11920e74d48601adee9798623f08d5cb"
       },
       {
         "file": "client-profile-card.css",
-        "request": "client-profile-card.css?v=1206",
+        "request": "client-profile-card.css?v=1207",
         "bytes": 50087,
         "sha256": "eabd6c86f33d9d53d59bd824f406e91e5098a7797fc08fb8df0583d3f0dfbd71"
       },
       {
         "file": "client-directory-soft.js",
-        "request": "client-directory-soft.js?v=1206",
+        "request": "client-directory-soft.js?v=1207",
         "bytes": 3798,
         "sha256": "aee06aa3d8a520f1793c4bbe79f084d6550e73aba1f7a4aea1ec94928ff817ae"
       },
@@ -244,8 +244,8 @@ function providerStatusThemeRequests(release) {
       "sha256": "69d00a3c79d5989bcfc8b62a0d353166a2c8c363e466f191eb4f26c32f4d8da7"
     },
     { file:'provider-day-actions.js', request:'provider-day-actions.js?v=1112' },
-    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1206' },
-    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1206' },
+    { file:'provider-day-runtime.js', request:'provider-day-runtime.js?v=1207' },
+    { file:'provider-day-actions.css', request:'provider-day-actions.css?v=1207' },
   ];
   const optionalBlock = release.files.get('sw.js').toString('utf8')
     .match(/const OPTIONAL_ASSETS = \[([\s\S]*?)\];/)?.[1];
