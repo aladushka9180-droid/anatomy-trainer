@@ -1,0 +1,59 @@
+name: Eldion Telegram ACL synthetic PG17
+on:
+  push:
+    branches: ['codex/telegram-acl-v235']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact Git sources and run only the disposable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=8b7e7c944d699bb46fb80eb0188e74fbd879eff6
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/eldion-telegram-acl-only.yml'
+          tmp="$(mktemp -d "$RUNNER_TEMP/fixture.XXXXXXXX")"
+          cleanup() {
+            if test -s "$tmp/cid"; then
+              cid="$(cat "$tmp/cid")"
+              [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || exit 1
+              if docker container inspect "$cid" >/dev/null 2>&1; then
+                docker rm -f "$cid" >/dev/null
+              fi
+              test -z "$(docker ps -aq --no-trunc --filter "id=$cid")"
+            fi
+            rm -rf -- "$tmp"
+          }
+          trap cleanup EXIT
+          mkdir "$tmp/src"
+          git archive "$base" -- minuta-online-booking/recovery/candidates/telegram-service-role-grants-20261226 | tar -x -C "$tmp/src"
+          chmod -R a+rX "$tmp/src"
+          dir="$tmp/src/minuta-online-booking/recovery/candidates/telegram-service-role-grants-20261226"
+          node "$dir/owner-check.mjs" --emit | sha256sum | grep -Fx '1877abbf02c64089c0731fd1e44ef5606737ee295a8035d77dd1c2d09f0e3b46  -'
+          node "$dir/static-test.mjs"
+          image='postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675'
+          docker pull "$image"
+          docker run --rm -i --pull=never --cidfile "$tmp/cid" --network none --user postgres --read-only \
+            --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            --mount "type=bind,src=$tmp/src,dst=/fixture,readonly" \
+            --workdir /fixture/minuta-online-booking/recovery/candidates/telegram-service-role-grants-20261226 --entrypoint bash "$image" -seu -o pipefail <<'PG' > "$tmp/out"
+          export PGDATA=/tmp/data PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGDATABASE=telegram_acl_synthetic
+          initdb -D "$PGDATA" --no-locale -E UTF8 -A trust >/dev/null
+          pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -k /tmp -c max_logical_replication_workers=0" -l /tmp/server.log -w start >/dev/null
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null' EXIT
+          createdb -T template0 "$PGDATABASE"
+          test "$(psql -X -v ON_ERROR_STOP=1 -Atqc "select current_setting('server_version_num')::int / 10000=17 and current_setting('shared_preload_libraries')='' and exists(select from pg_available_extensions where name='pgcrypto') and not exists(select from pg_extension where extname='pg_cron')")" = t
+          psql -X -v ON_ERROR_STOP=1 -qAt -f isolated.sql
+          PG
+          test "$(tail -n 1 "$tmp/out")" = 'Telegram ACL PASS'
+          test "$(grep -Fxc 'Telegram ACL PASS' "$tmp/out")" = 1
+          echo 'Telegram ACL PASS'
