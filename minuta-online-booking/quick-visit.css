@@ -1,0 +1,99 @@
+/* Loaded after new-booking-card. No enhancement until the script opts in. */
+@media (max-width:760px) {
+  #bookingSheet {--qv-ready:1}
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card:has(#newBookingForm[data-quick-visit]) {
+    & .booking-sheet-panel {
+      padding:12px 16px 0;max-height:98dvh;overflow-y:auto;
+      scroll-padding-block:12px calc(86px + env(safe-area-inset-bottom));
+    }
+    & #bookingSheetTitle {margin:0 46px 3px 0;min-height:40px;display:flex;align-items:center;font-size:23px}
+    & #newBookingForm[data-quick-visit] {
+      & .new-booking-mode-toggle {margin:0 0 8px;gap:22px;flex-wrap:wrap}
+      & .new-booking-mode-toggle button {min-height:44px;padding:5px 0}
+      & .new-booking-section:has(#newBookingClientFields) {position:relative}
+      & :is(#newBookingSectionTitle,#newBookingSectionSubtitle) {display:none}
+      & .new-booking-section-title:has(#newBookingRecentClients) {
+        position:absolute;inset:0 0 auto auto;margin:0;z-index:1;
+      }
+      & #newBookingRecentClients, & #newBookingClientFields>[data-family-open] {
+        width:44px!important;min-width:44px;min-height:44px;margin:0!important;padding:0!important;
+        background:transparent!important;box-shadow:none!important;border:none!important;
+        font-size:0!important;color:var(--card-accent)!important;
+      }
+      & #newBookingRecentClients::before, & [data-family-open]::before {
+        display:inline-block;content:"";vertical-align:middle;width:23px;height:23px;background:currentColor;
+        mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5v5h5M3.4 10a9 9 0 1 1 1 7M12 7v5l3 2'/%3E%3C/svg%3E") center/contain no-repeat;
+      }
+      & [data-family-open]::before {
+        mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='9' cy='7' r='4'/%3E%3Cpath d='M2 21v-2a7 6 0 0 1 14 0v2M19 7v6M16 10h6'/%3E%3C/svg%3E");
+      }
+      & #newBookingClientEntry:not([hidden]) {gap:2px;padding:0}
+      & .new-booking-section:has(#newBookingRecentClients:not([hidden])) .new-booking-name-field {margin-right:50px}
+      & #newBookingName {height:auto;min-height:44px;padding-block:8px}
+      & .new-booking-search-hint {font-size:12px}
+      & #newBookingClientEntry>label:has(#newBookingPhone) {font-size:0;min-height:44px;gap:0}
+      & #newBookingPhone {font-size:16px}
+      & #newBookingRecentCalls {font-size:14px}
+      & .new-booking-phone-control:has(#newBookingRecentCalls:not([hidden])) {flex-wrap:wrap}
+      & #newBookingClientFields:not([hidden]):has(>#newBookingClientEntry:not([hidden])):has(>[data-family-open]:not([hidden])):not(:has(#newBookingRecentCalls:not([hidden]))) {
+        display:grid;grid-template-columns:minmax(0,1fr) 44px;
+        & #newBookingClientEntry {grid-column:1/-1;grid-row:1}
+        & #newBookingClientEntry>label:has(#newBookingPhone) {margin-right:44px}
+        & [data-family-open] {grid-column:2;grid-row:1;align-self:end;position:relative}
+        & #newBookingClientSuggestions {grid-column:1/-1}
+      }
+      & #newBookingServiceLabel {display:none}
+      & #newBookingServiceOpen {min-height:56px;padding:6px 0;border-top:1px solid var(--card-line)}
+      & #newBookingServiceOpenName {white-space:normal;overflow-wrap:anywhere}
+      & #newBookingServiceMeta {margin-top:2px}
+      & #newBookingAdvanced {margin:4px 0 0}
+      & #newBookingAdvanced>summary {min-height:44px;padding:5px 0}
+      & #newBookingAdvancedSummary {margin:0}
+      & #newBookingDateTimeEditor:not([hidden]) {
+        grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;
+        & > :not(.qv-action,.new-booking-date-field) {grid-column:1/-1}
+        & > .new-booking-date-field {position:relative;grid-column:2;margin:0;padding:0;border:0;text-align:center}
+        & .new-booking-date-field>.sr-only {position:absolute!important;width:1px!important;height:1px!important;clip-path:inset(50%)!important;overflow:hidden!important}
+        & #newBookingDate {min-height:44px;text-align:center;min-width:0}
+        & .qv-day {display:none}
+        & .qv-calendar:not(:focus-within):has(.qv-day:not(:empty)) {
+          & .qv-day {display:block;min-height:44px;padding:10px 0;line-height:1.5;overflow-wrap:anywhere;font-weight:550}
+          & #newBookingDate {position:absolute;inset:0;opacity:0;height:100%;width:100%;cursor:pointer}
+          & #newBookingDate::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;margin:0}
+        }
+        & > .qv-action {font-size:26px}
+      }
+      & .qv-action {min-width:0;min-height:44px;border:0;box-shadow:none;padding:4px;background:none;
+        color:var(--card-accent);border-radius:12px;line-height:1.2;overflow-wrap:anywhere}
+      & .qv-action:disabled {opacity:.52;color:var(--card-muted)}
+      & #newBookingTimes {padding:4px 0 0}
+      & #newBookingTimes[data-qv-picker] {
+        & > :is(.booking-time-guide,.booking-time-slots-nearby,.booking-more-times) {display:none!important}
+        & .qv-picker {grid-column:1/-1;width:100%;touch-action:pan-y pinch-zoom}
+        & :is(.qv-tabs,.qv-grid) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+        & .qv-tabs {background:var(--theme-surface-alt,var(--card-soft));border-radius:14px;padding:2px}
+        & .qv-tabs button {font-size:14px;font-weight:500;color:var(--card-muted)}
+        & .qv-tabs button[aria-pressed=true] {background:var(--theme-surface);color:var(--card-accent);font-weight:650;box-shadow:0 1px 3px #0002}
+        & .qv-grid {margin:6px 0 0;padding:0;max-height:none}
+        & .qv-grid button {min-height:44px;min-width:0;padding:5px 2px;line-height:1.3;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+        & .qv-grid button.active {background:var(--card-accent)!important;color:var(--theme-accent-contrast,#fff)!important;font-weight:650}
+        & .qv-grid button.active::before {content:"✓ ";font-size:.84em}
+        & .qv-pages:not([hidden]) {display:flex;align-items:center;justify-content:center;gap:12px;color:var(--card-muted);font-size:14px}
+        & .qv-pages button {width:44px;font-size:23px}
+      }
+      & .booking-sheet-submit-bar {margin:4px -16px 0;padding:8px 16px max(10px,env(safe-area-inset-bottom));gap:2px}
+      & #newBookingSubmit[data-qv-total] {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;white-space:normal;overflow-wrap:anywhere;padding:8px 12px;height:auto}
+      & #newBookingSubmit[data-qv-total]::after {content:attr(data-qv-total);font-size:14px;font-weight:500}
+      & :is(button,summary,input):focus-visible {outline:2px solid var(--card-accent);outline-offset:1px}
+      &:has(:is(input,textarea,select):focus) .booking-sheet-submit-bar {position:static}
+      @media(max-height:540px), (max-width:350px) {
+        & .booking-sheet-submit-bar {position:static}
+        & #newBookingSubmit[data-qv-total] {justify-content:center}
+      }
+      @media(max-width:350px) {
+        & .new-booking-phone-control {flex-wrap:wrap}
+        & .qv-grid button.active::before {content:""}
+      }
+    }
+  }
+}
