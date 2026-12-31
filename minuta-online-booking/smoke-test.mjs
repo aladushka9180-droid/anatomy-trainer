@@ -471,10 +471,18 @@ assert.equal(timelineTimeFromClick(timelineStage, { clientY: 220 }), '12:00', '�
 assert.match(provider, /openTimelineBookingAtTime\(time, stage\.dataset\.timelineDate \|\| selectedDate\)/, 'Дата клика должна браться из показанного расписания, а не из изменяемого глобального состояния');
 assert.match(provider, /class="timeline-stage" \$\{stageInteraction\} data-timeline-date="\$\{selectedDate\}"/, 'Расписание не закрепляет дату для создаваемой записи');
 assert.match(provider, /const requestId = \+\+newBookingSlotsRequestId;[\s\S]*?if \(!requestIsCurrent\(\)\) return;/, 'Устаревший ответ свободных окон может заменить актуальные дату, услугу или время');
-assert.doesNotMatch(provider, /#newBookingService'\)\.addEventListener\('change',[^\n]*newBookingPreferredTime = ''/, 'Смена услуги не должна терять время, выбранное в расписании');
-assert.match(provider, /#newBookingDate'\)\.addEventListener\('change',[^\n]*newBookingPreferredTime = ''/, 'Смена даты должна сбрасывать время, выбранное для другого дня');
+const bookingChange = id => {
+  const marker = "$('#newBooking" + id + "').addEventListener('change',";
+  const pieces = provider.split(marker);
+  assert.equal(pieces.length, 2, 'Ожидался один обработчик смены ' + id);
+  const handler = pieces[1].match(/^\s*\(\)\s*=>\s*\{([^{}]*(?:\{reset:true\}[^{}]*)?)\}\);/);
+  assert.ok(handler && handler[1].includes('loadNewBookingSlots();'), 'Не найден полный обработчик ' + id);
+  return handler[1];
+};
+assert.doesNotMatch(bookingChange('Service'), /newBookingPreferredTime\s*=/, 'Смена услуги не должна терять время, выбранное в расписании');
+assert.match(bookingChange('Date'), /newBookingPreferredTime\s*=\s*'';/, 'Смена даты должна сбрасывать время, выбранное для другого дня');
 assert.match(provider, /if \(newHour\) \{[\s\S]*?if \(!newBookingTime\.startsWith[\s\S]*?newBookingTime = '';/, 'Выбор часа не должен молча выбирать первое время');
-assert.match(provider, /block:\{ durationMinutes:Number\(draft\?\.blockDurationMinutes[\s\S]*?60/, 'Новый перерыв не выбирает 60 минут по умолчанию');
+assert.match(provider, /block:\{durationMinutes:Number\(draft\?\.blockDurationMinutes\|\|\(draft\?\.mode==='block'\?draft\?\.durationMinutes:60\)\|\|60\)/, 'Новый перерыв не выбирает 60 минут по умолчанию');
 assert.doesNotMatch(provider, /timeline-client-phone-separator/, 'Телефон снова перегружает карточку временной шкалы');
 assert.match(provider, /class="provider-booking-phone"/, 'Телефон исчез из подробного дневного списка');
 assert.match(provider, /const timelineStatus = block\s*\? ''/, 'Перерыв дублируется меткой «Занято»');

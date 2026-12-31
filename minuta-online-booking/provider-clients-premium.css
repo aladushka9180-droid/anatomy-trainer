@@ -376,6 +376,7 @@
     min-width:0;
     margin-top:8px;
   }
+  .client-profile-card:has(.profile-card-menu[open]) .client-profile-primary-actions { z-index:auto; }
   .provider-body[data-provider-theme][data-provider-layout] #clientQuickRepeat { grid-column:auto; }
   .provider-body[data-provider-theme][data-provider-layout] .client-profile-primary-actions button { min-height:48px; }
   .client-profile-primary-actions .secondary-button { min-width:48px; padding:0; }

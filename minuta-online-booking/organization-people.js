@@ -111,8 +111,8 @@
         card.dataset.peopleLocation = organization.locations[index]?.id || '';
         if (!card.querySelector('.organization-place-icon')) card.insertAdjacentHTML('afterbegin', '<span class="organization-place-icon">' + icon('org') + '</span>');
       });
-      [...root.querySelectorAll('#membersList > article')].forEach((card, index) => {
-        card.dataset.peopleMember = organization.members[index]?.user_id || '';
+      [...root.querySelectorAll('#membersList > article, #membersList > details')].forEach((card, index) => {
+        if (card.tagName === 'ARTICLE') card.dataset.peopleMember = organization.members[index]?.user_id || '';
       });
       for (const form of forms()) {
         const error = form.querySelector('.form-error');
@@ -239,7 +239,7 @@
             continue;
           }
           const locations = organization.locations.filter(item => item.active && validShifts.some(shift => shift.performer_id === memberId && shift.location_id === item.id));
-          text = locations.length ? 'По графику: ' + locations.map(item => item.name).join(', ') : 'В графике нет смен в филиалах.';
+          text = locations.length ? 'По графику: ' + locations.map(item => item.name).join(', ') + '.' : 'В графике нет смен в филиалах.';
           const services = schedule.services.some(service => service && service.performer_id === memberId && service.active !== false && String(service.name || '').trim() && Number(service.duration_minutes) > 0);
           const member = organization.members.find(item => item.user_id === memberId);
           text += ' ' + (!member?.active ? 'Доступ отключён: онлайн-запись сотрудника недоступна.' : !member.is_bookable ? 'Приём клиентов выключен: онлайн-запись сотрудника недоступна.' : !organization.public_booking_enabled ? 'Онлайн-запись команды выключена.' : !services ? 'Для онлайн-записи нужна активная услуга.' : 'Онлайн-запись команды включена; свободное время проверяется в графике.');

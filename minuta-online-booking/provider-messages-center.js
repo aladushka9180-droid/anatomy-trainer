@@ -473,16 +473,21 @@
 
     // Includes [data-provider-panel][hidden] and hidden hosts of the client and support views.
     const panelHidden = () => !!root.closest?.('[hidden]');
-    async function loadConversations({ keepSelection = true, more = false, poll = false } = {}) {
+    async function loadConversations({ keepSelection = true, more = false, poll = false, returning = false } = {}) {
       if (!isActive() || (loading && (poll || more))) return false;
       const request = ++listRevision;
       const selection = openRevision;
       loading = true;
-      setConnection(navigator.onLine ? 'loading' : 'offline', navigator.onLine ? 'Обновляем…' : 'Нет сети');
+      const indicate = () => setConnection(navigator.onLine ? 'loading' : 'offline', navigator.onLine ? 'Обновляем…' : 'Нет сети');
+      const indicator = returning && conversations.length && navigator.onLine
+        ? setTimeout(() => { if (isActive() && request === listRevision && panelVisible()) indicate(); }, 450)
+        : null;
+      if (indicator === null) indicate();
       try {
         if (!navigator.onLine) throw new Error('offline');
         const previous = selectedId, revision = timelineRevision, requestedQuery = query;
         const response = await bridge.listConversations({ query:query.trim(),beforeActivity:more ? conversationCursor?.before_activity : null,beforeId:more ? conversationCursor?.before_id : null });
+        clearTimeout(indicator);
         if (!isActive() || request !== listRevision || (poll && !panelVisible())) return false;
         if (requestedQuery !== query || selection !== openRevision || (poll && (revision !== timelineRevision || selectedId !== previous))) {
           setConnection(navigator.onLine ? 'online' : 'offline', navigator.onLine ? 'Синхронизировано' : 'Нет сети');
@@ -500,7 +505,10 @@
         renderThreadHeader();
         setNotice();
         setConnection('online', 'Синхронизировано');
-        if (selectedId && panelVisible()) await loadTimeline({ focus:false, incremental:poll && selectedId === previous, poll });
+        if (selectedId && threadVisible()) {
+          const resume = returning && afterSequence > 0 && timelineConversationId === selectedId;
+          await loadTimeline({ focus:false, incremental:(poll || resume) && selectedId === previous, poll });
+        }
         else renderTimeline();
         return true;
       } catch (error) {
@@ -510,7 +518,7 @@
         setNotice(offline ? 'Работаем без сети' : 'Сообщения временно недоступны', offline ? 'Черновик можно сохранить. Отправка продолжится после подключения.' : `Другие разделы ${productName} продолжают работать.`);
         if (!conversations.length) listNode.innerHTML = `<li class="message-center-error"><div><strong>${offline ? 'Нет соединения' : 'Не удалось загрузить диалоги'}</strong><p>Повторите безопасно: сообщения не будут дублироваться.</p><button type="button" data-message-reload>Повторить</button></div></li>`;
         return false;
-      } finally { if (request === listRevision) loading = false; }
+      } finally { clearTimeout(indicator); if (request === listRevision) loading = false; }
     }
 
     async function loadTimeline({ focus = false, incremental = false, older = false, poll = false } = {}) {
@@ -855,19 +863,24 @@
       }, 15000);
     }
 
-    async function initialize() {
+    let capabilityRevision = 0;
+    async function initialize(returning = false) {
       if (!isActive()) return false;
+      const revision = ++capabilityRevision;
+      let next;
       try {
-        capability = await bridge.capability();
+        next = await bridge.capability();
       } catch (error) {
-        capability = { enabled:false, support_enabled:false, reason:String(error?.message || '') };
+        next = { enabled:false, support_enabled:false, reason:String(error?.message || '') };
       }
-      if (!isActive()) return false;
+      if (!isActive() || revision !== capabilityRevision) return false;
+      capability = next;
       const mediaHelp = find('[data-message-media-help]');
       mediaHelp.textContent = capability.media_enabled
         ? 'Сервер разрешил медиа, но загрузка в этом интерфейсе пока не включена.'
         : 'Вложения, голос и расшифровка пока недоступны.';
       if (!capability.enabled && !capability.support_enabled) {
+        ++listRevision; ++timelineRevision; loading = false;
         clearTimeout(pollTimer);
         conversations = []; selectedId = ''; messages = []; afterSequence = 0; beforeSequence = null; conversationCursor = null;
         find('[data-message-more-conversations]').hidden = true;
@@ -878,7 +891,7 @@
         return false;
       }
       if (!capability.enabled && capability.support_enabled) conversationKind = 'support';
-      const refreshed = await loadConversations();
+      const refreshed = await loadConversations({ returning });
       if (!isActive()) return false;
       if (refreshed) await flushOutbox();
       if (!isActive()) return false;
@@ -1011,6 +1024,12 @@
     const onlineHandler = () => { setConnection('loading', 'Восстанавливаем связь…'); void loadConversations().then(refreshed => refreshed && flushOutbox()); };
     const offlineHandler = () => { setConnection('offline', 'Нет сети'); setNotice('Работаем без сети', 'Новое сообщение останется в очереди на этом устройстве до повторной отправки.'); };
     const sessionResetHandler = () => { outbox.clear(); destroy(); root.innerHTML = ""; };
+    // The mobile list does not need a hidden timeline. Fetch it if the split view opens.
+    const narrow = global.matchMedia?.('(max-width: 760px)');
+    if (narrow?.addEventListener) listen(narrow, 'change', () => {
+      if (!narrow.matches && isActive() && threadVisible() && selectedId && !loading && !pendingTimelineRevision)
+        void loadTimeline({ incremental:timelineConversationId === selectedId && afterSequence > 0 });
+    });
     listen(global, 'online', onlineHandler);
     listen(global, 'offline', offlineHandler);
     listen(global, 'minuta:provider-session-reset', sessionResetHandler);
@@ -1019,7 +1038,7 @@
     const controller = Object.freeze({
       initialize,
       isActive,
-      reload:() => initialize(),
+      reload:() => initialize(true),
       async openBooking(bookingId) {
         if (!isActive() || actorKind === 'support' || !bookingId || capability.enabled !== true) return false;
         const attempt = ++openRevision;

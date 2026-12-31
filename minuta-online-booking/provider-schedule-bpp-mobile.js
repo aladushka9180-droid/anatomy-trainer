@@ -5,7 +5,7 @@
   const dashboard = get('dashboard'), board = get('providerBookings'), side = get('bppSide');
   const look = get('scheduleLookButton'), add = get('newBookingButton');
   // The optional pair may be absent from an offline cache during an update.
-  if (!getComputedStyle(document.documentElement).getPropertyValue('--md-sheet-ready')) return;
+  if (!getComputedStyle(document.documentElement).getPropertyValue('--md-open-day')) return;
   if (!dashboard || !board || !side || !look || !add || !window.MutationObserver) return;
   const card = board.closest('.schedule-card'), toolbar = card.querySelector('.schedule-toolbar');
   const mobile = matchMedia('(max-width:760px)');
@@ -16,26 +16,19 @@
     if (type === 'button') el.type = 'button';
     return el;
   };
-  const title = node('button','md-title');
-  const date = node('b',''), total = node('span','');
-  title.append(date,total);
-  const panel = node('section','md-stats');
-  panel.id = 'mobileDayStats';
-  title.setAttribute('aria-controls',panel.id);
+  const panel=node('section','md-stats md-title');
+  panel.id='mobileDayStats';
+  const weekday=node('b','md-weekday');
+  const guide=node('aside','md-day-guide');
+  guide.append(node('b','','Нажмите на свободное время'),node('span','','Записать клиента или занять время'));
   const count = get('scheduleMobileSummary');
   const homes = [add, count, side].map(el => {
     const place = document.createComment('mobile day');
     el.before(place);
     return () => place.after(el);
   });
-  const expand = show => {
-    panel.hidden = !show;
-    title.setAttribute('aria-expanded', String(show));
-  };
-  title.onclick = () => expand(panel.hidden);
   let active = false, previousDate, anchor, detail;
   const dayFormat = new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long'});
-  const plural = new Intl.PluralRules('ru-RU');
   const duration = n => [n >= 60 && Math.floor(n/60)+' ч', n%60 && (n%60)+' мин'].filter(Boolean).join(' ');
   const initials = name => {
     const [first, ...rest] = name.trim().split(/\s+/);
@@ -190,22 +183,106 @@
   // Scroll the date strip away, keeping the native actions and totals together.
   const context=toolbar.closest('.schedule-context');
   const pin=()=>{
-    if(!active||!context)return;
+    if(!active||!context||dashboard.dataset.activeView!=='bookings')return;
     const inset=context.getBoundingClientRect().top-toolbar.getBoundingClientRect().top;
     context.style.setProperty('--md-pin',Math.min(0,inset)+'px');
   };
   const sizing=window.ResizeObserver&&new ResizeObserver(pin);
+  // A single, short-lived return target. Never intercept opening or closing.
+  let releaseTarget;
+  function rememberTarget(stage,sheet){
+    releaseTarget?.();
+    const form=get('newBookingForm'),day=selectedDate,user=currentUser?.id,generation=sessionGeneration;
+    const org=()=>organizationController?.getActiveOrganization?.();
+    const owner=org()?.id,role=org()?.current_role,mode=newBookingMode;
+    if(!user||!form||!sheet.contains(form)||sheet.dataset.assistantContext!=='new-booking')return;
+    let entered=sheet.contains(document.activeElement);
+    function leave(){
+      watcher.disconnect();
+      document.removeEventListener('focusin',track,true);
+      if(releaseTarget===leave)releaseTarget=null;
+    }
+    function track(e){
+      if(sheet.contains(e.target))entered=true;
+      else leave();
+    }
+    const watcher=new MutationObserver(records=>{
+      if(releaseTarget!==leave)return;
+      if(!sheet.isConnected||get('bookingSheet')!==sheet||get('newBookingForm')!==form||
+         !sheet.contains(form)||!sessionIsCurrent(user,generation)||org()?.id!==owner||
+         org()?.current_role!==role||!active||!valid()||selectedDate!==day||
+         !stage.isConnected||!board.contains(stage)||stage.dataset.timelineDate!==day||
+         get('newBookingDate')?.value!==day){
+        leave();
+        return;
+      }
+      const changed=records.filter(r=>r.target===sheet&&r.attributeName==='hidden');
+      if(!sheet.hidden){
+        if(changed.length||sheet.dataset.assistantContext!=='new-booking')leave();
+        return;
+      }
+      leave();
+      const focus=document.activeElement;
+      if(entered&&mode===newBookingMode&&changed.length===1&&document.hasFocus()&&
+         (!focus||focus===document.body||sheet.contains(focus))&&stage.getClientRects().length)
+        stage.focus({preventScroll:true});
+    });
+    releaseTarget=leave;
+    watcher.observe(sheet,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-assistant-context']});
+    document.addEventListener('focusin',track,true);
+  }
+  // Visual feedback only, after the existing document handler opened the form.
+  const flash=node('span','md-chosen-time');
+  flash.setAttribute('aria-hidden','true');
+  let fade;
+  function clearFlash(){
+    clearTimeout(fade);
+    flash.remove();
+  }
+  function mark(event){
+    if(!active || !valid() || Date.now()<gestureClickSuppressedUntil || timelineBookingDrag?.active)return;
+    const stage=event.target.closest?.('[data-create-booking-at]');
+    if(!stage||!board.contains(stage)||stage.dataset.timelineDate!==selectedDate)return;
+    if(event.type==='keydown'){
+      if(event.target!==stage||!['Enter',' '].includes(event.key))return;
+    }else if(event.defaultPrevented||event.target.closest('button,a,input,[data-open-booking],[data-open-automatic-break]'))return;
+    const sheet=get('bookingSheet');
+    if(!sheet||sheet.hidden||!get('newBookingForm')||get('newBookingDate')?.value!==selectedDate)return;
+    rememberTarget(stage,sheet);
+    const t=newBookingPreferredTime;
+    if(!/^\d\d:\d\d$/.test(t))return;
+    const minute=minutesFromTime(t),start=Number(stage.dataset.timelineStart),end=Number(stage.dataset.timelineEnd);
+    if(!(minute>=start&&minute<end))return;
+    const bottom=Math.min(end,minute+NEW_BOOKING_GRID_MINUTES);
+    const y=stage.axis||((m)=>(m-start)*Number(stage.dataset.timelineNaturalHeight)/(end-start));
+    const top=y(minute),height=y(bottom)-top;
+    if(!Number.isFinite(top+height)||height<=0)return;
+    clearFlash();
+    flash.style.top=top+'px';
+    flash.style.height=height+'px';
+    flash.textContent=height>=22?t:'';
+    stage.append(flash);
+    fade=setTimeout(clearFlash,450);
+  }
+  window.addEventListener('click',mark,{passive:true});
+  window.addEventListener('keydown',mark,{passive:true});
   function refresh() {
+    releaseTarget?.();
+    clearFlash();
     clockObserver.disconnect();
     close();
     if (!valid()) {
       if (!active) return;
+      if (!dashboard.hidden && dashboard.dataset.activeView!=='bookings' && mobile.matches &&
+          dashboard.dataset.scheduleLook==='soft' && card.classList.contains('bpp-personal')) {
+        return;
+      }
       active=false;
       sizing?.disconnect();
       context?.style.removeProperty('--md-pin');
       dashboard.classList.remove('md-active');
       homes.forEach(restore=>restore());
-      title.remove();
+      guide.remove();
       panel.remove();
       board.querySelectorAll('.md-visit').forEach(el=>{
         const parent=el.parentElement;
@@ -220,31 +297,30 @@
     if (!active) {
       active=true;
       dashboard.classList.add('md-active');
-      toolbar.append(title,add,side,panel);
-      panel.append(count);
+      toolbar.append(panel,add,side);
+      panel.append(weekday,count);
+      board.before(guide);
       if(context){
         sizing?.observe(context);
         sizing?.observe(toolbar);
-        pin();
+        if (!sizing) pin();
       }
-      expand(false);
     }
-    if (previousDate!==selectedDate) expand(false);
     previousDate=selectedDate;
-    const label = dayFormat.format(parseLocalIsoDate(selectedDate));
-    date.textContent = label.charAt(0).toUpperCase()+label.slice(1);
+    const parts=dayFormat.formatToParts(parseLocalIsoDate(selectedDate));
+    const day=parts.find(part=>part.type==='weekday').value;
+    weekday.textContent=day.charAt(0).toUpperCase()+day.slice(1);
+    panel.setAttribute('aria-label',parts.map(part=>part.value).join(''));
+    const stage=board.querySelector('[data-create-booking-at]');
+    guide.hidden=!(stage&&stage.dataset.timelineDate===selectedDate&&stage.querySelector('.timeline-empty-state')&&
+      !stage.querySelector('.timeline-booking')&&Number(stage.dataset.timelineEnd)>Number(stage.dataset.timelineStart));
+    if(!guide.hidden)guide.lastElementChild.textContent=ownServices.some(item=>item.active)?'Записать клиента или занять время':'Занять время';
     const rows = new Map(allBookings.filter(row=>row.booking_date===selectedDate).map(row=>[String(row.id),row]));
-    let n=0, minutes=0;
     for (const el of board.querySelectorAll('.timeline-booking[data-open-booking]')) {
       const row = rows.get(el.dataset.openBooking);
       if (!row || isScheduleBlock(row) || row.status==='cancelled') continue;
-      n++;
-      minutes+=Number(el.dataset.bookingDuration);
       decorate(el,row);
     }
-    const word = ({one:'запись',few:'записи'})[plural.select(n)] || 'записей';
-    total.textContent = n ? 'Занято '+duration(minutes) : scheduleEmptyDayLabel(selectedDate,'') || 'Нет записей';
-    title.setAttribute('aria-label', date.textContent+', '+n+' '+word+', '+total.textContent);
     const marker = board.querySelector('[data-schedule-now-marker]');
     if (marker) {
       clock();

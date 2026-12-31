@@ -123,12 +123,33 @@
     if(automatic)identity.insertBefore(automatic,contact);
     const write = $('#clientContactButton'); write.innerHTML = `${icon('message')}<span>Написать</span>`;
     write.setAttribute('aria-label','Выбрать способ связи с клиентом');
+    mountMessage(write);
     const call = document.createElement('a');call.id='clientProfileCall';call.setAttribute('aria-label','Позвонить');call.title='Позвонить';write.title='Написать';call.innerHTML=`${icon('phone')}<span>Позвонить</span>`;actions.append(call);
     call.addEventListener('click',event=>{if(call.getAttribute('aria-disabled')==='true')event.preventDefault();});
     const summary = profile.querySelector('.client-summary');
     const totals = document.createElement('div');totals.className='profile-card-totals';
     const visit = $('#clientVisits').closest('article'), spent = $('#clientSpent').closest('article');
-    summary.before(totals);
+    const insights=document.createElement('section');
+    insights.id='clientVisitInsights';
+    insights.setAttribute('aria-label','Сводка по визитам');
+    insights.addEventListener('click',event=>{
+      const upcoming=event.target.closest('[data-insight-next]');
+      if(upcoming){
+        const next=historyGroups(current.client.bookings,current.outcome).upcoming[0];
+        if(next && String(next.id)===upcoming.dataset.insightNext)openBookingSheet(next.id);
+        return;
+      }
+      if(!event.target.closest('[data-insight-history]'))return;
+      const tab=$('#clientProfileTabHistory');
+      $('[data-history-filter]').value='all';renderHistory();
+      tab.click();tab.focus();tab.scrollIntoView({block:'nearest'});
+    });
+    summary.before(insights,totals);
+    // Birthday and benefits arrive after the initial render, under their own permissions.
+    const reminders=new MutationObserver(updateReminders);
+    for(const source of [$('#clientBirthdayInfo'),$('#clientBenefitLifecycle')]){
+      if(source)reminders.observe(source,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+    }
     const last = $('#clientLastVisit').closest('article'), next = $('#clientNext').closest('article');
     for (const [row,label,name] of [[last,'Последний визит','calendar'],[next,'Следующая запись','clock']]) {
       row.querySelector('.client-summary-icon').innerHTML=icon(name);
@@ -170,6 +191,14 @@
     pin.addEventListener('click',()=>$('#clientProfileTabNotes').click());
     tabs.before(pin);
     mountPreferences(pin);
+    totals.hidden=true;
+    const columns=document.createElement('div');
+    columns.className='visit-columns';
+    columns.innerHTML='<div class="visit-sidebar"></div><div class="visit-journal"></div>';
+    insights.before(columns);
+    const side=columns.firstElementChild;
+    while(columns.nextElementSibling && columns.nextElementSibling!==tabs)side.append(columns.nextElementSibling);
+    columns.lastElementChild.append(tabs,profile.querySelector('.client-profile-tabpanels'));
     const history=document.createElement('section');
     history.id='clientProfileVisitHistory';
     history.className='profile-card-history';
@@ -389,12 +418,17 @@
     }
   }
   let materialsRevision = 0;
+  function clearVisitMaterials(root=$('#clientProfileVisitHistory')) {
+    ++materialsRevision;
+    root?.querySelectorAll('.profile-visit-used').forEach(el=>el.remove());
+  }
   async function showMaterials(root, past) {
-    const seq=++materialsRevision, scope=current.scope, key=clientKey;
+    clearVisitMaterials(root);
+    const seq=materialsRevision, scope=current.scope, key=clientKey;
     const org=scope?.split(':')[1];
     const allowed=()=>seq===materialsRevision && key===clientKey && current?.scope===scope
-      && typeof currentUser!=='undefined' && scope===currentUser?.id+':'+activeClientOrganizationId;
-    root.querySelectorAll('.profile-visit-used').forEach(el=>el.remove());
+      && typeof currentUser!=='undefined' && scope===currentUser?.id+':'+activeClientOrganizationId
+      && (typeof activeProviderRole==='undefined'||['owner','admin'].includes(activeProviderRole()));
     if(!org || typeof db==='undefined' || !allowed())return;
     const ids=past.slice(0,limit).filter(v=>!v.is_imported_history && v.status!=='cancelled' && current.outcome(v).visit_status==='completed').map(v=>v.id);
     const buttons=new Map([...root.querySelectorAll('.profile-card-visit-open')].map(el=>[el.dataset.openBooking,el]));
@@ -459,6 +493,180 @@
     paintVisitNotes();void showMaterials(root,past);
   }
 
+  const civilDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Samara'});
+  const dayNumber = iso => Date.parse(iso+'T00:00:00Z') / 86400000;
+  const pluralDays = new Intl.PluralRules('ru');
+  const days = n => n+' '+({one:'день',few:'дня'}[pluralDays.select(n)] || 'дней');
+
+  function visitInsights(options,completed,lastDate,now=new Date()) {
+    const today=dayNumber(options.businessTodayIso ? options.businessTodayIso(now) : civilDay.format(now));
+    const elapsed=today-dayNumber(lastDate);
+    const dates=new Set(), frequencies=new Map();
+    let received=0, paid=0, unknown=0;
+    for(const item of completed){
+      const result=options.outcome(item);
+      const n=dayNumber(item.booking_date);
+      if(n<=today)dates.add(n);
+      const raw=item.services?.name?.trim();
+      if(raw && raw!=='Услуга'){
+        const name=options.serviceName(raw);
+        const key=item.service_id || name.toLocaleLowerCase('ru');
+        const entry=frequencies.get(key)||{name,count:0};
+        entry.count++;frequencies.set(key,entry);
+      }
+      const missing=window.MinutaReportReconciliation?.paymentUnknown(item,result)
+        ?? (result.payment_method==='imported'||(item.is_imported_history&&!result.payment_method));
+      const amount=Number(result.amount_rub);
+      if(missing||result.amount_rub==null||!Number.isFinite(amount)){unknown++;continue;}
+      if(amount>0){received+=amount;paid++;}
+    }
+    const ranked=[...frequencies.values()].sort((a,b)=>b.count-a.count);
+    const favorite=ranked[0]?.count>1 && ranked[0].count!==ranked[1]?.count ? ranked[0] : null;
+    const ordered=[...dates].sort((a,b)=>b-a);
+    const timeline=ordered.slice(1).map((d,i)=>ordered[i]-d).reverse();
+    const gaps=[...timeline].sort((a,b)=>a-b);
+    const mid=Math.floor(gaps.length/2);
+    // Three observed gaps. An aggregate import alone cannot establish a cadence.
+    const interval=gaps.length>=3 && ordered[0]===dayNumber(lastDate)
+      ? Math.round((gaps[mid]+gaps[Math.floor((gaps.length-1)/2)])/2) : null;
+    return {elapsed,interval,favorite,received,paid,unknown,gaps:timeline};
+  }
+
+  function updateReminders(){
+    const hints=$('#clientVisitReminders');
+    if(!current||!hints)return;
+    const notices=[];
+    const state=typeof clientProfileDetailsState==='undefined'?null:clientProfileDetailsState;
+    if(state?.available && state.phone===current.client.phone && state.birthday && !$('#clientBirthdayInfo')?.hidden){
+      const today=civilDay.format(new Date());
+      const year=Number(today.slice(0,4));
+      for(const y of [year,year+1]){
+        const birthday=y+state.birthday.slice(4);
+        const delta=dayNumber(birthday)-dayNumber(today);
+        if(delta>=0&&delta<=7&&civilDay.format(dayOf(birthday))===birthday)
+          notices.push(delta?'День рождения через '+days(delta):'Сегодня день рождения');
+      }
+    }
+    const benefits=$('#clientBenefitLifecycle');
+    const data=typeof clientBenefitLifecycleController==='undefined'?null:clientBenefitLifecycleController?.payload;
+    if(benefits && !benefits.hidden && data?.client_account_id && data.client_account_id===current.client.clientAccountId
+      && current.scope?.endsWith(':'+data.organization_id)){
+      for(const pass of data.instruments||[]){
+        const left=Number(pass.remaining_visits);
+        if(pass.kind==='visit_pass' && pass.status==='active' && (left===1||left===2))
+          notices.push((pass.name||'Абонемент')+' · '+(left===1?'осталось 1 посещение':'осталось 2 посещения'));
+      }
+    }
+    hints.textContent=notices.join(' · ');
+    hints.hidden=!notices.length;
+  }
+
+  function visitChart(gaps){
+    const recent=gaps.slice(-8);
+    if(recent.length<3)return '';
+    const max=Math.max(...recent,1);
+    return `<div class="visit-chart" role="img" aria-label="Интервалы по порядку, в днях: ${recent.join(', ')}">
+      ${recent.map(n=>`<span>${n}<i style="height:${Math.round(48*n/max)}px"></i></span>`).join('')}
+    </div><small>Дней между визитами · последние ${recent.length} интервалов</small>`;
+  }
+
+  function mountMessage(write){
+    const dialog=$('#clientContactDialog');
+    if(!dialog)return;
+    const draft=document.createElement('div');
+    draft.className='visit-draft';
+    draft.hidden=true;
+    draft.innerHTML='<label>Черновик сообщения<textarea rows="3" maxlength="1000"></textarea></label><button type="button">Скопировать текст</button><small role="status"></small>';
+    dialog.querySelector('.client-contact-options')?.before(draft);
+    const input=draft.querySelector('textarea'), status=draft.querySelector('small');
+    function clear(){draft.hidden=true;input.value='';status.textContent='';}
+    dialog.addEventListener('close',clear);
+    window.addEventListener('minuta:provider-session-reset',clear);
+    new MutationObserver(()=>{
+      if(!dialog.open||dialog.dataset.clientPhone!==current?.client.phone)clear();
+    }).observe(dialog,{attributes:true,attributeFilter:['open','data-client-phone']});
+    write.addEventListener('click',()=>{
+      const snapshot=current;
+      setTimeout(()=>{
+        if(!snapshot||current!==snapshot||!dialog.open||dialog.dataset.clientPhone!==snapshot.client.phone)return;
+        const name=String(snapshot.client.name||'').trim().split(/\s+/)[0];
+        const next=historyGroups(snapshot.client.bookings,snapshot.outcome).upcoming[0];
+        const text=next?'Подтвердите, пожалуйста, запись на '+$('#clientNext').textContent+'.':
+          snapshot.visits?'Хотите записаться снова? Могу предложить удобное время.':'Какая услуга вас интересует и когда удобно прийти?';
+        input.value=(name?name+', здравствуйте! ':'Здравствуйте! ')+text;
+        draft.hidden=false;
+      });
+    });
+    input.oninput=()=>{status.textContent='';};
+    draft.querySelector('button').onclick=async()=>{
+      const value=input.value;
+      try{
+        await navigator.clipboard.writeText(value);
+        if(!draft.hidden&&input.value===value)status.textContent='Текст скопирован';
+      }catch{
+        if(!draft.hidden&&input.value===value){input.select();status.textContent='Скопируйте выделенный текст';}
+      }
+    };
+  }
+
+  function renderInsights(options,completed,lastDate,next){
+    const panel=$('#clientVisitInsights');
+    const {elapsed,interval,favorite,received,paid,unknown,gaps}=visitInsights(options,completed,lastDate);
+    const last=completed[0];
+    const valid=Number.isFinite(elapsed)&&elapsed>=0;
+    const repeat=!next && valid && last && last.booking_date===lastDate && last.id && !last.is_imported_history
+      && options.outcome(last).completion_source!=='imported' && !options.outcome(last)._sync_pending;
+    const average=paid?options.money(Math.round(received/paid)):'—';
+    const quick=$('#clientQuickRepeat');
+    const actions=quick.parentElement;
+    const usable=repeat&&!quick.hidden;
+    actions.querySelector('[data-repeat-booking]')?.remove();
+    actions.classList.toggle('has-repeat',Boolean(usable));
+    quick.title=usable?'Другая запись или несколько дат':'Записать';
+    quick.setAttribute('aria-label',quick.title);
+    if(usable){
+      const repeatButton=document.createElement('button');
+      repeatButton.type='button';
+      repeatButton.className='primary visit-repeat';
+      repeatButton.dataset.repeatBooking=last.id;
+      repeatButton.innerHTML=icon('calendar')+' Записать снова';
+      actions.prepend(repeatButton);
+    }
+    const headline=next?'Следующая запись':interval&&elapsed>=interval?'Пора пригласить на повторный визит':
+      valid?'Последний визит · '+$('#clientLastVisit').textContent:options.visits?'История визитов':'Новый клиент';
+    const detail=next?[$('#clientNext').textContent,$('#clientNextDetails').textContent].filter(Boolean).join(' · '):
+      valid?(elapsed?days(elapsed)+' после визита':'Визит сегодня')+(interval?' · обычно через '+days(interval):''):
+      options.visits?'Нет точной даты последнего визита':'Уточните услугу и удобное время';
+    const keepOpen=panel.querySelector('details')?.open && panel.clientKey===clientKey;
+    panel.clientKey=clientKey;
+    const receivedLabel=unknown?'Подтверждено':'Получено';
+    const paidTotal=unknown===completed.length?'—':options.money(received);
+    panel.innerHTML=`
+      <details ${keepOpen?'open':''}><summary aria-label="Статистика визитов и расчёт среднего чека">
+        <span><b>${escape(options.visits)}</b>Визитов</span>
+        <span><b>${escape(paidTotal)}</b>${escape(receivedLabel)}</span>
+        <span><b>${escape(average)}</b>Средний чек</span>${icon('chart')}
+      </summary>
+        ${visitChart(gaps)}
+        <p>Последний визит · ${escape($('#clientLastVisit').textContent)}</p>
+        <p>${paid?escape(options.money(received))+' ÷ '+paid+' = '+escape(average)+'. ':''}Берём только визиты с известной оплатой выше нуля. При частичной оплате берём полученную сумму. Отдельные возвраты вне журнала здесь не видны.${unknown?' Неизвестных оплат — '+unknown+'.':''}</p>
+        <p>${favorite?'Услуга встречается в '+favorite.count+' из '+completed.length+' завершённых записей. ':''}${interval?'Обычный интервал — медиана промежутков между разными днями визитов ('+gaps.length+').':'Для интервала нужны визиты минимум в четыре разных дня с известными датами.'} Импорт без отдельных записей в расчёт не входит.</p>
+        <button type="button" data-insight-history>Открыть историю</button>
+      </details>
+      <div class="visit-insight-lead">
+        <strong>${icon('clock')} ${escape(headline)}</strong>
+        <span>${escape(detail)}</span>
+        ${next?'<button type="button" data-insight-next="'+escape(next.id)+'">Открыть запись</button>':''}
+        <span id="clientVisitReminders" hidden></span>
+      </div>
+      ${favorite?'<div class="visit-favorite">Чаще всего <strong>'+escape(favorite.name)+'</strong></div>':''}`;
+    updateReminders();
+    const action=actions.querySelector('[data-repeat-booking]');
+    if(action && (quick.disabled || (typeof writesAllowed!=='undefined' && !writesAllowed && !bookingCreationReady))){
+      action.disabled=true;action.dataset.reliabilityDisabled='true';
+    }
+  }
+
   function render(options) {
     if (!$('#clientProfileContent') || !options?.client) return;
     mount();current=options;
@@ -485,15 +693,17 @@
     const digits=String(options.client.phone||'').replace(/\D/g,'');
     const call=$('#clientProfileCall');call.href=digits?`tel:${digits}`:'#';call.setAttribute('aria-disabled',String(!digits));
     $('#clientVisits').closest('article').querySelector('small').textContent='Визитов';
-    const completed=(options.client.bookings||[]).filter(item=>item.status!=='cancelled'&&options.outcome(item).visit_status==='completed');
-    const last=completed.sort((a,b)=>`${b.booking_date}${b.booking_time}`.localeCompare(`${a.booking_date}${a.booking_time}`))[0];
+    const groups=historyGroups(options.client.bookings,options.outcome);
+    const completed=groups.past.filter(item=>item.status!=='cancelled'&&options.outcome(item).visit_status==='completed');
+    const last=completed[0];
     const lastDate=[last?.booking_date, options.client.imported?.last_visit_on].filter(Boolean).sort().at(-1);
     $('#clientLastVisit').textContent=lastDate?shortDay.format(dayOf(lastDate)).replace(/\s*г\.$/,''):'Пока нет';
-    const next=historyGroups(options.client.bookings,options.outcome).upcoming[0];
+    const next=groups.upcoming[0];
     $('#clientNext').textContent=next?civil(next).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'}):'Нет записи';
     $('#clientNextDetails').textContent=next?options.serviceName(next.services?.name||'Услуга'):'';
+    renderInsights(options,completed,lastDate,next);
     renderHistory();
   }
-  window.addEventListener('minuta:provider-session-reset',()=>{closeDateChoices?.();current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
-  window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote,updateVisitNotes});
+  window.addEventListener('minuta:provider-session-reset',()=>{closeDateChoices?.();const panel=$('#clientVisitInsights');if(panel){panel.replaceChildren();panel.clientKey='';$('#clientProfileContent .visit-repeat')?.remove();}current=null;previousPage=null;clientKey='';limit=8;const input=$('#clientNote');if(input)input.unsavedDraft=null;setNote('');$('.profile-card-rows')?.replaceChildren();$('.profile-card-info')?.replaceChildren();});
+  window.PrimeTimeClientProfileCard=Object.freeze({render,historyGroups,setNote,updateVisitNotes,clearVisitMaterials});
 })();

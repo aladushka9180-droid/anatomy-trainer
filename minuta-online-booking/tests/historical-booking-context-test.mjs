@@ -19,7 +19,10 @@ const oneLine = name => {
   const declaration = source.match(new RegExp(`^function ${name}[^\\n]+`, 'm'))?.[0];
   assert.ok(declaration, name); return declaration;
 };
-const submitBinding = source.match(/^  \$\('#newBookingForm'\)\.addEventListener\('submit', createNewBooking\);$/m)?.[0];
+const formSource = between('function openNewBookingSheet(', 'async function openRepeatBookingFromSheet(');
+const submitBindings = formSource.match(/\$\('#newBookingForm'\)\.addEventListener\('submit',\s*createNewBooking\);/g) || [];
+assert.equal(submitBindings.length, 1, 'unique form submit registration');
+const [submitBinding] = submitBindings;
 assert.ok(submitBinding, 'actual new-booking submit binding');
 const actual = between('async function createNewBooking(', 'function closeBookingSheet(')
   + between('function closeBookingSheet(', 'function calendarRangeTitle(')

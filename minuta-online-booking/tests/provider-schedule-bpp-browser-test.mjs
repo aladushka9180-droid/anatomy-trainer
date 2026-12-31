@@ -38,7 +38,7 @@ try {
     await page.click('#scheduleLookChoices [data-booking-look="'+look+'"]');
     assert.equal(await view(),look);
    };
-   if(width<=760){await page.waitForSelector('.md-title');await page.locator('#bppSummary .bpp-metrics').waitFor({state:'attached'});await page.click('.md-title')}
+   if(width<=760){await page.waitForSelector('.md-title');await page.locator('#bppSummary .bpp-metrics').waitFor({state:'attached'});await page.waitForSelector('#mobileDayStats #scheduleMobileSummary:visible')}
    await page.locator('#bppSummary').waitFor({state:width<=760?'hidden':'visible'});
    assert.equal(await page.locator('#bppSummary .bpp-metrics').isVisible(),width>760);
    if(width===1900)await page.evaluate(()=>{
@@ -95,7 +95,7 @@ try {
    await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
    await snap('scroll');
    if(width>760)assert.ok(await page.locator('#bppSummary').evaluate(el=>el.getBoundingClientRect().top>=-1),'day summary left viewport at '+width);
-   else assert.equal(await page.locator('.md-title').getAttribute('aria-expanded'),'true');
+   else assert.ok(await page.locator('#mobileDayStats #scheduleMobileSummary').isVisible());
    await page.evaluate(()=>window.scrollTo(0,0));
    const state=await snapshot();
    assert.equal(await view(),'soft');

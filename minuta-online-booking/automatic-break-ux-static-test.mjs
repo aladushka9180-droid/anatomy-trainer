@@ -17,7 +17,7 @@ assert.match(provider, /initialFocus === 'cancel'[\s\S]*\[value="cancel"\]/);
 assert.match(provider, /function trapBookingSheetFocus\([\s\S]*event\.key !== 'Tab'[\s\S]*document\.activeElement[\s\S]*last\.focus\(\)[\s\S]*first\.focus\(\)/);
 assert.match(provider, /#bookingSheet'[\s\S]*addEventListener\('keydown', trapBookingSheetFocus\)/);
 assert.match(provider, /Освободить только это время/);
-assert.match(provider, /Интервал образован \$\{sourceCount\} пересекающимися буферами/);
+assert.match(provider, /Интервал создан \$\{sourceCount\} пересекающимися буферами/);
 assert.match(provider, /Отключить все автоматические перерывы/);
 assert.match(provider, /data-open-automatic-break-settings/);
 assert.match(provider, /details\.open = true;[\s\S]*bookingBufferEnabled/);
