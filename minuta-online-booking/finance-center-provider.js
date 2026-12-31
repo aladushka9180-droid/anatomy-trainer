@@ -459,14 +459,19 @@
       if (raw?.period?.start !== bounds.start || raw?.period?.end !== bounds.end || String(raw?.selected_performer_id || '') !== masterId)
         return { available:false, availabilityMessage:'Источник не подтвердил выбранные даты и сотрудника. Обновите данные.' };
       let normalized = normalizeFinanceScreen(raw, { organizationId:organization.id, period, bounds, contextToken:selectedScope?.contextToken });
-      if (normalized.financeEnabled && normalized.expenseDirectory.length && normalized.paymentAccounts.length && editCapability === null) {
-        try {
-          const capability = await rpc('get_minuta_manual_expense_edit_capabilities_v1', { p_organization:organization.id }, 'Редактирование расходов пока недоступно.');
-          assertContext();
-          editCapability = capability?.schema === 'minuta-manual-expense-edit-v1' && capability.can_edit === true;
-        } catch (error) { if (error?.name === 'AbortError') throw error; assertContext(); editCapability = null; }
-      }
-      normalized.permissions = { ...normalized.permissions, canEditExpense:editCapability === true };
+      // Permission gates editing, never independent, already scoped read-only projections.
+      const checkEdit = async () => {
+        if (normalized.financeEnabled && normalized.expenseDirectory.length && normalized.paymentAccounts.length && editCapability === null) {
+          try {
+            const capability = await rpc('get_minuta_manual_expense_edit_capabilities_v1', { p_organization:organization.id }, 'Редактирование расходов пока недоступно.');
+            assertContext();
+            editCapability = capability?.schema === 'minuta-manual-expense-edit-v1' && capability.can_edit === true;
+          } catch (error) { if (error?.name === 'AbortError') throw error; assertContext(); editCapability = null; }
+        }
+        normalized.permissions = { ...normalized.permissions, canEditExpense:editCapability === true };
+      };
+      const editReady = checkEdit();
+      if (locationId || cursor || !normalized.available) await editReady;
       lastDirectory = new Map((normalized.expenseDirectory || []).map(item => [item.id, item.name]));
       lastSelectedMaster = masterId || '';
       // Never replace a scoped result with organization-wide journal or pending-payment rows.
@@ -528,7 +533,7 @@
           if (rows.length >= 50000) throw new Error('finance_projection_too_large');
         }
       }
-      const results = await Promise.allSettled([
+      const [results] = await Promise.all([Promise.allSettled([
         (async () => {
           if (!normalized.financeEnabled || typeof db.from !== 'function') return null;
           const from = previousBounds?.start || bounds.start;
@@ -592,7 +597,8 @@
           }, 'Проверка старых оплат пока недоступна.');
           return normalizePendingPayments(pending, { organizationId:organization.id, bounds, masterId });
         })()
-      ]);
+      ]), editReady]);
+      assertContext();
       if (generation !== expectedGeneration || requestScope !== selectedScope) throw Object.assign(new Error('stale_finance_context'), { name:'AbortError' });
       const cash = results[0].status === 'fulfilled' ? results[0].value : null;
       normalized.goods = results[1].status === 'fulfilled' ? results[1].value : { known:false, rows:[] };

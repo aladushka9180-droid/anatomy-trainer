@@ -26,6 +26,23 @@
   background:transparent;
   box-shadow:none;
 }
+#providerRoleViewOrder > div, #providerRoleViewOrder > div > span {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+#providerRoleViewOrder > div { justify-content:space-between; }
+#providerRoleViewOrder button {
+  width:44px;
+  height:44px;
+  padding:0;
+  border:0;
+  border-radius:10px;
+  background:var(--theme-surface-alt);
+  color:inherit;
+}
+#providerRoleViewOrder button:disabled { opacity:.35; }
+#providerNavigationStatus { font-size:12px; text-align:left; }
 .provider-body[data-provider-theme][data-provider-layout] .navigation-order-disclosure .role-view-order strong {
   font-size:1rem;
   font-weight:500;

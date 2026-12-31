@@ -451,11 +451,10 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
   }
   #dashboard #clientProfileVisitHistory .profile-card-status.is-success::after {content:"✓";font:700 9px system-ui}
   #dashboard[data-active-view=clients] .provider-mobile-nav {
-    inset:auto 0 0!important;width:100%!important;max-width:none!important;margin:0!important;transform:none!important;
     box-shadow:none!important;border-radius:0!important;border:0!important;border-top:1px solid var(--theme-line)!important;
-    padding:4px 4px calc(4px + env(safe-area-inset-bottom))!important;background:var(--theme-surface)!important;
+    padding:3px 4px calc(2px + env(safe-area-inset-bottom))!important;background:var(--theme-surface)!important;
   }
-  #dashboard[data-active-view=clients] .provider-mobile-nav button {background:transparent!important;min-height:52px!important}
+  #dashboard[data-active-view=clients] .provider-mobile-nav button {background:transparent!important;min-height:44px!important}
 }
 @media(max-width:390px){
   #dashboard[data-active-view=clients] .clients-soft>.view-title h2 {font-size:clamp(21px,6.6vw,26px)!important}
@@ -556,6 +555,68 @@ body.provider-body[data-provider-theme=sage]:not([data-provider-resolved-color-m
 .profile-visit-note[open] summary::before {content:"Свернуть заметку";font-size:14px}
 .profile-visit-note p {margin:0;white-space:pre-wrap;color:var(--theme-ink)}
 @media print {.profile-visit-note {display:none!important}}
+
+/* Compact profile. The existing profile controls still own all booking and contact flows. */
+#clientProfileContent .visit-columns,.visit-sidebar,.visit-journal {min-width:0}
+#clientsLayout .client-profile-card #clientProfileContent .client-profile-head {margin-bottom:12px}
+#clientsLayout .client-profile-card #clientProfileContent .client-profile-primary-actions {
+  display:grid;grid-template-columns:minmax(0,1fr) 44px 44px;gap:6px
+}
+#clientsLayout .client-profile-card #clientProfileContent .client-profile-primary-actions.has-repeat {
+  grid-template-columns:minmax(0,1fr) 44px 44px 44px
+}
+#clientsLayout #clientProfileContent .client-profile-primary-actions :is(#clientContactButton,#clientProfileCall),
+#clientsLayout #clientProfileContent .has-repeat #clientQuickRepeat {
+  width:44px!important;min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;padding:0!important
+}
+#clientsLayout #clientProfileContent :is(#clientContactButton,#clientProfileCall) span,
+#clientsLayout #clientProfileContent .has-repeat #clientQuickRepeat span {display:none!important}
+#clientsLayout #clientProfileContent :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall) .ui-icon {display:block!important}
+#clientsLayout #clientProfileContent .visit-repeat {display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;width:100%;padding:0 5px;min-height:44px;font-size:14px;border-radius:12px}
+#clientsLayout #clientProfileContent .has-repeat #clientQuickRepeat {background:var(--soft-card)!important;color:var(--theme-ink)!important}
+#clientsLayout #clientProfileContent .profile-card-totals[hidden]{display:none!important}
+#clientVisitInsights {font-size:14px;color:var(--theme-ink);min-width:0;overflow-wrap:anywhere}
+#clientVisitInsights summary {
+  display:grid;align-items:center;grid-template-columns:.75fr 1.2fr 1fr 22px;list-style:none;
+  padding:11px 6px;text-align:center;cursor:pointer;background:var(--soft-card);border-radius:13px;
+  font-size:12px;color:var(--theme-muted)
+}
+#clientVisitInsights summary::-webkit-details-marker{display:none}
+#clientVisitInsights summary span+span {border-left:1px solid var(--theme-line)}
+#clientVisitInsights summary b {display:block;font-size:16px;color:var(--theme-ink);margin-bottom:2px}
+#clientVisitInsights summary svg {color:var(--theme-accent)}
+#clientVisitInsights details[open] {padding-bottom:10px}
+#clientVisitInsights details p,#clientVisitInsights details small {display:block;margin:8px;font-size:13px}
+#clientVisitInsights .visit-chart {display:flex;align-items:end;gap:7px;margin:12px 8px 0}
+#clientVisitInsights .visit-chart span {flex:1;min-width:0;text-align:center;font-size:12px}
+#clientVisitInsights .visit-chart i {display:block;background:var(--theme-accent);border-radius:5px;margin:4px auto 0;max-width:48px}
+#clientVisitInsights .visit-insight-lead {
+  display:grid;gap:4px;padding:10px 12px;border-radius:13px;margin-top:9px;font-size:13px;
+  background:color-mix(in srgb,var(--theme-accent) 8%,var(--theme-surface,#fff))
+}
+#clientVisitInsights .visit-insight-lead strong {display:flex;align-items:center;gap:6px;font-size:14px}
+#clientVisitInsights .visit-insight-lead svg {color:var(--theme-accent);flex:none}
+#clientVisitInsights .visit-favorite {display:flex;justify-content:space-between;gap:10px;padding:10px 3px 3px;font-size:13px;color:var(--theme-muted)}
+#clientVisitInsights .visit-favorite strong {text-align:right;max-width:65%;color:var(--theme-ink)}
+#clientVisitInsights button,.visit-draft button {min-height:44px;color:var(--theme-ink);background:var(--soft-card);border:1px solid var(--theme-line);border-radius:11px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+.visit-draft {margin:10px 0;font-size:14px}
+.visit-draft textarea {display:block;resize:vertical;font:inherit;width:100%;margin:6px 0;padding:10px;border:1px solid var(--theme-line);background:var(--theme-surface);color:var(--theme-ink);border-radius:10px}
+.visit-draft small {display:block;margin:4px 0}
+@media(max-width:370px){
+ #clientVisitInsights summary {font-size:11px}
+ #clientVisitInsights summary b {font-size:14px}
+ #clientsLayout #clientProfileContent .visit-repeat {font-size:12px}
+ #clientsLayout #clientProfileContent .visit-repeat svg {display:none}
+}
+@media(min-width:981px){
+ #clientProfileContent .visit-columns {display:grid;grid-template-columns:minmax(260px,36%) minmax(0,1fr);gap:22px;align-items:start}
+ #clientsLayout #clientProfileContent .client-profile-primary-actions {min-width:300px}
+ .visit-sidebar {padding-top:10px}
+ #clientVisitInsights summary {font-size:11px}
+ #clientVisitInsights summary b {font-size:14px}
+}
+#clientsLayout .client-profile-card #clientProfileContent .client-profile-primary-actions > :is(#clientQuickRepeat,#clientContactButton,#clientProfileCall,.visit-repeat) {grid-column:auto!important;grid-row:auto!important}
+.visit-draft label textarea {line-height:1.45;font-family:inherit;font-weight:500!important;font-size:14px!important}
 .profile-card-visit .profile-visit-used{margin:0 12px 10px;min-width:0;grid-column:1/-1;overflow-wrap:anywhere;font-size:14px;line-height:1.45;color:var(--theme-ink)}
 .profile-visit-used summary{cursor:pointer;padding-block:8px}
 @media print{.profile-visit-used{display:none!important}}

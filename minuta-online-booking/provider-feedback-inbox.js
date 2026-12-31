@@ -132,7 +132,7 @@
       const showLoading = () => {
         if (loading && requestRevision === revision) setState('loading');
       };
-      if (items.length && global.setTimeout) global.setTimeout(showLoading, 80);
+      if (items.length && global.setTimeout) global.setTimeout(showLoading, 450);
       else showLoading();
       try {
         const { data, error } = await db.rpc('get_minuta_feedback_inbox_v146', { p_organization:nextOrganizationId });

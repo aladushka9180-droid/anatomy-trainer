@@ -450,10 +450,15 @@
           const row=rows.find(e=>e.id===button.dataset.crArchive);
           if(row?.can_delete && global.confirm('Убрать материал из карточки? Он останется в закрытом архиве организации.'))
             void mutate(async t=>{
-              await rpc('archive_minuta_client_record',{p_id:row.id});
+              const receipt=await rpc('archive_minuta_client_record',{p_id:row.id});
               if(!current(t))return;
               drafts.delete(row.id);
               if(editing?.id===row.id)$('[data-cr-note]')?.reset();
+              if(row.kind==='note' && receipt?.archived===true && receipt.id===row.id){
+                rows=rows.filter(entry=>entry.id!==row.id);
+                offset=Math.max(0,offset-1);
+                render();
+              }
             });
         }
       });

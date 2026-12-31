@@ -59,7 +59,13 @@ assert.match(
   /\.notification-template-dialog-head button\s*\{ width:44px; min-width:44px; height:44px; min-height:44px; \}/,
   'dialog close controls must have a 44px touch target',
 );
-assert.match(provider, /\$\('#dashboard'\)\.dataset\.activeView = view;/, 'the active provider view must be exposed to responsive CSS');
+const immediate = provider.match(/^function setProviderViewImmediate\(view,[^\n]+\n([\s\S]*?)^\}/m);
+assert.ok(immediate, 'the provider view switch must exist');
+assert.match(
+  immediate[1],
+  /^  const d=\$\('#dashboard'\),back=view==='bookings'&&d\.dataset\.activeView==='clients';\r?\n  d\.dataset\.activeView=view;$/m,
+  'the active provider view must be exposed to responsive CSS',
+);
 assert.match(css, /\.provider-app\[data-active-view="notifications"\] \.provider-mobile-create\s*\{ display:none; \}/, 'the booking action must not cover notification content');
 assert.match(
   css,

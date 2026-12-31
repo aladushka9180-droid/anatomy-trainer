@@ -81,7 +81,7 @@
     }
     return Object.freeze({organization,booking,client,bookingView,reset,
       selection(phone){const form=$('#newBookingForm');if(form?.dataset.guestContextInvalid==='true'||form?.dataset.guestExpected==='true'&&(!guest||!guest.snapshot()))throw Error('guest_context_unavailable');return guestForm?.isConnected?guest?.selection(phone)||null:null;},
-      snapshot(){return guestForm?.isConnected?guest?.snapshot()||null:null;},
+      snapshot(){return guestForm?.isConnected&&active===scopeKey()?guest?.snapshot()||null:null;},
       close(){bookingRevision++;visitRevision++;guest?.destroy();guest=null;guestForm=null;visit?.destroy();visit=null;}
     });
   }

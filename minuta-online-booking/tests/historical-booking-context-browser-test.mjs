@@ -12,6 +12,16 @@ const html=readFileSync(new URL('../provider.html',import.meta.url),'utf8');
 const icons=readFileSync(new URL('../ui-icons.svg',import.meta.url),'utf8');
 function declaration(name){
   const start=source.search(new RegExp(`^(?:async )?function ${name}\\(`,'m'));assert.ok(start>=0,`Actual ${name}`);
+  // These multiline templates close on the last line of markup. Restrict the
+  // slice to one declaration so the real lazy loader cannot replace the fixture.
+  const following={repeatVisitPreviewMarkup:'function mountNewBookingSeries(',openNewBookingSheet:'async function openRepeatBookingFromSheet('}[name];
+  if(following){
+    const stop=source.indexOf('\n'+following,start);
+    assert.ok(stop>start,'Missing end for '+name);
+    const fn=source.slice(start,stop).trimEnd();
+    assert.ok(fn.endsWith('}') && !/\n(?:async )?function /.test(fn),'Single declaration '+name);
+    return fn;
+  }
   const lineEnd=source.indexOf('\n',start),end=source.slice(start,lineEnd).endsWith('}')?lineEnd:source.indexOf('\n}',start)+2;
   assert.ok(end>start,`Actual function end ${name}`);return source.slice(start,end);
 }
