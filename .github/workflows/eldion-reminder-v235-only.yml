@@ -1,0 +1,58 @@
+name: Eldion reminder v235 synthetic PG17
+on:
+  push:
+    branches: ['codex/reminder-window-v235']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact Git sources and run only the disposable fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=83bb5241a6785ae0482159a0d342dfa0851a0819
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --name-only "$base" HEAD)" = '.github/workflows/eldion-reminder-v235-only.yml'
+          tmp="$(mktemp -d "$RUNNER_TEMP/fixture.XXXXXXXX")"
+          cleanup() {
+            if test -s "$tmp/cid"; then
+              cid="$(cat "$tmp/cid")"
+              [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || exit 1
+              if docker container inspect "$cid" >/dev/null 2>&1; then
+                docker rm -f "$cid" >/dev/null
+              fi
+              test -z "$(docker ps -aq --no-trunc --filter "id=$cid")"
+            fi
+            rm -rf -- "$tmp"
+          }
+          trap cleanup EXIT
+          mkdir "$tmp/src"
+          git archive "$base" -- minuta-online-booking/recovery/candidates/reminder-window-v235 minuta-online-booking/tests/visit-timezone-isolated.sql minuta-online-booking/tests/client-notifications-v235.sql minuta-online-booking/recovery/visit-timezone-candidate.sql minuta-online-booking/recovery/visit-timezone-rollback.sql minuta-online-booking/recovery/client-notifications-v235.sql minuta-online-booking/recovery/client-notifications-v235-rollback.sql | tar -x -C "$tmp/src"
+          chmod -R a+rX "$tmp/src"
+          dir="$tmp/src/minuta-online-booking/recovery/candidates/reminder-window-v235"
+          node "$dir/owner-check.mjs" --emit | sha256sum | grep -Fx '8df0b3669b2db0b688742f47d7a5d250ab10c3204f36f62697b2f52e11046a76  -'
+          image='postgres:17@sha256:67f41722b7a8cbdb868a44a4995c846eddfdc2973bccb291ce937dce88ad5675'
+          docker pull "$image"
+          docker run --rm -i --pull=never --cidfile "$tmp/cid" --network none --user postgres --read-only \
+            --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            --mount "type=bind,src=$tmp/src,dst=/fixture,readonly" \
+            --workdir /fixture/minuta-online-booking/recovery/candidates/reminder-window-v235 --entrypoint bash "$image" -seu -o pipefail <<'PG' > "$tmp/out"
+          export PGDATA=/tmp/data PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGDATABASE=visit_clock_synthetic
+          initdb -D "$PGDATA" --no-locale -E UTF8 -A trust >/dev/null
+          pg_ctl -D "$PGDATA" -o "-h 127.0.0.1 -k /tmp -c max_logical_replication_workers=0" -l /tmp/server.log -w start >/dev/null
+          trap 'pg_ctl -D "$PGDATA" -m fast -w stop >/dev/null' EXIT
+          createdb -T template0 "$PGDATABASE"
+          test "$(psql -X -v ON_ERROR_STOP=1 -Atqc "select current_setting('server_version_num')::int / 10000=17 and current_setting('shared_preload_libraries')='' and exists(select from pg_available_extensions where name='pgcrypto') and not exists(select from pg_extension where extname='pg_cron')")" = t
+          psql -X -v ON_ERROR_STOP=1 -qAt -f isolated.sql
+          PG
+          test "$(tail -n 1 "$tmp/out")" = 'Scheduler v235 PASS'
+          test "$(grep -Fxc 'Scheduler v235 PASS' "$tmp/out")" = 1
+          echo 'Scheduler v235 PASS'
