@@ -1,7 +1,7 @@
 name: Client visit changes
 on:
   push:
-    branches: ['codex/eldion-visit-1231']
+    branches: ['codex/eldion-visit-1231', 'codex/eldion-support-photo-1231']
 permissions:
   contents: read
 jobs:
@@ -39,3 +39,4 @@ jobs:
           node client-url-redirect-test.mjs
           node tests/visit-notes-preview-browser.mjs
           node tests/visit-used-browser.mjs
+          node tests/support-attachment-browser.mjs
