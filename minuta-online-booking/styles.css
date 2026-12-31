@@ -6406,7 +6406,7 @@ html.provider-booting .provider-main {
 }
 .new-booking-client-suggestions button:hover,
 .new-booking-client-suggestions button:focus-visible { background:var(--theme-accent-soft,var(--soft)); outline:none; }
-.new-booking-client-suggestions button>span:first-child { display:grid; gap:3px; min-width:0; }
+.new-booking-client-suggestions button>span:nth-last-child(2) { display:grid; gap:3px; min-width:0; }
 .new-booking-client-suggestions strong { overflow:hidden; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
 .new-booking-client-suggestions small { color:var(--theme-muted,var(--muted)); font-size:9px; }
 .new-booking-client-suggestions button>span:last-child { flex:none; color:var(--theme-accent,var(--green)); font-size:9px; font-weight:850; }
