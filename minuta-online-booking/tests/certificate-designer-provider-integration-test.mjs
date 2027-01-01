@@ -18,7 +18,7 @@ const end=clientGlue.indexOf('\n}',clientGlue.indexOf('async function openClient
 assert.ok(end>2);
 const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
 const browser=await chromium.launch({headless:true});
-const output=process.env.MINUTA_CERTIFICATE_OUTPUT;
+const output=process.env.MINUTA_CERTIFICATE_OUTPUT || (process.env.CI ? resolve(app,'../outputs/certificate-designer') : null);
 if(output)mkdirSync(output,{recursive:true});
 const image=process.env.MINUTA_CERTIFICATE_TEMPLATE?'data:image/png;base64,'+readFileSync(process.env.MINUTA_CERTIFICATE_TEMPLATE).toString('base64'):null;
 let checks=0;
@@ -111,7 +111,7 @@ try{
       const cert=f.page.locator('#certificateDesignerPanel');
       assert.equal(await cert.locator('[data-certificate-empty]').isVisible(),false);
       assert.equal(await cert.locator('[data-options]').evaluate(n=>n.open),false);
-      assert.equal(await cert.locator('[data-issue]').textContent(),'Выдать сертификат');
+      assert.equal(await cert.locator('[data-issue]').textContent(),'Проверить и выдать');
       const action=await cert.locator('[data-issue]').evaluate(btn=>{
         const css=getComputedStyle(btn);
         return [css.backgroundColor,css.color,btn.getBoundingClientRect().height];
@@ -144,13 +144,21 @@ try{
         return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
       }));
       if(output)await f.page.screenshot({path:resolve(output,'provider-filled-'+width+'.png')});
+      await issue.click();
+      await cert.locator('[data-approval][open]').waitFor();
+      assert.match(await cert.locator('[data-approval] dl').innerText(),/T-18/);
+      if(output)await f.page.screenshot({path:resolve(output,'provider-review-'+width+'.png')});
+      await cert.locator('[data-edit-issue]').click();
+      assert.equal(await cert.locator('[data-number]').inputValue(),'T-18');
       await cert.locator('[data-service]').selectOption('');
       await cert.locator('[data-date]').fill('');
       await cert.locator('[data-number]').fill('');
       assert.equal(await cert.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
       checks+=3;
-      // No separate editor, duplicate fields or intermediate apply step.
+      // Open the formatting controls without changing the original inputs.
       const studio=cert.locator('[data-certificate-studio]');
+      if(width<=600) await cert.locator('[data-phone-editor]').click();
+      else await cert.locator('[data-layout-edit]').click();
       await studio.locator('#fields').waitFor({state:'visible', timeout:7000});
       assert.equal(await cert.locator('dialog[open]').count(),0);
       assert.equal(await cert.locator('[data-marks] button').count(),3);
@@ -167,6 +175,8 @@ try{
       assert.equal(await cert.locator('[data-studio-save]').isVisible(),false);
       assert.equal(await cert.locator('[data-issue]').isDisabled(),false);
       checks+=9;
+      if(width<=600) await studio.locator('#finish').click();
+      else await cert.locator('[data-layout-edit]').click();
       // The same organization's sync keeps edits. A role change must discard them.
       await f.page.locator('[data-sessions]').fill('7');
       await f.page.evaluate(()=>certificateController.setOrganization({...activeOrg}));

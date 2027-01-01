@@ -34,7 +34,7 @@ try {
   };
   await page.waitForFunction(() => window.certificateFixture && !document.querySelector('[data-issue]').disabled);
   await prepareCertificate('267');
-  await field('issue').click();
+  await field('issue').click();await field('confirm-issue').click();
   await field('new').waitFor();
   await page.evaluate(() => {
     const f = certificateFixture, repo = f.repository, sample = f.getState().records[0];
@@ -64,13 +64,13 @@ try {
   const pressIfAvailable = async key => {
     if (await field(key).isVisible() && await field(key).isEnabled()) await field(key).click({timeout:1500});
   };
-  await field('status').selectOption('expired');
+  await field('period=expired').click();
   await page.waitForFunction(() => window.finishFilter);
   await pressIfAvailable('more');
   await page.evaluate(() => finishFilter());
   await field('history-state').waitFor({state:'hidden'});
   result.filtered = await numbers();
-  await field('status').selectOption('all');
+  await field('period=all').click();
   await field('more').waitFor();
   await page.evaluate(() => window.stopPage = true);
   await field('more').click();
@@ -106,15 +106,14 @@ try {
   await page.evaluate(() => resumeTemplate());
   await page.waitForTimeout(350);
   result.stayed = await field('drafts').isVisible();
-  await tab('create');
-  await field('new').click();
+  await tab('create');await field('issue').waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-issue]').disabled);
   await prepareCertificate('777');
   await page.evaluate(() => {
     window.sends = 0;
     certificateFixture.repository.issue = async () => { sends++; throw new Error('unavailable'); };
   });
-  await field('issue').click();
+  await field('issue').click();await field('confirm-issue').click();
   await page.waitForFunction(() => document.querySelector('[data-issue]').textContent.includes('Повторить'));
   const original = await field('number').inputValue();
   await tab('history');

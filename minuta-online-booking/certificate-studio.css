@@ -157,3 +157,21 @@ p { margin:8px 0 0; }
 #phone.short #entry textarea { height:58px; padding-block:5px; }
 #phone.short #handle { min-height:17px; }
 #phone.short #entry .row:first-child { height:32px; }
+
+/* Embedded form shows tools on demand. The phone dialog owns them while open. */
+:host([data-compact]:not([data-phone-open])) > :is(.heading,#format) {display:none}
+#phone #stage {background:var(--cert-surface)}
+#phone #sheet {border-top:1px solid var(--cert-line);box-shadow:none}
+#phone #hint,#phone #count {font-size:13px}
+#undo,#redo {min-width:40px;min-height:40px;background:var(--cert-tint);color:var(--cert-accent);border-radius:12px}
+#undo:disabled,#redo:disabled {background:transparent;opacity:.5}
+#undo svg,#redo svg {width:20px;height:20px}
+@media(max-width:355px){#phone header {padding-inline:4px} #phone #finish {padding:0 9px;margin-left:3px} #phoneTitle {font-size:15px}}
+
+#phone #entry[data-on-paper] :is(input,textarea):not([hidden]) {
+  position:absolute;z-index:2;left:var(--edit-left);top:var(--edit-top);width:var(--edit-width);
+  height:var(--edit-height);margin:0;min-height:0;padding:7px 10px;text-align:center;line-height:1.2;
+  font-size:17px;border-radius:8px;
+}
+#phone #notice {z-index:3;pointer-events:none}
+#phone #fit {z-index:3}

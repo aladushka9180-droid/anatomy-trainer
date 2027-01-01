@@ -3,8 +3,8 @@ const markup = `
 <dialog id="phone" aria-labelledby="phoneTitle">
   <header>
     <button id="exit" data-i="back" aria-label="Назад"></button>
-    <strong id="phoneTitle">Сертификат</strong>
-    <button id="finish">Готово</button>
+    <strong id="phoneTitle">Редактор</strong>
+    <button id="finish">К форме</button>
   </header>
   <div id="stage">
     <div id="paper"><canvas></canvas></div>
@@ -116,7 +116,8 @@ function followField({panel, shadow, view, hits, tabs, signal, selection, fieldI
     }
     const box = panel.getBoundingClientRect();
     const start = viewport?.offsetTop || 0;
-    const top = Math.max(start,nav?.getBoundingClientRect().bottom || 0) + 5;
+    const top = Math.max(start,nav?.getBoundingClientRect().bottom || 0,
+      page.closest('.certificate-designer')?.querySelector('.certificate-tabs')?.getBoundingClientRect().bottom || 0) + 5;
     const end = start + (viewport?.height || innerHeight);
     const bottom = Math.min(end,footer?.getBoundingClientRect().top || end)-5;
     const focus = document.activeElement;
@@ -310,6 +311,35 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     sync(metrics);
   }
 
+  // Keep the original inputs in charge of validation and persistence.
+  function editOnPaper(key,hit) {
+    marks.querySelector('[data-inline-value]')?.remove();
+    if (!editable() || view.hasAttribute('data-placing')) return;
+    const value=readRecord();
+    if ((key==='procedure' && value.service_id!=null) || (key==='number' && value.number_mode==='auto')) return;
+    const input=document.createElement(key==='procedure'?'textarea':'input');
+    input.dataset.inlineValue='';
+    input.setAttribute('aria-label','Изменить поле «'+tabs[keys.indexOf(key)].textContent+'»');
+    if(key==='date') input.type='date';
+    else input.maxLength=key==='number'?40:260;
+    input.value=fieldText(value);
+    const y=parseFloat(hit.style.top);
+    input.style.top=Math.max(0,Math.min(100,y))+'%';
+    input.style.transform='translate(-50%,'+(y>75?'-100%':y<25?'0':'-50%')+')';
+    input.onkeydown=event=>{
+      event.stopPropagation();
+      if(event.key==='Escape'){event.preventDefault();input.remove();hit.focus();}
+      if(event.key==='Enter' && !event.shiftKey){event.preventDefault();input.blur();}
+    };
+    input.onblur=()=>{
+      if(input.isConnected && editable() && input.value!==fieldText(value)) setText(key,input.value);
+      input.remove();
+    };
+    marks.append(input);
+    input.focus({preventScroll:true});
+    if(key!=='date')input.select();
+  }
+  signal.addEventListener('abort',()=>marks.querySelector('[data-inline-value]')?.remove(),{once:true});
   const hits = keys.map((key,i) => {
     const hit = document.createElement('button');
     hit.type = 'button';
@@ -325,6 +355,7 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     hit.onclick = () => {
       choose(key);
       if (!moved && media.matches) openPhone(true);
+      else if (!moved && hit.closest('#organizationWorkspace')) editOnPaper(key,hit);
       moved = false;
     };
     hit.onpointerdown = e => {
@@ -399,13 +430,40 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     const w = stage.clientWidth, area = stage.clientHeight, ratio = image.width/image.height;
     const field = layout()[current];
     let width = Math.max(1,Math.min(w-30,(area-30)*ratio));
-    if (enlarged) width = Math.max(width,Math.min(w*1.72,(w-34)/field.width));
+    if (enlarged) {
+      const size = metrics[current]?.size || field.size*height;
+      const ctx=screen.getContext('2d');
+      ctx.save();
+      ctx.font=size+'px "'+(field.font || family())+'"';
+      const textWidth=Math.max(1,ctx.measureText($(current).value || '').width);
+      ctx.restore();
+      const fitText = (w-34)*image.width/Math.min(field.width*image.width,textWidth+size);
+      width = Math.max(width,Math.min(w*2.35,Math.max((w-34)/field.width,
+        Math.min(fitText,18*image.width/size))));
+    }
     const paperHeight = width/ratio;
     const offset = (space, length, center) => length <= space ? (space-length)/2 :
       clamp(space/2-center*length,space-length,0);
     Object.assign(paper.style,{width:width+'px',height:paperHeight+'px',
       left:offset(w,width,field.x)+'px', top:offset(area,paperHeight,field.y)+'px'});
     $('fit').hidden = !enlarged;
+    // Keep a single native input above the selected inscription, inside the visual viewport.
+    // The full-size export canvas is not modified until the user applies the edit.
+    const input=$(current);
+    const overlay=editing && !input.readOnly && enlarged && area>=125;
+    entry.toggleAttribute('data-on-paper',overlay);
+    if(overlay) {
+      const fieldBox=labels[keys.indexOf(current)].getBoundingClientRect();
+      const bounds=phone.getBoundingClientRect();
+      const inputHeight=current==='procedure' ? Math.min(92,Math.max(52,fieldBox.height+14)) : 46;
+      const inputWidth=Math.min(w-32,Math.max(182,fieldBox.width+16));
+      const x=fieldBox.left-bounds.left+(fieldBox.width-inputWidth)/2;
+      const y=fieldBox.top-bounds.top+(fieldBox.height-inputHeight)/2;
+      entry.style.setProperty('--edit-width',inputWidth+'px');
+      entry.style.setProperty('--edit-height',inputHeight+'px');
+      entry.style.setProperty('--edit-left',clamp(x,16,w-inputWidth-16)+'px');
+      entry.style.setProperty('--edit-top',clamp(y,stage.offsetTop+8,stage.offsetTop+area-inputHeight-8)+'px');
+    }
   }
   function fieldText(record) {
     return {procedure:record.procedure, date:record.issued_on, number:record.number}[current];
