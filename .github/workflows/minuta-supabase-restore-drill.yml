@@ -446,6 +446,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.head_sha }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_VERSION: ${{ inputs.candidate_version }}
         run: |
           set -euo pipefail
           comparison="$(gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_SHA...$CANDIDATE_SHA")"
