@@ -1,0 +1,43 @@
+name: Isolated portfolio and workspace fixtures
+on:
+  push:
+    branches: ['codex/check-portfolio-4fdbde180']
+permissions:
+  contents: read
+jobs:
+  layout-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Prepare the container checkout and evidence directory
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD^)" = 4b08df2a3fdecb6f0ad65cd747ec68c78bf78c8f
+          git switch --detach 4b08df2a3fdecb6f0ad65cd747ec68c78bf78c8f
+          echo "MINUTA_LAYOUT_OUTPUT=$RUNNER_TEMP/theme-regression/layouts" >> "$GITHUB_ENV"
+          echo "MINUTA_ORG_FLOW_SCREENSHOTS=$RUNNER_TEMP/theme-regression/organization-flow" >> "$GITHUB_ENV"
+          echo "MINUTA_HOURS_SCREENSHOTS=$RUNNER_TEMP/theme-regression/work-hours" >> "$GITHUB_ENV"
+          echo "MINUTA_HOURS_OVERFLOW_OUTPUT=$RUNNER_TEMP/theme-regression/work-hours-regressions" >> "$GITHUB_ENV"
+          echo "RETENTION_SCREENSHOT_DIR=$RUNNER_TEMP/theme-regression/retention-delta" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts playwright@1.58.2 @electric-sql/pglite@0.3.10
+      - run: node minuta-online-booking/tests/portfolio-soft-ui-browser-test.mjs
+      - name: Verify group archive and scoped delivery exports
+        env:
+          GROUP_QA_OUTPUT: ${{ runner.temp }}/workspace-regression/groups
+          DELIVERY_TEST_OUT: ${{ runner.temp }}/workspace-regression/delivery
+          NATIVE_CAPTURE_DATE: '2026-12-14'
+        run: |
+          export GROUP_NATIVE_FIXTURE="$GITHUB_WORKSPACE/minuta-online-booking/help/tools/native-capture-fixture.mjs"
+          export MINUTA_PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/node_modules/playwright/index.mjs"
+          mkdir -p "$GROUP_QA_OUTPUT" "$DELIVERY_TEST_OUT"
+          node minuta-online-booking/tests/group-workspace-browser-test.mjs
+          node minuta-online-booking/tests/delivery-report-browser-test.cjs
