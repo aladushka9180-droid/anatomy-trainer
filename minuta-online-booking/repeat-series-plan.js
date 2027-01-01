@@ -7,6 +7,12 @@
   const visits = n => `${n} ${n % 10 === 1 && n !== 11 ? 'визит' : [2,3,4].includes(n % 10) && ![12,13,14].includes(n) ? 'визита' : 'визитов'}`;
   const minutes = time => Number(time.slice(0,2))*60 + Number(time.slice(3,5));
   const end = (time,duration) => { const m=minutes(time)+duration; return `${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`; };
+  function compactRange(first,last){
+    const stamp=d=>d.split('-').reverse().join('.');
+    if(first.slice(0,7)!==last.slice(0,7))return stamp(first)+'–'+stamp(last);
+    const end=new Date(last+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+    return (first===last?'':Number(first.slice(-2))+'–')+end+' '+last.slice(0,4);
+  }
   function buildPlan(context, overrides = {}) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(context.date) || !/^\d\d:\d\d$/.test(context.time)) return [];
     return Array.from({length:Math.min(24,Math.max(1,context.count))}, (_,index) => {
@@ -90,7 +96,9 @@
       this.$('#seriesOtherInterval').textContent=context.interval>2?`Каждые ${context.interval} ${context.interval<5?'недели':'недель'} · изменить`:'Другой интервал';
       const plan=this.plan(),dates=plan.map(v=>v.date).sort();
       this.$('#seriesSummary').hidden=context.count<=1 || this.$('#newBookingRecurrence').hidden;
-      this.$('#seriesSummaryText').textContent=plan.length?`Всего ${visits(plan.length)} · ${label(dates[0])} — ${label(dates.at(-1))}`:'Выберите дату и время первого визита';
+      this.$('#seriesSummaryText').textContent=plan.length&&this.form.hasAttribute("data-bt")?
+        visits(plan.length)+" · "+compactRange(dates[0],dates.at(-1)):
+        plan.length?`Всего ${visits(plan.length)} · ${label(dates[0])} — ${label(dates.at(-1))}`:'Выберите дату и время первого визита';
       this.$('#seriesShowDates').disabled=!plan.length || Boolean(this.form.dataset.seriesSubmitting);
       this.paintStatus();
     }

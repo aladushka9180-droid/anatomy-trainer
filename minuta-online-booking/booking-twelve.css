@@ -275,10 +275,13 @@ dialog[data-bt-family] {
       & .booking-sheet-close {width:44px;height:44px;top:10px;right:12px;border:0;background:none;box-shadow:none}
       & #newBookingModeToggle:not([hidden]) {display:flex;gap:22px;flex-wrap:wrap;margin:0;padding:0;border:0;border-bottom:1px solid var(--theme-line);border-radius:0;background:none;box-shadow:none}
       & #newBookingModeToggle button {flex:none;min-height:44px;margin:0;padding:5px 0;border:0;border-radius:0;background:none;box-shadow:none;color:var(--theme-muted);font-size:16px;font-weight:400}
-      & #newBookingModeToggle button.active {color:var(--theme-ink);font-weight:600;box-shadow:inset 0 -3px var(--theme-accent)}
+      & #newBookingModeToggle, & #newBookingModeToggle button {border-radius:0!important}
+      & #newBookingModeToggle button.active {position:relative;color:var(--theme-ink);font-weight:600;box-shadow:none!important}
+      & #newBookingModeToggle button.active::after {content:"";position:absolute;bottom:-1px;left:0;right:0;height:3px;border-radius:2px;background:var(--theme-accent)}
     }
     & #newBookingForm[data-bt] {
       & #newBookingSelectedClient [data-bt-zero] {display:none}
+      & [data-family-open]>.bt-plus {display:none}
       & #newBookingClientFields>[data-family-open] {border:0!important;box-shadow:none!important;background:none!important;color:var(--theme-accent)!important;min-height:44px}
       &[data-bt-series=overview]:has(#newBookingSelectedClient:not([hidden])) {
         & #newBookingClientFields {position:relative;gap:0}
@@ -340,7 +343,7 @@ dialog[data-bt-family] {
     appearance:none;position:relative;flex:none;width:48px;height:28px;min-width:48px;min-height:28px;
     margin:0;padding:0;border:1px solid var(--theme-muted);border-radius:18px;background:var(--theme-line);
     &::before {content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:white;box-shadow:0 1px 4px #0004}
-    &:checked {background:var(--theme-accent);border-color:var(--theme-accent)}
+    @media(forced-colors:none){&:checked {background:#247859!important;border-color:#247859!important}}
     &:checked::before {transform:translateX(20px)}
     &:focus-visible {outline:2px solid var(--theme-ink);outline-offset:2px}
     @media(forced-colors:active){appearance:auto;&::before {display:none}}
@@ -371,7 +374,11 @@ dialog[data-bt-family] {
     & .new-booking-service-head button {width:44px;height:44px;flex:none}
     & .new-booking-service-search {margin:6px 0;flex:none}
     & .new-booking-service-search input {font-size:16px}
-    & #newBookingServiceList {flex:1 1 auto}
+    & #newBookingServiceList {flex:1 1 0;min-height:0;max-height:none;touch-action:pan-y pinch-zoom}
+    & #newBookingServiceList:has(+.bt-nav[data-bt-empty]):has(button) {flex:none;height:0}
+    & mark[data-bt-hit] {font:inherit;color:#09613e;background:#d9f6e5;border-radius:3px}
+    & .bt-nav button:disabled {opacity:.42!important}
+    & .bt-nav[data-bt-empty] {justify-content:center;color:var(--theme-muted)}
     & #newBookingServiceList button {flex:0 0 auto;max-height:none;min-height:56px;white-space:normal;padding:6px 8px}
     & #newBookingServiceList button>span {min-width:0}
     & .bt-nav {flex:none;min-height:44px;align-items:center}

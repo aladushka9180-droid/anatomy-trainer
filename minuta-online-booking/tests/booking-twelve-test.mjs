@@ -109,7 +109,7 @@ test('list preserves hit height and aligned controls with transient scroll indic
 
 test('service results keep pages reachable across viewport changes',()=>{
   const size=vm.runInNewContext('('+extract('booking-twelve.js','servicePageSize')+')');
-  for(const [h,n] of [[273,1],[338,2],[438,2],[541,4],[640,5],[666,5]]){
+  for(const [h,n] of [[0,1],[110,1],[112,2],[168,3],[280,5],[448,8],[560,10]]){
     assert.equal(size(h),n);
     for(const old of [1,2,4,5]){
       for(let i=0;i<17;i+=old){
@@ -153,4 +153,34 @@ test('wrap long services onto complete reachable pages in the measured list',()=
       }
     }
   }
+});
+
+test('use available service height and keep both long and short rows together',()=>{
+  const size=vm.runInNewContext('('+extract('booking-twelve.js','servicePageSize')+')');
+  const pages=vm.runInNewContext('('+extract('booking-twelve.js','servicePageStarts')+')');
+  for(const [space,expected] of [[168,3],[448,8],[504,9]]){
+    assert.equal(pages(Array(12).fill(56),space,size(space))[1],expected);
+  }
+  assert.deepEqual([...pages([74,105,66,74,105],182,size(182))],[0,2,4]);
+});
+test('service swipe ignores vertical scrolling and short contacts',()=>{
+  const step=vm.runInNewContext('('+extract('booking-twelve.js','swipeStep')+')');
+  assert.equal(step(43,0),0);assert.equal(step(-45,34),0);
+  assert.equal(step(84,-12),-1);assert.equal(step(-44,0),1);
+});
+test('display ranges without changing dates across years',()=>{
+  const range=vm.runInNewContext('('+extract('repeat-series-plan.js','compactRange')+')');
+  assert.equal(range('2027-01-06','2027-01-13'),'6–13 января 2027');
+  assert.equal(range('2027-01-06','2027-01-06'),'6 января 2027');
+  assert.equal(range('2026-12-30','2027-01-06'),'30.12.2026–06.01.2027');
+});
+test('service matches are rendered as text and cleared on reset',()=>{
+  const label={textContent:'<Массаж> спины',replaceChildren(...args){this.nodes=args}};
+  let cleared=false;
+  const list={querySelectorAll:s=>s.startsWith('button')?[label]:label.nodes?[label.nodes[1]]:[]};
+  const mark=vm.runInNewContext(extract('booking-twelve.js','matchRange')+'\n('+extract('booking-twelve.js','serviceMarks')+')',
+    {document:{createElement:()=>({dataset:{},replaceWith(t){cleared=t}})}});
+  mark(list,'мас');assert.equal(label.nodes[1].textContent,'Мас');
+  assert.equal(label.nodes[0],'<');assert.equal(label.nodes[2],'саж> спины');
+  mark(list,'');assert.equal(cleared,'Мас');
 });

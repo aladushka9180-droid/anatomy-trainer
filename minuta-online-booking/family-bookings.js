@@ -23,7 +23,9 @@
     const open=document.createElement('button');
     open.type='button';open.dataset.familyOpen='';open.className='secondary';
     open.style.cssText='min-height:44px;border-radius:99px;width:100%';
-    open.textContent='＋ Добавить ещё человека';
+    const plus=document.createElement('span');
+    plus.className='bt-plus';plus.textContent='＋ ';
+    open.append(plus,'Добавить ещё человека');
     fields.append(open);
     const clear=()=>{
       const issue=issues.get(form),error=form.querySelector('#newBookingError');

@@ -249,8 +249,23 @@
       current.refresh();
     }
   }
-  function servicePageSize(height){
-    return height<300?1:height<500?2:height<600?4:5;
+  function servicePageSize(space){
+    return Math.max(1,Math.floor(space/56));
+  }
+  function swipeStep(dx,dy){
+    return Math.abs(dx)>=44&&Math.abs(dx)>Math.abs(dy)*1.5?(dx<0?1:-1):0;
+  }
+  function serviceMarks(list,query){
+    for(const mark of list.querySelectorAll('mark[data-bt-hit]'))mark.replaceWith(mark.textContent);
+    if(!query.trim())return;
+    for(const node of list.querySelectorAll('button:not([hidden]) > span > :is(strong,small)')){
+      const text=node.textContent,range=matchRange(text,query,false);
+      if(!range||node.childElementCount)continue;
+      const [a,b]=range,mark=document.createElement('mark');
+      mark.dataset.btHit='';
+      mark.textContent=text.slice(a,b);
+      node.replaceChildren(text.slice(0,a),mark,text.slice(b));
+    }
   }
   function servicePageStarts(heights,space,limit){
     const starts=[];
@@ -275,6 +290,19 @@
     const back=control('Назад',()=>draw(false,-1));
     const next=control('Далее',()=>draw(false,1));
     nav.append(back,label,next);list.after(nav);
+    let start;
+    list.addEventListener('touchstart',e=>{
+      start=dialog.hasAttribute('data-bt-picker')&&e.touches.length===1?e.touches[0]:null;
+    },{passive:true});
+    list.addEventListener('touchcancel',()=>{start=null});
+    list.addEventListener('touchend',e=>{
+      const first=start,last=e.changedTouches[0];start=null;
+      if(!first||!last||first.identifier!==last.identifier||e.touches.length||nav.hidden||!dialog.open||!enabled())return;
+      const step=swipeStep(last.clientX-first.clientX,last.clientY-first.clientY);
+      if(!step)return;
+      if(e.cancelable)e.preventDefault();
+      if(!(step>0?next:back).disabled)draw(false,step);
+    },{passive:false});
     function position(){
       if(!current||!enabled()||!dialog.open||!viewport||viewport.scale!==1){
         dialog.removeAttribute('data-bt-picker');
@@ -289,14 +317,16 @@
       const rows=[...list.querySelectorAll('[data-pick-new-booking-service]')];
       for(const row of rows)row.removeAttribute('data-bt-away');
       nav.hidden=true;
-      if(!dialog.open||!enabled()||!current)return;
+      const active=dialog.open&&enabled()&&current;
+      serviceMarks(list,active?search.value:'');
+      if(!active)return;
       const visible=rows.filter(row=>!row.hidden);
-      // Reserve the controls before measuring wrapped names. Read layout in one batch.
-      nav.hidden=visible.length===1;
+      nav.toggleAttribute('data-bt-empty',!visible.length);
       back.hidden=next.hidden=!visible.length;
-      const limit=servicePageSize(viewport?.height||innerHeight);
-      const space=list.clientHeight-1;
       const heights=visible.map(row=>row.getBoundingClientRect().height);
+      // A single page can also use the space normally occupied by navigation.
+      nav.hidden=visible.length===1||heights.reduce((sum,h)=>sum+h,0)<=list.clientHeight-1;
+      const space=list.clientHeight-1,limit=servicePageSize(space);
       const starts=servicePageStarts(heights,space,limit);
       const pages=starts.length;
       if(reset)anchor=Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'));
@@ -305,7 +335,7 @@
       anchor=starts[page]??0;
       const end=starts[page+1]??visible.length;
       visible.forEach((row,i)=>row.toggleAttribute('data-bt-away',i<anchor||i>=end));
-      nav.hidden=pages===1;
+      nav.hidden=pages===1||!rows.length;
       back.disabled=!page;next.disabled=page>=pages-1;
       label.textContent=pages?(page+1)+' из '+pages:'Нет совпадений';
       list.scrollTop=0;
