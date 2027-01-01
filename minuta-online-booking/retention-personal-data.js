@@ -172,7 +172,9 @@
     if (!snapshot()) return;
     await Promise.all([style(),loadProviderFeatureScript('retention-personal.js')]);
     if (!snapshot()) return;
-    const key = providerCacheKey('return33:'+scope.organization+':'+scope.role,scope.userId);
+    // A selected date can be more than seven days away. This is a local reminder,
+    // separate from the seven-day snapshot cache and cleared with this account.
+    const key = 'return33:'+scope.userId+':'+scope.organization+':'+scope.role;
     let persistent = false, rows = temporary.get(key) || [];
     if (reliability?.get && reliability.changeQueue) {
       try {

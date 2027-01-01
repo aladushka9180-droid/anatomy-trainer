@@ -15640,6 +15640,7 @@ async function refreshAfterWrite() {
 async function clearProviderDeviceData(userId, { preserveOfflineBookings = false } = {}) {
   if (!userId) return;
   try { await reliability?.removePrefix(`provider:${userId}:`); } catch {}
+  try { await reliability?.removePrefix(`return33:${userId}:`); } catch {}
   if (!preserveOfflineBookings) {
     await offlineBookingSavePromise.catch(() => {});
     try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}

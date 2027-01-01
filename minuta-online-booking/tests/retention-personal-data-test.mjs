@@ -41,14 +41,14 @@ async function setup(change=()=>{}) {
     providerAssetVersion:'1212',navigator:{onLine:true},providerSessionTrust:'verified',organizationFeatureContextRevision:5,
     organizationController:{getActiveOrganization:()=>({id:'org',current_role:'owner'})},
     sessionIsCurrent:(user,n)=>user==='own' && n===2,retentionController:controller,
-    providerCacheKey:(key,id)=>'provider:'+id+':'+key,businessTodayIso:()=>day,visitZone:()=>'UTC',
+    businessTodayIso:()=>day,visitZone:()=>'UTC',
     visitWall:d=>d.getUTCFullYear()===2026?d.toISOString().slice(0,19):day+'T11:05:00',
     isScheduleBlock:()=>false,bookingReadConnectionUnavailable:false,bookingsSnapshotSavedAt:'now',bookingsSnapshotFromCache:false,
     outcomesRemoteAvailable:true,outcomesIncomplete:false,sessionItemsIncomplete:false,
     isPerMinuteBooking:()=>false,bookingSessionItems:new Map(),bookingCalculatedValue:item=>item.original_price_rub,
     normalizePhone:v=>v,allBookings,bookingOutcomes:new Map(allBookings.map(b=>[b.id,{booking_id:b.id,visit_status:'completed'}])),
     reliability:{get:async k=>records.get(k)||null,changeQueue:async (key,base,next)=>{
-      assert.equal(key,'provider:own:return33:org:owner');
+      assert.equal(key,'return33:own:org:owner');
       records.set(key,{data:structuredClone(next)});return true;
     }},
     db:{async rpc(name,p){calls.push(name);assert.equal(name,'get_minuta_retention_workspace');
@@ -146,7 +146,7 @@ test('exact branch, account and service are mandatory',async()=>{
 test('scoped postponement persists only id and date, refusal on concurrent edit',async()=>{
   const {api,records,emit,ctx,screens,connect}=await setup();
   connect();assert.equal(screens.length,1);
-  const d={...args,until:'2027-01-22'};
+  const d={...args,until:'2027-02-15'};
   const reply=await api.defer(d);assert.ok(reply.ok && reply.persistent);
   assert.deepEqual([...records.values()][0].data,[{id:'known',until:d.until}]);
   assert.equal(await api.availability(args),null);
@@ -156,6 +156,19 @@ test('scoped postponement persists only id and date, refusal on concurrent edit'
   assert.equal(await api.defer(d),null);
   const other=await setup(c=>c.reliability.changeQueue=async()=>false);
   assert.equal(await other.api.defer(d),null);
+});
+test('a month survives snapshot cleanup, clearing a device removes only the signed-out account',async()=>{
+  const {api,records}=await setup();
+  await api.defer({...args,until:'2027-02-15'});
+  const clear=provider.match(/async function clearProviderDeviceData\([^\n]*\) \{[\s\S]*?\n\}/)[0];
+  const maintenance=provider.match(/const providerCacheMaintenance = [\s\S]*?\.catch\(\(\) => \{\}\);/)[0];
+  const removePrefix=async prefix=>{for (const k of records.keys()) if (k.startsWith(prefix)) records.delete(k);};
+  const box={reliability:{removeExpired:removePrefix,removePrefix},PROVIDER_CACHE_MAX_AGE:7*86400000};
+  records.set('return33:other:org:owner',{});records.set('provider:own:bookings-v3',{});
+  await runInNewContext(maintenance+'\nproviderCacheMaintenance',box);
+  assert.deepEqual([...records.keys()],['return33:own:org:owner','return33:other:org:owner']);
+  await runInNewContext(clear+"\nclearProviderDeviceData('own',{preserveOfflineBookings:true})",box);
+  assert.deepEqual([...records.keys()],['return33:other:org:owner']);
 });
 test('session-only fallback is cleared on logout',async()=>{
   const {api,events,emit,screens}=await setup(c=>c.reliability.get=async()=>{throw new Error('unavailable');});
