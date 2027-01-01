@@ -142,6 +142,7 @@ try{
   await linkedPage.locator('[data-date]').fill(today);assert.equal(await linkedPage.locator('[data-date]').inputValue(),today);assert.equal(await linkedPage.locator('[data-expiry]').inputValue(),R.addMonths(today,6));
   assert.equal(await linkedPage.locator('[data-download]').isDisabled(),true);assert.equal(await linkedPage.locator('[data-share]').isDisabled(),true);
   assert.equal(await linkedPage.evaluate(()=>window.certificateFixture.getState().records.length),1);checks++;
+  await showOptions(linkedPage);
   await linkedPage.locator('[data-client-query]').fill('Борис');await linkedPage.locator('[data-client] option[value="79990000002"]').waitFor({state:'attached'});
   await linkedPage.locator('[data-client]').selectOption('79990000002');await linkedPage.locator('[data-number]').fill('CL-2');
   const customExpiry=new Date(R.day(today)+45*86400000).toISOString().slice(0,10);await linkedPage.locator('[data-expiry]').fill(customExpiry);
