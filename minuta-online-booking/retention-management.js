@@ -168,7 +168,18 @@
         else if (!value && control.dataset.retentionBusy === 'true') { control.disabled = false; delete control.dataset.retentionBusy; }
       });
     }
+    const personalListeners = new Set();
+    function subscribePersonal(listener) {
+      personalListeners.add(listener);
+      return () => personalListeners.delete(listener);
+    }
+    function signalPersonal(event) {
+      for (const listener of [...personalListeners]) {
+        try { listener(event); } catch { /* Optional views cannot interrupt the workspace. */ }
+      }
+    }
     function reset() {
+      signalPersonal('clear');
       selectedClients.clear(); acknowledged.clear(); copying.clear(); retainedScope = null;
       clientPage = 0;
       clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
@@ -177,6 +188,7 @@
       setBusy(false); hideWorkspace();
     }
     async function setOrganization(next) {
+      signalPersonal('clear');
       const normalized = next?.id ? { ...next } : null;
       retainForScope({ id:normalized?.id, role:normalized?.current_role, userId:getCurrentUser()?.id, generation:getSessionGeneration() });
       clearTimeout(settingsSaveTimer); settingsSaveTimer = null;
@@ -192,6 +204,7 @@
     }
     async function load() {
       if (writing) return { ok: false, optional: true, pending: true };
+      signalPersonal('clear');
       retainForScope();
       const userId = getCurrentUser()?.id, generation = getSessionGeneration(), organizationId = organization?.id, request = ++revision;
       if (!userId || !organizationId) { reset(); return { ok: false, optional: true }; }
@@ -229,7 +242,9 @@
       acknowledged.clear();
       indexWorkspace();
       pruneSelection();
-      availability = 'ready'; render(); return { ok: true, optional: true };
+      availability = 'ready'; render();
+      if (request === revision && retainedScopeIsCurrent()) signalPersonal('ready');
+      return { ok: true, optional: true };
     }
     // A read-only projection tied to the same actor/role/session as this workspace.
     function readOnlySnapshot() {
@@ -419,6 +434,7 @@
         }
       }
       if (writing || availability !== 'ready' || !retainedScopeIsCurrent()) return false;
+      signalPersonal('clear');
       const scope = scopeSnapshot(), organizationId = organization.id, request = ++revision, token = {};
       if (!scopeIsCurrent(scope) || payload.current_role !== scope.role || !commands.length) return false;
       // Consent and delivery actions must remain usable with an unfinished settings form.
@@ -687,7 +703,7 @@
         document.addEventListener('DOMContentLoaded', () => { if (availability === 'ready') { enhanceLayout(); renderClients(); } }, { once:true });
       }
     }
-    return { bind, load, reset, setOrganization, readOnlySnapshot, get availability() { return availability; }, get payload() { return payload; } };
+    return { bind, load, reset, setOrganization, readOnlySnapshot, subscribePersonal, get availability() { return availability; }, get payload() { return payload; } };
   }
 
   window.MinutaRetention = { createController };

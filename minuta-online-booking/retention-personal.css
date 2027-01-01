@@ -1,0 +1,54 @@
+/* A single native modal, separate from the existing retention settings. */
+dialog.rp33 {
+  --rp-ready:1;
+  --rp-accent:var(--theme-accent,var(--green));
+  --rp-tone:var(--theme-accent-soft,var(--soft));
+  --rp-edge:var(--theme-line,var(--line));
+  --rp-text:var(--theme-ink,var(--ink));
+  --rp-sub:var(--theme-muted,var(--muted));
+  box-sizing:border-box; width:min(100%,440px); max-width:100%;
+  max-height:100dvh; margin:auto; border:0; border-radius:24px;
+  padding:12px 16px max(12px,env(safe-area-inset-bottom));
+  color:var(--rp-text); background:var(--theme-surface,#fff);
+  overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+  font-family:inherit; font-size:15px; line-height:1.35;
+}
+dialog.rp33::backdrop {background:rgb(17 41 35 / 34%)}
+dialog.rp33[open],dialog.rp33 section,dialog.rp33 footer {display:grid;gap:10px;align-content:start}
+dialog.rp33 :is(header,section,footer,nav) {position:static;background:none;color:inherit;padding:0;margin:0;border:0;box-shadow:none;min-width:0}
+dialog.rp33 * {box-sizing:border-box;min-width:0;max-width:100%}
+dialog.rp33 :is(header,nav,.rp-line,.rp-row,.rp-person) {display:flex;align-items:center;justify-content:space-between;gap:8px}
+dialog.rp33 h2,dialog.rp33 h3 {margin:0;color:inherit;line-height:1.2;font-size:22px;letter-spacing:-.4px}
+dialog.rp33 h3 {font-size:16px}
+dialog.rp33 small {font-size:13px;font-weight:400;line-height:1.35;display:block;color:var(--rp-sub)}
+dialog.rp33 button {background:none;border:none;box-shadow:none;color:var(--rp-accent);padding:5px 8px;min-height:44px;min-width:44px;transform:none;font:inherit;font-weight:600;white-space:normal;border-radius:14px}
+dialog.rp33 button:focus-visible {outline:2px solid currentColor;outline-offset:1px}
+dialog.rp33 button.rp-close {font-size:24px;padding:0}
+dialog.rp33 button.rp-main {background:var(--rp-accent);color:var(--theme-on-accent,#fff);border-radius:24px;min-height:46px}
+dialog.rp33 nav {background:var(--rp-tone);border-radius:16px;padding:3px;gap:2px;flex-wrap:wrap}
+dialog.rp33 nav button {flex:1 0 auto;font-size:14px}
+dialog.rp33 .rp-active {background:var(--theme-surface,#fff);color:var(--rp-text);box-shadow:0 1px 5px #19322512}
+dialog.rp33 .rp-soft {background:var(--rp-tone);border-radius:15px;padding:12px}
+dialog.rp33 .rp-line,dialog.rp33 button.rp-row {border-radius:0;padding:9px 0;border-bottom:1px solid var(--rp-edge);color:inherit;text-align:left}
+dialog.rp33 .rp-person {display:flex;align-items:center;gap:8px;justify-content:start;padding:4px 0;text-align:left}
+dialog.rp33 .rp-person>span:first-child {display:grid;place-items:center;flex:none;width:34px;height:34px;background:var(--rp-tone);color:var(--rp-accent);border-radius:50%;font-weight:600;font-size:13px}
+dialog.rp33 .rp-tag {background:var(--rp-tone);color:var(--rp-accent);font-size:12px;flex:none;padding:4px 7px;border-radius:18px}
+dialog.rp33 .rp-track {display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font-size:13px}
+dialog.rp33 .rp-track span {position:relative}
+dialog.rp33 .rp-track span::before {content:"";display:block;width:8px;height:8px;border:2px solid var(--rp-accent);background:var(--rp-accent);border-radius:50%;margin:0 auto 6px}
+dialog.rp33 .rp-track span:last-child::before {background:none;border-style:dashed}
+dialog.rp33 .rp-track span:not(:last-child)::after {content:"";position:absolute;top:5px;left:calc(50% + 6px);width:calc(100% - 12px);border-top:2px solid var(--rp-accent)}
+dialog.rp33 .rp-track span:nth-child(3)::after {border-top-style:dashed}
+dialog.rp33 label {display:grid;gap:4px;font-size:14px;color:inherit}
+dialog.rp33 :is(textarea,input) {display:block;width:100%;margin:0;padding:9px;border:1px solid var(--rp-edge);border-radius:14px;background:transparent;color:inherit;min-height:44px;font:inherit;font-size:16px}
+dialog.rp33 textarea {height:auto;resize:vertical;field-sizing:content}
+dialog.rp33 [role=status] {font-size:14px}
+dialog.rp33 [role=status]:empty {display:none}
+@media(max-width:540px) {
+  dialog.rp33 {margin:auto auto 0;border-radius:24px 24px 0 0}
+}
+@media(max-height:680px) {
+  dialog.rp33[open],dialog.rp33 section,dialog.rp33 footer {gap:7px}
+  dialog.rp33 {padding:8px 14px max(8px,env(safe-area-inset-bottom))}
+  dialog.rp33 .rp-soft {padding:9px}
+}
