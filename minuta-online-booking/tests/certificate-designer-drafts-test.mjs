@@ -15,7 +15,7 @@ try{
   await showOptions(page);await page.locator('[data-number-mode]').selectOption('auto');
   assert.equal(await page.locator('[data-number-mode]').inputValue(),'auto');assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-number]').evaluate(n=>n.readOnly),true);checks++;
   for(const selector of ['[data-download]','[data-share]','[data-print]'])assert.equal(await page.locator(selector).isDisabled(),true);checks++;
-  await page.locator('[data-content-mode]').selectOption('custom');await page.locator('[data-custom-text]').fill('');await page.locator('[data-date]').fill('');await saved();
+  await page.locator('[data-mode=custom]').click();await page.locator('[data-custom-text]').fill('');await page.locator('[data-date]').fill('');await saved();
   assert.equal(await page.evaluate(()=>window.certificateFixture.getState().records.length),0);checks++;
   await page.reload();await page.getByRole('tab',{name:'Черновики',exact:true}).click();await page.getByRole('button',{name:'Продолжить',exact:true}).click();
   assert.equal(await page.locator('[data-content-mode]').inputValue(),'custom');assert.equal(await page.locator('[data-custom-text]').inputValue(),'');assert.equal(await page.locator('[data-date]').inputValue(),'');checks++;
@@ -37,7 +37,7 @@ try{
   await page.getByRole('button',{name:'Продолжить',exact:true}).click();
   // Another specialist takes the suggested number after preview. The ACK must redraw the assigned one.
   await page.evaluate(()=>{const repo=window.certificateFixture.repository,issue=repo.issue;let first=true;window.autoRequests=[];repo.issue=async(org,record,request)=>{window.autoRequests.push({record:structuredClone(record),request});if(first){first=false;const competing={...record,number_mode:undefined,draft_id:undefined,draft_revision:undefined};delete competing.number_mode;delete competing.draft_id;delete competing.draft_revision;await issue(org,competing,crypto.randomUUID());const result=await issue(org,record,request);throw new Error('unknown response after commit');}return issue(org,record,request)}});
-  await page.locator('[data-issue]').click();await page.locator('[data-error]').waitFor({state:'visible'});assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
+  await page.locator('[data-issue]').click();await page.locator('[data-confirm-issue]').click();await page.locator('[data-error]').waitFor({state:'visible'});assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
   const dispatched=await page.evaluate(()=>window.autoRequests[0]);await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});
   assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
   await page.evaluate(first=>{const repo=window.certificateFixture.repository,issue=repo.issue;window.autoRequests=[first];repo.issue=(org,record,request)=>{window.autoRequests.push({record:structuredClone(record),request});return issue(org,record,request)}},dispatched);
@@ -45,7 +45,7 @@ try{
   const requests=await page.evaluate(()=>window.autoRequests);assert.equal(requests.length,2);assert.deepEqual(requests[1],requests[0]);assert.equal(await page.locator('[data-number]').inputValue(),'2');assert.ok((await page.locator('[data-canvas]').getAttribute('aria-label')).includes('Номер 2'));checks++;
   assert.equal(await page.locator('[data-download]').isDisabled(),false);await showOptions(page);await page.locator('[data-format]').selectOption('pdf');const promise=page.waitForEvent('download');await page.locator('[data-download]').click();assert.equal((await promise).suggestedFilename(),'certificate-2.pdf');checks++;
   await page.getByRole('tab',{name:'Черновики',exact:true}).click();await page.getByText('Сохранённых черновиков пока нет.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.certificateFixture.getState().drafts.filter(d=>!d.issued_id).length),0);checks++;
-  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-new]').click();
+  await page.getByRole('tab',{name:'Создать',exact:true}).click();await page.locator('[data-issue]').waitFor();
   for(const key of ['number','date','expiry','service'])assert.equal(await page.locator(`[data-${key}]`).inputValue(),'');
   await page.locator('[data-service]').selectOption({index:1});
   await showOptions(page);await page.locator('[data-number-mode]').selectOption('auto');assert.equal(await page.locator('[data-number]').inputValue(),'3');assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;

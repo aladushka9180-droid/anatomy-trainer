@@ -44,8 +44,9 @@ try {
   await page.setViewportSize({width:390,height:412});
   await settle();
   const zoomed = await line.boundingBox(), area = await input.boundingBox();
-  assert.ok(zoomed.width > base.width && zoomed.y>0 && zoomed.y+zoomed.height<=area.y);
+  assert.ok(zoomed.width > base.width && zoomed.y>0 && zoomed.y+zoomed.height>area.y && area.y+area.height>zoomed.y);
   assert.ok(area.y+area.height<412);
+  assert.ok(await input.evaluate(el=>el===el.getRootNode().elementFromPoint(el.getBoundingClientRect().x+20,el.getBoundingClientRect().y+16)));
   const expected = await projected();
   await tap(within('#accept'));
   await page.setViewportSize({width:390,height:844});
@@ -88,7 +89,7 @@ try {
   await tap(within('#exit'));
   await tap(within('#exit'));
   assert.equal(await field('custom-text').inputValue(),'Массаж спины');
-  await field('content-mode').selectOption('catalog');
+  await page.locator('[data-mode=catalog]').click();
   await field('service').selectOption({index:1});
   await showOptions(page);
   await field('number-mode').selectOption('auto');

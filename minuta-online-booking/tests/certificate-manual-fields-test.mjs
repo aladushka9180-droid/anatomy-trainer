@@ -135,6 +135,73 @@ try {
     assert.equal(field('error').hidden,true);
     await reset();
   }
+  // V3 only submits the exact values that were displayed for approval.
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.onclose?.();};
+  w.HTMLCanvasElement.prototype.getContext=()=>({drawImage(){}});
+  let sent=0;
+  repository.issue=async(org,record)=>{sent++;return {organization_id:org,record}};
+  await reset();
+  field('mode=custom').click();
+  input('custom-text','Массаж спины');
+  input('date','2027-01-01');
+  input('number','V3-1');
+  await settle();
+  const submit=async()=>{field('form').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle()};
+  await submit();
+  assert.equal(field('approval').open,true);
+  assert.equal(sent,0);
+  field('edit-issue').click();
+  assert.equal(field('approval').open,false);
+  assert.equal(sent,0);
+  await submit();
+  input('number','V3-2');
+  field('confirm-issue').click();await settle();
+  assert.equal(sent,0);
+  assert.match(field('approval').textContent,/V3-2/);
+  field('confirm-issue').click();await settle();
+  assert.equal(sent,1);
+  assert.equal(field('tab=history').getAttribute('aria-selected'),'true');
+  assert.match(field('record-summary').textContent,/V3-2/);
+  field('tab=create').click();await settle();
+  assert.equal(value('number'),'');
+  assert.equal(field('record-summary').hidden,true);
+  field('mode=custom').click();
+  input('custom-text','Проверка смены организации');
+  input('date','2027-01-01');input('number','V3-3');await submit();
+  assert.equal(field('approval').open,true);
+  await ctl.setOrganization(null);
+  assert.equal(field('approval').open,false);
+  field('confirm-issue').click();await settle();
+  assert.equal(sent,1);
+  await reset();
+  console.log('PASS: V3 review, cancellation, changed snapshot, history, new and organization switch');
+
+  // Page controls must never surface stale data when filtering or switching organization.
+  const entries=Array.from({length:30},(_,i)=>({
+    id:String(i),updated_at:new Date(2026,0,i+1).toISOString(),
+    content_mode:'custom',text:'Занятие '+i,template_name:'Нежность'
+  }));
+  repository.drafts=async org=>({organization_id:org,drafts:entries});
+  field('tab=drafts').click();await settle();
+  const shown=()=>[...field('drafts').querySelectorAll('article:not([hidden]) strong')].map(n=>n.textContent);
+  assert.equal(shown().length,7);
+  assert.equal(shown()[0],'Занятие 29');
+  const nav=field('drafts').nextElementSibling;
+  nav.lastElementChild.click();
+  assert.equal(shown()[0],'Занятие 22');
+  input('draft-search','Занятие 11');
+  assert.deepEqual(shown(),['Занятие 11']);
+  assert.ok(nav.hidden);
+  input('draft-search','');
+  field('draft-sort').click();
+  assert.equal(shown()[0],'Занятие 0');
+  await reset();
+  assert.equal(value('draft-search'),'');
+  assert.equal(field('drafts').children.length,0);
+  field('tab=create').click();
+  console.log('PASS: V3 drafts paging, search, sort, reset');
+
   // Invalidate the scope between the failed request's preview and its error handler.
   input('number','A-45');await settle();
   repository.workspace=async()=>{throw Error('unavailable')};

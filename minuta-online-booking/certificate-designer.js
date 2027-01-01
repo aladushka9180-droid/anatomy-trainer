@@ -34,7 +34,7 @@
     const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
     const chevron = icon('M6 9l6 6 6-6');
     root.innerHTML = `<div class="certificate-heading">
-      <h3>Подарочные сертификаты</h3><span data-certificate-demo hidden>Образец</span>
+      <button type="button" data-workspace-nav aria-expanded="false" aria-label="Разделы организации" hidden>☰</button><h3>Сертификаты</h3><span data-certificate-demo hidden>Образец</span>
       <div class="certificate-tabs" role="tablist" aria-label="Сертификаты">
         <button type="button" role="tab" aria-selected="true" data-tab="create">Создать</button>
         <button type="button" role="tab" aria-selected="false" data-tab="drafts">${icon('M9 3h7l4 4v11H9z M15 3v5h5 M5 7H4v14h11')}Черновики</button>
@@ -50,6 +50,9 @@
           <input type="file" data-studio-image accept="image/png,image/jpeg,image/webp" hidden>
         </div>
         <div class="certificate-service">
+          <div class="cert-modes" role="group" aria-label="Содержание сертификата">
+            <button type="button" data-mode="catalog">Услуга</button><button type="button" data-mode="custom">Свой текст</button>
+          </div>
           <label class="certificate-mode"><select data-content-mode aria-label="Содержание сертификата"><option value="catalog">Услуга</option><option value="custom">Свой текст</option></select>${chevron}</label>
           <label data-service-wrapper><select data-service aria-label="Услуга" required></select></label>
           <label data-custom-wrapper hidden><textarea data-custom-text rows="3" maxlength="260" aria-label="Текст на сертификате" placeholder="Например, любая услуга на ваш выбор"></textarea><span class="certificate-help">До 260 символов без добавления длительности и сеансов.</span></label>
@@ -64,7 +67,7 @@
         <p class="certificate-help" data-number-help></p>
         <div data-design hidden></div>
         <div class="certificate-buttons certificate-save"><button type="button" data-studio-save data-save-template hidden>Сохранить макет</button></div>
-        <details data-options><summary>${icon('M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0')}Дополнительно<small data-client-linked hidden>Клиент привязан</small>${chevron}</summary>
+        <details data-options><summary>${icon('M3 7h3m5 0h10 M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0')}Параметры<small data-client-linked hidden>Клиент привязан</small>${chevron}</summary>
           <div class="certificate-form">
         <details data-client-settings><summary data-client-summary>Связать с клиентом (необязательно)</summary><div class="certificate-form">
           <label>Найти клиента<input type="search" data-client-query maxlength="100" placeholder="Имя или телефон"></label>
@@ -93,7 +96,7 @@
         <p class="certificate-help" data-draft-help>Сохрани черновик, чтобы продолжить позже с другого устройства в этом кабинете.</p>
           </div>
         </details>
-        <div class="certificate-buttons certificate-actions">
+        <div data-record-summary hidden><dl></dl></div><div class="certificate-buttons certificate-actions">
           <button type="button" data-save-draft>${icon('M5 21V5q0-2 2-2h10q2 0 2 2v16l-7-5z')}<span>В черновики</span></button>
           <button type="submit" class="primary" data-issue><span>Выдать сертификат</span>${icon('M3 12h17m-6-6 6 6-6 6')}</button>
           <button type="button" data-fresh-draft hidden>Начать новый</button>
@@ -104,8 +107,10 @@
         </form>
         <figure class="certificate-preview">
           <figcaption><span data-preview-heading>Предпросмотр</span>
-            <button type="button" data-phone-editor hidden>${icon('M15 5l4 4M4 20l4-1L21 6a2 2 0 0 0 0-2l-1-1a2 2 0 0 0-2 0L5 16Z')}Оформить</button>
-            <button type="button" data-guide-start hidden>Три касания</button>
+            <button type="button" data-phone-editor hidden>${icon('M15 5l4 4M4 20l4-1L21 6a2 2 0 0 0 0-2l-1-1a2 2 0 0 0-2 0L5 16Z')}Редактировать</button>
+            <button type="button" data-layout-edit aria-expanded="false">Редактировать</button>
+            <button type="button" data-pick>Макет</button>
+            <button type="button" data-guide-start hidden>Разметить поля</button>
             <button type="button" data-guide-back aria-label="На шаг назад" hidden>←</button>
             <strong data-guide-step aria-live="polite" hidden></strong>
             <button type="button" data-guide-exit aria-label="Отменить расстановку" hidden>×</button>
@@ -119,11 +124,240 @@
           <small data-paper-caption></small>
         </figure>
       </div></div>
+      <dialog data-approval class="cert-dialog" aria-label="Проверка сертификата">
+        <h3>Проверьте сертификат</h3>
+        <div class="cert-review"><canvas role="img" aria-label="Бланк перед выдачей"></canvas><dl></dl></div>
+        <p>Сертификат появится в истории. Клиенту ничего не отправится.</p>
+        <div class="cert-confirm"><button type="button" data-edit-issue autofocus>Изменить</button><button type="button" data-confirm-issue>Подтвердить выдачу</button></div>
+      </dialog>
+      <dialog data-chooser class="cert-dialog" aria-label="Выбор макета">
+        <h3>Выбор макета</h3><div data-choices></div>
+        <div class="cert-confirm"><button type="button" data-close-choice>Назад</button><button type="button" data-upload-choice>Загрузить свой макет</button></div>
+      </dialog>
       <dialog data-enlarged aria-label="Предпросмотр сертификата"><form method="dialog"><button aria-label="Закрыть предпросмотр">${icon('M5 5l14 14 M19 5L5 19')}</button></form><canvas role="img"></canvas></dialog>
-      <div data-panel="history" hidden><p class="certificate-reminder" role="status" data-reminders hidden></p>
-        <div class="certificate-history-controls"><input type="search" aria-label="Поиск сертификатов" placeholder="Номер или текст сертификата" data-search maxlength="180"><select aria-label="Срок действия" data-status><option value="all">Все сертификаты</option><option value="active">Действуют</option><option value="expiring">Скоро истекают</option><option value="expired">Истекли</option></select></div>
+      <div data-panel="history" hidden>
+        <div class="certificate-history-controls"><input type="search" aria-label="Поиск сертификатов" placeholder="Номер или текст сертификата" data-search maxlength="180"><div class="cert-period" role="group" aria-label="Срок действия">
+            <button type="button" data-period="all" aria-pressed="true">Все</button>
+            <button type="button" data-period="active" aria-pressed="false">Действуют</button>
+            <button type="button" data-period="expiring" aria-pressed="false">Истекают<span data-reminders hidden></span></button>
+            <button type="button" data-period="expired" aria-pressed="false">Истекли</button></div>
+          <select hidden aria-label="Срок действия" data-status><option value="all">Все сертификаты</option><option value="active">Действуют</option><option value="expiring">Скоро истекают</option><option value="expired">Истекли</option></select></div>
         <p class="certificate-help" data-history-state role="status" hidden></p><div data-history></div><div class="certificate-buttons"><button type="button" data-more hidden>Показать ещё</button></div></div>
-      <div data-panel="drafts" hidden><p class="certificate-help">Твои сохранённые черновики. Номер назначается только при выдаче сертификата.</p><p class="certificate-help" data-drafts-state role="status" hidden></p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
+      <div data-panel="drafts" hidden><div class="cert-filter">
+        <input type="search" data-draft-search aria-label="Поиск по черновикам" placeholder="Поиск по черновикам" maxlength="260">
+        <span data-draft-count aria-live="polite"></span><button type="button" data-draft-sort aria-pressed="false">Сначала новые ↓</button></div><p class="certificate-help" data-drafts-state role="status" hidden></p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
+    // The certificate form remains the single source of truth in every view.
+    const menu=$('[data-workspace-nav]');
+    const embedded=!!root.closest('#organizationWorkspace');
+    menu.hidden=!embedded;
+    menu.onclick=()=>{
+      const open=root.toggleAttribute('data-show-navigation');
+      menu.setAttribute('aria-expanded',String(open));
+      if(open) root.closest('#organizationWorkspace').querySelector('[data-section-target="certificateDesignerPanel"]')?.focus();
+    };
+    const approval = $('[data-approval]');
+    const chooser = $('[data-chooser]');
+
+    function renderSummary(container, item) {
+      container.replaceChildren();
+      for (const [label, value] of [
+        ['Содержание', item.procedure],
+        ['Номер', item.number_mode==='auto' && !viewing ? 'Автоматически при выдаче' : item.number],
+        ['Дата выдачи', R.dateLabel(item.issued_on)],
+        ['Действует по', R.dateLabel(item.expires_on)],
+        ['Клиент', item.client_name || 'Без привязки']
+      ]) {
+        const name=document.createElement('dt'), text=document.createElement('dd');
+        name.textContent=label; text.textContent=value;
+        container.append(name,text);
+      }
+    }
+    function confirmIssue(value) {
+      if (approval.open) return;
+      const copy=approval.querySelector('canvas'), original=$('[data-canvas]');
+      copy.width=original.width; copy.height=original.height;
+      copy.getContext('2d').drawImage(original,0,0);
+      renderSummary(approval.querySelector('dl'),value);
+      approval.showModal();
+      approval.scrollTop=0;
+    }
+    let approvedSnapshot = null;
+    $('[data-confirm-issue]').onclick = () => {
+      if (!approval.open || !approvedSnapshot) return;
+      const snapshot=approvedSnapshot;
+      approval.close();
+      approvedSnapshot=null;
+      issue(null,snapshot);
+    };
+    $('[data-edit-issue]').onclick=()=>approval.close();
+    approval.onclose=()=>{
+      if (approval.open) return;
+      approvedSnapshot=null;
+      const copy=approval.querySelector('canvas');
+      copy.width=copy.height=0;
+      approval.querySelector('dl').replaceChildren();
+    };
+    function syncCard(){
+      const shown=viewing && !!record;
+      root.toggleAttribute('data-record-view',shown);
+      $('[data-record-summary]').hidden=!shown;
+      if(shown) renderSummary($('[data-record-summary] dl'),record);
+      else $('[data-record-summary] dl').replaceChildren();
+      if (!$('[data-panel="create"]').hidden) selectTab(shown?'history':'create');
+
+      if (shown) toggleFormat(false);
+    }
+    function selectTab(name){
+      root.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-selected',String(node.dataset.tab===name)));
+    }
+    function changeSelect(select,value){
+      if (select.disabled || select.value===value) return;
+      select.value=value;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    root.querySelectorAll('[data-mode]').forEach(button=>{
+      button.onclick=()=>changeSelect($('[data-content-mode]'),button.dataset.mode);
+    });
+    function updateMode(){
+      const select=$('[data-content-mode]');
+      root.querySelectorAll('[data-mode]').forEach(button=>{
+        button.disabled=select.disabled;
+        button.setAttribute('aria-pressed',String(select.value===button.dataset.mode));
+      });
+    }
+    function toggleFormat(on){
+      root.toggleAttribute('data-formatting',on);
+      $('[data-certificate-studio]')?.toggleAttribute('data-compact',embedded && !on);
+      if(!on) root.querySelector('[data-inline-value]')?.remove();
+      $('[data-layout-edit]').setAttribute('aria-expanded',String(on));
+      $('[data-layout-edit]').textContent=on?'К форме':'Редактировать';
+      if(on) $('[data-options]').open=false;
+    }
+    $('[data-layout-edit]').onclick=()=>toggleFormat(!root.hasAttribute('data-formatting'));
+    $('[data-marks]').addEventListener('click',()=>{
+      if(!matchMedia('(max-width:600px)').matches && !viewing) toggleFormat(true);
+    });
+    $('[data-options]').addEventListener('toggle',()=>{
+      if($('[data-options]').open) toggleFormat(false);
+    });
+    // Only decode visible templates, one at a time. Never use a different template
+    // as a substitute if a preview cannot be read.
+    let thumbObserver;
+    chooser.onclose=()=>{
+      if(chooser.open) return;
+      thumbObserver?.disconnect();
+      $('[data-choices]').replaceChildren();
+    };
+    $('[data-pick]').onclick=()=>{
+      const list=$('[data-choices]'), select=$('[data-template]'), scope=capture();
+      list.replaceChildren();
+      thumbObserver?.disconnect();
+      let queue=Promise.resolve();
+      const observer=new IntersectionObserver(entries=>{
+        for(const entry of entries){
+          const button=entry.target;
+          if(!entry.isIntersecting) continue;
+          observer.unobserve(button);
+          const valid=()=>chooser.open && current(scope) && list.contains(button);
+          queue=queue.then(async()=>{
+            if(!valid()) return;
+            const id=button.value;
+            let source=null;
+            if(id===template?.id) source=image;
+            else{
+              const response=await repository.template(scope.org,id);
+              if(!valid() || response.organization_id!==scope.org || response.template?.id!==id) return;
+              source=await R.loadImage(response.template.image_data);
+            }
+            if(!valid() || !source) return;
+            const thumb=button.querySelector('canvas'), scale=Math.min(192/source.width,144/source.height);
+            thumb.width=Math.max(1,Math.round(source.width*scale));
+            thumb.height=Math.max(1,Math.round(source.height*scale));
+            thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
+          }).catch(()=>{if(valid()) button.querySelector('canvas').hidden=true;});
+        }
+      },{root:chooser});
+      thumbObserver=observer;
+      for(const option of select.options){
+        const button=document.createElement('button');
+        button.type='button';
+        button.value=option.value;
+        button.disabled=option.disabled;
+        button.setAttribute('aria-pressed',String(option.selected));
+        button.textContent=option.textContent;
+        const thumb=document.createElement('canvas');
+        thumb.setAttribute('aria-hidden','true');
+        button.prepend(thumb);
+        button.onclick=()=>{chooser.close();changeSelect(select,option.value);};
+        list.append(button);
+        observer.observe(button);
+      }
+      chooser.showModal();
+    };
+    $('[data-upload-choice]').onclick=()=>{chooser.close();$('[data-studio]').click();};
+    $('[data-close-choice]').onclick=()=>chooser.close();
+    const pages = new Map();
+    for(const key of ['history','drafts']){
+      const list=$('[data-'+key+']');
+      const nav=document.createElement('div');
+      nav.className='cert-pager';
+      nav.hidden=true;
+      nav.innerHTML='<span aria-live="polite"></span><button type="button" aria-label="Предыдущая страница">←</button><button type="button" aria-label="Следующая страница">→</button>';
+      list.after(nav);
+      const [prev,next]=nav.querySelectorAll('button');
+      let offset=0;
+      function display(start=0){
+        const all=[...list.querySelectorAll('article')];
+        const rows=all.filter(el=>!el.hasAttribute('data-filtered'));
+        offset=Math.min(start, Math.max(0,Math.floor((rows.length-1)/7)*7));
+        const visible=new Set(rows.slice(offset,offset+7));
+        all.forEach(el=>{el.hidden=!visible.has(el)});
+        nav.hidden=rows.length<=7;
+        nav.firstElementChild.textContent=(offset+1)+'–'+(offset+visible.size)+' из '+rows.length+((key==='history'?cursor:draftsCursor)?'+':'');
+        prev.disabled=!offset;
+        next.disabled=offset+7>=rows.length;
+      }
+      prev.onclick=()=>display(offset-7);
+      next.onclick=()=>display(offset+7);
+      pages.set(key,display);
+    }
+    for(const button of root.querySelectorAll('[data-period]')){
+      button.onclick=()=>{
+        clearTimeout(searchTimer);
+        root.querySelectorAll('[data-period]').forEach(n=>n.setAttribute('aria-pressed',String(n===button)));
+        $('[data-status]').value=button.dataset.period;
+        history(false);
+      };
+    }
+    function sortDrafts(){
+      const list=$('[data-drafts]'), query=$('[data-draft-search]').value.trim().toLocaleLowerCase('ru');
+      const rows=Array.from(list.querySelectorAll('article'));
+      const direction=$('[data-draft-sort]').getAttribute('aria-pressed')==='true'?1:-1;
+      rows.sort((a,b)=>direction*(Number(a.dataset.time)-Number(b.dataset.time)));
+      let count=0;
+      for(const row of rows){
+        row.hidden=!row.querySelector('.certificate-row-main').textContent.toLocaleLowerCase('ru').includes(query);
+        row.toggleAttribute('data-filtered',row.hidden);
+        if(!row.hidden) count++;
+        list.append(row);
+      }
+      pages.get('drafts')();
+      $('[data-draft-count]').textContent=rows.length ?
+        (query?'Найдено: ':'Черновики: ')+count+(draftsCursor?' · среди загруженных':''):'';
+    }
+    $('[data-draft-search]').oninput=sortDrafts;
+    $('[data-draft-sort]').onclick=event=>{
+      const button=event.currentTarget, oldest=button.getAttribute('aria-pressed')!=='true';
+      button.setAttribute('aria-pressed',String(oldest));
+      button.textContent=oldest?'Сначала старые ↑':'Сначала новые ↓';
+      sortDrafts();
+    };
+    function wholeRow(article,button){
+      article.onclick=event=>{
+        if(!button.contains(event.target) && !window.getSelection()?.toString()) button.click();
+      };
+    }
+
     const errorMessages = {
       studio_unavailable:'Не удалось открыть редактор. Проверь подключение или воспользуйся настройками макета ниже.',
       invalid_date:'Проверь дату.', invalid_procedure:'Выбери услугу и количество сеансов.', invalid_custom_text:'Напиши текст сертификата: от 1 до 260 символов.', invalid_duration:'У выбранной услуги не указана длительность.',
@@ -156,9 +390,10 @@
     function canExport() { return Boolean(record && (viewing || !automaticNumber()) && !intent && !draftIntent); }
     function numbering() {
       $('[data-number]').readOnly=automaticNumber();
-      $('[data-number-help]').textContent=automaticNumber()&&!viewing?'Предварительный номер. Свободный номер назначится при сохранении выдачи; затем можно скачать или поделиться.':'';
+      $('[data-number-help]').textContent=automaticNumber()&&!viewing?'Предварительный номер. Окончательный назначится при выдаче.':'';
     }
     function contentMode() {
+      updateMode();
       const custom = $('[data-content-mode]').value === 'custom', locked = busy || viewing || Boolean(intent) || Boolean(draftIntent);
       $('[data-service-wrapper]').hidden = custom; $('[data-custom-wrapper]').hidden = !custom; $('[data-sessions-wrapper]').hidden = custom;
       $('[data-service]').required = !custom; $('[data-sessions]').required = !custom; $('[data-custom-text]').required = custom;
@@ -186,6 +421,8 @@
       const active = !!placement;
       const ready = !!canPlace();
       $('[data-guide-start]').hidden = !ready || active;
+      $('[data-layout-edit]').hidden=!ready || active || reviewing || !studioSession?.editor;
+      $('[data-pick]').hidden=!ready || active || reviewing;
       $('[data-phone-editor]').hidden = !ready || active || reviewing || !studioSession?.editor;
       $('[data-preview-heading]').hidden = active;
       $('[data-zoom]').hidden = active;
@@ -359,6 +596,7 @@
       if (studioSession && (studioSession.image !== image || viewing || !workspace)) closeStudio();
       if (image) $('[data-paper-view]').style.setProperty('--ratio',image.width/image.height);
       guideControls();
+
       if (!image || !workspace || viewing) return;
       if (!studioSession && !intent && !draftIntent) void mountStudio();
       $('[data-design]').inert = !writable || !!placement;
@@ -413,6 +651,7 @@
         });
         if (!currentImage()) return;
         session.editor = editor;
+        $('[data-certificate-studio]')?.toggleAttribute('data-compact',embedded && !root.hasAttribute('data-formatting'));
         host.hidden = false;
         guideControls();
         editor.sync(metrics);
@@ -463,6 +702,7 @@
     function lock(value) {
       if (value && placement) stopPlacement();
       busy = value;
+      syncCard();
       $('[data-form]').querySelectorAll('input,select,textarea,button').forEach(node => { node.disabled = value || viewing || Boolean(intent) || Boolean(draftIntent); });
       studioControls();
       contentMode(); $('[data-format]').disabled = value; $('[data-paper]').disabled = value;
@@ -472,13 +712,14 @@
       $('[data-new]').disabled = value; $('[data-new]').hidden = !viewing; $('[data-issue]').hidden = viewing;
       $('[data-similar]').hidden = !viewing; $('[data-similar]').disabled = value || Boolean(intent);
       $('[data-issue]').disabled = value || viewing || Boolean(draftIntent) || !workspace || !template?.saved || !!invalidLayoutInput;
-      $('[data-issue] span').textContent = intent ? 'Повторить сохранение' : 'Выдать сертификат';
+      $('[data-issue] span').textContent = intent ? 'Повторить сохранение' : 'Проверить и выдать';
       $('[data-detect]').disabled=value||viewing||Boolean(intent)||Boolean(draftIntent)||!image;
       $('[data-cancel-detect]').disabled=false;
       $('[data-save-draft]').hidden=viewing; $('[data-save-draft]').disabled=value||viewing||Boolean(intent)||!writesAllowed()||!repository.saveDraft;
       $('[data-save-draft] span').textContent=draftIntent?'Повторить сохранение черновика':'В черновики';
       $('[data-fresh-draft]').hidden=viewing||!activeDraft; $('[data-fresh-draft]').disabled=value||Boolean(intent)||Boolean(draftIntent);
       $('[data-draft-help]').hidden=viewing; numbering();
+      if(viewing) $('[data-options]').open=false;
     }
     function readRecord() {
       // A retry replays the locked original request even if the live service catalog changed.
@@ -753,8 +994,8 @@
       }catch{throw new Error('storage_failed')}
       intent=next;
     }
-    async function issue(event) {
-      event.preventDefault();
+    async function issue(event, approvalFor=null) {
+      event?.preventDefault();
       if (placement) { surface.focus(); return; }
       if (busy || viewing || draftIntent || !writesAllowed()) return;
       const scope = capture(); clearError();
@@ -765,6 +1006,10 @@
         if (!template.saved) throw new Error('template_not_saved');
         if (record.font_family !== 'Times New Roman' && !template.font_files?.[record.font_family]) throw new Error('font_missing');
         const value = structuredClone(record), saved = JSON.stringify(value);
+        if (!intent && approvalFor !== saved) {
+          if (!approval.open) { approvedSnapshot=saved; confirmIssue(value); }
+          return;
+        }
         if (intent && intent.snapshot !== saved) throw new Error('certificate_request_conflict');
         previouslyDispatched=Boolean(intent&&intent.may_have_dispatched!==false);
         if (!intent) intent = { id:crypto.randomUUID(), snapshot:saved,may_have_dispatched:false };
@@ -836,6 +1081,7 @@
       ++openingRevision;
       cursor = null;
       $('[data-history]').replaceChildren();
+      pages.get('history')();
       $('[data-more]').hidden = true;
       $('[data-reminders]').hidden = true;
       listStatus($('[data-history-state]'), 'Загружаем историю…');
@@ -848,11 +1094,15 @@
     function row(item) {
       const today = workspace.today, state = R.status(item, today, item.remind_days), article = document.createElement('article'); article.className = 'certificate-row';
       const main = document.createElement('div'); main.className = 'certificate-row-main'; const title = document.createElement('strong'); title.textContent = `№ ${item.number} · ${item.procedure}`;
-      const dates = document.createElement('span'); dates.className = 'certificate-help'; dates.textContent = `Выдан ${R.dateLabel(item.issued_on)} · действует по ${R.dateLabel(item.expires_on)}`; main.append(title, dates);
+      const dates = document.createElement('span');
+      dates.className='certificate-help';
+      dates.textContent='До '+R.dateLabel(item.expires_on);
+      dates.title='Выдан '+R.dateLabel(item.issued_on);
+      main.append(title,dates);
       if(item.client_name){const client=document.createElement('span');client.className='certificate-help';client.textContent=`Клиент: ${item.client_name}`;main.append(client);}
       const badge = document.createElement('span'); badge.className = 'certificate-status certificate-status-' + state.code;
       badge.textContent = state.code === 'expired' ? 'Истёк' : state.code === 'expiring' ? state.days === 0 ? 'Истекает сегодня' : `Осталось ${state.days} ${R.plural(state.days,'день','дня','дней')}` : 'Действует';
-      const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Открыть'; button.addEventListener('click', () => openRecord(item)); article.append(main, badge, button); return article;
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Открыть'; button.addEventListener('click', () => openRecord(item)); wholeRow(article,button); article.append(main, badge, button); return article;
     }
     async function openRecord(item, accepts=()=>true) {
       if (busy || pendingEditor()) return;
@@ -900,9 +1150,12 @@
         listStatus(status);
         data.records.forEach(item => $('[data-history]').append(row(item)));
         if (!$('[data-history]').children.length) { const p = document.createElement('p'); p.textContent = query || filter !== 'all' ? 'Сертификаты не найдены.' : 'Выданных сертификатов пока нет.'; $('[data-history]').append(p); }
-        cursor = data.next_cursor || null; $('[data-more]').hidden = !cursor;
+        cursor = data.next_cursor || null;
+        const firstNew=$('[data-history]').children.length-data.records.length;
+        pages.get('history')(append ? Math.floor(firstNew/7)*7 : 0);
+        $('[data-more]').hidden = !cursor;
         $('[data-reminders]').hidden = !(data.expiring_count > 0);
-        $('[data-reminders]').textContent = `Скоро истекают: ${data.expiring_count}. Открой фильтр «Скоро истекают», чтобы проверить сроки.`;
+        $('[data-reminders]').textContent = ` · ${data.expiring_count}`;
       } catch {
         if (current(scope) && ticket === historyRevision) {
           listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить историю. Открой вкладку «История» ещё раз.');
@@ -940,6 +1193,7 @@
         draftsCursor = null;
         more.hidden = true;
         $('[data-drafts]').replaceChildren();
+        pages.get('drafts')();
       }
       more.disabled = true;
       listStatus(status, 'Загружаем черновики…');
@@ -954,10 +1208,12 @@
           const main=document.createElement('div');main.className='certificate-row-main';
           const title=document.createElement('strong');title.textContent=item.content_mode==='custom'?item.text||'Свой текст (не заполнен)':workspace.services.find(s=>s.id===item.service_id)?.name||'Услуга не выбрана или недоступна';
           const detail=document.createElement('span');detail.className='certificate-help';detail.textContent=`${item.template_name||'Без макета'} · сохранён ${new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short'}).format(new Date(item.updated_at))}`;
-          main.append(title,detail);const button=document.createElement('button');button.type='button';button.textContent='Продолжить';button.addEventListener('click',()=>openDraft(item.id));article.append(main,button);$('[data-drafts]').append(article);
+          main.append(title,detail);const button=document.createElement('button');button.type='button';button.textContent='Продолжить';button.addEventListener('click',()=>openDraft(item.id));article.dataset.time=String(Date.parse(item.updated_at)||0);wholeRow(article,button);article.append(main,button);$('[data-drafts]').append(article);
         }
         if(!$('[data-drafts]').children.length){const p=document.createElement('p');p.textContent='Сохранённых черновиков пока нет.';$('[data-drafts]').append(p);}
-        draftsCursor=data.next_cursor||null;$('[data-drafts-more]').hidden=!draftsCursor;
+        draftsCursor=data.next_cursor||null;
+        sortDrafts();
+        $('[data-drafts-more]').hidden=!draftsCursor;
       } catch {
         if (current(scope) && ticket === draftsRevision) {
           listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить черновики. Открой вкладку «Черновики» ещё раз.');
@@ -1009,14 +1265,19 @@
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
+      approval.close();chooser.close();
       ++openingRevision;
       if (name !== 'create') { enlarged.close(); if (placement) leavePlacement(); }
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
-      root.querySelectorAll('[data-tab]').forEach(node => node.setAttribute('aria-selected', String(node.dataset.tab === name)));
+      selectTab(name==='create' && viewing?'history':name);
+      if(name!=='create')toggleFormat(false);
       if (name === 'history') history(false);
       if (name === 'drafts') drafts(false);
     }
-    root.querySelectorAll('[data-tab]').forEach(node => node.addEventListener('click', () => tab(node.dataset.tab)));
+    root.querySelectorAll('[data-tab]').forEach(node => node.addEventListener('click', () => {
+      if(node.dataset.tab==='create' && viewing && !busy) $('[data-new]').click();
+      tab(node.dataset.tab);
+    }));
     $('[data-template]').addEventListener('change', () => selectTemplate($('[data-template]').value)); $('[data-image]').addEventListener('change', uploadImage);
     $('[data-save-template]').addEventListener('click', saveTemplate); $('[data-field]').addEventListener('change', () => {
       const restore = !!invalidLayoutInput;
@@ -1175,6 +1436,9 @@
         organization = value;
         return;
       }
+      approval.close();chooser.close();approvedSnapshot=null;toggleFormat(false);
+      pages.get('drafts')();
+      $('[data-draft-search]').value='';$('[data-draft-count]').textContent='';
       closeStudio(); enlarged.close(); $('[data-options]').open=false; $('[data-template-settings]').open=false;
       invalidLayoutInput = null;
       cancelDetection();$('[data-detection]').textContent='';

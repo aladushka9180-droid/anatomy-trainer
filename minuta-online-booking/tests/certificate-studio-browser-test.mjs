@@ -125,7 +125,7 @@ try {
       await page.selectOption('#font', 'Georgia');
       await press('#larger');
       await page.locator('#color').fill('#543111');
-      await page.selectOption('[data-content-mode]', 'custom');
+      await page.locator('[data-mode=custom]').click();
       await page.fill('[data-custom-text]', 'Массаж спины · 60 минут');
       await press('#frames');
       await settle();
@@ -167,7 +167,7 @@ try {
         await page.goto(url + '/fixture.html?store=manual-' + width);
         await page.locator('[data-canvas]').waitFor({ state: 'visible' });
         await open();
-        await page.selectOption('[data-content-mode]','custom');
+        await page.locator('[data-mode=custom]').click();
         await page.fill('[data-custom-text]','Подарочная процедура');
         await press(studio+' summary');
         const beforeArrow = await page.inputValue('#x');
@@ -190,13 +190,14 @@ try {
         assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'true');
         await press('#undo');
         assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'false');
-        await page.selectOption('[data-content-mode]','custom');
+        await page.locator('[data-mode=custom]').click();
         await page.fill('[data-custom-text]','Подарочная процедура');
         const pending = page.waitForEvent('download');
         await press('[data-download]');
         assert.match((await pending).suggestedFilename(), /\.png$/);
         assert.equal(await page.locator('[data-studio-save]').isVisible(),false);
         await press('[data-issue]');
+        await press('[data-confirm-issue]');
         await page.locator('[data-new]').waitFor({ state: 'visible' });
         assert.equal(await page.locator('[data-studio]').isVisible(), false);
       }

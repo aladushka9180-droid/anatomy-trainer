@@ -30,7 +30,7 @@ try {
   const pixels = () => preview.locator('canvas').last().evaluate(c=>c.toDataURL());
   const text = page.locator('[data-custom-text]');
   await studio.locator('#fields').waitFor();
-  await page.selectOption('[data-content-mode]','custom');
+  await page.locator('[data-mode=custom]').click();
   await text.fill('Массаж');
   await place(text,90);
   await visible('Процедура');
