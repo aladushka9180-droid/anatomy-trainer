@@ -58,6 +58,52 @@
     b.addEventListener('click',fn);
     return b;
   }
+  function startStep(form,mode,current,field) {
+    const allowed=[5,10,15,30];
+    const box=make('div','qv-step');
+    const select=make('select','qv-step-choice');
+    select.id='newBookingStep';
+    select.setAttribute('aria-label','Шаг записи');
+    const help=make('span','sr-only','Только свободное время по графику. Если вариантов нет, уменьшите шаг.');
+    help.id='newBookingStepHint';
+    select.setAttribute('aria-describedby',help.id);
+    const group=make('optgroup','');
+    group.label='Только свободное время по графику';
+    select.append(group);
+    for(const value of allowed){
+      const option=make('option','',value+' мин');
+      option.value=String(value);
+      group.append(option);
+    }
+    box.append(select,help);
+    let disposed=false;
+    function read(){
+      if(disposed||mode!=='client'||!current()||!field.isConnected)return 0;
+      const n=globalThis.minutaBookingStep?.(form);
+      return allowed.includes(n)?n:0;
+    }
+    function update(){
+      const n=read();
+      if(!n){
+        if(box.isConnected)box.remove();
+        return false;
+      }
+      if(select.value!==String(n))select.value=String(n);
+      if(!box.isConnected)field.after(box);
+      return true;
+    }
+    function change(){
+      const n=Number(select.value);
+      const old=read();
+      if(old&&box.isConnected&&form.contains(box)&&allowed.includes(n)&&n!==old){
+        globalThis.minutaBookingStep(form,n);
+      }
+      // Only the active controller can confirm or reject a new step.
+      update();
+    }
+    select.addEventListener('change',change);
+    return {update,dispose(){disposed=true;select.removeEventListener('change',change);box.remove()}};
+  }
   function mount(form) {
     const find=id=>form.querySelector('#newBooking'+id);
     const date=find('Date'), field=date.closest('.new-booking-date-field');
@@ -79,6 +125,7 @@
       sameSession() && form===sheet.querySelector('#newBookingForm') &&
       mobile.matches && ordinary(form);
     const mode=newBookingMode;
+    const spacing=startStep(form,mode,current,field);
     let view,focusTime;
     function watchKey(e){
       if(e.detail===0 && e.target.matches('button[data-new-booking-time]')) {
@@ -96,6 +143,7 @@
     function dispose(){
       view?.remove();
       holder.removeEventListener('click',watchKey);
+      spacing.dispose();
       prev.remove();next.remove();day.remove();field.classList.remove('qv-calendar');
       if(anchor.parentNode){
         if(extra.parentNode===section.parentNode)anchor.replaceWith(extra);
@@ -173,8 +221,9 @@
       return {root,remove,buttons:groups.flat(),chosen:newBookingTime,slots:newBookingSlots,times:newBookingSlots.join()};
     }
     function update(){
+      const compact=spacing.update();
       const value=date.valueAsDate;
-      const formatted=value?value.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).replace(/ г\.$/,''):'';
+      const formatted=value?value.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:compact?'short':'long',year:'numeric',timeZone:'UTC'}).replace(/ г\.$/,''):'';
       if(day.textContent!==formatted)day.textContent=formatted;
       const locked=!value||!date.validity.valid||date.matches(':disabled')||date.readOnly;
       prev.disabled=locked||Boolean(date.min&&date.value<=date.min);
