@@ -51,6 +51,12 @@
     if(text)el.textContent=text;
     return el;
   };
+  function nextPageHint(button, next) {
+    const time = next?.dataset.newBookingTime;
+    button.textContent = time ? 'Ещё ›\nс ' + time : '›';
+    button.setAttribute('aria-label', time ? 'Ещё с ' + time + ' · Следующие варианты' : 'Следующие варианты');
+    button.classList.toggle('qv-more', Boolean(time));
+  }
   function action(text,label,fn){
     const b=make('button','qv-action',text);
     b.type='button';
@@ -208,6 +214,7 @@
         grid.replaceChildren(...list.slice(page*size,(page+1)*size));
         pages.hidden=count<=1;
         back.disabled=page===0;more.disabled=page===count-1;
+        nextPageHint(more,list[(page+1)*size]);
         status.textContent=names[index]+' · '+(page+1)+' из '+count;
       }
       let finger;

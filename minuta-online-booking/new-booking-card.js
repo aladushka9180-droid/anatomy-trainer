@@ -93,7 +93,7 @@
       when.setAttribute('aria-controls', 'newBookingDateTimeEditor');
       when.innerHTML = '<span><small></small><span></span></span><em>Изменить</em>';
       $('#newBookingAdvanced').before(when);
-      when.addEventListener('click', () => {
+      when.addEventListener('click', event => {
         const plan = window.PrimeTimeRepeatSeries?.current(form);
         if (Number($('#newBookingOccurrences')?.value || 1) > 1 && plan?.plan().length) {
           plan.open(); void plan.edit(0); return;
@@ -103,7 +103,8 @@
         $('#newBookingDateTimeEditor').hidden = !open;
         when.setAttribute('aria-expanded', String(open));
         text(when.querySelector('em'), open ? 'Готово' : 'Изменить');
-        if (open) $('#newBookingDate').focus();
+        // A tap should keep the formatted day visible. Keyboard activation still enters the date field.
+        if (open && (!form.dataset.quickVisit || !event.detail)) $('#newBookingDate').focus();
       });
       form.addEventListener('click', event => {
         if (event.target.closest('[data-new-booking-time]')) form.dataset.whenExpanded = 'false';

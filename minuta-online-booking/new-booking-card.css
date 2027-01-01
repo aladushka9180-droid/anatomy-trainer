@@ -87,6 +87,20 @@ body.provider-body:is([data-provider-theme="noir-rose"],[data-provider-theme="mi
   body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingPhone {padding-inline:18px;}
   body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingDate {padding-inline:18px;}
 }
+/* Fit the selected client sheet to its contents. Keep the viewport cap and keyboard layout. */
+@media (max-width:760px) {
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card.compact-selected-booking:not([data-bt-lift]):has(#newBookingForm[data-bt=client][data-quick-visit]:not([data-bt-series],[data-bt-lookup])):has(#newBookingSelectedClient:not([hidden])) {
+    & .booking-sheet-panel {height:auto}
+    & .booking-sheet-submit-bar {padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  }
+  body.provider-body[data-provider-theme="pink-porcelain"] #bookingSheet.new-booking-card.compact-selected-booking #newBookingForm[data-bt=client][data-quick-visit]:not([data-bt-series],[data-bt-lookup]) {
+    & #newBookingSubmit:enabled:not([aria-disabled=true]) {
+      background:#a72d5b!important;color:#fff!important;
+    }
+    & #newBookingClientFields :is(.new-booking-selected-actions button,[data-family-open]),
+    & #newBookingWhen em {color:#88405e!important}
+  }
+}
 /* Keep the selected client's visit line visible when the time grid is open. */
 @media (max-width:760px) and (max-height:820px) {
   body.provider-body[data-provider-theme] #bookingSheet.new-booking-card.compact-selected-booking:has(#newBookingForm[data-bt=client][data-quick-visit]:not([data-bt-series],[data-bt-lookup])):has(#newBookingSelectedClient[data-visit-count]:not([hidden])):has(#newBookingWhen[aria-expanded=true]:not([hidden])) {
