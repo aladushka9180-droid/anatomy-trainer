@@ -1,0 +1,54 @@
+name: Provider sections startup
+on:
+  push:
+    branches: ['codex/bookingbgsync-ui1222-qa-sections-boot-b']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PIN: 'e3f6dc2606962bafb9a7ceb301fa89b92f717add'
+      TREE: 'a83b98f81f7fa397337c7afd2fb6f2fbe06a9b54'
+      MODE: 'local'
+      MINUTA_BASELINE_REF: 'e3f6dc2606962bafb9a7ceb301fa89b92f717add'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Pin product and QA inputs
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only "$PIN" HEAD | grep -vE '^\.github/(bookingbgsync/|workflows/bookingbgsync-ui1222\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          cp -r .github/bookingbgsync "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --verify "$MINUTA_BASELINE_REF^{commit}")" = "$MINUTA_BASELINE_REF"
+          if [ "$MODE" = public ]; then
+            git fetch --no-tags 'https://github.com/aladushka9180-droid/anatomy-trainer.git' main:refs/remotes/origin/main
+            test "$(git rev-parse origin/main)" = "$PIN"
+          fi
+          node minuta-online-booking/client-url-redirect-test.mjs
+          dest="$RUNNER_TEMP/qa/publish-e3f6dc260"
+          mkdir "$dest"
+          cp "$RUNNER_TEMP/qa/published.py" "$dest/"
+          python "$dest/published.py" "$PIN" "$TREE" --prepare
+          if [ "$MODE" = public ]; then
+            python "$dest/published.py" "$PIN" "$TREE"
+          fi
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --check
+      - name: Install Chromium in the temporary runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Observe cold startup then verify all section criteria
+        run: |
+          test "$(git rev-parse HEAD)" = "$PIN"
+          node "$RUNNER_TEMP/qa/served-fixture.mjs"
