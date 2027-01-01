@@ -11,6 +11,23 @@ function extract(file,key){
   return source.slice(start,source.indexOf('\n  }',start)+4);
 }
 const phone=vm.runInNewContext('('+extract('booking-twelve.js','phoneText')+')');
+test('recent visit column has Russian plurals, a valid local date, and no duplicates',()=>{
+  const js=read('booking-twelve.js');
+  const document={createElement:()=>({children:[],append(child){this.children.push(child)},setAttribute(){}})};
+  const render=vm.runInNewContext(js.slice(js.indexOf('  const visitForms='),js.indexOf('  function showInitials('))+'\nrecentVisit',{document});
+  for(const [n,word] of [[1,'визит'],[2,'визита'],[11,'визитов'],[13,'визитов'],[21,'визит'],[104,'визита'],[0,null]]){
+    const output=[];
+    const label={dataset:{lastVisit:n===13?'2026-12-12':n===2?'2026-02-31':''},parentElement:{after:el=>output.push(el)}};
+    const row={querySelector:s=>s==='.bt-visits'?output[0]:s==='.client-framed-count'?{textContent:String(n)}:label};
+    render(row);render(row);
+    assert.equal(output.length,n?1:0);
+    if(!n)continue;
+    const [count,date]=output[0].children;
+    assert.equal(count.textContent,n+' '+word);
+    if(n===13)assert.equal(date.textContent,'12 дек. 2026');
+    else assert.equal(date,undefined);
+  }
+});
 const issue=vm.runInNewContext('('+extract('family-bookings.js','contactIssue')+')');
 test('phone paste and progressive entry preserve digits without rewriting international numbers',()=>{
   for(const s of ['80000000001','0000000001','70000000001','+7 (000) 000-00-01'])

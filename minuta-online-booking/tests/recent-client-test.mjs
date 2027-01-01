@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../provider.js',import.meta.url),'utf8').replaceAll('\r\n','\n');
-const functions=['recentBookingContacts','bindNewBookingRecents','sessionIsCurrent','providerFourBookingIsCurrent',
+const functions=['recentBookingContacts','bindNewBookingRecents','sessionIsCurrent','providerFourBookingIsCurrent','clientCompletedVisits',
   'normalizePhone','newBookingClientPhoneLabel','isScheduleBlock','hideNewBookingClientSuggestions',
   'renderNewBookingClientSuggestions','selectNewBookingClient','escapeHtml'].map(name=>{
   const start=source.indexOf('\nfunction '+name+'(');
@@ -33,7 +33,9 @@ function fixture(){
     organizationController:{getActiveOrganization:()=>org},newBookingMode:'client',newBookingRepeatVisit:null,
     editingOfflineBookingId:'',newBookingHistoricalMode:false,writesAllowed:true,bookingCreationReady:true,
     bookingsSnapshotSavedAt:'current',bookingsSnapshotFromCache:false,bookingDeferredMode:()=>false,bookingUsesDemoData:()=>false,
-    applyNewBookingClient:contact=>applied.push(contact),newBookingClientSuggestionMap:new Map()
+    applyNewBookingClient:contact=>applied.push(contact),newBookingClientSuggestionMap:new Map(),
+    buildClients:sort=>{assert.equal(sort,false);return ctx.records||[]},
+    bookingOutcome:row=>row.outcome||{},businessTodayIso:()=>'2026-12-31'
   });
   vm.runInContext(functions.join('\n'),ctx);
   ctx.bindNewBookingRecents(req);
@@ -57,6 +59,38 @@ test('foreign, cancelled, imported, malformed and block rows are not contacts',(
     {status:'unknown'},{is_imported_history:true},{client_name:' '},{client_phone:'1234'},{id:null},
     {client_phone:'0000000000'},{created_at:null}].map(extra=>({...first,...extra}));
   assert.equal(ctx.recentBookingContacts('u','org').length,0);
+});
+test('recents show formatted phones even for matching suffixes, only in current scope',()=>{
+  const {ctx,button,panel,form,org}=fixture();
+  form.dataset.bt='client';
+  ctx.allBookings=[first,booking('b','70000010001','11'),booking('c','70000020001','10',{organization_id:'other'})];
+  button.events.click();
+  const phones=[...panel.innerHTML.matchAll(/<small[^>]*>([^<]*)<\/small>/g)].map(m=>m[1]);
+  assert.deepEqual(phones,['+7 (000) 000-00-01','+7 (000) 001-00-01']);
+  assert.doesNotMatch(panel.innerHTML,/private|guest|paid|8800/);
+  org.current_role='unknown';
+  button.refreshAvailability();
+  assert.ok(button.hidden&&panel.hidden);
+  assert.equal(panel.innerHTML,'');
+  assert.equal(ctx.newBookingClientSuggestionMap.size,0);
+  button.events.click();
+  assert.equal(panel.innerHTML,'');
+});
+test('recent dates use the latest confirmed visit, never creation or a pending change',()=>{
+  const {ctx,button,panel}=fixture();
+  const visit=(day,extra={})=>({...first,id:day,booking_date:day,outcome:{visit_status:'completed'},...extra});
+  ctx.records=[{phone:first.client_phone,bookings:[
+    visit('2026-12-13'),visit('2026-12-01'),visit('2026-12-14',{status:'cancelled'}),
+    visit('2026-12-15',{outcome:{visit_status:'completed',_sync_pending:true}}),
+    visit('2026-12-17',{performer_id:'other'}),visit('2026-12-18',{automatic_break:true}),
+    visit('2026-12-19',{outcome:{visit_status:'planned'}}),visit('2027-01-01')
+  ]}];
+  button.events.click();
+  assert.match(panel.innerHTML,/<strong[^>]*data-last-visit="2026-12-13"/);
+  button.events.click();
+  ctx.records[0].bookings.splice(0,2);
+  button.events.click();
+  assert.doesNotMatch(panel.innerHTML,/data-last-visit/);
 });
 test('selection resolves the displayed contact after reordering',()=>{
   const {ctx,button,applied,panel}=fixture();

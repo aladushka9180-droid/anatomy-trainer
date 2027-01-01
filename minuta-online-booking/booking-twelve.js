@@ -66,6 +66,34 @@
   function initials(text){
     return Array.from(text.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]||'').join('').toLocaleUpperCase('ru')).slice(0,2).join('')||'К';
   }
+  const visitForms=new Intl.PluralRules('ru');
+  const visitDate=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  function recentVisit(row){
+    if(row.querySelector('.bt-visits'))return;
+    const raw=row.querySelector('.client-framed-count')?.textContent.trim();
+    const label=row.querySelector(':scope > span > strong');
+    if(!label||!raw||!/^\d+$/.test(raw)||!Number.isSafeInteger(+raw)||+raw===0)return;
+    const info=document.createElement('span'),count=document.createElement('span');
+    info.className='bt-visits';
+    count.className='bt-visit-count';
+    // The accessible avatar label already includes the completed visit count.
+    count.setAttribute('aria-hidden','true');
+    const unit={one:'визит',few:'визита',many:'визитов'}[visitForms.select(+raw)];
+    count.textContent=raw+' '+unit;
+    info.append(count);
+    const iso=label.dataset.lastVisit;
+    if(/^\d{4}-\d{2}-\d{2}$/.test(iso)){
+      const date=new Date(iso+'T00:00:00Z');
+      if(Number.isFinite(+date)&&date.toISOString().startsWith(iso)){
+        const time=document.createElement('time');
+        time.dateTime=iso;
+        time.textContent=visitDate.format(date).replace(/\s+г\.$/,'');
+        time.setAttribute('aria-label','Последний визит '+time.textContent);
+        info.append(time);
+      }
+    }
+    label.parentElement.after(info);
+  }
   function showInitials(avatar){
     const row=avatar.closest('[data-new-booking-client]');
     const label=row?.querySelector(':scope > span > strong');
@@ -223,6 +251,7 @@
         }
         for(const badge of results.querySelectorAll('.client-framed-count'))
           badge.toggleAttribute('data-bt-zero',badge.textContent.trim()==='0');
+        if(results.dataset.recent)results.querySelectorAll('[data-new-booking-client]').forEach(recentVisit);
       }
       const slot=get('Times')?.querySelector('[data-new-booking-time][aria-pressed=true]');
       const hide=newBookingMode!=='block'||!select||!durationField||durationField.hidden||advanced.open||!form.hasAttribute('data-quick-visit');

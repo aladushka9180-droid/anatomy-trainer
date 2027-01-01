@@ -194,6 +194,17 @@
             & .client-framed-photo {inset:2px;width:32px;height:32px;font-size:14px}
             & .client-framed-count {bottom:-1px;right:-2px;min-width:17px;height:17px;padding:0 4px;font-size:11px}
             & [data-bt-zero] {display:none}
+            &:has(> .bt-visits) {
+              grid-template-columns:36px minmax(0,1fr) fit-content(32%) 12px;
+              column-gap:7px;
+              & .client-framed-count {display:none}
+              & > .bt-visits {
+                display:grid;gap:3px;min-width:0;text-align:right;font-size:13px;
+                font-variant-numeric:tabular-nums;line-height:1.25;color:var(--card-ink);
+                & .bt-visit-count {font-weight:550}
+                & time {color:var(--card-muted,currentColor)}
+              }
+            }
             & strong {font-size:15px!important;white-space:normal;line-height:1.25}
             & small {font-size:13px!important;line-height:1.25;font-variant-numeric:tabular-nums}
             & >span[aria-hidden=true]:last-child {
