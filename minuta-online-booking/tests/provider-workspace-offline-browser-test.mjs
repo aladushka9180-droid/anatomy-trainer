@@ -204,6 +204,17 @@ try {
       await p.locator('#connectionLogDialog').getByText('Ожидают отправки · 4',{exact:false}).waitFor();
       await shot('queue');
       await p.evaluate(()=>document.querySelector('#connectionLogDialog').close());
+      if(width===390){
+        const messages=await open('messages');
+        assert.match(await messages.innerText(),/Клиент примера А/);
+        await p.evaluate(()=>window.dispatchEvent(new CustomEvent('minuta:provider-session-reset')));
+        assert.doesNotMatch(await messages.textContent(),/Клиент примера А/);
+        assert.equal(await messages.locator('.message-center-shell').count(),0);
+        console.log('offline session reset cleared dialog');
+        assert.ok((await p.reload({waitUntil:'domcontentloaded'})).fromServiceWorker());
+        await queued(4);
+        await open('settings');
+      }
       assert.equal(changes.length,0);
       const writes=new Promise(resolve=>{replayed=resolve;});
       offline=false;
@@ -228,6 +239,7 @@ try {
       assert.deepEqual(remaining,conflict?['conflict']:[]);
       console.log('flushed',changes);
       assert.deepEqual(changes.sort(),['create_minuta_offline_client','provider_schedule','reschedule_minuta_provider_booking_v143','services']);
+      assert.equal(await p.locator('#providerMessagesRoot').getByText('Клиент примера А',{exact:true}).count(),0,'stale offline dialog after reconnect');
       if(conflict) assert.match(await p.locator('#connectionLogDialog').textContent(),/Требуют проверки/);
     } catch(e) {
       await p.screenshot({path:(process.env.QA||'.')+'/error-'+width+'.png'});

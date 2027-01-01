@@ -56,3 +56,30 @@ for(const file of ['scripts/provider-offline.src.js','provider-offline.js']){
   await app.online();assert.equal(purged,true);assert.equal(send,2);
   console.log('PASS',file,'late result, account, team, role, manage, login replay, TTL, sample bytes',Buffer.byteLength(JSON.stringify(copy)));
 }
+
+// The workspace reset listener runs before the message center's own listener.
+{
+  const root={};
+  let offline=true,destroyed=0;
+  const window={offlineWorkspace:{offline:()=>offline},MinutaMessagesCore:{},MinutaProviderMessages:{
+    createMessageCenter(){
+      root.firstElementChild={parentElement:root,remove(){root.firstElementChild=null;}};
+      return {destroy(){destroyed++;},showCopy(items){root.firstElementChild.text=items[0].title;}};
+    }
+  }};
+  const document={addEventListener(){},querySelectorAll:()=>[],querySelector:()=>null,getElementById:()=>null};
+  vm.runInNewContext(readFileSync(new URL('../provider-offline-views.js',import.meta.url),'utf8'),
+    {window,document,navigator:{serviceWorker:{controller:{}}},$:()=>root,currentUser:{id:'a'},providerMessagesController:null});
+  const views=window.MinutaOfflineViews;
+  const mount=()=>views.show('messages',{org:'alpha'},()=>[{title:'A'}],false);
+  mount();assert.equal(root.firstElementChild.text,'A');
+  views.reset();assert.equal(root.firstElementChild,null);
+  mount();const previous=root.firstElementChild;
+  previous.parentElement=null;
+  root.firstElementChild={text:'B'};
+  views.reset();assert.equal(root.firstElementChild.text,'B');
+  mount();offline=false;views.show('clients',null,()=>null,false);
+  assert.equal(root.firstElementChild,null);
+  assert.equal(destroyed,3);
+  console.log('PASS message copy reset, replaced shell and reconnect');
+}

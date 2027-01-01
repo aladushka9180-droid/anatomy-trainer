@@ -1,6 +1,22 @@
 // The same views render verified data and bounded read copies. No cached role is installed as live authority.
 (function(global){
   'use strict';
+  // First visit: deferred scripts may have finished before the worker claimed this page.
+  // Only replay actual same-origin script requests missed by the runtime cache.
+  async function cacheLoadedModules(){
+    if(!navigator.serviceWorker?.controller || !navigator.onLine || !global.caches)return;
+    for(const script of document.querySelectorAll('script[defer][src]')){
+      const url=new URL(script.src);
+      if(url.origin!==location.origin || !/^\?v=\d+$/.test(url.search) ||
+        !['provider-test-contour.js','integration-management.js','provider-feedback.js','primetime-handoff.js']
+          .some(name=>url.href===new URL(name+url.search,location.href).href))continue;
+      try {
+        if(!await caches.match(url.href))await fetch(url.href,{mode:'same-origin',redirect:'error'});
+      }catch{/* The next connected visit retries missing scripts through the worker. */}
+    }
+  }
+  if(navigator.serviceWorker?.controller)void cacheLoadedModules();
+  else navigator.serviceWorker?.addEventListener('controllerchange',cacheLoadedModules,{once:true});
   const local=()=>global.offlineWorkspace;
   let directoryAction,clientDialog,messageCopy,previous,copyScope;
   function sources(db,s,rpc,today,pick) {
@@ -86,11 +102,19 @@
     }
     refreshSectionNavigation();
   }
+  let messageShell;
+  function clearMessages(){
+    messageCopy?.destroy();
+    messageCopy=null;
+    // A late reset must not erase the next account's freshly mounted shell.
+    if(messageShell?.parentElement===$('#providerMessagesRoot'))messageShell.remove();
+    messageShell=null;
+  }
   function reset() {
     clearSections();
     if(directoryAction)directoryAction.hidden=true;
     clientDialog?.remove();clientDialog=null;
-    messageCopy?.destroy();messageCopy=null;
+    clearMessages();
     previous=null;copyScope=null;
     document.getElementById('syncState')?.removeAttribute('data-queued');
   }
@@ -101,7 +125,7 @@
     if (!previous) {
       if(wasLocal){
         clearSections();
-        messageCopy?.destroy();messageCopy=null;
+        clearMessages();
         if (view==='messages')void loadProviderMessagesCenter();
         if (view==='notifications')void loadImportantNotificationEvents({force:true});
         if (view==='feedback-inbox')void feedbackInboxController.load({force:true});
@@ -110,7 +134,7 @@
       }
       return;
     }
-    if(!s)clearSections();
+    if(!s){clearSections();clearMessages();}
     if(view==='analytics')summary();
     if(view==='organization'){
       if(!s){
@@ -153,6 +177,7 @@
       const root=$('#providerMessagesRoot');
       messageCopy=global.MinutaProviderMessages.createMessageCenter({root,bridge:{},actorKind:'provider',
         scope:'offline:'+currentUser.id+':'+s?.org,isCurrent:()=>!!local()?.offline(),storage:{getItem:()=>null,setItem(){},removeItem(){}}});
+      messageShell=root.firstElementChild;
       messageCopy.showCopy(data(view));
     }
   }
