@@ -405,6 +405,19 @@
     mobile.addEventListener('change',()=>draw(true));
     viewport?.addEventListener('resize',()=>{if(dialog.open)draw()});
     viewport?.addEventListener('scroll',()=>{if(dialog.open)position()});
+    // The IME and the dialog can resize in separate frames. Reflow only
+    // when the available list area changes, never on a page turn alone.
+    if(typeof ResizeObserver==='function'){
+      let frame;
+      const resize=new ResizeObserver(()=>{
+        cancelAnimationFrame(frame);
+        if(!dialog.open||!enabled()||!current)return;
+        frame=requestAnimationFrame(()=>{
+          if(dialog.open&&enabled()&&current)draw();
+        });
+      });
+      resize.observe(list);
+    }
   }
   services();
   new MutationObserver(sync).observe(sheet,{childList:true,subtree:true,attributes:true,

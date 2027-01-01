@@ -251,3 +251,17 @@ test('service paging keeps the measured partition until the viewport or search c
   draw();assert.deepEqual(ids(),[0,1,2,3,4]);
   els[2].hidden=true;draw(false,1);assert.deepEqual(ids(),[0,1,3,4,5]);
 });
+
+test('a late service list resize reflows the open picker and skips a closed one',()=>{
+  const text=read('booking-twelve.js'),start=text.indexOf("    if(typeof ResizeObserver==='function'){",text.indexOf('  function services(){'));
+  assert(start>0);
+  let onResize,run,count=0;
+  const list={},dialog={open:true};
+  const ctx={list,dialog,current:{},enabled:()=>true,draw:()=>count++,
+    requestAnimationFrame(fn){run=fn;return 1},cancelAnimationFrame(){run=null},
+    ResizeObserver:class {constructor(cb){onResize=cb}observe(node){assert.equal(node,list)}}};
+  vm.runInNewContext(text.slice(start,text.indexOf('\n  }\n  services();',start)),ctx);
+  onResize();onResize();run();assert.equal(count,1);
+  onResize();dialog.open=false;run();assert.equal(count,1);
+  onResize();assert.equal(run,null);
+});
