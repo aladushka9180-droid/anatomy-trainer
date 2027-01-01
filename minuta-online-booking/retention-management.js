@@ -129,7 +129,7 @@
         inactivity_days:boundedDays(data.inactivity_days, 45),
         cooldown_days:boundedDays(data.cooldown_days, 90),
         message_template:typeof data.message_template === 'string' && data.message_template.length ? data.message_template : defaultTemplate,
-        clients, deliveries, audit
+        clients, deliveries, audit, personalHistoryComplete:Array.isArray(data.deliveries) && data.deliveries.length < 100
       };
     }
     function workspaceIsValid(data) {

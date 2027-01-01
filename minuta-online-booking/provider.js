@@ -19222,6 +19222,7 @@ async function ensureOrganizationFeature(sectionId) {
   const section = document.getElementById(sectionId);
   await controller.setOrganization(organization);
   if (!sessionIsCurrent(userId, generation) || revision !== organizationFeatureContextRevision) return null;
+  if(sectionId==='retentionPanel'&&controller.subscribePersonal)void loadProviderFeatureScript('retention-personal-data.js').then(()=>window.MinutaPersonalRetentionData?.connect(controller)).catch(()=>{});
   if (section) delete section.dataset.lazyOrganizationFeature;
   refreshSectionNavigation();
   return controller;
