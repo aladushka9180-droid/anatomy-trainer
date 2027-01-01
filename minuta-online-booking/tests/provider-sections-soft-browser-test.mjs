@@ -157,6 +157,11 @@ try {
   await native.route('**/*',route=>new URL(route.request().url()).origin === origin && route.request().method()==='GET' ? route.continue() : route.abort());
   await native.goto(`${origin}/native.html`,{waitUntil:'domcontentloaded'});
   await native.waitForFunction(()=>Boolean(window.__sectionsNative));
+  // The empty profile must finish reading its session before the fixture shows the dashboard.
+  await native.waitForFunction(()=>document.documentElement.classList.contains('provider-ready') &&
+    !document.querySelector('#authCard').hidden && document.querySelector('#dashboard').hidden);
+  assert.ok(await native.locator('#loginForm').isVisible(), 'Empty profile has reached sign-in');
+  assert.ok(await native.locator('#loginError').isHidden(), 'Session startup finished without an error');
   await native.evaluate(()=>window.__sectionsNative.show());
   await native.waitForFunction(()=>Boolean(window.MinutaSettingsSearch));
   await native.evaluate(()=>window.__sectionsNative.restore());
