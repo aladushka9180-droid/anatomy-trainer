@@ -331,13 +331,16 @@
     }
     return starts;
   }
+  function sameServiceRows(before,after){
+    return before.length===after.length&&before.every((row,i)=>row===after[i]);
+  }
   function services(){
     const dialog=by('newBookingServiceDialog'),list=by('newBookingServiceList'),search=by('newBookingServiceSearch');
     if(!dialog||!list||!search)return;
     const nav=document.createElement('div'),label=document.createElement('span');
     nav.className='bt-nav';nav.hidden=true;
     label.setAttribute('role','status');
-    let anchor=0;
+    let anchor=0,layout;
     const back=control('Назад',()=>draw(false,-1));
     const next=control('Далее',()=>draw(false,1));
     nav.append(back,label,next);list.after(nav);
@@ -366,19 +369,25 @@
     function draw(reset=false,step=0){
       position();
       const rows=[...list.querySelectorAll('[data-pick-new-booking-service]')];
-      for(const row of rows)row.removeAttribute('data-bt-away');
-      nav.hidden=true;
-      const active=dialog.open&&enabled()&&current;
-      serviceMarks(list,active?search.value:'');
-      if(!active)return;
       const visible=rows.filter(row=>!row.hidden);
-      nav.toggleAttribute('data-bt-empty',!visible.length);
-      back.hidden=next.hidden=!visible.length;
-      const heights=visible.map(row=>row.getBoundingClientRect().height);
-      // A single page can also use the space normally occupied by navigation.
-      nav.hidden=visible.length===1||heights.reduce((sum,h)=>sum+h,0)<=list.clientHeight-1;
-      const space=list.clientHeight-1,limit=servicePageSize(space);
-      const starts=servicePageStarts(heights,space,limit);
+      const active=dialog.open&&enabled()&&current;
+      // Use the partition already on screen for a turn. A new measurement
+      // between the two pages can otherwise skip or duplicate a wrapped row.
+      if(!active||!step||!layout||!sameServiceRows(layout.rows,visible)){
+        layout=null;
+        for(const row of rows)row.removeAttribute('data-bt-away');
+        nav.hidden=true;
+        serviceMarks(list,active?search.value:'');
+        if(!active)return;
+        nav.toggleAttribute('data-bt-empty',!visible.length);
+        back.hidden=next.hidden=!visible.length;
+        const heights=visible.map(row=>row.getBoundingClientRect().height);
+        nav.hidden=visible.length===1||heights.reduce((sum,h)=>sum+h,0)<=list.clientHeight-1;
+        const space=list.clientHeight-1,limit=servicePageSize(space);
+        layout={rows:visible,starts:servicePageStarts(heights,space,limit)};
+        step=0;
+      }
+      const {starts}=layout;
       const pages=starts.length;
       if(reset)anchor=Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'));
       const prior=starts.findLastIndex(i=>i<=anchor);

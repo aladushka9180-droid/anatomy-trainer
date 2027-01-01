@@ -230,3 +230,24 @@ test('series count has a line of its own and motion leaves grid geometry untouch
     assert.match(frames,/opacity/);assert.doesNotMatch(frames,/transform|height|margin|padding/);
   }
 });
+
+test('service paging keeps the measured partition until the viewport or search changes',()=>{
+  const body=read('booking-twelve.js');
+  const code=body.slice(body.indexOf('    function draw(reset=false,step=0){'),body.indexOf('    new MutationObserver(()=>draw(true))'));
+  const els=Array.from({length:10},(_,i)=>({i,hidden:false,away:false,
+    getBoundingClientRect:()=>({height:i===4?fifth:100}),getAttribute:()=>null,
+    removeAttribute(){this.away=false},toggleAttribute(_,v){this.away=v}
+  }));
+  let fifth=160;
+  const sandbox={dialog:{open:true},list:{clientHeight:521,querySelectorAll:()=>els},
+    label:{},nav:{toggleAttribute(){}},next:{},back:{},position(){},current:{},enabled:()=>true,search:{value:''},serviceMarks(){}};
+  const draw=vm.runInNewContext(['servicePageStarts','servicePageSize','sameServiceRows'].map(k=>extract('booking-twelve.js',k)).join('\n')+
+    '\nlet anchor=0,layout;\n'+code+'\ndraw',sandbox);
+  function ids(){return els.filter(r=>!r.hidden&&!r.away).map(r=>r.i)}
+  draw(true);assert.deepEqual(ids(),[0,1,2,3]);
+  fifth=100;draw(false,1);assert.deepEqual(ids(),[4,5,6,7]);
+  draw(false,1);assert.deepEqual(ids(),[8,9]);
+  draw(false,-1);assert.deepEqual(ids(),[4,5,6,7]);
+  draw();assert.deepEqual(ids(),[0,1,2,3,4]);
+  els[2].hidden=true;draw(false,1);assert.deepEqual(ids(),[0,1,3,4,5]);
+});
