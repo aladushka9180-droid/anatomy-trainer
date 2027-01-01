@@ -24,7 +24,10 @@ button:enabled:hover,button[aria-pressed=true],#recover { background:var(--cert-
 #fields button { min-height:36px; padding:0 4px; }
 #fields button[aria-pressed=true] { background:var(--cert-surface); box-shadow:0 1px 4px #50253410; font-weight:600; }
 .row { gap:10px; }
-select { flex:1; padding:0 9px; text-overflow:ellipsis; font-size:16px; }
+#font { flex:1; padding:0 10px; font-size:16px; font-weight:400; border:1px solid var(--cert-line); justify-content:space-between; }
+#font span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#font[data-calligraphic] { font-size:23px; }
+#font::after { content:''; flex:none; width:6px; height:6px; margin:0 2px 3px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
 .step { flex:none; padding:0 2px; }
 .step button { min-height:38px; padding:0 8px; }
 .step input { width:42px; border:none; text-align:center; min-height:34px; padding:0; }
