@@ -45,3 +45,17 @@ test('only the list scrolls by default in the client step, with accessible fallb
   assert.doesNotMatch(css,/overflow-y:hidden/);
   assert.doesNotMatch(read('booking-twelve.js'),/\.submit\(|fetch\(|localStorage|\.rpc\(/);
 });
+test('compact search uses native fields, hides only zero counts and restores both fields',()=>{
+  const js=read('booking-twelve.js'),css=read('booking-twelve.css');
+  assert.match(js,/lookup&&reduced&&!results\.dataset\.recent/);
+  assert.match(js,/button\.setAttribute\('aria-controls',input\.id\)/);
+  assert.match(js,/else delete form\.dataset\.btField/);
+  const apply=js.match(/badge\.toggleAttribute\('data-bt-zero'.*?\);/)[0];
+  for(const count of ['0',' 0 ','1','10','100','']){
+    let hidden;
+    vm.runInNewContext(apply,{badge:{textContent:count,toggleAttribute:(_,value)=>{hidden=value}}});
+    assert.equal(hidden,count.trim()==='0');
+  }
+  assert.match(css,/data-bt-field=name.*#newBookingPhone/);
+  assert.match(css,/data-bt-field=phone.*\.new-booking-name-field/);
+});

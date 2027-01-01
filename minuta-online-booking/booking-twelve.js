@@ -55,7 +55,29 @@
       if(wasRecent&&!recent.hidden)recent.focus({preventScroll:true});
       else get('ServiceOpen')?.focus({preventScroll:true});
     });
-    bar.append(title,done);
+    const modes=document.createElement('div');
+    modes.className='bt-search-modes';
+    modes.setAttribute('role','group');
+    modes.setAttribute('aria-label','Поиск клиента');
+    let selected=name;
+    const switches=[name,phone].map(input=>{
+      const button=control(input===name?'Имя':'Телефон',()=>{
+        if(input.disabled||!form.isConnected)return;
+        if(selected!==input){
+          clearTimeout(newBookingClientSuggestionTimer);
+          hideNewBookingClientSuggestions();
+        }
+        selected=input;
+        form.dataset.btField=input===name?'name':'phone';
+        input.focus({preventScroll:true});
+        refresh();
+      });
+      button.setAttribute('aria-controls',input.id);
+      button.addEventListener('mousedown',e=>e.preventDefault());
+      modes.append(button);
+      return button;
+    });
+    bar.append(title,modes,done);
     fields.prepend(bar);
     const finish=control('Готово',()=>{
       advanced.open=false;advanced.querySelector('summary').focus({preventScroll:true});
@@ -85,11 +107,20 @@
       const lookup=!get('ClientEntry').hidden&&!fields.hidden&&!advanced.open&&get('Error')?.hidden&&
         (show||editing&&(reduced||form.hasAttribute('data-bt-lookup')));
       form.toggleAttribute('data-bt-lookup',lookup);
+      if(typing)selected=active;
+      if(lookup&&reduced&&!results.dataset.recent){
+        form.dataset.btField=selected===phone?'phone':'name';
+        switches.forEach(button=>button.setAttribute('aria-pressed',String(button.getAttribute('aria-controls')===selected.id)));
+      }else delete form.dataset.btField;
       form.toggleAttribute('data-bt-extra',advanced.open&&!advanced.hidden&&get('Occurrences')?.value==='1'&&
         get('Error')?.hidden&&!form.querySelector('#newBookingDurationField:not([hidden]),#newBookingFlexibleEndField:not([hidden])'));
       const label=results.dataset.recent?'Недавние клиенты':show?'Найденные клиенты':'Клиент';
       if(title.textContent!==label)title.textContent=label;
-      if(last!==results.firstElementChild){last=results.firstElementChild;results.scrollTop=0}
+      if(last!==results.firstElementChild){
+        last=results.firstElementChild;results.scrollTop=0;
+        for(const badge of results.querySelectorAll('.client-framed-count'))
+          badge.toggleAttribute('data-bt-zero',badge.textContent.trim()==='0');
+      }
       const slot=get('Times')?.querySelector('[data-new-booking-time][aria-pressed=true]');
       const duration=Number(get('BlockDuration')?.value);
       const t=slot?.dataset.newBookingTime;
@@ -127,7 +158,7 @@
     },{...opts,capture:true});
     return {form,refresh,dispose(){
       events.abort();bar.remove();finish.remove();presets.remove();end.remove();
-      for(const key of ['btLookup','btExtra','bt'])delete form.dataset[key];
+      for(const key of ['btLookup','btField','btExtra','bt'])delete form.dataset[key];
     }};
   }
   function sync(){
