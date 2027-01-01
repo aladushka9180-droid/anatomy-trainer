@@ -90,7 +90,7 @@ async function fixture(width=390,{role='specialist',selected='organizationOvervi
   await page.addScriptTag({path:resolve(app,'organization-group-navigation.js')});
   return{page,check:()=>{assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);checks+=2;}};
 }
-async function open(page){await page.locator('[data-organization-group="sales"]').click();await page.locator('#organizationSectionNav [data-section-target="certificateDesignerPanel"]').click();await page.locator('#certificateDesignerPanel [data-canvas]').waitFor({state:'visible'});}
+async function open(page){await page.locator('[data-organization-group="sales"]').click();if(await page.locator('#organizationSectionNav').getAttribute('data-active-section-target')!=='certificateDesignerPanel')await page.locator('#organizationSectionNav [data-section-target="certificateDesignerPanel"]').click();await page.locator('#certificateDesignerPanel [data-canvas]').waitFor({state:'visible'});}
 try{
   for(const width of[390,760,1440]){
     const f=await fixture(width);try{
