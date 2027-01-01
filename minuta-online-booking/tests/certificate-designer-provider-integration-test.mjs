@@ -160,7 +160,8 @@ try{
       if(width<=600) await cert.locator('[data-phone-editor]').click();
       else await cert.locator('[data-layout-edit]').click();
       await studio.locator('#fields').waitFor({state:'visible', timeout:7000});
-      assert.equal(await cert.locator('dialog[open]').count(),0);
+      assert.equal(await cert.locator('dialog[open]').count(),width<=600?1:0);
+      if(width<=600)assert.equal(await studio.locator('#phone').isVisible(),true);
       assert.equal(await cert.locator('[data-marks] button').count(),3);
       assert.equal(await cert.locator('[data-download]').isDisabled(),true);
       for(const field of ['service','date','number'])assert.equal(await cert.locator('[data-'+field+']').inputValue(),'');
