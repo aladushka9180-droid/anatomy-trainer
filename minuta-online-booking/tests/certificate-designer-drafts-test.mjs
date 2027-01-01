@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {startServer,showOptions,chooseFont} from './certificate-designer-fixture-server.mjs';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.MINUTA_PLAYWRIGHT_MODULE||'playwright');
@@ -75,7 +75,10 @@ try{
   assert.equal(await linked.locator('[data-client]').inputValue(),'');assert.equal(await linked.locator('[data-sessions]').inputValue(),'3');checks++;await linked.close();
   // Resume keeps ownership of the form while loading a portable font; a reset invalidates its late result.
   const delayed=await context.newPage();delayed.on('pageerror',e=>errors.push(e.message));await delayed.goto(url+'/fixture.html?automatic&store='+store+'-delayed');await delayed.locator('[data-canvas]').waitFor({state:'visible'});
-  await delayed.evaluate(async body=>{await window.certificateFixture.repository.saveDraft('00000000-0000-4000-8000-000000000004',crypto.randomUUID(),body,null,crypto.randomUUID());const Original=FontFace;window.FontFace=class extends Original{load(){return new Promise(resolve=>{window.releaseDraftFont=async()=>resolve(await super.load())})}}},snapshot);
+  const legacy=structuredClone(snapshot);
+  legacy.form.font='History Pro 02';
+  legacy.template.font_files[legacy.form.font]='data:font/woff2;base64,'+readFileSync(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)).toString('base64');
+  await delayed.evaluate(async body=>{await window.certificateFixture.repository.saveDraft('00000000-0000-4000-8000-000000000004',crypto.randomUUID(),body,null,crypto.randomUUID());const Original=FontFace;window.FontFace=class extends Original{load(){return new Promise(resolve=>{window.releaseDraftFont=async()=>resolve(await super.load())})}}},legacy);
   await delayed.getByRole('tab',{name:'Черновики',exact:true}).click();await delayed.getByRole('button',{name:'Продолжить',exact:true}).click();await delayed.waitForFunction(()=>typeof window.releaseDraftFont==='function');
   assert.equal(await delayed.locator('[data-date]').isDisabled(),true);assert.equal(await delayed.locator('[data-save-draft]').isDisabled(),true);checks++;
   await delayed.evaluate(async()=>{await window.certificateFixture.controller.setOrganization(null);await window.certificateFixture.controller.setOrganization({id:'00000000-0000-4000-8000-000000000004'});window.messageBeforeLateFont=document.querySelector('[data-message]').textContent;await window.releaseDraftFont()});
