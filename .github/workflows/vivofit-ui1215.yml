@@ -1,0 +1,74 @@
+name: Pro booking form viewport and update
+on:
+  push:
+    branches: ['codex/vivofit-ui1215-qa-4fdb-a']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PIN: '4fdbde180c06e6b2907c7e25156f71de146d2856'
+      TREE: '13880c76f919eb93721c1dd1e5c6ff56960a260c'
+      MODE: 'local'
+      MINUTA_BASELINE_REF: '6a119bd3c412f544b13723edb61e4116b73a0822'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Pin product and QA inputs
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only "$PIN" HEAD | grep -vE '^\.github/(vivofit/|workflows/vivofit-ui1215\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          cp -r .github/vivofit "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --verify "$MINUTA_BASELINE_REF^{commit}")" = "$MINUTA_BASELINE_REF"
+          if [ "$MODE" = public ]; then
+            git fetch --no-tags 'https://github.com/aladushka9180-droid/anatomy-trainer.git' main:refs/remotes/origin/main
+            test "$(git rev-parse origin/main)" = "$PIN"
+          fi
+          node minuta-online-booking/client-url-redirect-test.mjs
+          node --test --test-concurrency=1 minuta-online-booking/tests/booking-twelve-test.mjs minuta-online-booking/tests/repeat-series-submit-test.mjs |tail -10
+          dest="$RUNNER_TEMP/qa/publish-4fdbde180"
+          mkdir "$dest"
+          cp "$RUNNER_TEMP/qa/published.py" "$dest/"
+          python "$dest/published.py" "$PIN" "$TREE" --prepare
+          if [ "$MODE" = public ]; then
+            python "$dest/published.py" "$PIN" "$TREE"
+          fi
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --check
+      - name: Install Chromium in the temporary runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.62.1 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Compare booking form in mobile viewports
+        run: |
+          export QA="$RUNNER_TEMP/qa/local-4fdbde180-workspace" NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          mkdir "$QA"
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --run
+      - name: Service worker update and offline checks
+        if: success() && true
+        run: |
+          test -f "$MINUTA_PLAYWRIGHT_MODULE"
+          node "$RUNNER_TEMP/qa/pwa.mjs" "$PWD" "$PIN" "$RUNNER_TEMP/qa/publish-4fdbde180" "$MODE"
+      - name: Save synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: vivofit-4fdbde180-local
+          retention-days: 2
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/qa/local-4fdbde180-*/*.png
+            ${{ runner.temp }}/qa/local-4fdbde180-*/result.json
+            ${{ runner.temp }}/qa/publish-4fdbde180/*PUBLIC.json
