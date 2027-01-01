@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 const source=readFileSync(new URL('../provider.js',import.meta.url),'utf8').replaceAll('\r\n','\n');
-const functions=['recentBookingContacts','bindNewBookingRecents','sessionIsCurrent','providerFourBookingIsCurrent','clientCompletedVisits',
+const functions=['recentBookingContacts','bindNewBookingRecents','sessionIsCurrent','providerFourBookingIsCurrent','clientCompletedVisits','lastVisitDay',
   'normalizePhone','newBookingClientPhoneLabel','isScheduleBlock','hideNewBookingClientSuggestions',
   'renderNewBookingClientSuggestions','selectNewBookingClient','escapeHtml'].map(name=>{
   const start=source.indexOf('\nfunction '+name+'(');

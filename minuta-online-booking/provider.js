@@ -2126,13 +2126,14 @@ function clientAvatarContent(phone, name) {
   return escapeHtml(String(name || 'Клиент').trim().slice(0, 1).toUpperCase() || 'К');
 }
 
-function clientFramedAvatarMarkup(phone, name, client = null, size = 76) {
-  const content = clientAvatarContent(phone, name);
-  const frames = window.PrimeTimeLoyaltyFrames;
-  if (!frames?.compact) return `<span class="client-list-avatar">${content}</span>`;
-  const normalizedPhone = normalizePhone(phone);
-  const record = client || buildClients().find(item => item.phone === normalizedPhone);
-  return frames.compact({ content, size, total:frames.count(record, bookingOutcome).total });
+function clientFramedAvatarMarkup(phone,name,client,size=76,total) {
+  const content=clientAvatarContent(phone,name),frames=window.PrimeTimeLoyaltyFrames;
+  if(!frames?.compact)return `<span class="client-list-avatar">${content}</span>`;
+  if(total==null){
+    const key=normalizePhone(phone);
+    total=frames.count(client||buildClients(false).find(c=>c.phone===key),bookingOutcome).total;
+  }
+  return frames.compact({content,size,total});
 }
 
 function clientAvatarEditorMarkup(phone, name, bookingId = '') {
@@ -11485,21 +11486,19 @@ function updateNewBookingHistoricalPayment({ resetAmount = false } = {}) {
 
 function refreshNewBookingCard() {
   $('#newBookingRecentClients')?.refreshAvailability?.();
-  if (!window.PrimeTimeNewBookingCard || !$('#newBookingForm')) return;
-  const service = selectedNewBookingService();
-  const duration = newBookingDurationMinutes();
-  const name = $('#newBookingName')?.value.trim() || '';
-  const phone = $('#newBookingPhone')?.value || '';
-  const selected = $('#newBookingClientFields')?.dataset.clientLookupState === 'found' && Boolean(name && phone);
-  const price = newBookingRepeatVisit
-    ? Math.max(0, Number($('#repeatVisitTotalPrice')?.value ?? newBookingRepeatVisit.total_price_rub) || 0)
-    : Number(service?.duration_minutes) === 1
-      ? newBookingMinuteRate(service) * duration
-      : Math.max(0, Number(service?.price_rub) || 0);
-  window.PrimeTimeNewBookingCard.render({mode:newBookingMode, selected, clientExists:selected && buildClients().some(client => client.phone === normalizePhone(phone)), name, phone,
-    avatar:selected ? clientFramedAvatarMarkup(phone, name, null, 88) : '',
-    duration, price:money(price), date:$('#newBookingDate')?.value || '', time:newBookingTime,
-    repeat:Boolean(newBookingRepeatVisit)});
+  const card=window.PrimeTimeNewBookingCard;
+  if(!card||!$('#newBookingForm'))return;
+  const service=selectedNewBookingService(),duration=newBookingDurationMinutes();
+  const name=$('#newBookingName')?.value.trim()||'',phone=$('#newBookingPhone')?.value||'';
+  const selected=$('#newBookingClientFields')?.dataset.clientLookupState==='found'&&!!(name&&phone);
+  const key=selected&&normalizePhone(phone),record=selected&&buildClients(false).find(c=>c.phone===key);
+  const visitCount=record?window.PrimeTimeLoyaltyFrames?.count(record,bookingOutcome).total:null;
+  const price=newBookingRepeatVisit
+    ?Math.max(0,Number($('#repeatVisitTotalPrice')?.value??newBookingRepeatVisit.total_price_rub)||0)
+    :Number(service?.duration_minutes)===1?newBookingMinuteRate(service)*duration:Math.max(0,Number(service?.price_rub)||0);
+  card.render({mode:newBookingMode,selected,clientExists:!!record,name,phone,visitCount,lastVisit:record&&lastVisitDay(record),
+    avatar:selected?clientFramedAvatarMarkup(phone,name,record,88,visitCount):'',
+    duration,price:money(price),date:$('#newBookingDate')?.value||'',time:newBookingTime,repeat:!!newBookingRepeatVisit});
 }
 
 function updateNewBookingSubmitCaption() {
@@ -11865,23 +11864,26 @@ function hideNewBookingClientSuggestions() {
   if (panel) panel.hidden = true;
 }
 
-function renderNewBookingClientSuggestions(query, clients = newBookingClientCandidates(query)) {
-  const panel = $('#newBookingClientSuggestions');
-  if (!panel) return;
-  if (panel.dataset.recent) hideNewBookingClientSuggestions();
-  newBookingClientSuggestionMap = new Map(clients.map((client, index) => [String(index), client]));
-  if (!clients.length) { panel.hidden = true; panel.innerHTML = ''; return; }
+function lastVisitDay(record,today=businessTodayIso()) {
+  return clientCompletedVisits(record).filter(b=>!bookingOutcome(b)._sync_pending&&!b.automatic_break&&(!b.performer_id||b.performer_id===currentUser.id))
+    .map(b=>b.booking_date).filter(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&d<=today).sort().at(-1);
+}
+
+function renderNewBookingClientSuggestions(query, clients=newBookingClientCandidates(query)) {
+  const panel=$('#newBookingClientSuggestions');
+  if(!panel) return;
+  if(panel.dataset.recent) hideNewBookingClientSuggestions();
+  newBookingClientSuggestionMap=new Map(clients.map((c,i)=>[String(i),c]));
+  if(!clients.length){panel.hidden=true;panel.innerHTML='';return;}
   const records=clients.some(c=>c.select)?buildClients(false):[],today=records.length&&businessTodayIso();
-  panel.innerHTML = clients.map((client, index) => {
-    const record=client.select&&records.find(c=>c.phone===client.phone);
-    const last=record&&clientCompletedVisits(record).filter(b=>!bookingOutcome(b)._sync_pending&&!b.automatic_break&&(!b.performer_id||b.performer_id===currentUser.id))
-      .map(b=>b.booking_date).filter(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&d<=today).sort().at(-1);
-    const label = client.select
-      ? `<span style="display:grid;gap:3px"><strong${last?` data-last-visit="${last}"`:''} style="font-size:14px">${escapeHtml(client.name)}</strong><small style="font-size:12px">${escapeHtml(client.displayPhone)}</small></span>`
-      : `<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span>`;
-    return `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name,record)}${label}<span aria-hidden="true">Выбрать</span></button>`;
+  panel.innerHTML=clients.map((c,i)=>{
+    const record=c.select&&records.find(item=>item.phone===c.phone);
+    const last=record&&lastVisitDay(record,today);
+    const style=s=>c.select?` style="${s}"`:'';
+    const label=`<span${style('display:grid;gap:3px')}><strong${last?` data-last-visit="${last}"`:''}${style('font-size:14px')}>${escapeHtml(c.name)}</strong><small${style('font-size:12px')}>${escapeHtml(c.displayPhone)}</small></span>`;
+    return `<button type="button" role="option" data-new-booking-client="${i}">${clientFramedAvatarMarkup(c.phone,c.name,record)}${label}<span aria-hidden="true">Выбрать</span></button>`;
   }).join('');
-  panel.hidden = false;
+  panel.hidden=false;
 }
 
 function scheduleNewBookingClientSuggestions(query) {
