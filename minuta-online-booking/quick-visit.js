@@ -21,9 +21,11 @@
     const page = chosen ? Math.floor(groups[index].indexOf(buttons.get(chosen))/size) : 0;
     return {groups,index,page};
   }
-  function caption(meta,time) {
+  function caption(meta,time,summary='') {
     const price = meta.match(/^\d+ мин · (.+)$/u)?.[1];
-    return price && time ? time+' · '+price : '';
+    const match=summary.match(/ · (\d\d:\d\d)–(\d\d:\d\d)( \(\+1 день\))?$/u);
+    const interval=match&&match[1]===time?match[0].slice(3):time;
+    return price && time ? interval+' · '+price : '';
   }
   function swipe(dx,dy) {
     return Math.abs(dx)>44 && Math.abs(dx)>1.6*Math.abs(dy) ? Math.sign(-dx) : 0;
@@ -188,7 +190,8 @@
         if(data)view=build(data);
       }
       const total=view&&!submit.disabled&&submit.textContent.trim()==='Создать запись' &&
-        caption(find('ServiceMeta')?.textContent||'',newBookingTime);
+        caption(find('ServiceMeta')?.textContent||'',newBookingTime,
+          form.hasAttribute('data-bt')?find('SelectionSummary')?.querySelector('span')?.textContent:'');
       if(total)submit.dataset.qvTotal=total;
       else delete submit.dataset.qvTotal;
       if(focusTime&&document.activeElement===document.body&&focusTime===newBookingTime){

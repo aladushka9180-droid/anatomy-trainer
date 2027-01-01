@@ -63,6 +63,21 @@
   }
   const retired=new WeakSet();
   let current;
+  function initials(text){
+    return Array.from(text.trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]||'').join('').toLocaleUpperCase('ru')).slice(0,2).join('')||'К';
+  }
+  function showInitials(avatar){
+    const row=avatar.closest('[data-new-booking-client]');
+    const label=row?.querySelector(':scope > span > strong');
+    if(label&&!avatar.querySelector('img')&&!avatar.childElementCount){
+      const value=initials(label.textContent);
+      if(avatar.textContent!==value)avatar.textContent=value;
+    }
+  }
+  function durationAllowed(select,value){
+    return !!select&&!select.matches(':disabled')&&
+      [...select.options].some(o=>o.value===value&&!o.matches(':disabled')&&!o.hidden);
+  }
   function mount(form){
     const get=id=>form.querySelector('#newBooking'+id);
     const fields=get('ClientFields'),results=get('ClientSuggestions'),recent=get('RecentClients');
@@ -132,7 +147,29 @@
     get('BlockFields')?.append(presets);
     const end=document.createElement('output');
     end.className='bt-end';
-    get('BlockDurationField')?.append(end);
+    const durationField=get('BlockDurationField'),select=get('BlockDuration');
+    durationField?.append(end);
+    const shortcuts=document.createElement('div');
+    shortcuts.className='bt-durations';shortcuts.hidden=true;
+    shortcuts.setAttribute('role','group');shortcuts.setAttribute('aria-label','Быстрая длительность');
+    for(const value of ['15','30','60','90']){
+      const button=control(value+' мин',()=>{
+        if(!form.isConnected||form!==current?.form||sheet.hidden||newBookingMode!=='block'||
+          shortcuts.hidden||durationField.hidden||select!==get('BlockDuration')||
+          !durationAllowed(select,value)||select.value===value)return;
+        select.value=value;
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+      button.dataset.minutes=value;
+      shortcuts.append(button);
+    }
+
+    const brokenPhoto=img=>{
+      if(!img.matches('.client-framed-photo img,.client-list-avatar img')||!results.contains(img))return;
+      const avatar=img.parentElement;
+      img.remove();showInitials(avatar);
+    };
+    results.addEventListener('error',e=>brokenPhoto(e.target),{...opts,capture:true});
     let last,scrollTimer;
     const clearScroll=()=>{
       clearTimeout(scrollTimer);
@@ -179,10 +216,24 @@
         last=results.firstElementChild;results.scrollTop=0;
         clearScroll();
         if(show&&!results.dataset.recent)highlight(results,selected.value);
+        for(const avatar of results.querySelectorAll('.client-framed-photo,.client-list-avatar')){
+          const img=avatar.querySelector('img');
+          if(img?.complete&&!img.naturalWidth)brokenPhoto(img);
+          else if(!img)showInitials(avatar);
+        }
         for(const badge of results.querySelectorAll('.client-framed-count'))
           badge.toggleAttribute('data-bt-zero',badge.textContent.trim()==='0');
       }
       const slot=get('Times')?.querySelector('[data-new-booking-time][aria-pressed=true]');
+      const hide=newBookingMode!=='block'||!select||!durationField||durationField.hidden||advanced.open||!form.hasAttribute('data-quick-visit');
+      if(!hide&&durationField.nextElementSibling!==shortcuts)durationField.after(shortcuts);
+      if(shortcuts.hidden!==hide)shortcuts.hidden=hide;
+      if(!hide)for(const button of shortcuts.children){
+        const value=button.dataset.minutes;
+        const disabled=!durationAllowed(select,value);
+        if(button.disabled!==disabled)button.disabled=disabled;
+        button.setAttribute('aria-pressed',String(select.value===value));
+      }
       const duration=Number(get('BlockDuration')?.value);
       const t=slot?.dataset.newBookingTime;
       const text=newBookingMode==='block'&&t&&duration?'До '+timeFromMinutes((minutesFromTime(t)+duration)%1440):'';
@@ -223,7 +274,7 @@
       form.removeAttribute('data-bt-lookup');
     },{...opts,capture:true});
     return {form,refresh,dispose(){
-      events.abort();clearScroll();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();end.remove();
+      events.abort();clearScroll();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();shortcuts.remove();end.remove();
       for(const key of ['btLookup','btField','btExtra','btSeries','bt'])delete form.dataset[key];
     }};
   }
@@ -348,7 +399,7 @@
   }
   services();
   new MutationObserver(sync).observe(sheet,{childList:true,subtree:true,attributes:true,
-    attributeFilter:['hidden','open','data-recent','data-guest-expected','data-guest-context-invalid','data-offline-saving','data-creation-uncertain']});
+    attributeFilter:['hidden','open','data-quick-visit','data-recent','data-guest-expected','data-guest-context-invalid','data-offline-saving','data-creation-uncertain']});
   for(const event of ['focusin','focusout','change','input'])sheet.addEventListener(event,()=>queueMicrotask(sync));
   for(const event of ['resize','scroll'])viewport?.addEventListener(event,sync);
   for(const event of ['load','online','offline'])window.addEventListener(event,sync);

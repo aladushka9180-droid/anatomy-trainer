@@ -97,7 +97,7 @@
       const plan=this.plan(),dates=plan.map(v=>v.date).sort();
       this.$('#seriesSummary').hidden=context.count<=1 || this.$('#newBookingRecurrence').hidden;
       this.$('#seriesSummaryText').textContent=plan.length&&this.form.hasAttribute("data-bt")?
-        visits(plan.length)+" · "+compactRange(dates[0],dates.at(-1)):
+        visits(plan.length)+"\n"+compactRange(dates[0],dates.at(-1)):
         plan.length?`Всего ${visits(plan.length)} · ${label(dates[0])} — ${label(dates.at(-1))}`:'Выберите дату и время первого визита';
       this.$('#seriesShowDates').disabled=!plan.length || Boolean(this.form.dataset.seriesSubmitting);
       this.paintStatus();
