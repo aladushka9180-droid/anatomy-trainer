@@ -169,12 +169,20 @@ try {
         document.body.dataset.providerTextScale=scale;
         const shell=document.querySelector('.organization-group-navigation');
         const buttons=[...shell.querySelectorAll('.organization-section-groups button:not([hidden])')];
+        const nav=shell.querySelector('#organizationSectionNav');
+        const tabs=[...nav.querySelectorAll('button')].filter(tab=>tab.checkVisibility());
         return {rows:new Set(buttons.map(b=>b.offsetTop)).size,height:shell.offsetHeight,
+          salesRows:new Set(tabs.map(b=>b.offsetTop)).size,
+          salesFit:tabs.length===5&&nav.scrollWidth<=nav.clientWidth+1&&tabs.every(b=>
+            b.offsetHeight>=44&&b.scrollWidth<=b.clientWidth+1&&b.scrollHeight<=b.clientHeight+1),
           fits:buttons.every(b=>b.offsetHeight>=44&&b.scrollWidth<=b.clientWidth+1),
           pageFits:document.documentElement.scrollWidth<=innerWidth+1};
       },scale);
       const rows=width<380||(scale==='large'&&width<420)?2:1;
-      assert.ok(metrics.rows===rows&&metrics.fits&&metrics.pageFits&&metrics.height<=(rows===1?106:152),
+      // Only a second visible row of sales tabs adds one 44px target and its 2px gap.
+      const maxHeight=(rows===1?106:152)+(metrics.salesRows===2?46:0);
+      assert.ok([1,2].includes(metrics.salesRows)&&metrics.salesFit&&metrics.rows===rows&&
+        metrics.fits&&metrics.pageFits&&metrics.height<=maxHeight,
         JSON.stringify({width,scale,metrics}));
     }
   } finally {await compact.page.close();}
