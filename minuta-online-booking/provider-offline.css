@@ -12,3 +12,5 @@
 .provider-local-copy button {min-height:44px;color:inherit;background:transparent;font:inherit}
 
 [data-local-section]>:not(.panel-head,[data-local-note]),[data-local-section] .panel-count{display:none!important}
+#analyticsView:not([data-report-tab="overview"]) [data-local-finance]{display:none!important}
+#analyticsView [data-local-finance] .finance-center__hero{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}

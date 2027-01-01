@@ -219,6 +219,8 @@ const OPTIONAL_ASSETS = [
   './loyalty-program-v166.js?v=1210',
   './provider-schedule-desktop-reference.css?v=1210',
   './settings-nav-scroll.js?v=1210',
+  './help/help-data.js?v=1210',
+  './contextual-help.js?v=1210',
   './settings-smart-search.js?v=1210',
   './provider-theme-noir-safari.css?v=811',
   './index.html',

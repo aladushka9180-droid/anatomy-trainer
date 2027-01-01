@@ -58,7 +58,7 @@ try {
       serviceWorkers:'allow',locale:'ru-RU',timezoneId:'Europe/Samara'});
     await p.context().route('**/*',route=>new URL(route.request().url()).origin===f.origin?route.continue():route.abort());
     p.setDefaultTimeout(12000);
-    p.on('requestfailed',req=>{if(offline && ['script','stylesheet'].includes(req.resourceType()))console.log('missing',new URL(req.url()).pathname.split('/').pop(),req.failure()?.errorText);});
+    p.on('requestfailed',req=>{if(offline && ['script','stylesheet'].includes(req.resourceType()))errors.push('missing '+new URL(req.url()).pathname.split('/').pop());});
     p.on('pageerror',error=>errors.push(error.message));
     // Acknowledge only the local fixture's subscriptions. Never connect to a real channel.
     await p.context().routeWebSocket('**/*',ws=>{
@@ -183,6 +183,9 @@ try {
         const text=await pane.innerText();
         console.log(width,v,text.slice(0,82).replaceAll('\n',' '));
         try {
+        if(v==='notifications')assert.doesNotMatch(text,/Загружаем события/);
+        if(v==='settings')assert.ok(await pane.locator('.settings-smart-search:visible').count(),'settings search');
+        if(v==='analytics')assert.equal(await pane.locator('[data-local-finance] .finance-center__metric:visible').count(),2);
         if(v==='organization')for(const group of ['finance','sales'])assert.ok(await pane.locator('[data-organization-group="'+group+'"]:visible').count(),group);
         if(visible[v])assert.ok(await pane.locator(visible[v]).count(),v+' lost its native controls');
         if(v==='organization') assert.match(text,/Учебный кабинет/);

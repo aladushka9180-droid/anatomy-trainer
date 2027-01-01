@@ -39,7 +39,32 @@
       }
     };
   }
+  function summary(){
+    const panel=$('#analyticsView');
+    panel?.querySelector('[data-local-finance]')?.remove();
+    if(!panel || !local()?.offline() || reportDataSource==='demo' || panel.dataset.reportLoadState==='ready')return;
+    const rows=local().panelData('analytics');
+    if(!rows?.length)return;
+    const section=document.createElement('section');
+    section.dataset.localFinance='';
+    section.className='finance-center';
+    const period=document.createElement('small');
+    period.textContent=rows[0][0];
+    const hero=document.createElement('div');
+    hero.className='finance-center__hero';
+    for(const [label,value] of rows.slice(1)){
+      const metric=document.createElement('div');
+      metric.className='finance-center__metric';
+      const title=document.createElement('span'),amount=document.createElement('strong');
+      title.className='finance-center__metric-name';
+      title.textContent=label;amount.textContent=value;
+      metric.append(title,amount);hero.append(metric);
+    }
+    section.append(period,hero);
+    panel.querySelector('.report-view-tabs')?.after(section);
+  }
   function clearSections(){
+    document.querySelector('[data-local-finance]')?.remove();
     document.querySelectorAll('[data-local-section]').forEach(panel=>{
       panel.querySelector('[data-local-note]')?.remove();
       delete panel.dataset.localSection;
@@ -78,6 +103,7 @@
         clearSections();
         messageCopy?.destroy();messageCopy=null;
         if (view==='messages')void loadProviderMessagesCenter();
+        if (view==='notifications')void loadImportantNotificationEvents({force:true});
         if (view==='feedback-inbox')void feedbackInboxController.load({force:true});
         if (view==='waitlist')void loadWaitlist();
         if (view==='portfolio')void synchronizePortfolio({force:true});
@@ -85,6 +111,7 @@
       return;
     }
     if(!s)clearSections();
+    if(view==='analytics')summary();
     if(view==='organization'){
       if(!s){
         $('#organizationLoading').hidden=true;
@@ -193,5 +220,5 @@
     if(type==='client')clientDialog?.close();else closeBookingSheet();
     notify('Сохранено на устройстве. Отправим при подключении.');
   },true);
-  global.MinutaOfflineViews={show,reset,sources,service,clientButton,schedule};
+  global.MinutaOfflineViews={show,summary,reset,sources,service,clientButton,schedule};
 })(window);
