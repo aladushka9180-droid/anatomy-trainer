@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createHash,randomUUID} from 'node:crypto';
+import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+process.env.NATIVE_CAPTURE_TEAM_ENABLED='0';
+const root=resolve(process.env.CERT_APP||fileURLToPath(new URL('../minuta-online-booking/',import.meta.url)));
+const {serveNativeCaptureFixture,date}=await import(pathToFileURL(resolve(root,'help/tools/native-capture-fixture.mjs')));
+const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
+const launch=()=>chromium.launch({headless:true,args:[
+ '--disable-background-networking','--disable-component-update','--disable-sync','--disable-quic',
+ '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+ '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=<-loopback>;127.0.0.1'
+]});
+const live=false;
+const rev=process.env.PIN;
+const git=(...args)=>execFileSync('git',args,{cwd:root,maxBuffer:16000000,windowsHide:true});
+const sha=git('rev-parse',rev).toString().trim();
+assert.match(sha,/^[a-f0-9]{40}$/);
+const target=live?'live':'combined';
+const output=process.env.QA+'/';
+mkdirSync(output,{recursive:true});
+const fixture=await serveNativeCaptureFixture();
+assert.match(fixture.origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+const base=fixture.origin+'/minuta-online-booking/';
+const mock=base+'__isolated_api__';
+const browser=await launch();
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const files={},cache=new Map(),errors=[],results=[];
+const critical=['provider.html','provider.js','certificate-designer.js','certificate-designer.css','certificate-renderer.js','certificate-studio.js','certificate-studio.css'];
+const artifact=name=>git('show',sha+':minuta-online-booking/'+name);
+const service={id:randomUUID(),name:'Тестовый массаж',duration_minutes:60};
+const id=randomUUID();
+const layout={procedure:{x:.496,y:.675,width:.80,size:35/1532,italic:false},date:{x:.212,y:.757,width:.266,size:35/1532,italic:false},number:{x:.782,y:.757,width:.266,size:35/1532,italic:false}};
+try {
+ for(const width of (process.env.CERT_WIDTHS||'390,1440,760,320').split(',').map(Number)){
+  const page=await browser.newPage({viewport:{width,height:width===390?844:width===320?640:width===430?932:width===760?930:900},deviceScaleFactor:1,locale:'ru-RU',timezoneId:'Europe/Samara',hasTouch:width<=430,isMobile:width<=430,serviceWorkers:'block',reducedMotion:'reduce'});
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
+  page.on('pageerror',e=>errors.push(e.message.slice(0,150)));
+  const image_data=await page.evaluate(width=>{let c=document.createElement('canvas');c.width=width===760?1080:1532;c.height=width===760?1532:1080;let ctx=c.getContext('2d');ctx.fillStyle='#fff9f5';ctx.fillRect(0,0,c.width,c.height);ctx.strokeStyle='#c19b76';ctx.lineWidth=2;ctx.strokeRect(26,26,c.width-52,c.height-52);ctx.fillStyle='#edd8ca';ctx.beginPath();ctx.arc(c.width,0,330,0,2*Math.PI);ctx.fill();ctx.fillStyle='#633';ctx.font='52px Georgia';ctx.textAlign='center';ctx.fillText('Подарочный сертификат',c.width/2,c.height*.33);return c.toDataURL('image/jpeg')},width);
+  let draft={id:randomUUID(),revision:1,updated_at:new Date().toISOString()},record=null,noNumber=false;
+  const rows=['Массаж спины','Общий массаж задней поверхности (1 час / 5 сеансов)','Массаж шеи'].map((procedure,i)=>({id:randomUUID(),number:String(36-i),procedure,issued_on:date,expires_on:[date,'2028-01-01','2026-01-01'][i],remind_days:5,template_id:id,layout,font_family:'Times New Roman',content_mode:'custom',text:procedure}));
+  const template={id,name:'Подарочный сертификат · Массаж',layout,image_data,font_files:{}};
+  const mockCalls=[],refused=[];
+  function certificate(name,p){
+    const org={organization_id:p.p_organization};assert.ok(org.organization_id);mockCalls.push(name);
+    switch(name){
+      case 'record_minuta_certificate_issue': record={...p.p_record,id:randomUUID()};rows.unshift(record);return {...org,record};case 'get_minuta_certificate_clients':return {...org,clients:[]};case 'get_minuta_certificate_design_workspace':return {...org,current_role:'owner',today:date,next_number:noNumber?'':'37',templates:[{id,name:template.name}],services:[service]};
+      case 'get_minuta_certificate_design':assert.equal(p.p_template,id);return {...org,template};
+      case 'get_minuta_certificate_issue_history':return {...org,today:date,records:rows.filter(v=>!p.p_query||v.number.includes(p.p_query)).filter(v=>!p.p_status||p.p_status==='all'||v.expires_on===date),expiring_count:1,next_cursor:null};
+      case 'get_minuta_certificate_drafts':return {...org,drafts:Array.from({length:30},(_,i)=>({id:randomUUID(),revision:1,updated_at:new Date(Date.now()-60000*i).toISOString(),content_mode:'custom',text:i===0?'Анна':'Массаж спины '+i,template_name:template.name})),next_cursor:null};
+      case 'get_minuta_certificate_draft':assert.equal(p.p_id,draft.id);return {...org,...draft};
+      default:throw Error('unexpected certificate RPC '+name);
+    }
+  }
+  // Handle the fixture heartbeat in memory. No connection to any real server.
+  await page.context().routeWebSocket('**/*',ws=>ws.onMessage(bytes=>{
+    const msg=JSON.parse(bytes.toString()), tuple=Array.isArray(msg);
+    const event=tuple?msg[3]:msg.event;
+    if(event==='access_token')return;
+    if(!['phx_join','phx_leave','heartbeat'].includes(event)){errors.push('unexpected ws event');ws.close();return;}
+    const join=tuple?msg[4]:msg.payload;
+    const payload={status:'ok',response:event==='phx_join'?{postgres_changes:(join?.config?.postgres_changes||[]).map((item,i)=>({...item,id:i+1}))}:{}};
+    ws.send(JSON.stringify(tuple?[msg[0],msg[1],msg[2],'phx_reply',payload]:{ref:msg.ref,topic:msg.topic,event:'phx_reply',payload}));
+  }));
+  await page.context().route('**/*',async r=>{
+    const req=r.request(),u=new URL(req.url());
+    try {
+      if(u.href.startsWith(mock+'/')){
+        const path=u.pathname.slice(new URL(mock).pathname.length);
+        assert.match(path,/^\/(auth|rest|functions)\/v1\//);
+        const name=path.split('/').pop();
+        if(path==='/rest/v1/rpc/list_minuta_provider_days_v192')return await r.fulfill({json:[]});
+        if(path.startsWith('/rest/v1/rpc/')&&name.includes('certificate'))return await r.fulfill({json:certificate(name,req.postDataJSON())});
+        if(path==='/rest/v1/rpc/list_minuta_provider_conversations_v162'){
+          assert.equal(req.method(),'POST');assert.equal(u.search,'');
+          const a=req.postDataJSON();
+          assert.ok(Object.keys(a).sort().join('/')==='p_before_activity/p_before_id/p_limit/p_organization/p_query'&&
+            a.p_organization==='33333333-3333-4333-8333-333333333333'&&a.p_limit===50&&a.p_before_activity===null&&a.p_before_id===null&&a.p_query==='','unexpected conversation list arguments');
+          assert(!mockCalls.includes(name));mockCalls.push(name);
+          return r.fulfill({json:{items:[]}});
+        }
+        if(path==='/auth/v1/user'&&req.method()==='PUT'){
+          const body=req.postDataJSON();
+          const isDisplay=Object.keys(body?.data||{}).join(',')==='provider_display_preferences';
+          refused.push(isDisplay?'display':'other');
+          assert.ok(isDisplay,'unrecognized account change');
+          return r.fulfill({status:405,json:{error:'writes_forbidden'}});
+        }
+        const response=await r.fetch({url:fixture.origin+path+u.search,maxRedirects:0});
+        return await r.fulfill({response});
+      }
+      assert.ok(u.href.startsWith(base),'Unexpected origin or path '+u.origin+u.pathname);
+      assert.equal(req.method(),'GET');
+      const name=u.pathname.slice(new URL(base).pathname.length);
+      if(name==='config.js'){
+        const response=await r.fetch({url:fixture.origin+'/minuta-online-booking/config.js',maxRedirects:0});
+        const config=await response.text();assert.ok(config.includes('supabaseUrl:location.origin'));
+        return await r.fulfill({body:config.replace('supabaseUrl:location.origin','supabaseUrl:'+JSON.stringify(mock)),contentType:'application/javascript'});
+      }
+      assert.match(name,/^[a-zA-Z0-9_./-]+\.(?:html|css|js|json|svg|webmanifest|png|webp|jpg|jpeg|ico|woff2?|ttf)$/);
+      assert.ok(!name.includes('..'));
+      const key=name+u.search;
+      if(!cache.has(key)){
+        const response=await r.fetch({maxRedirects:0,timeout:45000});
+        assert.equal(response.status(),200,key);
+        const body=await response.body();
+        if(critical.includes(name)){
+          const canonical = live ? body : Buffer.from(body.toString('utf8').replace(/\r\n/g,'\n'));
+          assert.equal(hash(body),hash(artifact(name)),key);console.log(key);
+          files[name]={key,hash:hash(body)};
+        }
+        cache.set(key,{body,contentType:response.headers()['content-type']});
+      }
+      return await r.fulfill(cache.get(key));
+    }catch(e){errors.push(e.message.slice(0,170));await r.abort().catch(()=>{});}
+  });
+  const panel=page.locator('#certificateDesignerPanel');
+  const field=s=>panel.locator('[data-'+s+']');
+  const choose=async (key,value)=>{
+    const index=await field(key).evaluate((select,v)=>[...select.options].findIndex(o=>o.value===v),value);
+    assert.ok(index>=0);
+    await panel.locator('[data-'+key+'] + .pro-select-trigger').click();
+    await page.locator('.pro-select-dialog[open] [data-option-index="'+index+'"]').click();
+  };
+  const snap=async label=>{await page.screenshot({path:output+label+'-'+width+'.png'});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));};
+  try{
+    await page.goto(base+'provider.html?section=bookings',{waitUntil:'domcontentloaded'});
+    await page.fill('#loginEmail',fixture.credentials.email);await page.fill('#loginPassword',fixture.credentials.password);
+    await page.click('#loginForm button[type=submit]');
+    await page.waitForFunction(()=>typeof allBookings!=='undefined'&&allBookings.length&&providerSessionTrust==='verified'&&!synchronizationPromise);
+    if(width<=760)await page.locator('[data-provider-view=more]:visible').first().click();
+    await page.locator('button[data-provider-view=organization]:visible').first().click();
+    await page.locator('[data-organization-group=sales]:visible').first().click();
+    if(await page.locator('#organizationSectionNav').getAttribute('data-active-section-target')!=='certificateDesignerPanel') await page.locator('#organizationSectionNav [data-section-target=certificateDesignerPanel]').click();
+    await field('canvas').waitFor();
+    const shot=async n=>{await page.waitForTimeout(380);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),n);await page.screenshot({path:output+n+'-'+width+'.png'});console.log(width,n,await page.evaluate(()=>[document.documentElement.scrollWidth,scrollY]))};
+    const click=async l=>width<=430?l.tap():l.click();
+    const tab=async t=>click(panel.locator('[data-tab='+t+']'));
+    const center=async l=>l.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    await page.evaluate(()=>document.fonts.ready);
+    const top=()=>page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));
+    const studio=panel.locator('[data-certificate-studio]');
+    await studio.waitFor({state:'attached'});await field('phone-editor').waitFor({state:'attached'});
+    await top();await shot('start');
+    await click(field('pick'));await shot('templates');await click(field('close-choice'));
+    await click(field('mode=custom'));await field('custom-text').fill('Расслабляющий массаж для Анны · 5 сеансов по 60 минут');
+    await field('date').fill(date);await field('number').fill('37');await field('number').blur();await top();await shot('text');
+    if(width<=600){
+      await click(field('phone-editor'));await shot('studio');
+      const paper=studio.locator('#paper button').first();await click(paper);
+      await studio.locator('#procedure').fill('Массаж спины');
+      await page.setViewportSize({width,height:412});await shot('keyboard');
+      await click(studio.locator('#accept'));
+      await page.setViewportSize({width,height:width===320?640:844});
+      await click(studio.locator('#finish'));
+    }else{
+      await click(field('layout-edit'));await click(field('marks').locator('button').first());
+      await field('inline-value').fill('Массаж спины');await shot('studio');await field('inline-value').press('Enter');
+      await click(field('layout-edit'));
+    }
+    assert.equal(await field('custom-text').inputValue(),'Массаж спины');
+    await center(field('options'));await click(field('options').locator('summary').first());
+    await center(field('options'));await shot('settings');
+    await center(field('options').locator('summary').first());await click(field('options').locator('summary').first());
+    await top();await click(field('mode=catalog'));await choose('service',service.id);await click(field('step="1"'));await top();await shot('create');
+    await click(field('issue'));await field('approval').waitFor();await shot('approval');
+    assert.equal(record,null);await click(field('edit-issue'));assert.equal(record,null);
+    await click(field('issue'));await click(field('confirm-issue'));await field('record-summary').waitFor();
+    assert.equal(record.number,'37');await top();await shot('issued');
+    assert.match(await field('message').textContent(),/№ 37 сохранён в истории/);
+    assert.equal(await panel.locator('[data-message][data-record-notice]').count(),1);
+    await tab('history');assert.equal(await field('message').textContent(),'');await top();await shot('history');
+    await field('search').fill('36');await page.waitForTimeout(500);
+    await click(field('history').locator('article strong').first());
+    await field('record-summary').waitFor();await top();await shot('record');
+    assert.match(await field('message').textContent(),/Просмотр выданного сертификата № 36/);
+    assert.equal(await panel.locator('[data-message][data-record-notice]').count(),1);
+    assert.equal(await field('tab=history').getAttribute('aria-selected'),'true');
+    await tab('drafts');assert.equal(await field('message').textContent(),'');await shot('drafts');await field('draft-search').fill('Анна');
+    assert.equal(await field('drafts').locator('article:visible').count(),1);
+    await click(field('draft-sort'));await field('draft-search').fill('');
+    assert.equal(await field('drafts').locator('article:visible').count(),7);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    assert.equal(await panel.locator('[data-message][data-record-notice]').count(),0);
+    assert.equal(await field('message').textContent(),'');
+    assert.equal(mockCalls.filter(n=>n==='record_minuta_certificate_issue').length,1);
+    assert.equal(mockCalls.filter(n=>n==='list_minuta_provider_conversations_v162').length,1);
+    assert.ok(refused.length<=1);
+    results.push({width,notice:'both cleared',history:true,drafts:true,refused});
+    console.log('FLOW PASS',width)
+
+
+  }catch(e){await page.screenshot({path:output+'fail-'+width+'.png'}).catch(()=>{});console.log(errors.slice(-3),e.message.slice(0,750));process.exitCode=1}finally{await page.close();assert(page.isClosed())}
+ }
+ console.log(output,errors.slice(0,3));assert.deepEqual(errors,[]);for(const n of critical)assert.ok(files[n],n)
+}finally{
+ try{await browser.close();assert(!browser.isConnected())}
+ finally{await new Promise((ok,no)=>fixture.server.close(e=>e?no(e):ok()));assert.equal(fixture.server.listening,false)}
+ writeFileSync(output+'result.json',JSON.stringify({sha,files,results,errors,closed:true,mutations:fixture.mutations.length}));
+}
+assert.deepEqual(results.map(r=>r.width),[390,1440,760,320]);
+if(fixture.mutations.length) console.log('Blocked categories',fixture.mutations.map(n=>['list_minuta_provider_conversations_v162','list_minuta_support_conversations_v1','list_minuta_journal_app_developers_v234','/auth/v1/user','/functions/v1/notification-dispatcher'].indexOf(n)));
+assert.equal(fixture.mutations.length,0);
