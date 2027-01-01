@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {startServer,showOptions} from './certificate-designer-fixture-server.mjs';
+import {startServer,showOptions,chooseFont} from './certificate-designer-fixture-server.mjs';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.MINUTA_PLAYWRIGHT_MODULE||'playwright');
 const {server,url}=await startServer(),browser=await chromium.launch({headless:true}),context=await browser.newContext({acceptDownloads:true});
 const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -20,7 +20,7 @@ try{
   await page.reload();await page.getByRole('tab',{name:'Черновики',exact:true}).click();await page.getByRole('button',{name:'Продолжить',exact:true}).click();
   assert.equal(await page.locator('[data-content-mode]').inputValue(),'custom');assert.equal(await page.locator('[data-custom-text]').inputValue(),'');assert.equal(await page.locator('[data-date]').inputValue(),'');checks++;
   await page.locator('[data-custom-text]').fill('Любая услуга\nПодарок к празднику');await page.locator('[data-date]').fill('2026-10-03');await showOptions(page);await page.locator('[data-expiry]').fill('2027-05-04');await page.locator('[data-remind]').fill('14');await showOptions(page);await page.locator('[data-format]').selectOption('pdf');await page.locator('[data-paper]').selectOption('a4');
-  await page.locator('[data-font]').selectOption('History Pro 02');await page.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
+  await chooseFont(page,'History Pro 02');await page.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
   await page.locator('[data-message]').filter({hasText:'Шрифт подключён'}).waitFor();
   const version=await page.evaluate(()=>window.certificateFixture.getState().drafts[0].revision);
   await saved();assert.equal(await page.evaluate(()=>window.certificateFixture.getState().drafts.length),1);assert.notEqual(await page.evaluate(()=>window.certificateFixture.getState().drafts[0].revision),version);checks++;

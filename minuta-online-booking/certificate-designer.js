@@ -76,7 +76,9 @@
           <p class="certificate-help">Привязка видна в карточке клиента. Имя и телефон не добавляются на изображение.</p></div></details>
         <label>Нумерация<select data-number-mode><option value="manual">Ввести вручную</option><option value="auto">Автоматически</option></select></label>
         <div class="certificate-pair"><label>Действует по<input type="date" data-expiry required></label><label>Напомнить за, дней<input type="number" min="0" max="365" step="1" value="7" data-remind required></label></div>
-        <label>Шрифт<select data-font><option value="Times New Roman">Классический</option><option value="Gabriola">Gabriola</option><option value="History Pro 02">History Pro 02</option></select></label>
+        <label>Шрифт<button type="button" data-font-open aria-haspopup="dialog"><span></span>${chevron}</button></label>
+        <div data-font-sample aria-live="polite"></div>
+        <select data-font hidden aria-label="Шрифт"><option value="Times New Roman">Классический</option><option value="Gabriola">Gabriola</option><option value="History Pro 02">History Pro 02</option></select>
         <label data-font-upload hidden>Файл выбранного шрифта<input type="file" accept=".ttf,.otf,.woff,.woff2" data-font-file></label>
         <details data-template-settings><summary>Загрузить и настроить макет</summary><div class="certificate-form">
           <label>Изображение макета<input type="file" accept="image/png,image/jpeg,image/webp" data-image></label>
@@ -130,6 +132,10 @@
         <p>Сертификат появится в истории. Клиенту ничего не отправится.</p>
         <div class="cert-confirm"><button type="button" data-edit-issue autofocus>Изменить</button><button type="button" data-confirm-issue>Подтвердить выдачу</button></div>
       </dialog>
+      <dialog data-font-picker class="cert-dialog" aria-label="Выбор шрифта">
+        <header><h3>Шрифт</h3><button type="button" data-font-close aria-label="Закрыть выбор шрифта">${icon('M6 6l12 12M6 18L18 6')}</button></header>
+        <div data-font-choices></div>
+      </dialog>
       <dialog data-chooser class="cert-dialog" aria-label="Выбор макета">
         <h3>Выбор макета</h3><div data-choices></div>
         <div class="cert-confirm"><button type="button" data-close-choice>Назад</button><button type="button" data-upload-choice>Загрузить свой макет</button></div>
@@ -157,6 +163,71 @@
     };
     const approval = $('[data-approval]');
     const chooser = $('[data-chooser]');
+    const fontPicker = $('[data-font-picker]'), fontSelect = $('[data-font]');
+    const specimen = 'Массаж на сумму 5000 рублей';
+    function paintFace(node, name, text, available = true) {
+      node.textContent = text;
+      node.style.fontFamily = available ? '"' + name + '"' : '';
+      node.toggleAttribute('data-calligraphic', available && name === 'Gabriola');
+    }
+    function syncFontSample(available) {
+      const name = fontSelect.value;
+      const sampleKey = name + ':' + available;
+      if ($('[data-font-sample]').dataset.sampleKey === sampleKey) return;
+      $('[data-font-sample]').dataset.sampleKey = sampleKey;
+      const sample = $('[data-font-sample]');
+      paintFace($('[data-font-open] span'), name, name, available);
+      $('[data-font-open]').setAttribute('aria-label', 'Шрифт: ' + name);
+      sample.hidden = !available;
+      paintFace(sample, name, available ? specimen : '', available);
+    }
+    function pickFont(options, selected, choose, signal) {
+      const list = $('[data-font-choices]');
+      list.replaceChildren();
+      for (const {name, value, inherited} of options) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.dataset.fontChoice = value;
+        row.setAttribute('aria-pressed', String(value === selected));
+        const title = document.createElement('span'), example = document.createElement('span');
+        row.append(title, example);
+        list.append(row);
+        const show = available => {
+          paintFace(title, name, name, available);
+          paintFace(example, name, available ? specimen : signal ? 'Нет на устройстве' : 'Выберите и подключите файл шрифта', available);
+          row.toggleAttribute('data-missing', !available);
+          row.disabled = !available && !!signal && !inherited;
+        };
+        if (inherited) title.dataset.inherited = '';
+        if (template?.font_files?.[name] || name === 'Manrope') {
+          row.disabled = true;
+          title.textContent = name;
+          const ready = name === 'Manrope'
+            ? loadManrope()
+            : ensureFont(name);
+          ready.then(show, () => show(false));
+        } else show(systemFontAvailable(name));
+        row.onclick = () => {
+          fontPicker.close();
+          if (!signal?.aborted && selected !== value) choose(value);
+        };
+      }
+      const close = () => fontPicker.close();
+      signal?.addEventListener('abort', close, {once:true});
+      fontPicker.addEventListener('close', () => signal?.removeEventListener('abort', close), {once:true});
+      fontPicker.showModal();
+      list.querySelector('[aria-pressed=true]:enabled')?.focus();
+    }
+    $('[data-font-close]').onclick = () => fontPicker.close();
+    $('[data-font-open]').onclick = () => {
+      const options = Array.from(fontSelect.options, ({value}) => ({name:value, value}));
+      pickFont(options, fontSelect.value, value => {
+        fontSelect.value = value;
+        fontSelect.dispatchEvent(new Event('input', {bubbles:true}));
+        fontSelect.dispatchEvent(new Event('change', {bubbles:true}));
+      });
+    };
+    syncFontSample(true);
 
     function renderSummary(container, item) {
       container.replaceChildren();
@@ -625,7 +696,7 @@
         const host = $('[data-design]');
         const editor = await studio.openStudio({
           host, view:$('[data-paper-view]'), marks:$('[data-marks]'), height:image.height,
-          signal:session.signal, editable, recoveryKey, image, readRecord,
+          signal:session.signal, editable, recoveryKey, image, readRecord, pickFont,
           setText(key, text) {
             if (!editable() || placement) return;
             const input = $(key==='procedure'?'[data-custom-text]':'[data-'+key+']');
@@ -787,6 +858,15 @@
       for(const item of items)$('[data-benefit]').add(new Option(`${item.name} · осталось ${item.remaining_visits} из ${item.visits_count}`,item.id));
       $('[data-benefit]').value=items.some(item=>item.id===chosen)?chosen:'';$('[data-benefit-wrapper]').hidden=!items.length;
     }
+    // Do not mistake a file from another template for a device font.
+    function releaseOtherFaces(files) {
+      for (const [key, face] of loadedFonts) {
+        if (key !== face.family + '\u0000' + files?.[face.family]) document.fonts.delete(face);
+      }
+    }
+    function loadManrope() {
+      return document.fonts.load('18px Manrope', specimen).then(() => systemFontAvailable('Manrope'));
+    }
     function systemFontAvailable(family) {
       if (family === 'Times New Roman') return true;
       const ctx = document.createElement('canvas').getContext('2d'), sample = 'Массаж швз 012345 ABC';
@@ -820,6 +900,8 @@
     }
     async function preview() {
       studioControls();
+      releaseOtherFaces(template?.font_files);
+      if (!image) syncFontSample(systemFontAvailable(fontSelect.value));
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
       $('[data-certificate-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
       if (invalidLayoutInput) {
@@ -829,8 +911,11 @@
       if (!image || !workspace) return;
       try {
         const value = readRecord();
+        if (Object.values(value.layout).some(field => field?.font === 'Manrope')) await loadManrope();
+        if (ticket !== renderRevision) return;
         const available = await ensureFont(value.font_family);
         if (ticket !== renderRevision) return;
+        syncFontSample(available);
         $('[data-font-upload]').hidden = value.font_family === 'Times New Roman' || Boolean(template?.font_files?.[value.font_family]);
         if (!available) throw new Error('font_missing');
         const incomplete = !value.procedure || !value.issued_on || !value.expires_on || !value.number;
@@ -1119,7 +1204,9 @@
         if (data.organization_id !== scope.org || !data.template) throw new Error('unavailable');
         const nextTemplate = { ...data.template, saved:true }, nextImage = await R.loadImage(nextTemplate.image_data);
         if (!valid()) return;
-        if (!await ensureFont(item.font_family, nextTemplate.font_files?.[item.font_family])) throw new Error('font_missing');
+        if (Object.values(item.layout).some(field => field?.font === 'Manrope')) await loadManrope();
+        if (!valid()) return;
+        if (!await ensureFont(item.font_family, nextTemplate.font_files?.[item.font_family] ?? null)) throw new Error('font_missing');
         if (!valid()) return;
         ++renderRevision;
         ++clientRevision;
@@ -1269,7 +1356,7 @@
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
     function tab(name) {
-      approval.close();chooser.close();
+      approval.close();chooser.close();fontPicker.close();
       ++openingRevision;
       if (name !== 'create') {
         if ($('[data-record-notice]')) message('');
@@ -1444,7 +1531,10 @@
         organization = value;
         return;
       }
-      approval.close();chooser.close();approvedSnapshot=null;toggleFormat(false);
+      approval.close();chooser.close();fontPicker.close();approvedSnapshot=null;toggleFormat(false);
+      fontSelect.value = 'Times New Roman';
+      syncFontSample(true);
+      $('[data-font-upload]').hidden = true;
       pages.get('drafts')();
       $('[data-draft-search]').value='';$('[data-draft-count]').textContent='';
       closeStudio(); enlarged.close(); $('[data-options]').open=false; $('[data-template-settings]').open=false;

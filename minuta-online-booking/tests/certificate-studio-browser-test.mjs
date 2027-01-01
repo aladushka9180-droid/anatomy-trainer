@@ -126,7 +126,9 @@ try {
       await press('#redo');
       assert.ok(+(await page.inputValue('#y')) < +y, 'redo');
       await press('#bold');
-      await page.selectOption('#font', 'Georgia');
+      await press('#font');
+      await press('[data-font-choice="Manrope"]');
+      assert.equal(await page.locator('#font span').textContent(), 'Manrope');
       await press('#larger');
       await page.locator('#color').fill('#543111');
       await page.locator('[data-mode=custom]').click();

@@ -37,7 +37,7 @@ const markup = `
 </div>
 <button id="editText" data-i="edit"><span></span></button>
 <div class="row">
-  <select id="font" aria-label="Шрифт"></select>
+  <button id="font" type="button" aria-haspopup="dialog"><span></span></button>
   <div class="step"><button id="smaller" data-i="minus" aria-label="Мельче"></button>
     <input type="number" id="size" aria-label="Размер шрифта в пикселях">
     <button id="larger" data-i="plus" aria-label="Крупнее"></button></div>
@@ -191,7 +191,7 @@ function followField({panel, shadow, view, hits, tabs, signal, selection, fieldI
   return invalidate;
 }
 
-export async function openStudio({ host, view, marks, height, signal, editable, recoveryKey, image, readRecord, setText, layout, family, apply }) {
+export async function openStudio({ host, view, marks, height, signal, editable, recoveryKey, image, readRecord, setText, layout, family, pickFont, apply }) {
   const R = window.MinutaCertificateRenderer;
   const panel = document.createElement('div');
   panel.dataset.certificateStudio = '';
@@ -237,12 +237,6 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
   const minSize = Math.ceil(height*.005), maxSize = Math.floor(height*.1);
   $('size').min = minSize;
   $('size').max = maxSize;
-  $('font').add(new Option('Из макета',''));
-  for (const f of R.studioFonts) {
-    const opt = new Option(f,f);
-    opt.style.fontFamily = f;
-    $('font').add(opt);
-  }
   let current = 'procedure', visible = true, zoom = 1, metrics = {}, drag;
   const base = JSON.stringify(layout());
   function store(next) {
@@ -671,11 +665,11 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     $('size').value = Math.round(a.size*height);
     $('spacing').value = a.spacing ?? 0;
     $('color').value = a.color || '#111111';
-    $('font').options[0].textContent = family();
-    $('font').options[0].title = 'Шрифт макета';
-    for (const option of $('font').options) option.hidden = option.value === family() && a.font !== family();
-    $('font').value = a.font || '';
-    $('font').style.fontFamily = a.font || family();
+    const name = a.font || family();
+    $('font').firstElementChild.textContent = name;
+    $('font').setAttribute('aria-label','Шрифт: ' + name);
+    $('font').style.fontFamily = '"' + name + '"';
+    $('font').toggleAttribute('data-calligraphic', name === 'Gabriola');
     $('undo').disabled = !back.length;
     $('redo').disabled = !forward.length;
   }
@@ -689,7 +683,14 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     };
     $(k).onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
   }
-  $('font').onchange = e => change({font:e.target.value});
+  $('font').onclick = () => {
+    const selected = layout()[current].font || '';
+    const options = [{name:family(),value:'',inherited:true}];
+    for (const name of R.studioFonts) {
+      if (name !== family() || name === selected) options.push({name,value:name});
+    }
+    pickFont(options, selected, font => change({font}), signal);
+  };
   for (const k of ['bold','italic']) $(k).onclick = () => change({[k]:!layout()[current][k]});
   $('smaller').onclick = () => setSize(+$('size').value-1);
   $('larger').onclick = () => setSize(+$('size').value+1);
