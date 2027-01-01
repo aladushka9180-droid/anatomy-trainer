@@ -251,11 +251,11 @@
           & .qv-pages:not([hidden]) {display:flex;justify-content:space-between}
         }
       }
-      /* The compact picker shares the tab row with the pager. Override the standalone centering and padding in either load order. */
+      /* The mobile picker keeps two rows even on the last page. */
       &[data-quick-visit] #newBookingTimes[data-qv-picker] {
         & .qv-grid button:hover {transform:none}
         @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
-          & .qv-tabs {position:relative;isolation:isolate;--pad:52px;--gap:6px}
+          & .qv-tabs {position:relative;isolation:isolate;--pad:2px;--gap:6px}
           & .qv-tabs::before {
             content:"";position:absolute;pointer-events:none;z-index:-1;
             top:2px;bottom:2px;left:var(--pad);width:calc((100% - 2 * var(--pad) - 2 * var(--gap)) / 3);
@@ -271,15 +271,25 @@
         }
         min-height:147px;
         & .qv-picker {position:relative}
-        & .qv-grid {grid-template-rows:repeat(2,minmax(44px,auto))}
+        & .qv-picker .qv-grid {grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(44px,auto))}
         /* Keep all three hit areas stationary even when just one period has more times. */
-        & .qv-picker .qv-tabs {padding-inline:52px!important;gap:6px;--gap:6px}
+        & .qv-picker .qv-tabs {padding-inline:2px!important;gap:6px;--gap:6px}
         & .qv-picker .qv-tabs button {padding-inline:0;min-width:0}
         & .qv-pages:not([hidden]) {
-          position:absolute;inset:0 0 auto;pointer-events:none;justify-content:space-between!important;gap:0!important;
-          & button {width:52px;pointer-events:auto}
-          & button.qv-more {padding:2px;white-space:pre-line;font-size:12px;line-height:1.3;font-weight:600;color:var(--theme-ink)}
-          & .qv-status {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+          display:flex;align-items:center;justify-content:space-between!important;gap:0!important;
+          margin-left:auto;width:max-content;min-width:120px;color:var(--theme-muted);
+          & button {width:44px;min-height:44px;font-size:23px}
+          & .qv-status {font-size:13px;font-variant-numeric:tabular-nums}
+        }
+      }
+      /* Share the next line with the summary, in separate horizontal hit areas. */
+      &[data-quick-visit]:has(#newBookingAdvanced:not([hidden])):has(#newBookingDateTimeEditor:not([hidden])) {
+        & #newBookingTimes[data-qv-picker] .qv-pages:not([hidden]) {
+          position:relative;z-index:1;margin-bottom:-44px;top:3px;
+        }
+        &:has(.qv-pages:not([hidden])) #newBookingAdvanced>summary {
+          box-sizing:border-box;width:calc(100% - 126px);padding-right:28px;min-height:44px;
+          & span {overflow-wrap:anywhere}
         }
       }
     }

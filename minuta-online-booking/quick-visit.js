@@ -3,7 +3,7 @@
   'use strict';
   const names = ['Утро','День','Вечер'];
   const period = t => t < '13:00' ? 0 : t < '16:00' ? 1 : 2;
-  const size = 6;
+  const size = 8;
   function inventory(entries, slots, chosen) {
     if (!entries.length || !Array.isArray(slots)) return null;
     const buttons = new Map();
@@ -51,12 +51,6 @@
     if(text)el.textContent=text;
     return el;
   };
-  function nextPageHint(button, next) {
-    const time = next?.dataset.newBookingTime;
-    button.textContent = time ? 'Ещё ›\nс ' + time : '›';
-    button.setAttribute('aria-label', time ? 'Ещё с ' + time + ' · Следующие варианты' : 'Следующие варианты');
-    button.classList.toggle('qv-more', Boolean(time));
-  }
   function action(text,label,fn){
     const b=make('button','qv-action',text);
     b.type='button';
@@ -214,8 +208,10 @@
         grid.replaceChildren(...list.slice(page*size,(page+1)*size));
         pages.hidden=count<=1;
         back.disabled=page===0;more.disabled=page===count-1;
-        nextPageHint(more,list[(page+1)*size]);
-        status.textContent=names[index]+' · '+(page+1)+' из '+count;
+        status.textContent=(page+1)+'/'+count;
+        status.setAttribute('aria-label', names[index]+' · Страница '+(page+1)+' из '+count);
+        const first=list[(page+1)*size]?.dataset.newBookingTime;
+        more.setAttribute('aria-label',first?'Следующие варианты с '+first:'Следующие варианты');
       }
       let finger;
       root.addEventListener('touchstart',e=>{finger=e.touches.length===1?e.touches[0]:null},{passive:true});
@@ -226,6 +222,11 @@
         const n=swipe(b.clientX-a.clientX,b.clientY-a.clientY);
         if(!n)return;
         e.preventDefault();
+        // Swiping the tabs changes period. The grid first traverses its own pages.
+        if (!tabs.contains(e.target) && (n>0 ? !more.disabled : !back.disabled)) {
+          turn(n);
+          return;
+        }
         let i=index+n;
         while(groups[i]&&!groups[i].length)i+=n;
         if(groups[i])select(i);

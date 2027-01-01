@@ -89,18 +89,20 @@ test('a rejected selection never sticks and a synchronous teardown cannot reinse
 test('a different interval keeps the visible period and closest page without choosing a time',()=>{
   const start=source.indexOf('  function keepPeriod(');
   const keep=runInNewContext('('+source.slice(start,source.indexOf('  function startStep('))+')',{
-    size:6,period:t=>t<'13:00'?0:t<'16:00'?1:2
+    size:8,period:t=>t<'13:00'?0:t<'16:00'?1:2
   });
   const list=times=>times.map(newBookingTime=>Object.freeze({dataset:{newBookingTime}}));
-  const data={groups:[list(['10:00']),[],list(['16:00','16:10','16:20','16:30','16:40','16:50','17:00','17:10'])],index:0,page:0};
+  const data={groups:[list(['10:00']),[],list(['16:00','16:10','16:20','16:30','16:40','16:50','17:00','17:10','17:20'])],index:0,page:0};
   keep(data,'16:05');
   assert.deepEqual([data.index,data.page],[2,0]);
   keep(data,'17:00');
+  assert.deepEqual([data.index,data.page],[2,0]);
+  keep(data,'17:20');
   assert.deepEqual([data.index,data.page],[2,1]);
   keep(data,'18:15');
   assert.deepEqual([data.index,data.page],[2,1]);
   data.index=0;data.page=0;
   keep(data,'13:00');
   assert.deepEqual([data.index,data.page],[0,0]);
-  assert.equal(data.groups.flat().length,9);
+  assert.equal(data.groups.flat().length,10);
 });

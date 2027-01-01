@@ -44,13 +44,13 @@ test('missing contact fields in order',()=>{
   assert.equal(issue('Анна','70000000001','2027-03-14'),undefined);
 });
 test('periods preserve all actual slots and selected page',()=>{
-  const inventory=vm.runInNewContext('const names=[0,1,2],size=6,period=t=>t<"13:00"?0:t<"16:00"?1:2;('+extract('quick-visit.js','inventory')+')');
-  const slots=['08:00','08:15','09:00','09:30','10:00','10:30','12:55','13:00','15:59','16:00','19:30'];
+  const inventory=vm.runInNewContext('const names=[0,1,2],size=8,period=t=>t<"13:00"?0:t<"16:00"?1:2;('+extract('quick-visit.js','inventory')+')');
+  const slots=['08:00','08:15','09:00','09:30','10:00','10:30','11:30','12:00','12:55','13:00','15:59','16:00','19:30'];
   for(const [i,t] of slots.entries()){
     const entries=slots.map(time=>({dataset:{newBookingTime:time},getAttribute:()=>String(time===t)}));
     const view=inventory(entries,slots,t);
-    assert.equal(view.index,i<7?0:i<9?1:2);
-    assert.equal(view.page,i===6?1:0);
+    assert.equal(view.index,i<9?0:i<11?1:2);
+    assert.equal(view.page,i===8?1:0);
     assert.equal(view.groups.flat().length,slots.length);
     assert.equal(inventory(entries.slice(1),slots,t),null);
   }
@@ -283,7 +283,7 @@ test('a late service list resize reflows the open picker and skips a closed one'
   onResize();assert.equal(run,null);
 });
 
-test('pager reserves both edges and aligns the highlight with all three periods',()=>{
+test('periods have equal widths independently of the pager below the grid',()=>{
   const css=read('booking-twelve.css');
   const pad=Number(css.match(/\.qv-tabs \{padding-inline:(\d+)px!important/)[1]);
   const gap=Number(css.match(/--gap:(\d+)px/)[1]);
@@ -293,7 +293,10 @@ test('pager reserves both edges and aligns the highlight with all three periods'
   for(const width of [320,360,390,760]){
     const inner=width-32;
     const tab=(inner-2*pad-2*gap)/3;
-    assert.ok(tab>=44 && pad>=44);
+    assert.ok(tab>=44 && pad===2);
+    assert.ok((inner-3*gap)/4>=44);
+    assert.match(css,/\.qv-grid \{grid-template-columns:repeat\(4,minmax\(0,1fr\)\);grid-template-rows:repeat\(2,minmax\(44px,auto\)\)/);
+    assert.match(css,/& button \{width:44px;min-height:44px;font-size:23px\}/);
     const last=pad+2*(tab+gap)+tab;
     assert.ok(Math.abs(last-(inner-pad))<0.01);
   }

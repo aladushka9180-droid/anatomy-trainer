@@ -6,32 +6,35 @@ import assert from 'node:assert/strict';
 const read = file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 const quick = read('quick-visit.js');
 const card = read('new-booking-card.js');
-test('hint follows the first actual button beyond a page of six and clears on the last page',()=>{
+test('eight evening starts fit before pagination, including 19:00 and 19:30',()=>{
   const paint=quick.slice(quick.indexOf('      function paint(){'),quick.indexOf('      let finger;'));
-  const helper=quick.slice(quick.indexOf('  function nextPageHint('),quick.indexOf('  function action('));
-  const more={classList:{toggle:(k,v)=>more[k]=v},setAttribute(k,v){this[k]=v}};
+  const size=Number(quick.match(/const size = (\d+);/)[1]);
+  assert.equal(size,8);
+  const more={setAttribute(k,v){this[k]=v}};
   const grid={replaceChildren(...list){this.visible=list.map(item=>item.dataset.newBookingTime)}};
-  const pages={};
-  const times=['16:00','16:30','17:00','17:30','18:00','18:30'];
-  const context={more,grid,pages,choices:[],homes:[],back:{},status:{},names:['Вечер'],index:0,size:6};
+  const pages={},status={setAttribute(k,v){this[k]=v}};
+  const times=['16:00','16:30','17:00','17:30','18:00','18:30','19:00','19:30'];
+  const context={more,grid,pages,choices:[],homes:[],back:{},status,names:['Вечер'],index:0,size};
   function show(slots,page){
     context.groups=[slots.map(newBookingTime=>({dataset:{newBookingTime}}))];
     context.page=page;
-    runInNewContext(helper+paint+'\npaint()',context);
+    runInNewContext(paint+'\npaint()',context);
   }
-  show([...times,'19:00','19:30'],0);
-  assert.deepEqual(grid.visible,times);
-  assert.equal(more.textContent,'Ещё ›\nс 19:00');
-  assert.match(more['aria-label'],/19:00/);
-  show([...times,'19:30'],0);
-  assert.equal(more.textContent,'Ещё ›\nс 19:30');
-  show([...times,'19:30'],1);
-  assert.equal(more.disabled,true);
-  assert.equal(more['qv-more'],false);
-  assert.equal(more.textContent,'›');
-  assert.deepEqual(grid.visible,['19:30']);
   show(times,0);
+  assert.deepEqual(grid.visible,times);
   assert.equal(pages.hidden,true);
+  show([...times,'19:45'],0);
+  assert.equal(pages.hidden,false);
+  assert.equal(status.textContent,'1/2');
+  assert.match(more['aria-label'],/19:45/);
+  show([...times,'19:45'],1);
+  assert.equal(more.disabled,true);
+  assert.equal(status.textContent,'2/2');
+  assert.equal(context.back.disabled,false);
+  assert.deepEqual(grid.visible,['19:45']);
+  show(times.slice(0,4),0);
+  assert.equal(pages.hidden,true);
+  assert.doesNotMatch(more['aria-label'],/19:45/);
 });
 test('date field stays native for keyboard activation and stays formatted after a tap',()=>{
   const line=card.split('\n').find(line=>line.includes("$('#newBookingDate').focus()"));
