@@ -62,9 +62,38 @@
         }
       }
       & #newBookingContactPicker {min-height:44px;min-width:44px}
+      & :is(.bt-button,.qv-grid button,#newBookingSubmit,.bt-end,#seriesSummaryText) {
+        font-variant-numeric:tabular-nums;
+      }
+      & .bt-bar .bt-button, & #newBookingAdvanced>.bt-button {font-weight:550}
+      & #newBookingAdvanced>.bt-button:not([hidden]) {
+        border-radius:12px;background:var(--theme-surface-alt);
+      }
+      & #newBookingAdvanced>summary {align-items:center}
+      & #newBookingAdvancedSummary {line-height:1.25;overflow-wrap:anywhere}
+      & #seriesCountCaption {line-height:1.35;color:var(--theme-muted)}
+      & .series-interval-choices {gap:6px}
+      & .series-interval-choices button.selected {
+        background:var(--theme-surface);font-weight:600;box-shadow:inset 0 0 0 1px currentColor;
+      }
+      & .series-overlay-head {padding:10px 16px}
+      & .series-overlay-head button {flex:none}
+      & .series-overlay-body {padding:10px 16px 14px}
+      & .series-overlay-footer {padding:10px 16px max(10px,env(safe-area-inset-bottom))}
+      & .series-overlay-footer button {min-height:44px;font-weight:550}
+      & .series-visit {gap:6px;line-height:1.3}
+      & .series-visit strong {font-weight:550;overflow-wrap:anywhere}
+      & .series-visit small {font-variant-numeric:tabular-nums}
+      & .series-visit em {font-size:14px;white-space:normal;overflow-wrap:anywhere}
+      @media(min-width:351px) {
+        & .series-visit {grid-template-columns:24px minmax(0,1fr) fit-content(36%)}
+        & .series-visit em {grid-column:3;text-align:right}
+      }
       & .series-stepper {
-        min-height:52px;padding-block:4px;
+        min-height:52px;padding-block:2px;
         & >span {gap:8px;flex-wrap:wrap;justify-content:center}
+        & button {border-radius:12px}
+        & button:enabled:active {background:var(--theme-surface)}
         & #seriesCountInput {
           width:48px;min-width:44px;height:44px;min-height:44px;
           text-align:center;font-weight:600;font-variant-numeric:tabular-nums;
@@ -232,7 +261,7 @@
         min-height:147px;
         & .qv-picker {position:relative}
         & .qv-grid {grid-template-rows:repeat(2,minmax(44px,auto))}
-        & .qv-picker:has(.qv-pages:not([hidden])) .qv-tabs {padding-inline:44px!important;gap:6px}
+        & .qv-picker:has(.qv-pages:not([hidden])) .qv-tabs {padding-inline:44px!important;gap:6px;--gap:6px}
         & .qv-pages:not([hidden]) {
           position:absolute;inset:0 0 auto;pointer-events:none;justify-content:space-between!important;gap:0!important;
           & button {width:44px;pointer-events:auto}
@@ -340,7 +369,14 @@ dialog[data-bt-family] {
         & .bt-durations .bt-button {padding:4px 1px;border-radius:12px;background:var(--theme-accent-soft);font-size:14px;color:var(--theme-ink)}
         & .bt-durations .bt-button[aria-pressed=true] {background:var(--theme-accent);color:var(--theme-accent-contrast,#fff);font-weight:650}
         & .bt-reasons {gap:4px}
-        & .bt-reasons button {flex:1;min-width:76px;border-radius:12px}
+        & .bt-reasons button {
+          flex:1;min-width:76px;border-radius:12px;background:var(--theme-surface-alt);
+          color:var(--theme-ink);padding-inline:4px;
+        }
+        & .bt-reasons button[aria-pressed=true] {
+          color:var(--theme-accent);background:var(--theme-accent-soft);box-shadow:inset 0 0 0 1px currentColor;
+        }
+        & .bt-end {text-align:right;font-size:14px}
         & #newBookingSectionTitle {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
         & .new-booking-section-title:has(#newBookingSectionTitle) {min-height:0;margin:0;padding:0}
         & #newBookingBlockTitle {padding:7px 12px;font-size:16px;background:var(--theme-accent-soft);border:0;border-radius:12px}
@@ -361,9 +397,10 @@ dialog[data-bt-family] {
           & .qv-grid button[aria-pressed=true]::before {content:"✓ ";font-size:.84em}
         }
         & #newBookingAdvanced {border-inline:none;border-radius:0}
-        & #newBookingAdvanced>summary {padding:6px 32px 6px 0;font-size:16px}
+        & #newBookingAdvanced>summary {padding:6px 32px 6px 0;font-size:16px;font-weight:500}
         & #newBookingAdvanced>summary::after {top:5px}
         & #newBookingSubmit {border-radius:99px;font-size:16px;min-height:48px}
+        & .booking-sheet-submit-bar {box-shadow:none;border-top:1px solid var(--theme-line)}
       }
       & #newBookingAdvanced[open] {
         & .new-booking-advanced-content {padding:6px 0;gap:6px}

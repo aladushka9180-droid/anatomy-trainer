@@ -292,3 +292,19 @@ test('Android phone row reserves family and call controls, with a named call but
   assert.match(series,/\.series-stepper \{[^}]*>span \{gap:8px;flex-wrap:wrap/);
   assert.match(series,/#seriesCountInput \{[^}]*min-width:44px;[^}]*min-height:44px/);
 });
+
+test('mobile review fits two visit dates and lets longer status labels wrap',()=>{
+  const css=read('booking-twelve.css');
+  assert.match(css,/\.series-visit em \{[^}]*white-space:normal;overflow-wrap:anywhere/);
+  assert.match(css,/\.series-overlay-footer button \{min-height:44px/);
+  assert.match(css,/\.series-visit \{grid-template-columns:24px minmax\(0,1fr\) fit-content\(36%\)/);
+  assert.match(css,/\.bt-reasons button\[aria-pressed=true\] \{\s*color:var\(--theme-accent\)/);
+});
+test('client validation keeps the error readable and preserves the safe footer',()=>{
+  const css=read('quick-visit.css');
+  const error=css.split('&:has(#newBookingError:not([hidden])) {')[1].split('& #newBookingDateTimeEditor')[0];
+  assert.match(error,/padding-block:4px max\(4px,env\(safe-area-inset-bottom\)\)/);
+  assert.doesNotMatch(error,/display:none|overflow:hidden|visibility:hidden/);
+  assert.match(css,/#newBookingError:not\(\[hidden\]\) \{\s*font-size:14px;[^}]*overflow-wrap:anywhere/);
+  assert.match(css,/\.new-booking-phone-actions button \.ui-icon \{width:22px;height:22px/);
+});
