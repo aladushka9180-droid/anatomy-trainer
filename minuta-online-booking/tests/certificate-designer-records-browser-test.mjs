@@ -97,7 +97,9 @@ try {
   await page.evaluate(() => resumeTemplate());
   await page.waitForTimeout(350);
   result.afterLate = await field('number').inputValue();
+  assert.match(await field('message').textContent(), /Просмотр выданного/);
   await tab('history');
+  assert.equal(await field('message').textContent(), '');
   await field('more').waitFor();
   await page.evaluate(() => window.delayOne = true);
   await rows.nth(0).locator('button').click();
