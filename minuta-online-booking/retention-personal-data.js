@@ -30,7 +30,7 @@
     for (const item of allBookings) {
       const id = item.client_card_account_id;
       if (!id || item.organization_id !== scope.organization || !item.id || item.status === 'cancelled'
-          || item._sync_pending || item.cached || item.imported || isScheduleBlock(item)) continue;
+          || item._sync_pending || item.cached || item.imported || item.is_imported_history || isScheduleBlock(item)) continue;
       const outcome = bookingOutcomes.get(item.id);
       if (outcome?.visit_status !== 'completed' || outcome._sync_pending || outcome.booking_id !== item.id
           || !isDate(item.booking_date) || item.booking_date > today || businessTodayIso(new Date(),item) !== today) continue;
@@ -93,8 +93,27 @@
     return c => counts.get(normalizePhone(c.client_phone))===1;
   }
 
+  // Only a positive match is useful: this schedule does not include every colleague.
+  function upcomingClients(scope,now) {
+    const ids = new Set();
+    const age = now.getTime()-Date.parse(bookingsSnapshotSavedAt);
+    if (!historyReady() || !(age>=0 && age<=5*60000)) return ids;
+    for (const b of allBookings) {
+      if (!b.id || !b.client_card_account_id || b.organization_id!==scope.organization ||
+          !['new','confirmed'].includes(b.status) || b.cached || b.imported || b.is_imported_history ||
+          b._sync_pending || b._local || isScheduleBlock(b) || !isDate(b.booking_date) ||
+          !/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(b.booking_time)) continue;
+      const outcome=bookingOutcomes.get(b.id);
+      if (outcome?._sync_pending || ['completed','no_show','cancelled'].includes(outcome?.visit_status)) continue;
+      if (b.booking_date+'T'+b.booking_time.padEnd(8,':00')>=visitWall(now,visitZone(b))) ids.add(b.client_card_account_id);
+    }
+    return ids;
+  }
+
   function project(scope,payload,today,delays,persistent) {
     const visits = indexVisits(scope,today);
+    const now = new Date();
+    const upcoming = upcomingClients(scope,now);
     const pending = new Set(payload.deliveries.filter(d=>d.status==='prepared').map(d=>d.client_account_id));
     const unique = recipients(payload.clients);
     const people = new Map();
@@ -106,14 +125,21 @@
         && rows.reduce((last,i)=>i.booking_date>last ? i.booking_date:last,'')===c.last_visit_on;
       const contactAllowed = payload.enabled===true && c.consent_status==='granted' && c.eligible===true;
       const uniqueRecipient = unique(c);
+      const lastSent=Date.parse(c.last_sent_at);
+      const coolingDown=Number.isFinite(lastSent) && lastSent<=now.getTime() &&
+        Number.isInteger(payload.cooldown_days) && lastSent+payload.cooldown_days*day>now.getTime();
       people.set(id,{id,complete,pending:pending.has(id),contactAllowed,uniqueRecipient,
+        hasPhone:!!normalizePhone(c.client_phone), upcoming:upcoming.has(id), coolingDown,
+        summaryOnly:!complete && historyReady() && rows.length<c.completed_visits && isDate(c.last_visit_on)
+          && rows.every(v=>v.booking_date<=c.last_visit_on) && new Set(rows.map(v=>v.id)).size===rows.length,
         previewOnly:!payload.personalHistoryComplete || !contactAllowed || !uniqueRecipient || pending.has(id)
           || c.performer_id!==scope.userId || !c.last_booking_id,
         until:delays.get(id) ?? null,
         visits:complete ? rows.map(i=>({id:i.id,organization:scope.organization,client:id,status:'completed',serviceId:i.service_id,
           service:i.services?.name,date:i.booking_date,locationId:i.location_id})) : []});
     }
-    return {scope,today,complete:true,persistent,clients:[...people.values()],stats:statistics(payload,people,visits,today)};
+    return {scope,today,complete:true,persistent,enabled:payload.enabled,inactivityDays:payload.inactivity_days,
+      clients:[...people.values()],stats:statistics(payload,people,visits,today)};
   }
 
   // Recheck identity, eligibility and pending drafts without preparing or acknowledging anything.
@@ -193,7 +219,9 @@
     function permitted(request,contact) {
       if (!same(scope,request.scope) || !snapshot() || !historyReady() || delays.get(request.client)>today) return false;
       const f = facts.clients.find(row=>row.id===request.client);
-      return f?.complete && !f.pending && f.uniqueRecipient && f.contactAllowed && (!contact || !f.previewOnly)
+      if (!f || f.upcoming || f.coolingDown || f.pending || !f.uniqueRecipient || !f.contactAllowed) return false;
+      if (!contact && f.summaryOnly && request.service===null && request.location===null) return true;
+      return f.complete && (!contact || !f.previewOnly)
         && f.visits.some(v=>v.serviceId===request.service && v.locationId===request.location);
     }
     async function availability(request) {

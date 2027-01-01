@@ -11,6 +11,25 @@ const scope = {userId:'own',organization:'org',role:'owner',session:2,revision:3
 const args = {scope,client:'known',service:'s',location:'l'};
 const turn = () => new Promise(resolve=>setImmediate(resolve));
 
+test('settings and matching active local booking are projected without phone matching',async()=>{
+  for(const [patch,expected] of [[{},true],[{status:'cancelled'},false],[{cached:true},false],
+    [{organization_id:'other'},false],[{client_card_account_id:'other'},false],[{is_imported_history:true},false],
+    [{_sync_pending:true},false],[{booking_time:'11:04'},false]]){
+    const {api}=await setup((ctx,d)=>{
+      ctx.bookingsSnapshotSavedAt=new Date().toISOString();
+      d.inactivity_days=33;
+      ctx.visitWall=()=>day+'T11:05:00';
+      ctx.allBookings.push({...ctx.allBookings[0],id:'next',booking_date:day,booking_time:'12:00',status:'confirmed',...patch});
+    });
+    assert.equal(api.facts.inactivityDays,33);
+    assert.equal(api.facts.clients[0].upcoming,expected);
+  }
+});
+test('limited history is not a complete service history and never enables a slot',async()=>{
+  const {api}=await setup((ctx,d)=>{d.clients[0].completed_visits=4;});
+  assert.equal(api.facts.clients[0].summaryOnly,true);
+  assert.equal(await api.availability(args),null);
+});
 async function setup(change=()=>{}) {
   const account = {client_account_id:'known',client_name:'Тест',client_phone:'70000000000',completed_visits:3,
     last_visit_on:'2026-11-18',consent_status:'granted',eligible:true,performer_id:'own',last_booking_id:'visit2',last_sent_at:'2026-11-01T11:00:00Z'};

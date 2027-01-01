@@ -15,6 +15,71 @@ function make(){
   const snapshot={scope,clients:[c]},facts={scope:{...scope},today:'2027-01-15',clients:[f],complete:true};
   return {c,f,facts,snapshot,run:()=>plan(snapshot,facts)};
 }
+function oneVisit(){
+  const a=make();
+  a.facts.inactivityDays=45;
+  a.facts.today='2027-01-09';
+  a.f.visits=a.f.visits.slice(-1);
+  a.c.completed_visits=1;
+  return a;
+}
+test('one visit: use the configured number, including the exact calendar boundary',()=>{
+  const a=oneVisit();
+  const row=a.run().rows[0];
+  assert.equal(row.tag,'По настройкам');
+  assert.equal(row.due,'2027-01-09');
+  assert.equal(row.service,'Ноги');
+  assert.equal(row.late,0);
+  a.facts.inactivityDays=46;
+  assert.match(a.run().skipped[0].reason,/10 января/);
+  a.facts.inactivityDays=30;
+  assert.equal(a.run().rows[0].interval,30);
+  a.c.eligible=false;
+  assert.equal(a.run().rows.length,0);
+});
+test('two visits and mixed services do not create an invented regular interval',()=>{
+  const a=oneVisit();
+  a.f.visits.push({...a.f.visits[0],id:'another',date:'2026-11-20'});
+  a.c.completed_visits++;
+  assert.equal(a.run().rows[0].interval,45);
+  a.f.visits.push({...a.f.visits[0],id:'last',serviceId:'x',service:'Другое'});
+  a.c.completed_visits++;
+  assert.equal(a.run().rows[0].serviceId,null);
+  assert.equal(a.run().rows[0].previewOnly,true);
+  assert.equal(a.run().rows[0].location,null);
+});
+test('a known cycle is never accelerated by a shorter default',()=>{
+  const a=make();
+  a.facts.inactivityDays=7;
+  a.facts.today='2026-11-28';
+  a.f.visits=a.f.visits.slice(0,3);
+  Object.assign(a.c,{completed_visits:3,last_visit_on:'2026-10-31'});
+  assert.match(a.run().skipped[0].reason,/30 ноября/);
+});
+test('organization summary only: no inferred service, time, or confirmation',()=>{
+  const a=oneVisit();
+  Object.assign(a.f,{summaryOnly:true,complete:false,visits:[]});
+  const row=a.run().rows[0];
+  assert.equal(row.serviceId,null);assert.equal(row.previewOnly,true);
+  assert.equal(row.slots.length,0);
+  a.facts.inactivityDays=null;
+  assert.equal(a.run().rows.length,0);
+});
+test('skip reasons reflect known facts without assuming a future booking',()=>{
+  for(const [client,extra,reason] of [
+    [{completed_visits:0,last_visit_on:null,eligible:false},{},'Нет завершённых визитов'],
+    [{},{pending:true},'Приглашение уже подготовлено'],
+    [{},{upcoming:true},'Уже есть запись'],
+    [{},{uniqueRecipient:false},'Общий номер у нескольких клиентов'],
+    [{},{hasPhone:false},'Нет подходящего номера'],
+    [{},{coolingDown:true},'Не прошёл срок после приглашения'],
+    [{consent_status:'revoked'},{},'Согласие отозвано'],
+    [{eligible:false},{},'Сервер не подтвердил допуск']
+  ]) {
+    const a=oneVisit(); Object.assign(a.c,client);Object.assign(a.f,extra);
+    assert.equal(a.run().skipped[0].reason,reason);
+  }
+});
 test('one recipient, two independent cycles, calendar forecast across year',()=>{
   const {rows}=make().run();
   assert.equal(rows.length,1);

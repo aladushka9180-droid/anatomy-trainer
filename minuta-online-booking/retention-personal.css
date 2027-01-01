@@ -32,6 +32,8 @@ dialog.rp33 .rp-soft {background:var(--rp-tone);border-radius:15px;padding:12px}
 dialog.rp33 .rp-line,dialog.rp33 button.rp-row {border-radius:0;padding:9px 0;border-bottom:1px solid var(--rp-edge);color:inherit;text-align:left}
 dialog.rp33 .rp-person {display:flex;align-items:center;gap:8px;justify-content:start;padding:4px 0;text-align:left}
 dialog.rp33 .rp-person>span:first-child {display:grid;place-items:center;flex:none;width:34px;height:34px;background:var(--rp-tone);color:var(--rp-accent);border-radius:50%;font-weight:600;font-size:13px}
+dialog.rp33 .rp-skip {display:grid;gap:3px;padding:8px 0;border-bottom:1px solid var(--rp-edge);line-height:1.3}
+dialog.rp33 .rp-skip span {color:var(--rp-sub);font-size:14px}
 dialog.rp33 .rp-tag {background:var(--rp-tone);color:var(--rp-accent);font-size:12px;flex:none;padding:4px 7px;border-radius:18px}
 dialog.rp33 .rp-track {display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font-size:13px}
 dialog.rp33 .rp-track span {position:relative}

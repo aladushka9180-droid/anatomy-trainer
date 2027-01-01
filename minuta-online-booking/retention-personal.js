@@ -67,6 +67,19 @@
       return true;
     }).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,2);
   }
+  const validInterval = n => Number.isInteger(n) && n>=7 && n<=730;
+  function settingsCycle(client, visits, facts) {
+    const interval=facts.inactivityDays, last=client.last_visit_on;
+    if (!validInterval(interval) || !(number(last)<=number(facts.today))) return null;
+    const elapsed=number(facts.today)-number(last);
+    const latest=visits.filter(v=>v.date===last);
+    const v=latest.length===1 ? latest[0] : null;
+    const named=text(v?.serviceId) && text(v?.service);
+    return {fromSettings:true,last,interval,elapsed,late:elapsed-interval,due:iso(number(last)+interval),
+      serviceId:named?v.serviceId:null,service:named?v.service:'Повторный визит',
+      location:named && text(v.locationId)?v.locationId:null};
+  }
+
   // facts is a complete, authorized projection for this exact revision, never a DOM or phone join.
   function plan(snapshot, facts) {
     if (!same(snapshot?.scope,facts?.scope) || !Number.isInteger(number(facts.today))
@@ -83,23 +96,40 @@
       const f = index.get(id);
       const name = text(c.client_name) ? c.client_name.trim() : 'Клиент';
       const skip = reason => skipped.push({name,reason});
-      if (c.consent_status !== 'granted') { skip('Нет подтверждённого согласия'); continue; }
-      if (f?.upcoming === true) { skip('Уже есть запись'); continue; }
-      if (c.eligible !== true || !f || f.pending === true || f.contactAllowed === false || f.uniqueRecipient === false) {
-        skip('Приглашение недоступно'); continue;
-      }
-      if (!completeHistory(f,c,snapshot.scope)) { skip('История неполная · завершено '+(Number.isSafeInteger(c.completed_visits)?c.completed_visits:'—')); continue; }
+      if (c.consent_status==='revoked') { skip('Согласие отозвано'); continue; }
+      if (c.consent_status!=='granted') { skip('Согласие не подтверждено'); continue; }
+      if (!f) { skip('Нет данных для проверки'); continue; }
+      if (f.upcoming===true) { skip('Уже есть запись'); continue; }
+      if (f.pending===true) { skip('Приглашение уже подготовлено'); continue; }
+      if (c.completed_visits===0 && !c.last_visit_on) { skip('Нет завершённых визитов'); continue; }
+      if (facts.enabled===false) { skip('Подбор выключен'); continue; }
+      if (f.hasPhone===false) { skip('Нет подходящего номера'); continue; }
+      if (f.uniqueRecipient===false) { skip('Общий номер у нескольких клиентов'); continue; }
+      if (f.coolingDown===true) { skip('Не прошёл срок после приглашения'); continue; }
       if (f.until !== null && !(number(f.until) <= number(facts.today))) {
         skip(Number.isFinite(number(f.until)) ? 'Отложено до '+date(f.until,'long') : 'Нужно уточнить срок'); continue;
       }
-      const all = cycles(f.visits,facts.today);
-      if (!all.length) { skip('Недостаточно истории'); continue; }
-      const first = all[0];
-      if (first.late < 0) { skip('Ещё рано'); continue; }
-      const location=f.visits.find(v=>v.serviceId===first.serviceId && v.date===first.dates[2]).locationId;
+      if (!Number.isSafeInteger(c.completed_visits) || c.completed_visits<1 || !(number(c.last_visit_on)<=number(facts.today))) {
+        skip('Не подтверждена дата визита'); continue;
+      }
+      const summary=settingsCycle(c,[],facts);
+      if (summary?.late<0) { skip('По настройкам — с '+date(summary.due,'long')); continue; }
+      if (c.eligible!==true || f.contactAllowed===false) { skip('Сервер не подтвердил допуск'); continue; }
+      const complete=completeHistory(f,c,snapshot.scope);
+      if (!complete && !(f.summaryOnly===true && f.complete===false && f.visits?.length===0)) {
+        skip('Не вся история загружена'); continue;
+      }
+      const all=complete?cycles(f.visits,facts.today):[];
+      if (complete && f.visits.some(v=>!text(v.serviceId)||!text(v.service))) {
+        skip('Не удалось определить услугу'); continue;
+      }
+      const first=all[0] || settingsCycle(c,f.visits,facts);
+      if (!first) { skip('Не задан срок подбора'); continue; }
+      if (first.late<0) { skip('По истории — с '+date(first.due,'long')); continue; }
+      const location=first.fromSettings?first.location:f.visits.find(v=>v.serviceId===first.serviceId && v.date===first.dates[2]).locationId;
       const previewOnly=f.previewOnly!==false || !text(location);
       const slots = [];
-      rows.push({...first,id,name,other:all[1],slots,location,previewOnly,tag:first.late > first.interval/4 ? 'Давно не были' : 'Пора'});
+      rows.push({...first,id,name,other:all[1],slots,location,previewOnly,tag:first.fromSettings?'По настройкам':first.late > first.interval/4 ? 'Давно не были' : 'Пора'});
     }
     return {rows:rows.sort((a,b)=>b.late-a.late), skipped,today:facts.today};
   }
@@ -160,7 +190,7 @@
             small('За 30 дней после ручной отметки. Только состоявшиеся визиты. Клиенты могли вернуться самостоятельно.') : small('Нет подтверждённых итогов');
         } else {
           body+='<h3>'+(page==='list'?'Кому пора вернуться':'Кого пропустили')+'</h3>';
-          body+=list.slice(offset,offset+3).map((item,j)=>page==='skip'?line(item.name,item.reason):
+          body+=list.slice(offset,offset+3).map((item,j)=>page==='skip'?'<div class="rp-skip"><b>'+esc(item.name)+'</b><span>'+esc(item.reason)+'</span></div>':
             btn('pick'+(offset+j),person(item)+'<span class="rp-tag">'+item.tag+'</span>','rp-row')).join('') || small('На сегодня всё');
           if (list.length>3) actions+='<nav>'+(offset?btn('prev','Назад'):'<span></span>')+small((offset+1)+'–'+Math.min(offset+3,list.length)+' из '+list.length)+(offset+3<list.length?btn('next','Далее'):'<span></span>')+'</nav>';
           if (page==='list' && list.length) actions+=btn('pick'+offset,'Посмотреть по одному','rp-main');
@@ -168,8 +198,12 @@
       } else if (page==='detail') {
         title='Клиент';
         body='<nav>'+back+small((index+1)+' из '+list.length)+(index+1<list.length?btn('another','Далее ›'):'<span></span>')+'</nav>'+person(r)+
+          (r.fromSettings ?
+            '<div class="rp-soft">По настройкам — '+duration(r.interval)+'.<br><b>После визита — '+duration(r.elapsed)+'.</b></div>'+
+            line('Последний визит',date(r.last,'long'))+line('Срок наступил',date(r.due,'long'))+
+            small(r.serviceId?'Для личного интервала нужны три визита в разные дни на одну услугу.':'Показан общий срок. Услуга не подтверждена.') :
           '<div class="rp-soft">Обычно раз в '+duration(r.interval)+'.<br><b>После визита — '+duration(r.elapsed)+'.</b></div><h3>Визиты на эту услугу</h3>'+
-          '<div class="rp-track">'+[...r.dates,r.due].map(d=>'<span>'+date(d)+'</span>').join('')+'</div>'+small('Последняя точка — прогноз')+
+          '<div class="rp-track">'+[...r.dates,r.due].map(d=>'<span>'+date(d)+'</span>').join('')+'</div>'+small('Последняя точка — прогноз'))+
           (r.other?line(r.other.service,r.other.late<0?'Ещё рано':'Тоже пора'):'')+small(r.previewOnly?'Только просмотр · требуется проверка':'Согласие есть · Новой записи нет');
         actions=btn('invite','Подготовить приглашение','rp-main')+btn('delay','Отложить');
       } else if (page==='delay') {
@@ -181,7 +215,7 @@
         title='Приглашение';
         const s=r.slots[selected];
         body=btn('detail','‹ К карточке')+person(r)+(s?'<nav>'+r.slots.slice(0,2).map((a,j)=>btn('slot'+j,date(a.date)+' · '+a.time,selected===j?'rp-active':'')).join('')+'</nav>'+small('Время не забронировано'):small('Нет подтверждённых свободных окон'))+
-          '<label>Текст приглашения<textarea rows="5" maxlength="1000">'+esc(r.name.split(/\s+/)[0]+', здравствуйте! Приглашаю вас на услугу «'+r.service+'». '+(s?'Вам удобно '+date(s.date,'long')+' в '+s.time+'?':'Подобрать удобное время?'))+'</textarea></label>';
+          '<label>Текст приглашения<textarea rows="5" maxlength="1000">'+esc(r.name.split(/\s+/)[0]+', здравствуйте! Приглашаю вас '+(r.serviceId?'на услугу «'+r.service+'». ':'на повторный визит. ')+(s?'Вам удобно '+date(s.date,'long')+' в '+s.time+'?':'Подобрать удобное время?'))+'</textarea></label>';
         actions=r.previewOnly || !check || !s ? small('Только черновик · отправка недоступна') : btn('check','Проверить перед отправкой','rp-main');
       }
       dialog.innerHTML='<header><h2>'+title+'</h2>'+btn('close','×','rp-close')+'</header><section>'+body+'</section><footer><div role="status">'+esc(status)+'</div>'+actions+'</footer>';
