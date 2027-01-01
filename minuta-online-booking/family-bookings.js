@@ -4,6 +4,12 @@
   const byId=id=>document.getElementById(id);
   const host=byId('bookingSheetContent');
   if(!host)return;
+  function contactIssue(name,phone,date){
+    if(name.length<2)return ['Name','Укажите имя контактного лица (от двух знаков).'];
+    if(!/^7\d{10}$/.test(phone))return ['Phone','Проверьте номер контактного лица. Нужен полный номер +7.'];
+    if(!date)return ['Date','Выберите дату визита.'];
+  }
+  const issues=new WeakMap();
   function context(){
     const org=organizationController?.getActiveOrganization?.();
     const loc=org?.locations?.find(x=>x.id===byId('newBookingLocation')?.value && x.active!==false);
@@ -19,6 +25,16 @@
     open.style.cssText='min-height:44px;border-radius:99px;width:100%';
     open.textContent='＋ Добавить ещё человека';
     fields.append(open);
+    const clear=()=>{
+      const issue=issues.get(form),error=form.querySelector('#newBookingError');
+      if(!issue||!error||!form.isConnected||form!==byId('newBookingForm'))return;
+      if(error.hidden||error.textContent!==issue[1]){issues.delete(form);return}
+      const next=contactIssue(byId('newBookingName').value.trim(),normalizePhone(byId('newBookingPhone').value),byId('newBookingDate').value);
+      if(next?.[0]!==issue[0]){issues.delete(form);clearFormError('#newBookingError')}
+    };
+    form.addEventListener('input',clear);
+    form.addEventListener('change',clear);
+    new MutationObserver(clear).observe(fields,{attributes:true,attributeFilter:['data-client-lookup-state']});
     open.onclick=()=>start(form);
   }
   new MutationObserver(mount).observe(host,{childList:true});
@@ -37,7 +53,14 @@
       return fail('Нужна обычная будущая запись с подключением к интернету.');
     const name=byId('newBookingName').value.trim(),phone=normalizePhone(byId('newBookingPhone').value);
     const date=byId('newBookingDate').value,first=byId('newBookingService').value;
-    if(name.length<2||!/^7\d{10}$/.test(phone)||!date)return fail('Укажите контактное лицо, телефон и дату.');
+    const issue=contactIssue(name,phone,date);
+    if(issue){
+      issues.set(form,issue);fail(issue[1]);
+      const target=byId('newBooking'+issue[0]);
+      if(target.getClientRects().length)target.focus();
+      else (issue[0]==='Date'?byId('newBookingWhen'):byId('newBookingSelectedClient')?.querySelector('button'))?.focus();
+      return;
+    }
     const offers=ownServices.filter(s=>s.active&&Number(s.duration_minutes)>1);
     const find=id=>offers.find(s=>s.id===id);
     if(!find(first))return fail('Выберите услугу фиксированной длительности.');
@@ -53,12 +76,38 @@
     };
     add(dialog,'h2','Запись на один номер',{id:'familyTitle'});
     dialog.setAttribute('aria-labelledby','familyTitle');
-    add(dialog,'p',name+' · '+phone+' · '+date.split('-').reverse().join('.'));
+    add(dialog,'p',name+' · '+phone.replace(/^7(\d{3})(\d{3})(\d{2})(\d{2})$/,'+7 ($1) $2-$3-$4')+' · '+date.split('-').reverse().join('.'));
     const list=add(dialog,'fieldset','');list.style.cssText='display:grid;gap:8px;padding:0;border:none;min-width:0';
     const join=add(list,'label','Время подряд ');
     const auto=add(join,'input','',{type:'checkbox',checked:true});
     const rows=add(list,'div',''),guests=[];
-    const more=button(list,'＋ Добавить ещё человека',()=>append(guests.at(-1).service.value));
+    const compact=form.hasAttribute('data-bt');
+    dialog.toggleAttribute('data-bt-family',compact);
+    let page=0,editing=null;
+    const nav=add(list,'div','',{className:'bt-nav'});
+    const prev=button(nav,'Назад по списку',()=>{page--;display()});
+    const count=add(nav,'span','');
+    const next=button(nav,'Далее',()=>{page++;display()});
+    const more=button(list,'＋ Добавить ещё человека',()=>{append(guests.at(-1).service.value);edit(guests.at(-1))});
+    const done=button(list,'К списку гостей',()=>{const row=editing;editing=null;display();row?.summary.focus()});
+    function edit(row){
+      if(!compact)return;
+      page=Math.floor(guests.indexOf(row)/3);editing=row;display();row.name.focus();
+    }
+    function display(){
+      const pages=Math.ceil(guests.length/3);
+      page=Math.max(0,Math.min(page,pages-1));
+      nav.hidden=!compact||pages<2||!!editing;
+      done.hidden=!editing;
+      prev.disabled=page===0;next.disabled=page===pages-1;
+      count.textContent=(page+1)+' из '+pages;
+      more.hidden=!!editing||guests.length>=6;
+      guests.forEach((row,i)=>{
+        row.group.hidden=compact&&editing!==row;
+        row.summary.hidden=!compact||!!editing||Math.floor(i/3)!==page;
+        row.summary.textContent=(row.name.value.trim()||row.name.placeholder)+' · '+(row.time.value||'Выбрать время')+' — '+row.service.selectedOptions[0].text;
+      });
+    }
     const status=add(dialog,'p','');status.setAttribute('role','status');
     const save=button(dialog,'Проверить время',submit);save.className='primary';save.style.width='100%';
     const back=button(dialog,'Назад',()=>dialog.close());back.style.width='100%';
@@ -76,7 +125,7 @@
         row.remove.hidden=guests.length<=2;
         row.name.placeholder='Имя гостя '+(i+1);
       });
-      more.hidden=guests.length>=6;
+      display();
       status.textContent='Итого '+money(total);
     }
     function append(id){
@@ -86,11 +135,13 @@
       const service=add(group,'select','');
       for(const s of offers)service.add(new Option(s.name+' · '+s.duration_minutes+' мин · '+money(s.price_rub),s.id));
       service.value=id;
-      const remove=button(group,'Убрать',()=>{guests.splice(guests.indexOf(row),1);group.remove();recalc()});
+      const summary=button(rows,'',()=>edit(row));
+      summary.classList.add('bt-guest');
+      const remove=button(group,'Убрать',()=>{guests.splice(guests.indexOf(row),1);editing=null;group.remove();summary.remove();recalc();more.focus()});
       for(const [input,label] of [[person,'Имя гостя'],[service,'Услуга'],[time,'Время']]){
         input.style.cssText='min-width:0;width:100%;min-height:44px;font-size:16px';input.setAttribute('aria-label',label);
       }
-      const row={name:person,time,service,remove};guests.push(row);recalc();
+      const row={name:person,time,service,remove,summary,group};guests.push(row);recalc();
     }
     function lock(){list.disabled=busy||Boolean(attempt);save.disabled=busy;back.disabled=busy}
     async function submit(){
@@ -105,7 +156,8 @@
             const s=find(row.service.value),t=row.time.value,start=minutesFromTime(t);
             if(!row.name.value.trim()||!t||start<finish||start+Number(s.duration_minutes)>1440||
               (finish>=0&&start-finish>180)){
-              status.textContent='Проверьте имена и время по порядку. Перерыв между визитами — до трёх часов.';return;
+              if(compact){editing=row;display()}
+              status.textContent='Гость '+(guests.indexOf(row)+1)+(!row.name.value.trim()?': укажите имя.':': проверьте время и порядок. Перерыв — до трёх часов.');return;
             }
             finish=start+Number(s.duration_minutes);
             items.push({request_id:crypto.randomUUID(),guest_name:row.name.value.trim(),service_id:s.id,
@@ -150,6 +202,6 @@
     dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
     dialog.addEventListener('close',()=>{if(panel===dialog)dispose()},{once:true});
     list.addEventListener('input',recalc);append(first);append(first);
-    document.body.append(dialog);dialog.showModal();guests[0].name.focus();
+    document.body.append(dialog);dialog.showModal();(compact?guests[0].summary:guests[0].name).focus();
   }
 })();

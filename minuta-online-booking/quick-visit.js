@@ -33,7 +33,7 @@
     return d.bookingLook==='soft' && !d.offlineSaving && !d.historicalCreateState &&
       !d.creationUncertain && d.guestExpected!=='true' && d.guestContextInvalid!=='true' &&
       !newBookingHistoricalMode && !newBookingRepeatVisit && !editingOfflineBookingId &&
-      newBookingMode==='client' && !bookingDeferredMode() &&
+      (newBookingMode==='client'||(newBookingMode==='block'&&d.bt==='block')) && !bookingDeferredMode() &&
       form.querySelector('#newBookingOccurrences')?.value==='1' &&
       !form.querySelector('#repeatVisitPreview,#compactRepeatDetails,#newBookingGuest input:checked,#newBookingDurationField:not([hidden]),#newBookingHistoricalPayment:not([hidden]),#newBookingFlexibleEndField:not([hidden]),#newBookingClientServiceUnavailable:not([hidden])') &&
       !globalThis.providerDayRuntime?.exception(form);
@@ -76,6 +76,7 @@
     const current=()=>form.isConnected && date===find('Date') && holder===find('Times') && submit===find('Submit') && sheet.contains(form) && !sheet.hidden &&
       sameSession() && form===sheet.querySelector('#newBookingForm') &&
       mobile.matches && ordinary(form);
+    const mode=newBookingMode;
     let view,focusTime;
     function watchKey(e){
       if(e.detail===0 && e.target.matches('button[data-new-booking-time]')) {
@@ -85,7 +86,7 @@
     }
     function init(){
       field.before(prev);field.after(next);field.append(day);
-      extra.before(anchor);section.after(extra);
+      if(mode==='client'){extra.before(anchor);section.after(extra)}
       holder.addEventListener('click',watchKey);
       if(typeof date.showPicker==='function')field.classList.add('qv-calendar');
       form.dataset.quickVisit='1';
@@ -94,7 +95,10 @@
       view?.remove();
       holder.removeEventListener('click',watchKey);
       prev.remove();next.remove();day.remove();field.classList.remove('qv-calendar');
-      if(anchor.parentNode)anchor.replaceWith(extra);
+      if(anchor.parentNode){
+        if(extra.parentNode===section.parentNode)anchor.replaceWith(extra);
+        else anchor.remove();
+      }
       delete submit.dataset.qvTotal;
       delete form.dataset.quickVisit;
     }
@@ -193,7 +197,7 @@
       }
       focusTime=null;
     }
-    return {form,sameSession,current,init,update,dispose};
+    return {form,mode,sameSession,current,init,update,dispose};
   }
   let live;
   const retired=new WeakSet();
@@ -203,8 +207,8 @@
     observer.disconnect();
     try{
       const form=sheet.querySelector('#newBookingForm');
-      if(live&&(live.form!==form||!live.current())){if(live.form===form&&(sheet.hidden||!live.sameSession()))retired.add(form);drop()}
-      if(!form||retired.has(form)||!mobile.matches||sheet.hidden||!sheet.classList.contains('new-booking-card')||
+      if(live&&(live.form!==form||live.mode!==newBookingMode||!live.current())){if(live.form===form&&(sheet.hidden||!live.sameSession()))retired.add(form);drop()}
+      if(!form||retired.has(form)||!mobile.matches||sheet.hidden||(!sheet.classList.contains('new-booking-card')&&form.dataset.bt!=='block')||
          !currentUser?.id||!getComputedStyle(sheet).getPropertyValue('--qv-ready').trim()||!ordinary(form)){
         drop();return;
       }
@@ -213,7 +217,7 @@
     }catch{drop()}
     finally{
       observer.observe(sheet,{subtree:true,childList:true,characterData:true,attributes:true,
-        attributeFilter:['hidden','disabled','data-booking-look','data-offline-saving','data-creation-uncertain','data-historical-create-state','data-guest-expected','data-guest-context-invalid']});
+        attributeFilter:['hidden','disabled','data-bt','data-booking-look','data-offline-saving','data-creation-uncertain','data-historical-create-state','data-guest-expected','data-guest-context-invalid']});
     }
   }
   mobile.addEventListener('change',sync);

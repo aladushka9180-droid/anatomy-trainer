@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8').replaceAll('\r','');
+function extract(file,key){
+  const source=read(file);
+  const start=source.indexOf('  function '+key+'(');
+  assert.notEqual(start,-1);
+  return source.slice(start,source.indexOf('\n  }',start)+4);
+}
+const phone=vm.runInNewContext('('+extract('booking-twelve.js','phoneText')+')');
+const issue=vm.runInNewContext('('+extract('family-bookings.js','contactIssue')+')');
+test('phone paste and progressive entry preserve digits without rewriting international numbers',()=>{
+  for(const s of ['80000000001','0000000001','70000000001','+7 (000) 000-00-01'])
+    assert.equal(phone(s,true),'+7 (000) 000-00-01');
+  for(const s of ['+44 1234 567890','+49 12345678','00331111','1234','+7'])assert.equal(phone(s,true),s);
+  let typed='';
+  for(const digit of '70000000001')typed=phone(typed+digit,false);
+  assert.equal(typed,'+7 (000) 000-00-01');
+});
+test('missing contact fields in order',()=>{
+  assert.equal(issue('','','')[0],'Name');
+  assert.equal(issue('Анна','','')[0],'Phone');
+  assert.equal(issue('Анна','70000000001','')[0],'Date');
+  assert.equal(issue('Анна','70000000001','2027-03-14'),undefined);
+});
+test('periods preserve all actual slots and selected page',()=>{
+  const inventory=vm.runInNewContext('const names=[0,1,2],size=6,period=t=>t<"13:00"?0:t<"16:00"?1:2;('+extract('quick-visit.js','inventory')+')');
+  const slots=['08:00','08:15','09:00','09:30','10:00','10:30','12:55','13:00','15:59','16:00','19:30'];
+  for(const [i,t] of slots.entries()){
+    const entries=slots.map(time=>({dataset:{newBookingTime:time},getAttribute:()=>String(time===t)}));
+    const view=inventory(entries,slots,t);
+    assert.equal(view.index,i<7?0:i<9?1:2);
+    assert.equal(view.page,i===6?1:0);
+    assert.equal(view.groups.flat().length,slots.length);
+    assert.equal(inventory(entries.slice(1),slots,t),null);
+  }
+});
+test('only the list scrolls by default in the client step, with accessible fallback',()=>{
+  const css=read('booking-twelve.css');
+  assert.match(css,/overscroll-behavior-y:contain/);
+  assert.match(css,/repeat\(2,minmax\(44px,auto\)\)/);
+  assert.doesNotMatch(css,/overflow-y:hidden/);
+  assert.doesNotMatch(read('booking-twelve.js'),/\.submit\(|fetch\(|localStorage|\.rpc\(/);
+});

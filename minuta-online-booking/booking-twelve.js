@@ -1,0 +1,200 @@
+/* Mobile presentation only. Keep the native listbox, selection checks and submit path. */
+(() => {
+  'use strict';
+  const by=id=>document.getElementById(id);
+  const sheet=by('bookingSheet');
+  if(!sheet||!window.MutationObserver||!CSS.supports('selector(:has(*))'))return;
+  const mobile=matchMedia('(max-width:760px)');
+  const viewport=window.visualViewport;
+  const enabled=()=>mobile.matches&&getComputedStyle(sheet).getPropertyValue('--bt-ready').trim()==='1';
+  function phoneText(raw,paste){
+    const digits=raw.replace(/\D/g,'');
+    if(!/^\s*\+?[\d\s()-]+$/.test(raw)||digits.length>11||raw.trim().startsWith('+')&&!digits.startsWith('7'))return raw;
+    let d=digits;
+    if(paste&&d.length===10)d='7'+d;
+    if(d.length===11&&d.startsWith('8'))d='7'+d.slice(1);
+    if(!d.startsWith('7')||d.length<2)return raw;
+    return '+7 ('+d.slice(1,4)+(d.length>4?') '+d.slice(4,7):'')+
+      (d.length>7?'-'+d.slice(7,9):'')+(d.length>9?'-'+d.slice(9):'');
+  }
+  function format(input,event){
+    if(event.isComposing||event.inputType?.startsWith('delete'))return;
+    const raw=input.value,pos=input.selectionStart;
+    const next=phoneText(raw,event.inputType==='insertFromPaste');
+    if(raw===next)return;
+    input.value=next;
+    if(pos===raw.length||pos==null)return;
+    const count=raw.slice(0,pos).replace(/\D/g,'').length;
+    let i=0,left=count;
+    while(i<next.length&&left)if(/\d/.test(next[i++]))left--;
+    input.setSelectionRange(i,i);
+  }
+  function control(label,fn){
+    const b=document.createElement('button');
+    b.type='button';b.className='bt-button';b.textContent=label;b.onclick=fn;
+    return b;
+  }
+  const retired=new WeakSet();
+  let current;
+  function mount(form){
+    const get=id=>form.querySelector('#newBooking'+id);
+    const fields=get('ClientFields'),results=get('ClientSuggestions'),recent=get('RecentClients');
+    const name=get('Name'),phone=get('Phone'),advanced=get('Advanced');
+    if(!fields||!results||!name||!phone||!advanced)return;
+    const events=new AbortController(),opts={signal:events.signal};
+    const bar=document.createElement('div');
+    bar.className='bt-bar';
+    const title=document.createElement('strong');
+    const done=control('Готово',()=>{
+      const wasRecent=!!results.dataset.recent||!recent.hidden;
+      clearTimeout(newBookingClientSuggestionTimer);
+      hideNewBookingClientSuggestions();
+      form.removeAttribute('data-bt-lookup');
+      document.activeElement?.blur();
+      refresh();
+      if(wasRecent&&!recent.hidden)recent.focus({preventScroll:true});
+      else get('ServiceOpen')?.focus({preventScroll:true});
+    });
+    bar.append(title,done);
+    fields.prepend(bar);
+    const finish=control('Готово',()=>{
+      advanced.open=false;advanced.querySelector('summary').focus({preventScroll:true});
+    });
+    advanced.append(finish);
+    const presets=document.createElement('div');
+    presets.className='bt-reasons';
+    for(const text of ['Обед','Личное','Перерыв'])presets.append(control(text,()=>{
+      const input=get('BlockTitle');
+      if(input.disabled||input.readOnly)return;
+      input.value=text;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      get('BlockFields').open=false;
+      get('BlockFields').querySelector('summary').focus({preventScroll:true});
+    }));
+    get('BlockFields')?.append(presets);
+    const end=document.createElement('output');
+    end.className='bt-end';
+    get('BlockDurationField')?.append(end);
+    let last;
+    function refresh(){
+      const active=document.activeElement;
+      const typing=active===name||active===phone;
+      const show=!results.hidden&&!!results.querySelector('[data-new-booking-client]');
+      const editing=typing||results.contains(active)||bar.contains(active)||fields.contains(active)&&show;
+      const reduced=viewport&&viewport.scale===1&&(innerHeight-viewport.height>90||viewport.height<500);
+      const lookup=!get('ClientEntry').hidden&&!fields.hidden&&!advanced.open&&get('Error')?.hidden&&
+        (show||editing&&(reduced||form.hasAttribute('data-bt-lookup')));
+      form.toggleAttribute('data-bt-lookup',lookup);
+      form.toggleAttribute('data-bt-extra',advanced.open&&!advanced.hidden&&get('Occurrences')?.value==='1'&&
+        get('Error')?.hidden&&!form.querySelector('#newBookingDurationField:not([hidden]),#newBookingFlexibleEndField:not([hidden])'));
+      const label=results.dataset.recent?'Недавние клиенты':show?'Найденные клиенты':'Клиент';
+      if(title.textContent!==label)title.textContent=label;
+      if(last!==results.firstElementChild){last=results.firstElementChild;results.scrollTop=0}
+      const slot=get('Times')?.querySelector('[data-new-booking-time][aria-pressed=true]');
+      const duration=Number(get('BlockDuration')?.value);
+      const t=slot?.dataset.newBookingTime;
+      const text=newBookingMode==='block'&&t&&duration?'До '+timeFromMinutes((minutesFromTime(t)+duration)%1440):'';
+      if(end.textContent!==text)end.textContent=text;
+      if(lookup&&typing&&reduced){
+        const rect=active.getBoundingClientRect();
+        if(rect.bottom>viewport.offsetTop+viewport.height||rect.top<viewport.offsetTop)
+          active.scrollIntoView({block:'nearest',behavior:'instant'});
+      }
+    }
+    form.addEventListener('input',e=>{if(e.target===phone)format(phone,e)}, {...opts,capture:true});
+    // The recent list takes focus on its first option. Only explicit input
+    // focus opens the keyboard, including when switching from the list.
+    recent?.addEventListener('click',()=>{
+      if(results.dataset.recent)results.scrollTop=0;
+    },opts);
+    form.addEventListener('click',e=>{
+      if(e.target.closest('.qv-grid [data-new-booking-time]')&&!get('DateTimeEditor').hidden)
+        form.dataset.whenExpanded='true';
+    },opts);
+    form.addEventListener('keydown',e=>{
+      if(e.key==='Enter'&&!e.isComposing&&(e.target===name||e.target===phone)&&form.hasAttribute('data-bt-lookup')){
+        e.preventDefault();done.click();return;
+      }
+      if(e.key==='Escape'&&form.hasAttribute('data-bt-lookup')&&!results.dataset.recent){
+        e.preventDefault();e.stopPropagation();done.click();
+      }
+    },{...opts,capture:true});
+    form.addEventListener('invalid',()=>{
+      if(form.hasAttribute('data-bt-extra'))advanced.open=false;
+      form.removeAttribute('data-bt-extra');
+      if(!results.hidden)hideNewBookingClientSuggestions();
+      form.removeAttribute('data-bt-lookup');
+    },{...opts,capture:true});
+    return {form,refresh,dispose(){
+      events.abort();bar.remove();finish.remove();presets.remove();end.remove();
+      for(const key of ['btLookup','btExtra','bt'])delete form.dataset[key];
+    }};
+  }
+  function sync(){
+    const form=by('newBookingForm');
+    const eligible=form&&sheet.contains(form)&&!sheet.hidden&&!retired.has(form)&&enabled()&&currentUser?.id&&
+      !newBookingHistoricalMode&&!newBookingRepeatVisit&&!editingOfflineBookingId&&!bookingDeferredMode()&&
+      !form.dataset.creationUncertain&&!form.dataset.offlineSaving&&form.dataset.guestExpected!=='true'&&
+      form.dataset.guestContextInvalid!=='true'&&!globalThis.providerDayRuntime?.exception(form);
+    if(current&&(!eligible||form!==current.form)){current.dispose();current=null}
+    if(eligible&&!current)current=mount(form);
+    const active=document.activeElement;
+    const lift=current&&viewport&&viewport.scale===1&&form.contains(active)&&active.matches('input,textarea');
+    sheet.toggleAttribute('data-bt-lift',!!lift);
+    if(lift){
+      sheet.style.setProperty('--bt-top',viewport.offsetTop+'px');
+      sheet.style.setProperty('--bt-height',viewport.height+'px');
+    }else{
+      sheet.style.removeProperty('--bt-top');sheet.style.removeProperty('--bt-height');
+    }
+    if(current){
+      if(form.dataset.bt!==newBookingMode)form.dataset.bt=newBookingMode;
+      current.refresh();
+    }
+  }
+  function services(){
+    const dialog=by('newBookingServiceDialog'),list=by('newBookingServiceList'),search=by('newBookingServiceSearch');
+    if(!dialog||!list||!search)return;
+    const nav=document.createElement('div'),label=document.createElement('span');
+    nav.className='bt-nav';nav.hidden=true;
+    label.setAttribute('role','status');
+    let page=0;
+    const back=control('Назад',()=>{page--;draw()});
+    const next=control('Далее',()=>{page++;draw()});
+    nav.append(back,label,next);list.after(nav);
+    function draw(reset=false){
+      const rows=[...list.querySelectorAll('[data-pick-new-booking-service]')];
+      for(const row of rows)row.removeAttribute('data-bt-away');
+      nav.hidden=true;
+      if(!dialog.open||!enabled()||!current)return;
+      const visible=rows.filter(row=>!row.hidden);
+      const size=(viewport?.height||innerHeight)<500?2:5;
+      if(reset)page=Math.floor(Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'))/size);
+      const pages=Math.ceil(visible.length/size);
+      page=Math.max(0,Math.min(page,pages-1));
+      visible.forEach((row,i)=>row.toggleAttribute('data-bt-away',Math.floor(i/size)!==page));
+      nav.hidden=pages===1;
+      back.hidden=next.hidden=!pages;
+      back.disabled=!page;next.disabled=page>=pages-1;
+      label.textContent=pages?(page+1)+' из '+pages:'Нет совпадений';
+      list.scrollTop=0;
+    }
+    new MutationObserver(()=>draw(true)).observe(dialog,{attributes:true,attributeFilter:['open']});
+    search.addEventListener('input',()=>queueMicrotask(()=>{page=0;draw()}));
+    mobile.addEventListener('change',()=>draw(true));
+    viewport?.addEventListener('resize',()=>{if(dialog.open)draw()});
+  }
+  services();
+  new MutationObserver(sync).observe(sheet,{childList:true,subtree:true,attributes:true,
+    attributeFilter:['hidden','open','data-recent','data-guest-expected','data-guest-context-invalid','data-offline-saving','data-creation-uncertain']});
+  for(const event of ['focusin','focusout','change','input'])sheet.addEventListener(event,()=>queueMicrotask(sync));
+  for(const event of ['resize','scroll'])viewport?.addEventListener(event,sync);
+  for(const event of ['load','online','offline'])window.addEventListener(event,sync);
+  mobile.addEventListener('change',sync);
+  window.addEventListener('minuta:provider-session-reset',()=>{
+    const form=by('newBookingForm');
+    if(form)retired.add(form);
+    sync();
+  });
+  sync();
+})();
