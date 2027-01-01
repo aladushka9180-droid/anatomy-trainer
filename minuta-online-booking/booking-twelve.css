@@ -4,6 +4,11 @@
     &:has(#newBookingForm[data-bt][data-quick-visit]) .booking-sheet-panel {
       box-sizing:border-box;height:98dvh;max-height:98dvh;overflow-y:auto;overflow-anchor:none;
     }
+    &.new-booking-card:has(#newBookingForm[data-bt-series]) {
+      & .booking-sheet-panel {height:98dvh;max-height:98dvh;padding:10px 16px 0;overflow-y:auto}
+      & #bookingSheetTitle {margin:0 46px 3px 0;min-height:42px;display:flex;align-items:center}
+      & #seriesCountInput {width:48px;min-width:44px}
+    }
     &[data-bt-lift] {
       top:var(--bt-top);bottom:auto;height:var(--bt-height);align-items:flex-start;
       & .booking-sheet-panel {height:100%;max-height:100%;overflow-y:auto;scroll-padding-block:6px}
@@ -77,7 +82,19 @@
         &[data-bt-series=overview]:has(#seriesShowDates:enabled) {
           & #newBookingDateTimeEditor {display:none!important}
           & #newBookingModeToggle {margin-bottom:3px}
-          & #newBookingClientEntry {padding-bottom:2px}
+          & .new-booking-section-title:has(#newBookingRecentClients[hidden]) {display:none}
+          & #newBookingClientEntry {padding-bottom:2px;gap:2px}
+          & #newBookingClientEntry>label:has(#newBookingPhone) {min-height:44px}
+          & .new-booking-phone-control {margin:0}
+          & #newBookingName {height:44px;min-height:44px}
+          & #newBookingServiceLabel {position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%)}
+          & #newBookingServiceOpenName {white-space:normal;overflow-wrap:anywhere}
+          & #newBookingServiceMeta {margin-top:2px}
+          & #seriesSummary {
+            grid-template-columns:minmax(0,1fr) auto;align-items:center;
+            & #seriesShowDates {grid-column:2;grid-row:1;padding-left:6px}
+            & small, & #seriesRetry {grid-column:1/-1}
+          }
           & .new-booking-service-label {padding-top:4px}
           & #newBookingServiceOpen {padding-block:3px}
         }
