@@ -34,8 +34,14 @@
       & #newBookingClientEntry>label:has(#newBookingPhone) {font-size:0;min-height:44px;gap:0}
       & #newBookingPhone {font-size:16px}
       & #newBookingRecentCalls {font-size:14px}
-      & .new-booking-phone-control:has(#newBookingRecentCalls:not([hidden])) {flex-wrap:wrap}
-      & #newBookingClientFields:not([hidden]):has(>#newBookingClientEntry:not([hidden])):has(>[data-family-open]:not([hidden])):not(:has(#newBookingRecentCalls:not([hidden]))) {
+      /* The Android calls action shares the phone row with contacts and family. */
+      &:not([data-bt-lookup]) .new-booking-phone-control:has(#newBookingRecentCalls:not([hidden])) {
+        flex-wrap:wrap;margin-top:0;
+        & #newBookingPhone {flex:1 1 10.5em;width:auto}
+        & #newBookingRecentCalls {width:44px;min-height:44px;gap:0;padding:0;place-content:center}
+        & #newBookingRecentCalls>span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+      }
+      & #newBookingClientFields:not([hidden]):has(>#newBookingClientEntry:not([hidden])):has(>[data-family-open]:not([hidden])) {
         display:grid;grid-template-columns:minmax(0,1fr) 44px;
         & #newBookingClientEntry {grid-column:1/-1;grid-row:1}
         & #newBookingClientEntry>label:has(#newBookingPhone) {margin-right:44px}

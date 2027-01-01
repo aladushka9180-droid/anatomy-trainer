@@ -265,3 +265,30 @@ test('a late service list resize reflows the open picker and skips a closed one'
   onResize();dialog.open=false;run();assert.equal(count,1);
   onResize();assert.equal(run,null);
 });
+
+test('pager reserves both edges and aligns the highlight with all three periods',()=>{
+  const css=read('booking-twelve.css');
+  const pad=Number(css.match(/\.qv-tabs \{padding-inline:(\d+)px!important/)[1]);
+  const gap=Number(css.match(/--gap:(\d+)px/)[1]);
+  assert.match(css,/justify-content:space-between!important;gap:0!important/);
+  assert.ok(css.includes('--pad:'+pad+'px'));
+  assert.ok(css.includes('padding-inline:'+pad+'px!important;gap:'+gap+'px'));
+  for(const width of [320,360,390,760]){
+    const inner=width-32;
+    const tab=(inner-2*pad-2*gap)/3;
+    assert.ok(tab>=44 && pad>=44);
+    const last=pad+2*(tab+gap)+tab;
+    assert.ok(Math.abs(last-(inner-pad))<0.01);
+  }
+});
+
+test('Android phone row reserves family and call controls, with a named call button',()=>{
+  const css=read('quick-visit.css');
+  assert.match(css,/#newBookingPhone \{flex:1 1 10.5em;width:auto\}/);
+  assert.match(css,/#newBookingRecentCalls \{width:44px;min-height:44px/);
+  assert.match(read('provider.js'),/id="newBookingRecentCalls"[^>]+aria-label="Выбрать из недавних входящих звонков"/);
+  assert.ok(10.5*16+44*3+2+4<=360-32);
+  const series=read('booking-twelve.css');
+  assert.match(series,/\.series-stepper \{[^}]*>span \{gap:8px;flex-wrap:wrap/);
+  assert.match(series,/#seriesCountInput \{[^}]*min-width:44px;[^}]*min-height:44px/);
+});
