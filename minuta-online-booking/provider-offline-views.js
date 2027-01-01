@@ -39,7 +39,30 @@
       }
     };
   }
+  function clearSections(){
+    document.querySelectorAll('[data-local-section]').forEach(panel=>{
+      panel.querySelector('[data-local-note]')?.remove();
+      delete panel.dataset.localSection;
+      if(!panel.dataset.lazyOrganizationFeature && !organizationController.getActiveOrganization())panel.hidden=true;
+    });
+  }
+  function showSections(s,data){
+    for(const key of ['payroll',...(['owner','admin'].includes(s.role)?['commerce']:[])]){
+      const panel=document.getElementById(key+'Panel');
+      if(!panel?.hidden || panel.dataset.lazyOrganizationFeature || organizationController.getActiveOrganization())continue;
+      panel.dataset.localSection='true';
+      const note=document.createElement('p');
+      note.dataset.localNote='';
+      note.className='organization-invite-help';
+      const rows=key==='payroll' && data('analytics');
+      note.textContent=(rows?rows.map(row=>row.join(' · ')).join(' · ')+'. ':'')+
+        (key==='payroll'?'Для расчёта зарплат':'Для загрузки продаж')+' нужен интернет.';
+      panel.append(note);panel.hidden=false;
+    }
+    refreshSectionNavigation();
+  }
   function reset() {
+    clearSections();
     if(directoryAction)directoryAction.hidden=true;
     clientDialog?.remove();clientDialog=null;
     messageCopy?.destroy();messageCopy=null;
@@ -52,6 +75,7 @@
     previous=local()?.offline();
     if (!previous) {
       if(wasLocal){
+        clearSections();
         messageCopy?.destroy();messageCopy=null;
         if (view==='messages')void loadProviderMessagesCenter();
         if (view==='feedback-inbox')void feedbackInboxController.load({force:true});
@@ -60,6 +84,7 @@
       }
       return;
     }
+    if(!s)clearSections();
     if(view==='organization'){
       if(!s){
         $('#organizationLoading').hidden=true;
@@ -73,6 +98,7 @@
       const org={id:s.org,name:s.name,public_slug:s.slug,current_role:s.role,can_manage:s.manage,
         public_booking_enabled:s.bookable,members:s.members,locations:s.locations};
       organizationController.showCopy(org);
+      showSections(s,data);
       if(copyScope!==s){copyScope=s;organizationFlowController?.setOrganization(org);}
       else void organizationFlowController?.load();
     }

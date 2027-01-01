@@ -10,3 +10,5 @@
 .provider-local-copy small {display:block;line-height:1.45}
 .provider-local-copy p {margin:6px 0}
 .provider-local-copy button {min-height:44px;color:inherit;background:transparent;font:inherit}
+
+[data-local-section]>:not(.panel-head,[data-local-note]),[data-local-section] .panel-count{display:none!important}

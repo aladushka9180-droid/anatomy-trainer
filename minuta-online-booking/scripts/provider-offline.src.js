@@ -272,6 +272,7 @@
       const s=snapshot;
       return current(s)&&fresh(s)&&Date.now()-s.times?.[view]<api.ttl?s.panels[view]:null;
     }
+    let warned=false;
     function render(){
       const view=document.querySelector('#dashboard')?.dataset.activeView;
       const panel=document.querySelector('#connectionLogDialog');
@@ -284,6 +285,11 @@
         if(queue.length) button.dataset.queued=String(queue.length);
         else delete button.dataset.queued;
       }
+      if(local && !global.MinutaOfflineViews && !warned){
+        warned=true;
+        api.notice?.('Часть разделов и редактирование недоступны. Откройте приложение с интернетом для завершения загрузки.');
+      }
+      if(!local)warned=false;
       global.MinutaOfflineViews?.show(view,local?s:null,panelData,editable());
       if (!local && !queue.length) return;
       const box=document.createElement('section');
@@ -297,6 +303,7 @@
       if(local) {
         add(box,'small',(navigator.onLine?'Проверяем связь':'Нет интернета')+(stamp?' · Данные на '+new Date(stamp).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''));
         const reason=({error:'Не удалось обновить копию',limit:'Копия не поместилась на устройстве',expired:'Срок копии истёк',missing:'Сводка ещё не загружена'})[state];
+        if(!global.MinutaOfflineViews)add(box,'small','Не все разделы загружены. Для обновления подключитесь к сети.');
         if(reason) add(box,'small',reason);
       }
       if (queue.length && s) {
@@ -378,7 +385,7 @@
   cached:()=>providerSessionTrust==='cached' || bookingReadConnectionUnavailable,
   canSend:()=>navigator.onLine && writesAllowed && providerSessionTrust==='verified' &&
     organizationController.availability==='ready' && !bookingUsesDemoData(),
-  ready:()=>offlineBookingInputsReady && offlineBookingAccessReady && offlineBookingSnapshotFresh(),
+  ready:()=>!!global.MinutaOfflineViews && offlineBookingInputsReady && offlineBookingAccessReady && offlineBookingSnapshotFresh(),
   notifications:()=>notificationOutboxRemoteAvailable ? [['Последние уведомления · '+notificationOutbox.length],
     ['В очереди',String(notificationOutbox.filter(i=>['pending','sending'].includes(i.status)).length)],
     ['Ошибки доставки',String(notificationOutbox.filter(i=>i.status==='failed').length)]] : null,

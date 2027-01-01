@@ -162,6 +162,7 @@ try {
       assert.equal(shell.fromServiceWorker(),true);
       await p.waitForFunction(()=>typeof providerSessionTrust!=='undefined' && providerSessionTrust==='cached' && document.querySelector('#dashboard:not([hidden])'));
       await queued(4);
+      const failures=[];
       const visible={organization:'#organizationWorkspace .of-count',messages:'[data-message-total]',
         'feedback-inbox':'.feedback-inbox-card',waitlist:'.waitlist-provider-card',portfolio:'.portfolio-card',
         services:'[data-edit-service]',clients:'#clientSearch',schedule:'#scheduleQuickStart'};
@@ -171,11 +172,21 @@ try {
         await shot('cold-'+v);
         const text=await pane.innerText();
         console.log(width,v,text.slice(0,82).replaceAll('\n',' '));
+        try {
+        if(v==='organization')for(const group of ['finance','sales'])assert.ok(await pane.locator('[data-organization-group="'+group+'"]:visible').count(),group);
         if(visible[v])assert.ok(await pane.locator(visible[v]).count(),v+' lost its native controls');
         if(v==='organization') assert.match(text,/Учебный кабинет/);
         if(v==='messages') assert.match(text,/Клиент примера А/);
         assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),v);
+        }catch(error){
+          failures.push(error.message);
+          console.log(v,await p.evaluate(()=>{
+            const api=globalThis.offlineWorkspace,view=document.querySelector('#dashboard').dataset.activeView;
+            return [view,api.offline(),typeof MinutaOfflineViews,typeof MinutaProviderMessages,typeof MinutaMessagesCore,!!providerMessagesController,api.panelData(view)?.length];
+          }));
+        }
       }
+      assert.deepEqual(failures,[]);
       await p.locator('#syncState').click();
       await p.locator('#connectionLogDialog').getByText('Ожидают отправки · 4',{exact:false}).waitFor();
       await shot('queue');
