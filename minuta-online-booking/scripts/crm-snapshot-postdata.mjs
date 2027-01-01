@@ -6,8 +6,12 @@ import {splitRestoreSql} from './crm-snapshot-target-sql.mjs';
 // Webhook arguments can contain URLs, headers and API keys. Never load them
 // into the isolated database or export them to the authorized test project.
 export function filterPostData(input) {
+  return filteredParts(splitRestoreSql(input));
+}
+function filteredParts(parts, verified) {
   let removed=0;
-  const output=splitRestoreSql(input).filter(part=>{
+  const output=parts.filter(part=>{
+    if(verified?.has(part))return true;
     if(part.kind!=='sql'||!/^CREATE TRIGGER\b/i.test(part.mask))return true;
     if(/\bEXECUTE FUNCTION supabase_functions\.http_request\(/i.test(part.mask)){
       removed++;return false;
@@ -21,11 +25,27 @@ export function filterPostData(input) {
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   let phase='INPUT',input;
   try{
-    assert(process.argv.length===4);
+    const offers=process.env.MINUTA_RESTORE_CANDIDATE_VERSION==='offline-client'&&process.argv.length===6;
+    assert(offers||process.argv.length===4);
     phase='READ';
     input=readFileSync(process.argv[2],'utf8');
     phase='SPLIT';
-    const {output,removed}=filterPostData(input);
+    let filtered;
+    if(offers){
+      const {verifyOfferDefinitions,verifyOfferTriggers}=await import('./offline-client-offers.mjs');
+      phase='DEPENDENCY_DEFINITION';
+      const trusted=verifyOfferDefinitions(readFileSync(process.argv[4],'utf8'));
+      phase='DEPENDENCY_TRIGGER';
+      const parts=splitRestoreSql(input);
+      const exact=verifyOfferTriggers(parts);
+      phase='SPLIT';
+      filtered=filteredParts(parts,exact);
+      phase='DEPENDENCY_WRITE';
+      writeFileSync(process.argv[5],trusted,{mode:0o600,flag:'wx'});
+    }else{
+      filtered=filterPostData(input);
+    }
+    const {output,removed}=filtered;
     phase='WRITE';
     writeFileSync(process.argv[3],output,{mode:0o600});
     console.log(`Outbound webhook definitions excluded: ${removed}`);

@@ -19,7 +19,8 @@ cleanup() {
   fi
   rm -f -- "$private_log" "$RUNNER_TEMP/source.toc" "$RUNNER_TEMP/public.toc" \
     "$RUNNER_TEMP/public-post-data.sql" "$RUNNER_TEMP/filtered-post-data.sql" \
-    "$RUNNER_TEMP/auth-placeholders.sql"
+    "$RUNNER_TEMP/auth-placeholders.sql" \
+    "$RUNNER_TEMP/offline-offer.toc" "$RUNNER_TEMP/offline-offer.ddl" "$RUNNER_TEMP/offline-offer.sql"
 }
 trap cleanup EXIT
 trap 'code=$?; printf "Ephemeral restore failed at stage %s (exit %s); private database output withheld\n" "$stage" "$code" >&2' ERR
@@ -55,9 +56,20 @@ for section in pre-data data post-data; do
 done
 
 docker cp "$container:/tmp/post-data.sql" "$RUNNER_TEMP/public-post-data.sql" >/dev/null
+offer_args=()
+if [[ "${MINUTA_RESTORE_CANDIDATE_VERSION:-}" == offline-client ]]; then
+  stage=select-offer-definitions
+  node "$script_dir/offline-client-offers.mjs" "$RUNNER_TEMP/source.toc" "$RUNNER_TEMP/offline-offer.toc"
+  docker cp "$RUNNER_TEMP/offline-offer.toc" "$container:/tmp/offline-offer.toc" >/dev/null
+  stage=extract-offer-definitions
+  docker exec "$container" pg_restore --use-list=/tmp/offline-offer.toc --no-owner --no-privileges \
+    --section=pre-data --file=/tmp/offline-offer.ddl /tmp/source.dump >>"$private_log" 2>&1
+  docker cp "$container:/tmp/offline-offer.ddl" "$RUNNER_TEMP/offline-offer.ddl" >/dev/null
+  offer_args=("$RUNNER_TEMP/offline-offer.ddl" "$RUNNER_TEMP/offline-offer.sql")
+fi
 stage=strip-outbound-webhooks
 node "$script_dir/crm-snapshot-postdata.mjs" \
-  "$RUNNER_TEMP/public-post-data.sql" "$RUNNER_TEMP/filtered-post-data.sql"
+  "$RUNNER_TEMP/public-post-data.sql" "$RUNNER_TEMP/filtered-post-data.sql" "${offer_args[@]}"
 docker cp "$RUNNER_TEMP/filtered-post-data.sql" "$container:/tmp/post-data.sql" >/dev/null
 
 stage=auth-placeholders
@@ -66,6 +78,14 @@ node "$script_dir/crm-snapshot-toc.mjs" auth \
 docker cp "$RUNNER_TEMP/auth-placeholders.sql" "$container:/tmp/auth-placeholders.sql" >/dev/null
 
 for phase in pre-data data auth-placeholders post-data; do
+  if [[ "$phase" == post-data && "${#offer_args[@]}" == 2 ]]; then
+    # The helper constructed this file from the exact reviewed Git bodies.
+    # No private table, data, ACL or archive-supplied DDL is loaded.
+    stage=load-verified-offer-dependencies
+    docker cp "$RUNNER_TEMP/offline-offer.sql" "$container:/tmp/offline-offer.sql" >/dev/null
+    docker exec "$container" psql -U postgres -X -q -v ON_ERROR_STOP=1 \
+      -v VERBOSITY=sqlstate -f /tmp/offline-offer.sql >>"$private_log" 2>&1
+  fi
   stage="load-$phase"
   if ! docker exec "$container" psql -U postgres -X -q -v ON_ERROR_STOP=1 \
     -v VERBOSITY=sqlstate -f "/tmp/$phase.sql" >>"$private_log" 2>&1; then
@@ -76,6 +96,22 @@ for phase in pre-data data auth-placeholders post-data; do
   fi
 done
 
+if [[ "${#offer_args[@]}" == 2 ]]; then
+  stage=confirm-verified-offer-dependencies
+  checked="$(docker exec -i "$container" psql -U postgres -X -qAt -v ON_ERROR_STOP=1 \
+    -v VERBOSITY=sqlstate 2>>"$private_log" <<'SQL'
+select count(*)=2 and count(distinct t.tgfoid)=2
+  and count(*) filter (where t.tgconstraint<>0)=1
+  and bool_and(t.tgenabled='O' and t.tgnargs=0 and not t.tgisinternal
+    and not has_function_privilege('anon',t.tgfoid,'execute')
+    and not has_function_privilege('authenticated',t.tgfoid,'execute')
+    and not has_function_privilege('service_role',t.tgfoid,'execute'))
+from pg_trigger t join pg_proc p on t.tgfoid=p.oid
+where p.pronamespace='minuta_offer_private'::regnamespace;
+SQL
+)"
+  test "$checked" = t
+fi
 stage=validate-query
 relations="$(docker exec "$container" psql -U postgres -X -q -At -v ON_ERROR_STOP=1 \
   -c "select (to_regclass('public.services') is not null)::int||'|'||(to_regclass('public.bookings') is not null)::int;" \

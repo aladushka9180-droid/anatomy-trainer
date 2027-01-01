@@ -505,6 +505,10 @@ jobs:
           node minuta-online-booking/scripts/crm-snapshot-target-sql-test.mjs
           node minuta-online-booking/scripts/crm-snapshot-postdata-test.mjs
 
+      - name: Check both offline-client rehearsal dependencies on synthetic definitions
+        if: inputs.candidate_version == 'offline-client'
+        run: node minuta-online-booking/scripts/offline-client-offers-test.mjs
+
       - name: Восстановить production-копию в одноразовый PostgreSQL без сети
         shell: bash
         env:
