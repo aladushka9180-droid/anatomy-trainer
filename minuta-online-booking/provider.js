@@ -15636,13 +15636,16 @@ async function refreshAfterWrite() {
   return synchronizeProvider();
 }
 
-async function clearProviderDeviceData(userId, { preserveOfflineBookings = false } = {}) {
+async function clearProviderDeviceData(userId, { preserveOfflineBookings = false, keepQueues = false } = {}) {
   if (!userId) return;
   try { await reliability?.removePrefix(`provider:${userId}:`); } catch {}
+  try { localStorage.removeItem('workspace-stamp:'+userId); } catch {}
   if (!preserveOfflineBookings) {
-    try { await offlineWorkspace?.clear(userId); } catch {}
-    await offlineBookingSavePromise.catch(() => {});
-    try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}
+    if (!keepQueues) {
+      try { await offlineWorkspace?.clear(userId); } catch {}
+      await offlineBookingSavePromise.catch(() => {});
+      try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}
+    }
     clearProviderBookingAttempt('', userId);
     clearNewBookingDraft(userId);
   }
@@ -15692,7 +15695,7 @@ async function applyProviderLogoutSignal(userId) {
   try {
     await handleSession(null);
   } finally {
-    await clearProviderDeviceData(userId);
+    await clearProviderDeviceData(userId,{keepQueues:true});
     try { await db.auth.signOut({ scope:'local' }); } catch {}
   }
   return true;
@@ -15772,11 +15775,9 @@ function renderProviderRecentLogins() {
 
 async function logout() {
 const userId=currentUser?.id;
-const logoutWarnings=[];
-if (offlineWorkspace?.count()) logoutWarnings.push('Есть несинхронизированные изменения в разделах кабинета.');
-if (offlineBookingQueue.length) logoutWarnings.push(`На устройстве есть ${offlineBookingQueue.length} несинхронизированных записей.`);
-if (readProviderBookingAttempt(userId)) logoutWarnings.push('Результат последнего создания записи ещё не подтверждён.');
-if (logoutWarnings.length && !confirm(`${logoutWarnings.join('\n')} При выходе защитные данные будут удалены. Всё равно выйти?`)) return;
+if (window.MinutaOfflineWorkspace) {
+  if (!await offlineWorkspace.confirmLogout(userId)) return;
+} else if (!confirm('Не удалось проверить очередь. Выйти без удаления отложенных изменений?')) return;
 providerSessionTrust='none';offlineBookingInputsReady=false;offlineBookingAccessReady=false;
 ++sessionGeneration;clientResultsController.reset();clientRecordsController.reset();clientBenefitLifecycleController?.reset();
 resetClientCertificates();void certificateController?.setOrganization(null);
@@ -15789,7 +15790,7 @@ try {
 try { await db.auth.signOut(); } catch {}
 } finally {
 providerAuthStorage.forget();providerAuthStorage.removeItem(providerAuthStorageKey);broadcastProviderLogout(userId);
-try { await clearProviderDeviceData(userId); }
+try { await clearProviderDeviceData(userId,{keepQueues:true}); }
 finally { await handleSession(null); }
 }
 }
@@ -15818,6 +15819,10 @@ async function handleSession(session) {
   const previousUserId = currentUser?.id;
   if (previousUserId && !sameUser) {
     $('#dashboard').hidden = true;
+    offlineBookingQueue=[];
+    offlineBookingBase=[];
+    dismissOfflineBookingCompletion();
+    renderOfflineBookingQueue();
     ownServices = [];
     allBookings = [];
     providerBookingViewRevisions.clear();
@@ -15966,7 +15971,7 @@ async function handleSession(session) {
   $('#scheduleQuickStatus').textContent = '';
   delete $('#scheduleQuickStatus').dataset.state;
   updateScheduleSaveState();
-  if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId);
+  if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId,{preserveOfflineBookings:true});
   else if (!currentUser && previousUserId) await clearProviderDeviceData(previousUserId, { preserveOfflineBookings:true });
   if (generation !== sessionGeneration) return;
   syncProviderDisplayTimers();

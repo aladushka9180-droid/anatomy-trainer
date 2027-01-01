@@ -81,7 +81,7 @@
 
   function create(api) {
     const {db,store}=api;
-    let snapshot=null, queue=[], epoch=0, timer, lastFetch=0, syncing=false;
+    let issue='', lastTime=0, snapshot=null, queue=[], epoch=0, timer, lastFetch=0, syncing=false;
     const cacheName='workspace-read-v1';
     const queueKey=s=>'provider-offline-edits-v1:'+s.user+':'+s.org;
     const current=s=>s && s.generation===api.generation() && s.user===api.user() && s.epoch===epoch && s===snapshot;
@@ -96,7 +96,7 @@
     const fresh=s=>s && s.user===api.user() && s.time<=Date.now()+300000 && Date.now()-s.time<api.ttl;
     const readQueue=async s=>rows((await store.get(queueKey(s)))?.data).filter(j=>j?.user===s.user && j.org===s.org && j.role===s.role && j.manage===s.manage && j.value && operations.includes(j.type));
     function reset(){
-      ++epoch; clearTimeout(timer); lastFetch=0; snapshot=null; queue=[]; syncing=false;
+      issue='';lastTime=0;++epoch; clearTimeout(timer); lastFetch=0; snapshot=null; queue=[]; syncing=false;
       document.querySelectorAll('.provider-local-copy').forEach(el=>el.remove());
       document.querySelectorAll('.provider-local-only').forEach(el=>el.classList.remove('provider-local-only'));
     }
@@ -104,6 +104,9 @@
       const user=api.user(), rev=epoch, generation=api.generation();
       const saved=await api.read(cacheName,user);
       if (rev!==epoch || generation!==api.generation() || user!==api.user() || !offline()) return;
+      const marker=api.marker?.(user);
+      lastTime=marker?.time || 0;
+      issue=marker?.issue || (lastTime && Date.now()-lastTime>=api.ttl?'expired':'');
       if (fresh(saved?.data) && saved.data.org && saved.data.role && (!api.organization() || matchesScope(saved.data,api.organization()))) {
         const s=snapshot={...saved.data,epoch,generation};
         const items=await readQueue(s);
@@ -153,8 +156,11 @@
         }
       };
       await Promise.allSettled(Object.entries(tasks).map(async ([key,task])=>{
-        const data=await task();
+        let data;
+        try {data=await task();}
+        catch {if (verified(s)) s.states[key]='error';return;}
         if (verified(s)) {
+          s.states[key]=data?'ready':'error';
           if (data) {s.panels[key]=data.slice(0,400).map(entry=>entry.map(v=>String(v??'').slice(0,240)));s.times[key]=Date.now();}
           else {delete s.panels[key];delete s.times[key];}
         }
@@ -171,6 +177,7 @@
       const size=()=>new TextEncoder().encode(JSON.stringify(copy)).length;
       for (const key of ['feedback-inbox','portfolio','messages','waitlist']) {
         if (size()<=524288) break;
+        if (copy.panels[key]) copy.states[key]='limit';
         delete copy.panels[key];
       }
       // Oversized copies must not prevent an already durable queue from draining.
@@ -181,15 +188,24 @@
       if (!verified(s)) return;
       try {
         const data=serial(s);
-        if(data) await api.save(cacheName,data,s.user);
-        else await api.remove(cacheName,s.user);
-      } catch { /* Read-cache quota must not block reconciliation. */ }
+        if(data) {
+          const saved=await api.save(cacheName,data,s.user);
+          if(verified(s)) issue=saved?'':'error';
+        } else {
+          issue='limit';
+          await api.remove(cacheName,s.user);
+        }
+        if (verified(s)) {
+          lastTime=issue ? api.marker?.(s.user)?.time || 0 : s.time;
+          api.stamp?.(s.user,issue,lastTime);
+        }
+      } catch { if(verified(s)) issue='error'; }
     }
     async function online() {
       const org=api.organization(),user=api.user();
       if (!user || !org?.id || !org.current_role || !api.canSend()) {render();return;}
       if (!current(snapshot) || !matchesScope(snapshot,org)) reset();
-      const s=snapshot ||= {org:org.id,user,role:org.current_role,generation:api.generation(),epoch,panels:{},times:{}};
+      const s=snapshot ||= {org:org.id,user,role:org.current_role,generation:api.generation(),epoch,panels:{},times:{},states:{}};
       Object.assign(s,{time:Date.now(),statistics:api.statistics(org.id),name:org.name,manage:manager(org),
         members:rows(org.members).filter(i=>i.active).map(i=>[i.display_name]),
         locations:rows(org.locations).filter(i=>i.active).map(i=>[i.name,i.address]),clients:api.clients()});
@@ -328,7 +344,16 @@
       if (!localOnly.includes(view) && anchor) anchor.after(box);
       else panel.prepend(box);
       if (local && localOnly.includes(view)) add(box,'h2',labels[view]);
-      if(local) add(box,'small',(navigator.onLine?'Проверяем связь':'Нет интернета')+(s?' · Копия от '+new Date(s.times?.[view] || s.time).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):' · Для обновления подключитесь к сети'));
+      const at=s?.times?.[view];
+      const scoped=['portfolio','messages','feedback-inbox','waitlist','analytics','settings','notifications'].includes(view);
+      const expired=at && Date.now()-at>=api.ttl;
+      const state=expired?'expired':issue || s?.states?.[view] || (scoped&&!at?'missing':'');
+      const stamp=scoped && s?at:s?.time || lastTime;
+      if(local) {
+        add(box,'small',(navigator.onLine?'Проверяем связь':'Нет интернета')+(stamp?' · Данные на '+new Date(stamp).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''));
+        const reason=({error:'Не удалось обновить копию',limit:'Копия не поместилась на устройстве',expired:'Срок копии истёк',missing:'Сводка ещё не загружена'})[state];
+        if(reason) add(box,'small',reason);
+      }
       if (queue.length && s) {
         const details=add(box,'details');
         const count=queue.filter(j=>j.status!=='pending').length;
@@ -350,7 +375,7 @@
       const type=({services:'service',clients:'client',bookings:'booking',schedule:'schedule'})[view];
       if(type && s && api.ready()) editor(box,s,type);
       let list=s?.panels[view];
-      if (list && !(Date.now()-s.times?.[view]<api.ttl)) list=null;
+      if (list && (expired || !at)) list=null;
       if (view==='analytics' && s) list=[...rows(s.statistics),...rows(list)];
       if (view==='organization' && s) {
         add(box,'h3',s.name);
@@ -363,7 +388,7 @@
           add(line,'strong',String(entry[0] || ''));
           if (entry.length>1) add(line,'span',entry.slice(1).filter(Boolean).join(' · '));
         }
-      } else if (localOnly.includes(view)) add(box,'p','Сохранённой копии пока нет. Раздел обновится при подключении.');
+      } else if (localOnly.includes(view)) add(box,'p','Раздел обновится при подключении.');
     }
     function scopeChanged(org,temporary) {
       if (!snapshot || temporary || (!org && !navigator.onLine)) return;
@@ -371,6 +396,7 @@
       const user=snapshot.user;
       reset();
       void api.remove(cacheName,user).catch(()=>{});
+      try {api.stamp?.(user,'',0);} catch {}
     }
     function clientsLoaded(){
       const s=snapshot;
@@ -378,12 +404,43 @@
       s.clients=api.clients();
       void persist(s);
     }
-    return {render,reset,online,restore,offline,scopeChanged,clientsLoaded,count:()=>queue.length,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
+    async function confirmLogout(user) {
+      const generation=api.generation();
+      const valid=()=>user===api.user() && generation===api.generation();
+      let items;
+      try {
+        await api.pending();
+        items=await store.reviewQueues(user);
+      } catch {
+        return valid() && confirm('Не удалось проверить очередь. Выйти без удаления отложенных изменений?');
+      }
+      if (!valid()) return false;
+      const count=items.reduce((n,[,entry])=>n+entry.data.length,0);
+      const attempt=api.attempt(user);
+      if ((count || attempt) && !confirm('Несинхронизированных изменений во всех организациях на этом устройстве — '+count+'. '+
+        (attempt?'Создание записи ещё не подтверждено. ':'')+'Выйти и удалить эти локальные данные?')) return false;
+      try {
+        await store.reviewQueues(user,items,valid);
+        return valid();
+      } catch {
+        if(valid()) api.notice('Не удалось подтвердить состав очереди. Изменения сохранены. Повторите выход.');
+        return false;
+      }
+    }
+    return {render,reset,online,restore,offline,scopeChanged,clientsLoaded,count:()=>queue.length,confirmLogout,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
   }
   const attach=()=>create({
   db, store:reliability, ttl:PROVIDER_CACHE_MAX_AGE, today:businessTodayIso,
+  pending:()=>offlineBookingSavePromise,attempt:readProviderBookingAttempt,notice:notify,
   generation:()=>sessionGeneration, user:()=>currentUser?.id, organization:()=>organizationController.getActiveOrganization(),
   read:readProviderCache, save:saveProviderCache,
+  stamp:(user,issue,time)=>localStorage.setItem('workspace-stamp:'+user,JSON.stringify({issue,time})),
+  marker:user=>{
+    try {
+      const item=JSON.parse(localStorage.getItem('workspace-stamp:'+user));
+      return item;
+    } catch {return null;}
+  },
   remove:(name,user)=>reliability.remove(providerCacheKey(name,user)),
   cached:()=>providerSessionTrust==='cached' || bookingReadConnectionUnavailable,
   canSend:()=>navigator.onLine && writesAllowed && providerSessionTrust==='verified' &&
