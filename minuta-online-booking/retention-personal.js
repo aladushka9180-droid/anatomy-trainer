@@ -182,7 +182,7 @@
         const s=r.slots[selected];
         body=btn('detail','‹ К карточке')+person(r)+(s?'<nav>'+r.slots.slice(0,2).map((a,j)=>btn('slot'+j,date(a.date)+' · '+a.time,selected===j?'rp-active':'')).join('')+'</nav>'+small('Время не забронировано'):small('Нет подтверждённых свободных окон'))+
           '<label>Текст приглашения<textarea rows="5" maxlength="1000">'+esc(r.name.split(/\s+/)[0]+', здравствуйте! Приглашаю вас на '+r.service+'. '+(s?'Вам удобно '+date(s.date,'long')+' в '+s.time+'?':'Подобрать удобное время?'))+'</textarea></label>';
-        actions=r.previewOnly || !check ? small('Только черновик · отправка недоступна') : btn('check','Проверить перед отправкой','rp-main');
+        actions=r.previewOnly || !check || !s ? small('Только черновик · отправка недоступна') : btn('check','Проверить перед отправкой','rp-main');
       }
       dialog.innerHTML='<header><h2>'+title+'</h2>'+btn('close','×','rp-close')+'</header><section>'+body+'</section><footer><div role="status">'+esc(status)+'</div>'+actions+'</footer>';
       dialog.querySelector('.rp-close').setAttribute('aria-label','Закрыть');
@@ -252,7 +252,7 @@
         report.textContent='Нет подтверждения. Закройте окно и обновите список.';return;
       }
       if(checking){
-        report.textContent='Условия проверены. Отправки не было.';
+        report.textContent='Проверены клиент и выбранное окно. Отправки не было.';
         dialog.querySelectorAll('button,input,textarea').forEach(el=>{el.disabled=false;});
       }else{
         const reason='До '+date(until,'long')+' · '+(result.persistent?'На этом устройстве':'Только до выхода');
