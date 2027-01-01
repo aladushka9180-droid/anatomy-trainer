@@ -8155,14 +8155,17 @@ function newBookingGridSlots(slots, step = 30) {
 
 const bookingSteps=new WeakMap();
 function minutaBookingStep(form,n) {
-  if(!form || form!==$('#newBookingForm') || $('#bookingSheet').hidden || newBookingMode!=='client' ||
+  const block=newBookingMode==='block';
+  if(!form || form!==$('#newBookingForm') || $('#bookingSheet').hidden ||
     !currentUser || providerSessionTrust!=='verified' || bookingDeferredMode() || newBookingHistoricalMode ||
     newBookingRepeatVisit || editingOfflineBookingId || form.dataset.dayException ||
-    $('#newBookingOccurrences')?.value!=='1' || !(Number(selectedNewBookingService()?.duration_minutes)>1)) return 0;
-  const step=bookingSteps.get(form)||30;
+    $('#newBookingOccurrences')?.value!=='1' || (block ? form.dataset.bt!=='block' :
+      newBookingMode!=='client'||!(selectedNewBookingService()?.duration_minutes>1))) return 0;
+  const steps=bookingSteps.get(form)||{block:5,client:30},step=steps[newBookingMode];
   if(n===undefined || n===step) return step;
   if(![5,10,15,30].includes(n) || providerBookingWritePromise || form.dataset.creationUncertain) return 0;
-  bookingSteps.set(form,n);
+  steps[newBookingMode]=n;
+  bookingSteps.set(form,steps);
   if(!isNewBookingGridTime(newBookingPreferredTime,n)) newBookingPreferredTime='';
   loadNewBookingSlots();
   updateNewBookingSubmitCaption();
@@ -11364,10 +11367,8 @@ async function loadNewBookingSlots() {
     return;
   }
   const serverTimes = data.map(slot => String(slot.booking_time).slice(0, 5));
-  const step=globalThis.minutaBookingStep?.($('#newBookingForm'))||30;
-  newBookingSlots = (newBookingMode === 'block'
-    ? [...new Set(serverTimes.filter(isNewBookingFiveMinuteTime))].sort()
-    : newBookingGridSlots(serverTimes,step)).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
+  const step=globalThis.minutaBookingStep?.($('#newBookingForm'))||(mode==='block'?5:30);
+  newBookingSlots = newBookingGridSlots(serverTimes,step).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
     date,
     minutesFromTime(time),
     { respectAutomaticBreakReleases:true,ignoreSchedule:Boolean(dayException) }
@@ -11436,7 +11437,7 @@ function renderNewBookingTimePicker({ offline = false, historical = false } = {}
   const nearbySlots = bookingNearbyTimeSlots(newBookingSlots, newBookingTime, newBookingPreferredTime);
   const preferredUnavailable = newBookingPreferredUnavailableMarkup();
   const block = newBookingMode === 'block';
-  const step=block?5:globalThis.minutaBookingStep?.($('#newBookingForm'))||30;
+  const step=globalThis.minutaBookingStep?.($('#newBookingForm'))||(block?5:30);
   holder.innerHTML = `${offline ? '<div class="booking-time-warning">Нет интернета. Показано сохранённое расписание. После подключения система обязательно проверит выбранное время на сервере.</div>' : ''}${preferredUnavailable}
     <div class="booking-time-guide"><strong>${matchMedia('(max-width:760px)').matches ? 'Время' : 'Ближайшие окна'}</strong><span>${matchMedia('(max-width:760px)').matches ? `Шаг ${step} мин` : newBookingTime ? `Выбрано ${newBookingTime}` : `Шаг записи — ${step} минут`}</span></div>
     <div class="booking-time-slots booking-time-slots-nearby">${nearbySlots.map(time => `<button type="button" class="${time === newBookingTime ? 'active' : ''}" aria-pressed="${time === newBookingTime}" data-new-booking-time="${time}">${time}</button>`).join('')}</div>

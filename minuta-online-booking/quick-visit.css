@@ -1,7 +1,7 @@
 /* Loaded after new-booking-card. No enhancement until the script opts in. */
 @media (max-width:760px) {
   #bookingSheet {--qv-ready:1}
-  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card:has(#newBookingForm:is([data-quick-visit],[data-booking-look="soft"]:where(:has(#newBookingHistoricalTime):has(#newBookingHistoricalPayment:not([hidden]))))) {
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card:is(:has(#newBookingForm[data-quick-visit]),:has(#newBookingForm[data-booking-look="soft"] :where(#newBookingHistoricalTime)):where(:has(#newBookingHistoricalPayment:not([hidden])))) {
     & .booking-sheet-panel {
       padding:12px 16px 0;max-height:98dvh;overflow-y:auto;
       scroll-padding-block:12px calc(86px + env(safe-area-inset-bottom));

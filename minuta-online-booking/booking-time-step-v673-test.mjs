@@ -67,6 +67,23 @@ for (const [obj,prop,value] of [
   const saved=obj[prop];obj[prop]=value;assert.equal(set(form,10),0,prop);obj[prop]=saved;
 }
 assert.equal(env.loads,2);
+env.newBookingMode=form.dataset.bt='block';
+const service=env.selectedNewBookingService;
+env.selectedNewBookingService=()=>null;
+assert.equal(set(form),5);
+assert.equal(set(form,10),10);
+assert.equal(set(form,7),0);
+assert.equal(set(form),10);
+assert.deepEqual(Array.from(env.newBookingGridSlots(['16:05','16:10','16:10','16:20','16:37'],set(form))),['16:10','16:20']);
+for(const [obj,key,value] of [[env,'newBookingHistoricalMode',true],[env,'providerSessionTrust','cached'],[count,'value','2'],[form.dataset,'dayException','1'],[env,'bookingDeferredMode',()=>true],[env,'providerBookingWritePromise',{}]]){
+  const previous=obj[key];obj[key]=value;assert.equal(set(form,15),0,key);obj[key]=previous;
+}
+assert.equal(env.loads,3);
+env.newBookingMode=form.dataset.bt='client';env.selectedNewBookingService=service;
+assert.equal(set(form),15);
+env.newBookingMode=form.dataset.bt='block';
+assert.equal(set(form),10);
+env.newBookingMode=form.dataset.bt='client';
 fields['#newBookingForm']={dataset:{}};
 assert.equal(set(form,10),0);
 assert.equal(set(fields['#newBookingForm']),30);
