@@ -8141,16 +8141,32 @@ function scheduleStepForDate(dateIso) {
 
 const NEW_BOOKING_GRID_MINUTES = 30;
 
-function isNewBookingGridTime(value) {
-  return /^([01]\d|2[0-3]):(?:00|30)$/.test(String(value || ''));
+function isNewBookingGridTime(value, step = 30) {
+  return typeof value==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) && [5,10,15,30].includes(step) && Number(value.slice(3)) % step === 0;
 }
 
 function isNewBookingFiveMinuteTime(value) {
   return /^([01]\d|2[0-3]):(?:[0-5][05])$/.test(String(value || ''));
 }
 
-function newBookingGridSlots(slots) {
-  return [...new Set((slots || []).map(time => String(time || '').slice(0, 5)).filter(isNewBookingGridTime))].sort();
+function newBookingGridSlots(slots, step = 30) {
+  return [...new Set((slots || []).map(time => String(time || '').slice(0, 5)).filter(t=>isNewBookingGridTime(t,step)))].sort();
+}
+
+const bookingSteps=new WeakMap();
+function minutaBookingStep(form,n) {
+  if(!form || form!==$('#newBookingForm') || $('#bookingSheet').hidden || newBookingMode!=='client' ||
+    !currentUser || providerSessionTrust!=='verified' || bookingDeferredMode() || newBookingHistoricalMode ||
+    newBookingRepeatVisit || editingOfflineBookingId || form.dataset.dayException ||
+    $('#newBookingOccurrences')?.value!=='1' || !(Number(selectedNewBookingService()?.duration_minutes)>1)) return 0;
+  const step=bookingSteps.get(form)||30;
+  if(n===undefined || n===step) return step;
+  if(![5,10,15,30].includes(n) || providerBookingWritePromise || form.dataset.creationUncertain) return 0;
+  bookingSteps.set(form,n);
+  if(!isNewBookingGridTime(newBookingPreferredTime,n)) newBookingPreferredTime='';
+  loadNewBookingSlots();
+  updateNewBookingSubmitCaption();
+  return n;
 }
 
 function syncSlotIntervalOptions(value = $('#slotInterval')?.value) {
@@ -10621,7 +10637,7 @@ function bookingRemainingTimeSlots(slots, nearbySlots, selectedTime = '', step =
   const nearby = new Set(nearbySlots || []);
   const available = step === 5
     ? [...new Set((slots || []).filter(isNewBookingFiveMinuteTime))].sort()
-    : newBookingGridSlots(slots);
+    : newBookingGridSlots(slots,step);
   return available
     .filter(time => time === selectedTime || !nearby.has(time));
 }
@@ -11304,7 +11320,7 @@ async function loadNewBookingSlots() {
   holder.innerHTML = '<span>Ищем свободное время…</span>';
   const mode = newBookingMode;
   const locationId = $('#newBookingLocation')?.value || '';
-  const requestIsCurrent = () => requestId === newBookingSlotsRequestId
+  const requestIsCurrent = () => requestId === newBookingSlotsRequestId && holder === $('#newBookingTimes')
     && $('#newBookingService')?.value === service
     && $('#newBookingDate')?.value === date
     && ($('#newBookingLocation')?.value || '') === locationId
@@ -11348,9 +11364,10 @@ async function loadNewBookingSlots() {
     return;
   }
   const serverTimes = data.map(slot => String(slot.booking_time).slice(0, 5));
+  const step=globalThis.minutaBookingStep?.($('#newBookingForm'))||30;
   newBookingSlots = (newBookingMode === 'block'
     ? [...new Set(serverTimes.filter(isNewBookingFiveMinuteTime))].sort()
-    : newBookingGridSlots(serverTimes)).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
+    : newBookingGridSlots(serverTimes,step)).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
     date,
     minutesFromTime(time),
     { respectAutomaticBreakReleases:true,ignoreSchedule:Boolean(dayException) }
@@ -11419,10 +11436,11 @@ function renderNewBookingTimePicker({ offline = false, historical = false } = {}
   const nearbySlots = bookingNearbyTimeSlots(newBookingSlots, newBookingTime, newBookingPreferredTime);
   const preferredUnavailable = newBookingPreferredUnavailableMarkup();
   const block = newBookingMode === 'block';
+  const step=block?5:globalThis.minutaBookingStep?.($('#newBookingForm'))||30;
   holder.innerHTML = `${offline ? '<div class="booking-time-warning">Нет интернета. Показано сохранённое расписание. После подключения система обязательно проверит выбранное время на сервере.</div>' : ''}${preferredUnavailable}
-    <div class="booking-time-guide"><strong>${matchMedia('(max-width:760px)').matches ? 'Время' : 'Ближайшие окна'}</strong><span>${matchMedia('(max-width:760px)').matches ? 'Шаг 30 мин' : newBookingTime ? `Выбрано ${newBookingTime}` : 'Шаг записи — 30 минут'}</span></div>
+    <div class="booking-time-guide"><strong>${matchMedia('(max-width:760px)').matches ? 'Время' : 'Ближайшие окна'}</strong><span>${matchMedia('(max-width:760px)').matches ? `Шаг ${step} мин` : newBookingTime ? `Выбрано ${newBookingTime}` : `Шаг записи — ${step} минут`}</span></div>
     <div class="booking-time-slots booking-time-slots-nearby">${nearbySlots.map(time => `<button type="button" class="${time === newBookingTime ? 'active' : ''}" aria-pressed="${time === newBookingTime}" data-new-booking-time="${time}">${time}</button>`).join('')}</div>
-    ${bookingRemainingTimeMarkup(newBookingSlots, nearbySlots, newBookingTime, block ? 5 : 30)}`;
+    ${bookingRemainingTimeMarkup(newBookingSlots, nearbySlots, newBookingTime, step)}`;
   activateBookingRemainingTimeScroll(holder);
 }
 
@@ -12537,8 +12555,9 @@ async function createNewBooking(event) {
 		  ? 'Выберите дату.'
 		  : !newBookingTime
 			? 'Выберите время записи.'
-			: !historical && !(block ? isNewBookingFiveMinuteTime(newBookingTime) : isNewBookingGridTime(newBookingTime))
-			  ? (block ? 'Выберите начало с шагом 5 минут.' : 'Выберите начало получасового интервала.')
+			: !historical && !(block ? isNewBookingFiveMinuteTime(newBookingTime) : isNewBookingGridTime(newBookingTime) ||
+          (newBookingSlots.includes(newBookingTime) && isNewBookingGridTime(newBookingTime,globalThis.minutaBookingStep?.(submittedForm))))
+			  ? (block ? 'Выберите начало с шагом 5 минут.' : 'Выберите доступное время начала записи.')
 			: historical && (!Number.isInteger(historicalAmount) || historicalAmount < 0 || historicalAmount > 1000000)
 			  ? 'Укажите полученную сумму от 0 до 1 000 000 ₽.'
 			: repeatVisit && (!Number.isInteger(repeatTotalPrice) || repeatTotalPrice < repeatAddonTotal || repeatTotalPrice > Math.min(10000000, repeatAddonTotal + 1000000))

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 
 const provider = readFileSync(new URL('./provider.js', import.meta.url), 'utf8');
-const gridSource = provider.match(/const NEW_BOOKING_GRID_MINUTES = 30;[\s\S]*?function newBookingGridSlots\(slots\) \{[\s\S]*?\n\}/)?.[0];
+const gridSource = provider.match(/const NEW_BOOKING_GRID_MINUTES = 30;[\s\S]*?function newBookingGridSlots\(slots, step = 30\) \{[\s\S]*?\n\}/)?.[0];
 const functionSource = provider.match(/function bookingRemainingTimeSlots\([\s\S]*?\n\}/)?.[0];
 const nearbySource = provider.match(/function bookingNearbyTimeSlots\([\s\S]*?\n\}/)?.[0];
 assert.ok(gridSource, 'Не найдены правила получасовой сетки новой записи');
@@ -25,5 +26,59 @@ assert.deepEqual(
 assert.ok(provider.includes('data-scroll-time="${scrollTime}"'), 'Список не хранит время, к которому нужно прокрутить');
 assert.ok(provider.includes("details.addEventListener('toggle'"), 'Раскрытие списка не запускает прокрутку к выбранному времени');
 assert.ok(provider.includes("target.style.gridColumnStart = '1'"), 'Выбранное время не выравнивается первым в строке');
-assert.ok(provider.includes('Шаг 30 мин'), 'Подпись раскрытого списка должна честно показывать получасовую сетку');
-console.log('Booking half-hour grid checks passed.');
+const markup = provider.match(/function bookingRemainingTimeMarkup\([\s\S]*?\n\}/)?.[0];
+const render = Function(`${gridSource}; ${functionSource}; const matchMedia=()=>({matches:true}); ${markup}; return bookingRemainingTimeMarkup`)();
+assert.match(render(slots, [], ''), /Шаг 30 мин/, 'По умолчанию у раскрытого списка получасовой шаг');
+for (const step of [5,10,15,30]) {
+  const times = ['10:00','10:05','10:10','10:15','10:17','10:30','10:45','11:00'];
+  const valid = times.filter(t => Number(t.slice(3)) % step === 0);
+  assert.deepEqual(helpers.newBookingGridSlots(times, step), valid);
+  const html = render(times, [], '', step);
+  assert.ok(html.includes('Шаг '+step+' мин'));
+  assert.deepEqual([...html.matchAll(/data-new-booking-time="([^"]+)"/g)].map(m=>m[1]), valid);
+}
+const control=provider.match(/const bookingSteps=new WeakMap\(\);[\s\S]*?function minutaBookingStep\(form,n\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(control);
+const form={dataset:{}}, sheet={hidden:false}, count={value:'1'};
+const fields={'#newBookingForm':form,'#bookingSheet':sheet,'#newBookingOccurrences':count};
+const env={ $:s=>fields[s], currentUser:{},providerSessionTrust:'verified', newBookingMode:'client',
+  newBookingHistoricalMode:false,newBookingRepeatVisit:null,editingOfflineBookingId:null,
+  bookingDeferredMode:()=>false,selectedNewBookingService:()=>({duration_minutes:60}),
+  providerBookingWritePromise:null,newBookingPreferredTime:'16:05',loads:0,
+  loadNewBookingSlots:()=>{env.loads++},updateNewBookingSubmitCaption:()=>{} };
+vm.runInNewContext(gridSource+'\n'+control,env);
+const set=env.minutaBookingStep;
+assert.equal(set(form),30);
+for(const bad of [0,1,7,60,NaN,'5',null])assert.equal(set(form,bad),0);
+assert.equal(set({},5),0);
+assert.equal(set(form,5),5);
+assert.equal(env.newBookingPreferredTime,'16:05');
+assert.equal(set(form,5),5);
+assert.equal(env.loads,1);
+assert.equal(set(form,15),15);
+assert.equal(env.newBookingPreferredTime,'');
+for (const [obj,prop,value] of [
+  [sheet,'hidden',true],[count,'value','2'],[env,'currentUser',null],[env,'providerSessionTrust','cached'],
+  [env,'bookingDeferredMode',()=>true],[env,'newBookingMode','block'],[env,'newBookingHistoricalMode',true],
+  [env,'newBookingRepeatVisit',{}],[env,'editingOfflineBookingId','draft'],[form.dataset,'dayException','1'],
+  [env,'selectedNewBookingService',()=>null],[env,'selectedNewBookingService',()=>({duration_minutes:1})],
+  [env,'providerBookingWritePromise',{}],[form.dataset,'creationUncertain','true']
+]) {
+  const saved=obj[prop];obj[prop]=value;assert.equal(set(form,10),0,prop);obj[prop]=saved;
+}
+assert.equal(env.loads,2);
+fields['#newBookingForm']={dataset:{}};
+assert.equal(set(form,10),0);
+assert.equal(set(fields['#newBookingForm']),30);
+const validate=provider.match(/!historical && !\(block \? isNewBookingFiveMinuteTime\(newBookingTime\)[\s\S]*?(?=\s+\? \(block \? 'Выберите начало)/)?.[0];
+assert.ok(validate);
+Object.assign(env,{submittedForm:fields['#newBookingForm'],historical:false,block:false,newBookingTime:'16:05',newBookingSlots:['16:05']});
+const rejected=()=>vm.runInNewContext(validate,env);
+assert.equal(rejected(),true);
+set(env.submittedForm,5);
+assert.equal(rejected(),false);
+env.newBookingSlots=[];
+assert.equal(rejected(),true);
+env.newBookingSlots=['16:05'];env.providerSessionTrust='cached';
+assert.equal(rejected(),true);
+console.log('Booking start grid, form scope and slot membership checks passed.');
