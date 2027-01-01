@@ -284,7 +284,7 @@ test('pager reserves both edges and aligns the highlight with all three periods'
 
 test('Android phone row reserves family and call controls, with a named call button',()=>{
   const css=read('quick-visit.css');
-  assert.match(css,/#newBookingPhone \{flex:1 1 10.5em;width:auto\}/);
+  assert.match(css,/#newBookingPhone \{flex:1 1 10\.5em;width:auto;box-sizing:border-box;height:44px;min-height:44px;padding-block:4px\}/);
   assert.match(css,/#newBookingRecentCalls \{width:44px;min-height:44px/);
   assert.match(read('provider.js'),/id="newBookingRecentCalls"[^>]+aria-label="Выбрать из недавних входящих звонков"/);
   assert.ok(10.5*16+44*3+2+4<=360-32);
@@ -307,4 +307,8 @@ test('client validation keeps the error readable and preserves the safe footer',
   assert.doesNotMatch(error,/display:none|overflow:hidden|visibility:hidden/);
   assert.match(css,/#newBookingError:not\(\[hidden\]\) \{\s*font-size:14px;[^}]*overflow-wrap:anywhere/);
   assert.match(css,/\.new-booking-phone-actions button \.ui-icon \{width:22px;height:22px/);
+  const short=css.split('#newBookingForm[data-bt=client][data-quick-visit]:has(#newBookingError:not([hidden])) {')[1].split('\n  }')[0];
+  assert.match(short,/#newBookingServiceOpen \{min-height:48px/);
+  assert.match(short,/\.qv-grid \{margin-top:3px;row-gap:4px/);
+  assert.doesNotMatch(short,/display:none|overflow:hidden|visibility:hidden/);
 });
