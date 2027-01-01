@@ -11869,11 +11869,15 @@ function renderNewBookingClientSuggestions(query, clients = newBookingClientCand
   if (panel.dataset.recent) hideNewBookingClientSuggestions();
   newBookingClientSuggestionMap = new Map(clients.map((client, index) => [String(index), client]));
   if (!clients.length) { panel.hidden = true; panel.innerHTML = ''; return; }
+  const records=clients.some(c=>c.select)?buildClients(false):[],today=records.length&&businessTodayIso();
   panel.innerHTML = clients.map((client, index) => {
+    const record=client.select&&records.find(c=>c.phone===client.phone);
+    const last=record&&clientCompletedVisits(record).filter(b=>!bookingOutcome(b)._sync_pending&&!b.automatic_break&&(!b.performer_id||b.performer_id===currentUser.id))
+      .map(b=>b.booking_date).filter(d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&d<=today).sort().at(-1);
     const label = client.select
-      ? `<span style="display:grid;gap:3px"><strong style="font-size:14px">${escapeHtml(client.name)}</strong><small style="font-size:12px">••• ${escapeHtml(client.phone.slice(-4))}</small></span>`
+      ? `<span style="display:grid;gap:3px"><strong${last?` data-last-visit="${last}"`:''} style="font-size:14px">${escapeHtml(client.name)}</strong><small style="font-size:12px">${escapeHtml(client.displayPhone)}</small></span>`
       : `<span><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.displayPhone)}</small></span>`;
-    return `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name)}${label}<span aria-hidden="true">Выбрать</span></button>`;
+    return `<button type="button" role="option" data-new-booking-client="${index}">${clientFramedAvatarMarkup(client.phone, client.name,record)}${label}<span aria-hidden="true">Выбрать</span></button>`;
   }).join('');
   panel.hidden = false;
 }
