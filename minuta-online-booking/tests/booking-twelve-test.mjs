@@ -184,3 +184,49 @@ test('service matches are rendered as text and cleared on reset',()=>{
   assert.equal(label.nodes[0],'<');assert.equal(label.nodes[2],'саж> спины');
   mark(list,'');assert.equal(cleared,'Мас');
 });
+test('mobile total uses only the native matching range and approved price',()=>{
+  const caption=vm.runInNewContext('('+extract('quick-visit.js','caption')+')');
+  const meta='40 мин · 2 500 ₽';
+  assert.equal(caption(meta,'14:00','6 января · 14:00–14:40'),'14:00–14:40 · 2 500 ₽');
+  assert.equal(caption(meta,'23:30','6 января · 23:30–00:10 (+1 день)'),'23:30–00:10 (+1 день) · 2 500 ₽');
+  assert.equal(caption(meta,'15:00','6 января · 14:00–14:40'),'15:00 · 2 500 ₽');
+  assert.equal(caption(meta,'14:00'),'14:00 · 2 500 ₽');
+  assert.equal(caption(meta,''),'');
+  assert.equal(caption('Цена уточняется','14:00'),'');
+});
+test('recent people use visible names only and retain the existing picture',()=>{
+  const show=vm.runInNewContext(extract('booking-twelve.js','initials')+'\n('+extract('booking-twelve.js','showInitials')+')');
+  const avatar={textContent:'А',childElementCount:0,closest:()=>({querySelector:()=>({textContent:'Анна Миронова'})}),querySelector:()=>null};
+  show(avatar);assert.equal(avatar.textContent,'АМ');
+  avatar.querySelector=()=>({});avatar.textContent='Фото';show(avatar);assert.equal(avatar.textContent,'Фото');
+});
+test('only available native blocking durations may be selected',()=>{
+  const allowed=vm.runInNewContext('('+extract('booking-twelve.js','durationAllowed')+')');
+  const select={matches:()=>false,options:['15','30','45','60','90','120'].map(value=>({value,matches:()=>false}))};
+  for(const n of ['15','30','45','60','90','120'])assert(allowed(select,n));
+  select.options[0].hidden=true;select.options[1].matches=()=>true;
+  for(const n of ['15','30','75'])assert(!allowed(select,n));
+  select.matches=()=>true;assert(!allowed(select,'60'));
+});
+test('duration shortcuts use the existing selector once and ignore duplicates',()=>{
+  const source=read('booking-twelve.js');
+  const code=source.slice(source.indexOf("    for(const value of ['15','30','60','90'])"),source.indexOf('    const brokenPhoto='));
+  const form={isConnected:true},shortcuts=[],events=[];
+  const select={value:'60',dispatchEvent:event=>events.push([event.type,select.value])};
+  const ctx={form,current:{form},sheet:{hidden:false},newBookingMode:'block',durationField:{hidden:false},select,get:()=>select,durationAllowed:()=>true,Event,
+    shortcuts:{append:b=>shortcuts.push(b)},control:(label,click)=>({label,click,dataset:{}})};
+  vm.runInNewContext(code,ctx);
+  assert.deepEqual(shortcuts.map(b=>b.label),['15 мин','30 мин','60 мин','90 мин']);
+  shortcuts[0].click();shortcuts[0].click();ctx.newBookingMode='client';shortcuts[1].click();
+  assert.deepEqual(events,[['change','15']]);
+});
+test('series count has a line of its own and motion leaves grid geometry untouched',()=>{
+  const css=read('booking-twelve.css');
+  assert(read('repeat-series-plan.js').includes('visits(plan.length)+"\\n"+compactRange'));
+  assert(css.includes('white-space:pre-line'));
+  assert(css.includes('prefers-reduced-motion:no-preference'));
+  for(const name of ['morning','day','evening']){
+    const frames=css.split('@keyframes bt-'+name+' ')[1].split('\n')[0];
+    assert.match(frames,/opacity/);assert.doesNotMatch(frames,/transform|height|margin|padding/);
+  }
+});

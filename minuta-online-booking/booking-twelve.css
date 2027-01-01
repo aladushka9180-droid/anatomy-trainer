@@ -1,3 +1,6 @@
+@keyframes bt-morning {from{opacity:.64}to{opacity:1}}
+@keyframes bt-day {from{opacity:.64}to{opacity:1}}
+@keyframes bt-evening {from{opacity:.64}to{opacity:1}}
 @media(max-width:760px) {
   #bookingSheet {--bt-ready:1}
   body.provider-body[data-provider-theme] #bookingSheet {
@@ -67,6 +70,8 @@
         & .new-booking-advanced-content {padding-block:6px}
         & .booking-sheet-submit-bar {margin:0 -16px;padding-inline:16px;padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
         & #seriesSummary {gap:3px;padding:6px 0}
+        & #seriesSummaryText {white-space:pre-line}
+        & #seriesSummaryText::first-line {font-weight:600}
         & #seriesRetry {min-height:44px}
         & #newBookingAdvanced>.bt-button:not([hidden]) {display:inline-block;width:50%;padding-inline:3px}
         & #newBookingAdvanced>.bt-button[hidden] {display:none}
@@ -92,7 +97,7 @@
           & #newBookingServiceMeta {margin-top:2px}
           & #seriesSummary {
             grid-template-columns:minmax(0,1fr) auto;align-items:center;
-            & #seriesSummaryText {text-wrap:balance}
+            & #seriesSummaryText {text-wrap:pretty}
             & #seriesShowDates {grid-column:2;grid-row:1;padding-left:6px}
             & small, & #seriesRetry {grid-column:1/-1}
           }
@@ -198,6 +203,22 @@
       }
       &[data-quick-visit] #newBookingTimes {
         & .qv-grid button:hover {transform:none}
+        @media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+          & .qv-tabs {position:relative;isolation:isolate;--pad:2px;--gap:6px}
+          & .qv-picker:has(.qv-pages:not([hidden])) .qv-tabs {--pad:44px}
+          & .qv-tabs::before {
+            content:"";position:absolute;pointer-events:none;z-index:-1;
+            top:2px;bottom:2px;left:var(--pad);width:calc((100% - 2 * var(--pad) - 2 * var(--gap)) / 3);
+            border-radius:12px;background:var(--theme-surface);box-shadow:0 1px 3px #0002;
+            transition:transform 160ms ease-out;
+          }
+          & .qv-tabs:has(button:nth-child(2)[aria-pressed=true])::before {transform:translateX(calc(100% + var(--gap)))}
+          & .qv-tabs:has(button:nth-child(3)[aria-pressed=true])::before {transform:translateX(calc(200% + 2 * var(--gap)))}
+          & .qv-tabs button[aria-pressed=true] {background:transparent!important;box-shadow:none!important}
+          & .qv-tabs:has(button:first-child[aria-pressed=true])+.qv-grid {animation:bt-morning 160ms ease-out}
+          & .qv-tabs:has(button:nth-child(2)[aria-pressed=true])+.qv-grid {animation:bt-day 160ms ease-out}
+          & .qv-tabs:has(button:nth-child(3)[aria-pressed=true])+.qv-grid {animation:bt-evening 160ms ease-out}
+        }
         min-height:147px;
         & .qv-picker {position:relative}
         & .qv-grid {grid-template-rows:repeat(2,minmax(44px,auto))}
@@ -296,8 +317,14 @@ dialog[data-bt-family] {
         & .new-booking-section {gap:2px;padding-block:0}
       }
       &[data-bt=block][data-quick-visit] {
+        & #newBookingBlockDurationField {order:-2}
+        & .bt-durations:not([hidden]) {order:-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;grid-column:1/-1}
+        & .bt-durations .bt-button {padding:4px 1px;border-radius:12px;background:var(--theme-accent-soft);font-size:14px;color:var(--theme-ink)}
+        & .bt-durations .bt-button[aria-pressed=true] {background:var(--theme-accent);color:var(--theme-accent-contrast,#fff);font-weight:650}
         & .bt-reasons {gap:4px}
         & .bt-reasons button {flex:1;min-width:76px;border-radius:12px}
+        & #newBookingSectionTitle {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+        & .new-booking-section-title:has(#newBookingSectionTitle) {min-height:0;margin:0;padding:0}
         & #newBookingBlockTitle {padding:7px 12px;font-size:16px;background:var(--theme-accent-soft);border:0;border-radius:12px}
         & #newBookingDateTimeEditor {row-gap:1px}
         & .new-booking-date-field {position:relative;text-align:center}
@@ -308,7 +335,7 @@ dialog[data-bt-family] {
         }
         & #newBookingDateTimeEditor>.qv-action {font-size:26px;padding:0}
         & #newBookingTimes[data-qv-picker] {
-          & .qv-tabs {border-radius:14px;padding:2px;background:var(--theme-surface-alt)}
+          & .qv-tabs {--gap:4px;border-radius:14px;padding:2px;background:var(--theme-surface-alt)}
           & .qv-tabs button {border-radius:12px;color:var(--theme-muted);font-size:14px;font-weight:500}
           & .qv-tabs button[aria-pressed=true] {background:var(--theme-surface);color:var(--theme-accent);font-weight:650;box-shadow:0 1px 3px #0002}
           & .qv-grid button {border:0;border-radius:12px;background:var(--theme-accent-soft);font-size:15px;color:var(--theme-ink);padding:4px 2px;box-shadow:none;font-weight:400}
