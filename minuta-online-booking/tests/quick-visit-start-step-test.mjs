@@ -9,7 +9,7 @@ function fixture(mode='client'){
   const remembered=[];
   let box,select,current=true,step=30;
   const writes=[];
-  const form={contains:node=>node===box&&box.isConnected};
+  const form={dataset:{bt:mode},contains:node=>node===box&&box.isConnected};
   function make(tag,cls,text){
     const node={tag,cls,text,children:[],isConnected:false,
       append(...items){this.children.push(...items)},
@@ -44,8 +44,21 @@ test('uses the controller value and exposes all four choices in order',()=>{
   assert.deepEqual(f.remembered,f.writes);
   assert.equal(f.select.value,'30');
 });
-test('native form is unchanged for block, no adapter, unsupported or unavailable values',()=>{
-  assert.equal(fixture('block').control.update(),false);
+test('block starts at the controller interval and can change it independently of the client',()=>{
+  const b=fixture('block'),c=fixture('client');
+  b.setStep(5);
+  assert.ok(b.control.update()&&c.control.update());
+  assert.equal(b.select.value,'5');
+  for(const n of [10,15,30,5])b.choose(n);
+  assert.deepEqual(b.writes,[10,15,30,5]);
+  assert.equal(c.select.value,'30');
+  assert.deepEqual(c.writes,[]);
+  b.setStep(0);b.choose(30);
+  assert.equal(b.box.isConnected,false);
+  assert.equal(b.writes.length,4);
+});
+test('native form is unchanged for an unknown mode, no adapter, unsupported or unavailable values',()=>{
+  assert.equal(fixture('other').control.update(),false);
   const f=fixture();
   for(const n of [0,null,'30',20,NaN]){f.setStep(n);assert.equal(f.control.update(),false)}
   delete f.ctx.minutaBookingStep;

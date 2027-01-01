@@ -220,7 +220,7 @@
       }
       &[data-bt=block][data-quick-visit] {
         & #newBookingDateTimeEditor:not([hidden]) {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:3px}
-        & #newBookingDateTimeEditor>:not(.qv-action,.new-booking-date-field) {grid-column:1/-1}
+        & #newBookingDateTimeEditor>:not(.qv-action,.new-booking-date-field,.qv-step) {grid-column:1/-1}
         gap:4px;
         & .new-booking-layout, & .new-booking-section {gap:4px;padding-block:0}
         & #newBookingBlockFields {gap:0;margin:0;padding:0}

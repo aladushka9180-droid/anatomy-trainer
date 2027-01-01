@@ -86,7 +86,8 @@
     box.append(select,help);
     let disposed=false;
     function read(){
-      if(disposed||mode!=='client'||!current()||!field.isConnected)return 0;
+      if(disposed||!current()||!field.isConnected)return 0;
+      if(mode!=='client'&&!(mode==='block'&&form.dataset.bt==='block'))return 0;
       const n=globalThis.minutaBookingStep?.(form);
       return allowed.includes(n)?n:0;
     }
@@ -131,7 +132,7 @@
     const sameSession=()=>sessionIsCurrent(identity,generation);
     const current=()=>form.isConnected && date===find('Date') && holder===find('Times') && submit===find('Submit') && sheet.contains(form) && !sheet.hidden &&
       sameSession() && form===sheet.querySelector('#newBookingForm') &&
-      mobile.matches && ordinary(form);
+      mode===newBookingMode && mobile.matches && ordinary(form);
     const mode=newBookingMode;
     let view,focusTime,pending;
     const spacing=startStep(form,mode,current,field,n=>{
