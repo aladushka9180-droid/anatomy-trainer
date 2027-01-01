@@ -10466,7 +10466,14 @@ function openServiceEditor(id) {
   setTimeout(() => $('#editServiceName')?.focus(), 0);
 }
 
-async function saveServiceChanges(event) { return saveServiceForm(event,true); }
+async function saveServiceChanges(event) {
+  // Local name and price edits are handled before this full-card submit.
+  if (!servicePublicDetailsReady) {
+    event.preventDefault();
+    return showFormError('#serviceEditError','Карточка услуги не загрузилась. Обновите данные и повторите.');
+  }
+  return saveServiceForm(event,true);
+}
 
 async function loadBookingEditSlots(id, preserveCurrent = false) {
   const form = $('#bookingEditForm');
