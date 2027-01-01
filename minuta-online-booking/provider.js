@@ -53,15 +53,20 @@ function createProviderAuthStorage(storage = window.localStorage, authKey = '') 
     forget() { lastTrustedSession = null; lastTrustedEntry = null; }
   });
 }
-const providerAuthStorageKey = `sb-${new URL(window.MINUTA_CONFIG.supabaseUrl).hostname.split('.')[0]}-auth-token`;
+function providerStorageOptions(){
+  try{return window.MinutaBookingBackground.page(window.MINUTA_CONFIG.supabaseUrl,true)}
+  catch(e){document.getElementById('providerBoot').textContent='Не удалось проверить вход. Обновите страницу.';throw e}
+}
+const providerAuthStorageMode=providerStorageOptions();
+const providerAuthStorageKey=providerAuthStorageMode?.storageKey||`sb-${new URL(window.MINUTA_CONFIG.supabaseUrl).hostname.split('.')[0]}-auth-token`;
 const providerLogoutSignalKey = 'minuta-provider-logout-v1';
-const providerAuthStorage = createProviderAuthStorage(window.localStorage, providerAuthStorageKey);
+const providerAuthStorage = providerAuthStorageMode?.storage || createProviderAuthStorage(window.localStorage,providerAuthStorageKey);
 let providerSessionTrust = 'none';
 let providerVerifiedSessionExpiresAt = 0;
 let cachedProviderVerification = null;
 let cachedProviderVerificationRetryTimer = null;
 const db = window.supabase.createClient(window.MINUTA_CONFIG.supabaseUrl, window.MINUTA_CONFIG.supabaseKey, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage:providerAuthStorage },
+  auth: { ...providerAuthStorageMode, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage:providerAuthStorage },
   // One retry owner: the SDK also retries GETs by default. Mutations remain single-attempt.
   db: { retry:false },
   global: { fetch:providerReadFetch }
@@ -1446,6 +1451,8 @@ async function queueOfflineBooking(payload) {
     serviceId:String(payload.serviceId || ''), serviceName:String(payload.serviceName || '').slice(0, 120), durationMinutes:normalizePerMinuteDuration(payload.durationMinutes), date:String(payload.date || ''), time:String(payload.time || '').slice(0, 5), latestTime:String(payload.latestTime || '').slice(0, 5),
     note:String(payload.note || '').slice(0, 1000), color:BOOKING_COLOR_KEYS.includes(payload.color) ? payload.color : BOOKING_COLOR_DEFAULT
   };
+  const background=globalThis.MinutaBookingBackground?.binding(providerAuthStorage,globalThis.offlineWorkspace?.scope?.(),ownServices,nextItem,visitZone());
+  if(background)nextItem.background=background;
   if (editingIndex >= 0) offlineBookingQueue[editingIndex] = nextItem;
   else offlineBookingQueue.push(nextItem);
   const pending = saveOfflineBookingQueue(userId, { generation, verify:true });
@@ -1459,6 +1466,7 @@ async function queueOfflineBooking(payload) {
     return { ok:false };
   }
   renderOfflineBookingQueue();
+  if(background)await globalThis.MinutaBookingBackground.schedule();
   return { ok:true, edited:editingIndex >= 0 };
 }
 function queuedBookingMatch(item) {
@@ -1557,6 +1565,25 @@ async function flushOfflineBookings({ retryConflicts = false } = {}) {
     return await saveOfflineBookingQueue(userId, { generation }) && current();
    };
    if (item.notificationDispatchStarted) continue;
+   if(item.background){
+    const org=organizationController.getActiveOrganization();
+    if(org?.id!==item.background.org || org?.current_role!==item.background.role ||
+      (org.can_manage===true && ['owner','admin'].includes(org.current_role))!==item.background.manage)continue;
+    if(item.backgroundState){
+      const read=await loadBookings({silent:true});
+      if(!current())return false;
+      const found=queuedBookingMatch(item);
+      const time=String(found?.booking_time||'').slice(0,5);
+      if(!fresh(read)||!found?.id||found.organization_id!==org.id||found.performer_id!==userId||
+         found.service_id!==item.serviceId||found.booking_date!==item.date||
+         time<item.time||time>(item.latestTime||item.time)||(item.serverBookingId&&found.id!==item.serverBookingId))continue;
+      item.serverBookingId=found.id;
+      if(item.latestTime)item.time=time;
+      delete item.backgroundState;
+      await finalizeQueuedBooking(item,found,userId,generation,mark,current);
+      continue;
+    }
+   }
    const existing = queuedBookingMatch(item);
    if (item.status === 'notification_pending' && item.step === 'unsent') {
     if (existing && item.serverBookingId === existing.id && (retryConflicts || Date.now() >= item.notificationNextAttemptAt))
@@ -15737,7 +15764,7 @@ async function applyProviderLogoutSignal(userId) {
   clearTimeout(cachedProviderVerificationRetryTimer);
   cachedProviderVerificationRetryTimer = null;
   providerAuthStorage.forget();
-  providerAuthStorage.removeItem(providerAuthStorageKey);
+  await providerAuthStorage.removeItem(providerAuthStorageKey);
   setWritesAllowed(false);
   setBookingCreationReady(false);
   try {
@@ -15824,7 +15851,9 @@ function renderProviderRecentLogins() {
 async function logout() {
 const userId=currentUser?.id;
 if (window.MinutaOfflineWorkspace) {
-  if (!await globalThis.offlineWorkspace.confirmLogout(userId)) return;
+  const review=()=>globalThis.offlineWorkspace.confirmLogout(userId);
+  if (!await (globalThis.navigator?.locks && providerAuthStorage.epoch
+      ? navigator.locks.request(offlineBookingQueueKey(userId),review) : review())) return;
 } else if (!confirm('Не удалось проверить очередь. Выйти без удаления отложенных изменений?')) return;
 providerSessionTrust='none';offlineBookingInputsReady=false;offlineBookingAccessReady=false;
 ++sessionGeneration;clientResultsController.reset();clientRecordsController.reset();clientBenefitLifecycleController?.reset();
@@ -15837,7 +15866,7 @@ try {
 // Revoke.
 try { await db.auth.signOut(); } catch {}
 } finally {
-providerAuthStorage.forget();providerAuthStorage.removeItem(providerAuthStorageKey);broadcastProviderLogout(userId);
+providerAuthStorage.forget();await providerAuthStorage.removeItem(providerAuthStorageKey);broadcastProviderLogout(userId);
 try { await clearProviderDeviceData(userId,{keepQueues:true}); }
 finally { await handleSession(null); }
 }
@@ -15939,7 +15968,7 @@ async function handleSession(session) {
   if (currentUser && accessState === false) {
     providerSessionTrust = 'none';
     providerAuthStorage.forget();
-    providerAuthStorage.removeItem(providerAuthStorageKey);
+    await providerAuthStorage.removeItem(providerAuthStorageKey);
     const external = flow?.mode==='provider-login';
     await db.auth.signOut({ scope:'local' });
     if (external) social.clearFlow();
@@ -16276,6 +16305,7 @@ async function submitProviderPhoneLogin(event) {
       notify('Код отправлен по SMS');
     } else {
       button.textContent = 'Проверяем…';
+      providerAuthStorage.beginLogin?.();
       await auth.verify(db, providerLoginPhone, $('#providerLoginCode').value, 'sms');
     }
   } catch (error) {
@@ -16403,7 +16433,7 @@ async function rejectCachedProviderSession(expectedUserId) {
   clearTimeout(cachedProviderVerificationRetryTimer);
   cachedProviderVerificationRetryTimer = null;
   providerAuthStorage.forget();
-  providerAuthStorage.removeItem(providerAuthStorageKey);
+  await providerAuthStorage.removeItem(providerAuthStorageKey);
   try { await db.auth.signOut({ scope:'local' }); } catch {}
   if (currentUser?.id === expectedUserId) await handleSession(null);
 }
@@ -16481,6 +16511,7 @@ async function login(event) {
   button.disabled = true;
   button.textContent = 'Входим…';
   let error;
+  providerAuthStorage.beginLogin?.();
   try { ({ error } = await db.auth.signInWithPassword({ email: $('#loginEmail').value.trim(), password: $('#loginPassword').value })); }
   catch (failure) { error = failure; }
   button.disabled = false;
@@ -16502,6 +16533,7 @@ async function signup(event) {
   button.textContent = 'Создаём…';
   const unconfirmed = () => showFormError('#signupError', 'Регистрация не подтверждена. Проверьте подключение к интернету и почту.');
   let data, error;
+  providerAuthStorage.beginLogin?.();
   try { ({ data, error } = await db.auth.signUp({
     email: $('#signupEmail').value.trim(),
     password: $('#signupPassword').value,
@@ -17841,7 +17873,7 @@ async function queryAllProviderBookings(userId, selection) {
   let lastId = '', total;
   const invalid = message => ({ data:null, error:{ code:'MINUTA_BOOKING_PAGE_INVALID', message } });
   for (;;) {
-    let query = db.from('bookings').select(selection, lastId ? {} : { count:'exact' }).eq('performer_id', userId).order('id', { ascending:true });
+    let query = db.from('bookings').select('performer_id,'+selection, lastId ? {} : { count:'exact' }).eq('performer_id', userId).order('id', { ascending:true });
     if (lastId) query = query.gt('id', lastId);
     const result = await query.range(0, 999);
     if (result.error) return result;
@@ -20883,6 +20915,7 @@ if (socialError && !recoveryMode) {
   window.MinutaSocialAuth?.clearFlow();
   notify(socialError==='identity_already_exists' ? 'Аккаунт уже привязан к другому кабинету' : 'Внешний вход отменён или недоступен');
 }
-startProviderSession();
+if(providerAuthStorageMode)providerAuthStorage.getItem(providerAuthStorageKey).then(startProviderSession,showProviderStartupFailure);
+else startProviderSession();
 initializePhoneAuth();
 initializeSocialAuth();

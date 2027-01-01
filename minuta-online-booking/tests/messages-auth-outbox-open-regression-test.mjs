@@ -51,9 +51,9 @@ try{
      if(name==='list_minuta_support_conversations_v1')return{data:{items:[{conversation_id:'conversation-old',conversation_kind:'support',support_request_id:'request-old',support_state:'assigned',title:'OLD SYNTHETIC ACTOR TICKET',last_activity_at:'2026-10-02T00:00:00Z',state:'open',can_send:true}]}};
      if(name==='get_minuta_support_message_timeline_v162'){if(phase==='timeline')await new Promise(resolve=>window.release=resolve);return{data:{items:[{message_id:'message-old',sequence:1,entry_kind:'message',sender_role:'client',body:'OLD SYNTHETIC SESSION TEXT',created_at:'2026-10-02T00:00:00Z'}]}};}
      throw Error(name);
-    }};window.supabase={createClient:()=>fakeDb};window.MINUTA_CONFIG={};
+    }};window.supabase={createClient:()=>fakeDb};window.MINUTA_CONFIG={supabaseUrl:location.origin};
    },{phase});
-   await p.addScriptTag({content:read('support-console.js')});await p.waitForFunction(()=>Boolean(window.release));
+   await p.addScriptTag({content:read('provider-bg-auth.js')});await p.addScriptTag({content:read('support-console.js')});await p.waitForFunction(()=>Boolean(window.release));
    await p.evaluate(reset=>{fakeUser=reset==='SIGNED_OUT'?null:{id:'actor-b'};for(const listener of authListeners)listener(reset, fakeUser?{user:fakeUser}:null);release();},reset);
    await p.waitForTimeout(40);
    const state=await p.evaluate(()=>({listeners:authListeners.length,oldTicket:document.body.textContent.includes('OLD SYNTHETIC ACTOR TICKET'),oldMessage:document.body.textContent.includes('OLD SYNTHETIC SESSION TEXT'),message:document.body.textContent.includes('Сессия изменилась'),calls:[...calls]}));
@@ -69,9 +69,9 @@ try{
     window.authListeners=[];window.calls=[];
     const session={user:{id:'actor-a'}};
     const db={auth:{getSession:async()=>{for(const fn of authListeners){fn('INITIAL_SESSION',session);fn('TOKEN_REFRESHED',session);}return{data:{session}};},onAuthStateChange:fn=>{authListeners.push(fn);return{data:{subscription:{unsubscribe(){}}}};}},rpc:async name=>{calls.push(name);return name==='get_minuta_support_capability_v1'?{data:{enabled:true}}:{data:{items:[]}};}};
-    window.supabase={createClient:()=>db};window.MINUTA_CONFIG={};
+    window.supabase={createClient:()=>db};window.MINUTA_CONFIG={supabaseUrl:location.origin};
    });
-   await p.addScriptTag({content:read('support-console.js')});await p.waitForFunction(()=>document.querySelector('[data-message-connection]')?.textContent==='Синхронизировано');
+   await p.addScriptTag({content:read('provider-bg-auth.js')});await p.addScriptTag({content:read('support-console.js')});await p.waitForFunction(()=>document.querySelector('[data-message-connection]')?.textContent==='Синхронизировано');
    assert.equal(await p.locator('.message-center-shell').isVisible(),true);assert.equal(await p.evaluate(()=>authListeners.length),1);check();
   }finally{await p.close();}
  });

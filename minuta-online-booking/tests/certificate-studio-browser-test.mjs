@@ -162,6 +162,7 @@ try {
       await page.reload();
       await press('[data-tab="drafts"]');
       await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+      await page.locator('[data-message]').filter({hasText:'Черновик открыт'}).waitFor();
       await same();
       await press('[data-studio-save]');
       await page.locator('[data-message]').filter({ hasText: 'Макет сохранён' }).waitFor();

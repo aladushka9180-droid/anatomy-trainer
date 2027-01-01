@@ -367,7 +367,7 @@
         return false;
       }
     }
-    return {render,reset,online,restore,offline,scopeChanged,editable,enqueue,panelData,clientsLoaded,count:()=>queue.length,confirmLogout,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
+    return {render,reset,online,restore,offline,scopeChanged,editable,enqueue,panelData,clientsLoaded,scope:()=>{const s=snapshot;return current(s)&&fresh(s)?{user:s.user,org:s.org,role:s.role,manage:s.manage}:null;},count:()=>queue.length,confirmLogout,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
   }
   const attach=()=>create({
   db, store:reliability, ttl:PROVIDER_CACHE_MAX_AGE, today:businessTodayIso,

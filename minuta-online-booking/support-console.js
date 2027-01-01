@@ -83,7 +83,10 @@
   global.EldionSupportConsole=Object.freeze({RPC_MAP,createBridge,mount});
   async function initialize(){
     const root=document.querySelector('#supportMessagesRoot');if(!root)return;
-    const db=global.supabase.createClient(global.MINUTA_CONFIG.supabaseUrl,global.MINUTA_CONFIG.supabaseKey);
+    let auth;
+    try{auth=global.MinutaBookingBackground.page(global.MINUTA_CONFIG.supabaseUrl);}
+    catch{root.textContent='Не удалось проверить вход. Обновите страницу.';return;}
+    const db=global.supabase.createClient(global.MINUTA_CONFIG.supabaseUrl,global.MINUTA_CONFIG.supabaseKey,{auth:auth||{}});
     let controller=null,userId='',latestActor,revision=0,disposed=false;
     const invalidate=()=>{revision++;disposed=true;controller?.clearSession();controller?.destroy();controller=null;root.textContent='Сессия изменилась. Откройте страницу повторно после входа.';};
     // Subscribe before session/capability/timeline awaits. The pending controller
