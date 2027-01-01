@@ -16746,15 +16746,19 @@ function updateScheduleSaveState() {
   const button = $('#saveSchedule');
   const status = $('#scheduleSaveState');
   if (!button || !status) return;
-  const allowed=writesAllowed || globalThis.offlineWorkspace?.editable();
+  renderScheduleSaveState(button, status, writesAllowed || Boolean(globalThis.offlineWorkspace?.editable()));
+}
+
+// Rendering accepts either permission to save online or permission to queue the week locally.
+function renderScheduleSaveState(button, status, writesAllowed) {
   const busy = button.dataset.operationDisabled === 'true';
-  button.disabled = busy || !allowed || !scheduleDirty;
-  button.hidden = !busy && (!allowed || !scheduleDirty);
-  const nextText = busy ? button.textContent : !allowed ? 'Только просмотр' : scheduleDirty ? 'Есть несохранённые изменения' : 'Сохранено';
+  button.disabled = busy || !writesAllowed || !scheduleDirty;
+  button.hidden = !busy && (!writesAllowed || !scheduleDirty);
+  const nextText = busy ? button.textContent : !writesAllowed ? 'Только просмотр' : scheduleDirty ? 'Есть несохранённые изменения' : 'Сохранено';
   const nextState = scheduleDirty ? 'dirty' : 'saved';
   if (status.textContent !== nextText) status.textContent = nextText;
   if (status.dataset.state !== nextState) status.dataset.state = nextState;
-  status.hidden = !busy && allowed && !scheduleDirty;
+  status.hidden = !busy && writesAllowed && !scheduleDirty;
 }
 function setScheduleDirty(value = true) {
   scheduleDirty = Boolean(value);

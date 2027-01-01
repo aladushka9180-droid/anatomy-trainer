@@ -83,3 +83,20 @@ for(const file of ['scripts/provider-offline.src.js','provider-offline.js']){
   assert.equal(destroyed,3);
   console.log('PASS message copy reset, replaced shell and reconnect');
 }
+
+{
+  const provider=readFileSync(new URL('../provider.js',import.meta.url),'utf8');
+  const code=provider.slice(provider.indexOf('function updateScheduleSaveState()'),provider.indexOf('function setScheduleDirty('));
+  const flags=[false,true];
+  for(const writesAllowed of flags)for(const local of flags)for(const busy of flags)for(const scheduleDirty of flags){
+    const button={dataset:{operationDisabled:String(busy)},textContent:'…'},status={dataset:{}};
+    const ctx={writesAllowed,scheduleDirty,offlineWorkspace:{editable:()=>local},$:selector=>selector==='#saveSchedule'?button:status};
+    vm.runInNewContext(code+'; updateScheduleSaveState()',ctx);
+    const allowed=writesAllowed||local;
+    assert.equal(button.disabled,busy||!allowed||!scheduleDirty);
+    assert.equal(button.hidden,!busy&&(!allowed||!scheduleDirty));
+    assert.equal(status.hidden,!busy&&allowed&&!scheduleDirty);
+    assert.equal(ctx.writesAllowed,writesAllowed);
+  }
+  console.log('PASS schedule save controls in 16 permission and edit states');
+}
