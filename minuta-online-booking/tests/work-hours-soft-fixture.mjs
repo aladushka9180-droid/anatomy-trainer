@@ -17,7 +17,7 @@ function realFunction(name) {
   return next ? tail.slice(0, next.index).trim() : tail;
 }
 const functionNames = ['shortTime','defaultScheduleRows','comparableSchedule','normalizeScheduleMonth','shiftScheduleMonth',
-  'scheduleRowsFromForm','scheduleDayRangeLabel','updateWeeklyScheduleSummary','updateScheduleSaveState','setScheduleDirty',
+  'scheduleRowsFromForm','scheduleDayRangeLabel','updateWeeklyScheduleSummary','updateScheduleSaveState','renderScheduleSaveState','setScheduleDirty',
   'setScheduleSaveError','scheduleStateForDate','scheduleEmptyDayLabel','schedulePresetDays','schedulePresetForDays',
   'setScheduleQuickDays','syncScheduleQuickControls','syncScheduleDayCard','applyQuickSchedule','renderMonthlyScheduleDetails',
   'renderMonthlySchedule','renderSchedule','renderDaysOff','uiIcon','saveSchedule','syncSlotIntervalOptions','escapeHtml','parseLocalIsoDate','localIsoDate'];
