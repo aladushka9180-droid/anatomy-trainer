@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const context={window:{}};
 vm.runInNewContext(readFileSync(new URL('../provider-offline.js',import.meta.url),'utf8'),context);
 const {replay}=context.window.MinutaOfflineWorkspace;
-const scope={org:'team',user:'master',manage:true};
+const scope={org:'team',user:'master',manage:true,role:'owner'};
 const base={name:'Услуга',price_rub:100,active:true,duration_minutes:60};
 const job={...scope,id:'service:abc',ref:'abc',type:'service',base,value:{name:'Услуга',price_rub:250,active:false}};
 let live={...base}, updates=0, reads=0;
@@ -39,6 +39,9 @@ live={...base};
 assert.equal(await run(job,()=>++checks===1),'pending');
 assert.equal(updates,1);
 const count=reads;
+for (const other of [{user:'other'},{org:'other'},{role:'admin'},{manage:false}]) {
+  assert.equal(await replay(db,job,{...scope,...other},()=>true),'blocked');
+}
 assert.equal(await run({...job,type:'payment'}),'blocked');
 assert.equal(await run({...job,value:{...job.value,price_rub:-100}}),'blocked');
 assert.equal(await run(job,()=>false),'blocked');

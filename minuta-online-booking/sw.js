@@ -63,11 +63,6 @@ const ASSETS = [
   './provider-service-actions.js?v=1210',
   './provider-price-list.js?v=1210',
   './provider-connection-guidance.js?v=1036',
-  './provider-test-contour.js?v=1210',
-  './integration-management.js?v=1210',
-  './provider-feedback.js?v=1210',
-  './client-relationship.js?v=865',
-  './primetime-handoff.js?v=1210',
   './provider-offline.css?v=1210',
   './provider-offline.js?v=1210',
   './provider.js?v=1210',
@@ -75,6 +70,11 @@ const ASSETS = [
 ];
 
 const OPTIONAL_ASSETS = [
+  './provider-test-contour.js?v=1210',
+  './integration-management.js?v=1210',
+  './provider-feedback.js?v=1210',
+  './client-relationship.js?v=865',
+  './primetime-handoff.js?v=1210',
   './family-bookings.js?v=1210',
   './quick-visit.js?v=1210',
   './provider-telegram-access.js?v=1210',

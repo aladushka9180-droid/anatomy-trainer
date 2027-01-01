@@ -19526,51 +19526,8 @@ const organizationController = window.MinutaOrganization.createController({
   }
 });
 organizationController.bind();
-const offlineWorkspace = window.MinutaOfflineWorkspace?.create({
-  db, store:reliability, ttl:PROVIDER_CACHE_MAX_AGE, today:businessTodayIso,
-  user:()=>currentUser?.id, organization:()=>organizationController.getActiveOrganization(),
-  read:readProviderCache, save:saveProviderCache,
-  remove:(name,user)=>reliability.remove(providerCacheKey(name,user)),
-  cached:()=>providerSessionTrust==='cached' || bookingReadConnectionUnavailable,
-  canSend:()=>navigator.onLine && writesAllowed && providerSessionTrust==='verified' &&
-    organizationController.availability==='ready' && !bookingUsesDemoData(),
-  ready:()=>offlineBookingInputsReady && offlineBookingAccessReady && offlineBookingSnapshotFresh(),
-  notifications:()=>notificationOutboxRemoteAvailable ? [['Последние уведомления · '+notificationOutbox.length],
-    ['В очереди',String(notificationOutbox.filter(i=>['pending','sending'].includes(i.status)).length)],
-    ['Ошибки доставки',String(notificationOutbox.filter(i=>i.status==='failed').length)]] : null,
-  settings:()=>notificationSettingsRemoteAvailable ? [['Условия записи'],
-    ['Отмена за',bookingPolicy.cancel_cutoff_hours+' ч'],['Перенос за',bookingPolicy.reschedule_cutoff_hours+' ч']]
-    .filter(row=>!row[1] || !/undefined|null/.test(row[1])) : null,
-  statistics:org=>{
-    const today=businessTodayIso();
-    const visits=allBookings.filter(i=>i.performer_id===currentUser.id && i.organization_id===org &&
-      i.booking_date>=today.slice(0,8)+'01' && i.booking_date<=today && !isScheduleBlock(i));
-    return [['Мои записи с начала месяца',String(visits.length)],['Отменены',String(visits.filter(i=>i.status==='cancelled').length)]];
-  },
-  clients:()=>importedClients.slice(0,500).map(({name,phone})=>({name,phone})),
-  hasPhone:phone=>buildClients().some(row=>row.phone===phone),
-  restore:s=>{
-    if (providerSessionTrust==='cached') {
-      activeClientOrganizationId=s.org;
-      importedClients=s.clients;
-      renderBookingData();
-    }
-  },
-  source:(type,s)=>{
-    if (type==='service') return ownServices.filter(row=>row.performer_id===s.user && (!row.organization_id || row.organization_id===s.org))
-      .map(row=>({...row,label:row.name}));
-    if (type==='schedule') return scheduleRows.filter(row=>row.performer_id===s.user)
-      .map(row=>({...row,label:weekdayNames[row.weekday-1]}));
-    if (type==='booking') return allBookings.filter(row=>row.performer_id===s.user && row.organization_id===s.org &&
-      row.status==='confirmed' && row.booking_date>=businessTodayIso() && !row.series_id && !row.group_id && !isScheduleBlock(row))
-      .map(row=>({...row,label:row.booking_date+' '+row.booking_time.slice(0,5)+' · '+row.client_name}));
-    return [];
-  },
-  refresh:()=>setTimeout(()=>{ if(navigator.onLine && writesAllowed) {
-    void clientImportController.load({background:true});
-    void synchronizeProvider();
-  }},0)
-});
+const offlineWorkspace = window.MinutaOfflineWorkspace?.attach();
+window.addEventListener('minuta:provider-session-reset',()=>offlineWorkspace?.reset());
 visitOrganization=()=>organizationController?.getActiveOrganization?.();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
