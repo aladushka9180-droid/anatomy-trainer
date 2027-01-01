@@ -60,7 +60,11 @@
     if (line) lines.push(line); line = '';
     } return lines;
   }
-  const studioFonts = Object.freeze(['Georgia', 'Arial', 'Times New Roman', 'Manrope', 'Verdana']);
+  const library = Object.freeze(["Lora","Cormorant Garamond","Playfair Display","EB Garamond","Great Vibes","Marck Script","Bad Script","Caveat","Manrope","Montserrat","Nunito","Comfortaa"]);
+  const studioFonts = Object.freeze([...library, 'Georgia', 'Arial', 'Times New Roman', 'Verdana']);
+  function recordFamily(record) {
+    return library.includes(record.layout?.typeface) ? record.layout.typeface : record.font_family;
+  }
   function drawText(ctx, text, field, width, height, family) {
     const f = normalizedField(field), available = width * f.width;
     if (studioFonts.includes(f.font)) family = f.font;
@@ -90,6 +94,7 @@
   }
   // An editable template may have any subset of the three inscriptions.
   function renderPreview(canvas, image, record, layout = fields, family = 'Times New Roman') {
+    if (library.includes(layout.typeface)) family = layout.typeface;
     canvas.width = image.width; canvas.height = image.height;
     const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
     const info = {};
@@ -137,7 +142,7 @@
     chunks.push(encode(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
     return new Blob(chunks,{type});
   }
-  const api = { studioFonts, fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, renderPreview, exportFormats, exportBlob, paperSizes, printSize };
+  const api = { library, recordFamily, studioFonts, fields, day, dateLabel, addMonths, plural, procedureLabel, customText, status, normalizedField, loadImage, render, renderPreview, exportFormats, exportBlob, paperSizes, printSize };
   scope.MinutaCertificateRenderer = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
