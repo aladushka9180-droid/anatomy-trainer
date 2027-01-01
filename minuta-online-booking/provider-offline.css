@@ -1,0 +1,18 @@
+.provider-view.provider-local-only > :not(.provider-local-copy) {display:none!important}
+.provider-view > .provider-local-copy {
+  grid-column:1/-1; min-width:0; width:100%; max-width:100%; padding:14px 16px;
+  margin:0 0 12px; overflow-wrap:anywhere; color:inherit; box-sizing:border-box;
+}
+.provider-local-copy :is(h2,h3,p) {margin:6px 0 12px}
+.provider-local-copy > div {padding:10px 0;border-top:1px solid color-mix(in srgb,currentColor 14%,transparent)}
+.provider-local-copy :is(label,span,small,strong) {display:block;line-height:1.45}
+.provider-local-copy small {font-size:14px}
+.provider-local-copy summary {padding:12px 0;cursor:pointer;font-weight:700}
+.provider-local-copy form {display:grid;gap:10px;max-width:480px;grid-template-columns:minmax(0,1fr)}
+.provider-local-copy :is(input:not([type=checkbox]),select,button) {
+  display:block;min-width:0;max-width:100%;width:100%;min-height:44px;margin-top:5px;
+  border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:12px;
+  background:transparent;color:inherit;font-size:16px;padding:8px 10px;box-sizing:border-box;
+}
+.provider-local-copy input[type=checkbox] {vertical-align:middle;margin-left:10px;width:22px;height:22px}
+.provider-local-copy button {cursor:pointer;font-weight:700;background:color-mix(in srgb,currentColor 8%,transparent)}

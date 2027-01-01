@@ -467,7 +467,7 @@
       $('#organizationOverviewSection')?.addEventListener('minuta:refresh-organization', event => {
         if (write || availability !== 'ready') return;
         event.preventDefault();
-        void load(true);
+        if (window.navigator?.onLine !== false) void load(true);
       });
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', handleClick);

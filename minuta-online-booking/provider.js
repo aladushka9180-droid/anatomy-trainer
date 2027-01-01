@@ -7208,18 +7208,19 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
     mobileCreate.hidden = !['bookings', 'clients'].includes(view);
     if (bookingUsesDemoData()) mobileCreate.hidden = true;
   }
+  offlineWorkspace?.render();
   if (view === 'notifications') renderNotificationTemplates();
   if (view === 'analytics' || view === 'notifications') renderProviderBookingView(view, true);
-  if (view === 'analytics') void refreshReportGoalsFromAccount();
-  if (view === 'notifications') void loadImportantNotificationEvents();
-  if (view === 'messages') void loadProviderMessagesCenter();
+  if (view === 'analytics' && !offlineWorkspace?.offline()) void refreshReportGoalsFromAccount();
+  if (view === 'notifications' && !offlineWorkspace?.offline()) void loadImportantNotificationEvents();
+  if (view === 'messages' && !offlineWorkspace?.offline()) void loadProviderMessagesCenter();
   if (view === 'clients' && currentUser && navigator.onLine && !clientAvatarsLoaded) void loadClientAvatars();
   if (view === 'portfolio') { renderPortfolio(); renderProviderReviews(); }
   if (view === 'settings' && !document.querySelector('.settings-nav-scroll-shell')) {
     void loadProviderFeatureScript('settings-nav-scroll.js').then(refreshSectionNavigation).catch(() => {});
   }
   if (view === 'settings') void window.MinutaEldionConnection?.refresh();
-  if (view === 'feedback-inbox') void feedbackInboxController.load();
+  if (view === 'feedback-inbox' && !offlineWorkspace?.offline()) void feedbackInboxController.load();
   if (view === 'portfolio' && currentUser && navigator.onLine && portfolioSyncDirty && providerSessionTrust === 'verified') {
     portfolioSyncDirty = false;
     void synchronizePortfolio();
@@ -7229,7 +7230,7 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
     if (currentUser && navigator.onLine && !waitlistLoaded) void loadWaitlist();
   }
   if (['clients', 'messages', 'notifications', 'settings', 'organization', 'more'].includes(view)) void loadProviderGuidance().catch(() => {});
-  if (view === 'organization') {
+  if (view === 'organization' && !offlineWorkspace?.offline()) {
     if (organizationController.availability === null) organizationController.load();
     else organizationController.render();
   }
@@ -15562,6 +15563,7 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
     setBookingCreationReady(bookingReady && providerSessionTrust === 'verified');
     setWritesAllowed(complete);
     if (complete) {
+      void offlineWorkspace?.online().catch(()=>{});
       clearTimeout(synchronizationRetryTimer);
       synchronizationRetryTimer = null;
       await flushPendingMetadata();
@@ -15638,6 +15640,7 @@ async function clearProviderDeviceData(userId, { preserveOfflineBookings = false
   if (!userId) return;
   try { await reliability?.removePrefix(`provider:${userId}:`); } catch {}
   if (!preserveOfflineBookings) {
+    try { await offlineWorkspace?.clear(userId); } catch {}
     await offlineBookingSavePromise.catch(() => {});
     try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}
     clearProviderBookingAttempt('', userId);
@@ -15770,6 +15773,7 @@ function renderProviderRecentLogins() {
 async function logout() {
 const userId=currentUser?.id;
 const logoutWarnings=[];
+if (offlineWorkspace?.count()) logoutWarnings.push('Есть несинхронизированные изменения в разделах кабинета.');
 if (offlineBookingQueue.length) logoutWarnings.push(`На устройстве есть ${offlineBookingQueue.length} несинхронизированных записей.`);
 if (readProviderBookingAttempt(userId)) logoutWarnings.push('Результат последнего создания записи ещё не подтверждён.');
 if (logoutWarnings.length && !confirm(`${logoutWarnings.join('\n')} При выходе защитные данные будут удалены. Всё равно выйти?`)) return;
@@ -15869,6 +15873,7 @@ async function handleSession(session) {
   feedbackInboxController.reset();
   clientFieldsController.setOrganization(null);
   clientImportController.setOrganization(null);
+  offlineWorkspace?.reset();
   organizationController.reset();
   importedClients = [];
   importedBookingHistory = [];
@@ -16047,6 +16052,8 @@ async function handleSession(session) {
   await providerCacheMaintenance;
   if (!sessionIsCurrent(userId, generation)) return;
   if (localSessionOnly) {
+    await offlineWorkspace?.restore().catch(()=>{});
+    if (!sessionIsCurrent(userId,generation)) return;
     setProviderView(providerViewFromLocation(), { historyMode:'replace', focusHeading:false });
     syncScheduleContextHistory();
     return;
@@ -18942,6 +18949,7 @@ window.addEventListener('offline', async () => {
   synchronizationRetryTimer = null;
   setBookingCreationReady(false);
   setWritesAllowed(false);
+  offlineWorkspace?.render();
   setSyncState('offline', 'Нет интернета · открываем сохранённую копию');
   const userId = currentUser?.id;
   const generation = sessionGeneration;
@@ -18951,6 +18959,7 @@ window.addEventListener('offline', async () => {
   }
   if (!sessionIsCurrent(userId, generation)) return;
   setSyncState('offline', offlineBookingStatusText());
+  offlineWorkspace?.render();
   renderOfflineBookingQueue();
   updateNewBookingConnectivity();
   if ($('#newBookingForm')) loadNewBookingSlots();
@@ -19367,6 +19376,7 @@ const clientImportController = window.MinutaClientImport?.createController ? win
   onLoaded: (clients, historyRows, summary, historyState) => {
     importedLoyaltyHistoryComplete = Boolean(historyState?.complete);
     importedClients = Array.isArray(clients) ? clients : [];
+    offlineWorkspace?.clientsLoaded();
     importedBookingHistory = (Array.isArray(historyRows) ? historyRows : []).map(item => ({
       id:`imported-history:${item.id}`,
       organization_id:item.organization_id,
@@ -19427,6 +19437,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    offlineWorkspace?.scopeChanged(organization,$('#organizationOverviewSection')?.dataset.retryWorkspace==='true');
     if (organization?.can_manage === false) closeOrganizationHistory();
     if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) {
       portfolioReviewsController.clear();
@@ -19515,6 +19526,51 @@ const organizationController = window.MinutaOrganization.createController({
   }
 });
 organizationController.bind();
+const offlineWorkspace = window.MinutaOfflineWorkspace?.create({
+  db, store:reliability, ttl:PROVIDER_CACHE_MAX_AGE, today:businessTodayIso,
+  user:()=>currentUser?.id, organization:()=>organizationController.getActiveOrganization(),
+  read:readProviderCache, save:saveProviderCache,
+  remove:(name,user)=>reliability.remove(providerCacheKey(name,user)),
+  cached:()=>providerSessionTrust==='cached' || bookingReadConnectionUnavailable,
+  canSend:()=>navigator.onLine && writesAllowed && providerSessionTrust==='verified' &&
+    organizationController.availability==='ready' && !bookingUsesDemoData(),
+  ready:()=>offlineBookingInputsReady && offlineBookingAccessReady && offlineBookingSnapshotFresh(),
+  notifications:()=>notificationOutboxRemoteAvailable ? [['Последние уведомления · '+notificationOutbox.length],
+    ['В очереди',String(notificationOutbox.filter(i=>['pending','sending'].includes(i.status)).length)],
+    ['Ошибки доставки',String(notificationOutbox.filter(i=>i.status==='failed').length)]] : null,
+  settings:()=>notificationSettingsRemoteAvailable ? [['Условия записи'],
+    ['Отмена за',bookingPolicy.cancel_cutoff_hours+' ч'],['Перенос за',bookingPolicy.reschedule_cutoff_hours+' ч']]
+    .filter(row=>!row[1] || !/undefined|null/.test(row[1])) : null,
+  statistics:org=>{
+    const today=businessTodayIso();
+    const visits=allBookings.filter(i=>i.performer_id===currentUser.id && i.organization_id===org &&
+      i.booking_date>=today.slice(0,8)+'01' && i.booking_date<=today && !isScheduleBlock(i));
+    return [['Мои записи с начала месяца',String(visits.length)],['Отменены',String(visits.filter(i=>i.status==='cancelled').length)]];
+  },
+  clients:()=>importedClients.slice(0,500).map(({name,phone})=>({name,phone})),
+  hasPhone:phone=>buildClients().some(row=>row.phone===phone),
+  restore:s=>{
+    if (providerSessionTrust==='cached') {
+      activeClientOrganizationId=s.org;
+      importedClients=s.clients;
+      renderBookingData();
+    }
+  },
+  source:(type,s)=>{
+    if (type==='service') return ownServices.filter(row=>row.performer_id===s.user && (!row.organization_id || row.organization_id===s.org))
+      .map(row=>({...row,label:row.name}));
+    if (type==='schedule') return scheduleRows.filter(row=>row.performer_id===s.user)
+      .map(row=>({...row,label:weekdayNames[row.weekday-1]}));
+    if (type==='booking') return allBookings.filter(row=>row.performer_id===s.user && row.organization_id===s.org &&
+      row.status==='confirmed' && row.booking_date>=businessTodayIso() && !row.series_id && !row.group_id && !isScheduleBlock(row))
+      .map(row=>({...row,label:row.booking_date+' '+row.booking_time.slice(0,5)+' · '+row.client_name}));
+    return [];
+  },
+  refresh:()=>setTimeout(()=>{ if(navigator.onLine && writesAllowed) {
+    void clientImportController.load({background:true});
+    void synchronizeProvider();
+  }},0)
+});
 visitOrganization=()=>organizationController?.getActiveOrganization?.();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
