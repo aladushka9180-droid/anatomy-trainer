@@ -139,8 +139,13 @@
       if(results.dataset.recent)results.scrollTop=0;
     },opts);
     form.addEventListener('click',e=>{
-      if(e.target.closest('.qv-grid [data-new-booking-time]')&&!get('DateTimeEditor').hidden)
-        form.dataset.whenExpanded='true';
+      // Keep an explicitly opened editor stable, but don't carry its state
+      // from an anonymous draft into a newly selected client.
+      if(e.target.closest('.qv-grid [data-new-booking-time]')&&!get('DateTimeEditor').hidden){
+        form.dataset.whenExpanded=String(get('SelectedClient')?.hidden===false&&get('When')?.hidden===false);
+      }
+      if(e.target.closest('#newBookingSelectedClient button:not([data-open-selected-client])'))
+        form.dataset.whenExpanded='false';
     },opts);
     form.addEventListener('keydown',e=>{
       if(e.key==='Enter'&&!e.isComposing&&(e.target===name||e.target===phone)&&form.hasAttribute('data-bt-lookup')){

@@ -59,3 +59,17 @@ test('compact search uses native fields, hides only zero counts and restores bot
   assert.match(css,/data-bt-field=name.*#newBookingPhone/);
   assert.match(css,/data-bt-field=phone.*\.new-booking-name-field/);
 });
+test('only explicit selected-client time editor stays expanded, edit resets it',()=>{
+  const source=read('booking-twelve.js');
+  const handler=source.split("form.addEventListener('click',e=>{")[1].split('},opts);')[0];
+  for(const selected of [false,true]){
+    const form={dataset:{}};
+    const apply=kind=>vm.runInNewContext(handler,{form,String,
+      get:id=>({hidden:id!=='DateTimeEditor'&&!selected}),
+      e:{target:{closest:s=>s.startsWith(kind)}}});
+    apply('.qv-grid');
+    assert.equal(form.dataset.whenExpanded,String(selected));
+    apply('#newBookingSelectedClient');
+    assert.equal(form.dataset.whenExpanded,'false');
+  }
+});
