@@ -118,7 +118,9 @@ try {
         const originalWidth=await el('canvas').evaluate(c=>c.width);
         await page.reload();
         await el('canvas').waitFor();
-        await el('template').selectOption(templateId);
+        await el('pick').click();
+        await el('choices').locator('button[value="'+templateId+'"]').click();
+        assert.equal(await el('template').inputValue(),templateId);
         await page.waitForFunction(w=>document.querySelector('[data-canvas]').width===w,originalWidth);
         await page.waitForFunction(()=>!document.querySelector('[data-service]').disabled);
         await blank();

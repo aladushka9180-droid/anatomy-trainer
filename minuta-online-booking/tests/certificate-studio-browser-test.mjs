@@ -74,7 +74,11 @@ try {
       if (width <= 600) {
         const paper = page.locator('[data-paper-view]');
         const bounds = await paper.boundingBox();
-        assert.ok(bounds.width >= width * .88 && bounds.x >= 0 && bounds.x + bounds.width <= width);
+        const ratio = await paper.locator('canvas').evaluate(c => c.width / c.height);
+        const available = await paper.evaluate(el => el.parentElement.clientWidth);
+        const expected = Math.min(available, Math.max(180, Math.min(310, height * .29)) * ratio);
+        assert.ok(Math.abs(bounds.width - expected) <= 2 && bounds.x >= 0 && bounds.x + bounds.width <= width);
+        assert.ok(Math.abs(bounds.height - bounds.width / ratio) <= 2);
         assert.ok(await paper.evaluate(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1));
         await press(studio+' summary');
         await press('#plus');
@@ -169,6 +173,8 @@ try {
         await open();
         await page.locator('[data-mode=custom]').click();
         await page.fill('[data-custom-text]','Подарочная процедура');
+        await page.locator('[data-custom-text]').blur();
+        await settle();
         await press(studio+' summary');
         const beforeArrow = await page.inputValue('#x');
         await page.locator('[data-custom-text]').press('ArrowLeft');
@@ -185,6 +191,8 @@ try {
         await page.locator('[data-canvas]').waitFor({ state: 'visible' });
         await page.locator('[data-date]').fill('2026-10-03');
         await page.locator('[data-number]').fill('267');
+        await page.locator('[data-number]').blur();
+        await settle();
         await open();
         await press('#recover');
         assert.equal(await page.getAttribute('#bold', 'aria-pressed'), 'true');

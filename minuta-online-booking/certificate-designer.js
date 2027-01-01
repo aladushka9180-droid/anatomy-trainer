@@ -376,7 +376,11 @@
     };
     // Specific error codes can contain a shorter code, e.g. invalid_image_size.
     const errorEntries = Object.entries(errorMessages).sort(([a], [b]) => b.length - a.length);
-    function message(text) { $('[data-message]').textContent = text || ''; }
+    function message(text, scope = 'global') {
+      const status = $('[data-message]');
+      status.textContent = text || '';
+      status.toggleAttribute('data-record-notice', scope === 'record');
+    }
     function fail(reason) {
       const detail = String(reason?.message || reason || '');
       $('[data-error]').textContent = errorEntries.find(([key]) => detail.includes(key))?.[1] || 'Не удалось выполнить действие. Данные не потеряны; проверь историю перед повтором.';
@@ -1024,7 +1028,7 @@
         viewing = true; record=structuredClone(actual); activeDraft=null; $('[data-number]').value=actual.number;
         R.render($('[data-canvas]'),image,actual,actual.layout,actual.font_family);
         $('[data-canvas]').setAttribute('aria-label',`${actual.procedure}. Дата ${R.dateLabel(actual.issued_on)}. Номер ${actual.number}.`);
-        message(`Сертификат № ${actual.number} сохранён в истории.`); await history(false);
+        message(`Сертификат № ${actual.number} сохранён в истории.`, 'record'); await history(false);
         if(current(scope)&&options.onIssued){try{await options.onIssued(data.record,organization)}catch{if(current(scope))message(`Сертификат № ${actual.number} сохранён. Обнови карточку клиента, чтобы увидеть выдачу.`)}}
       } catch (reason) { if (current(scope)) {
         const detail=String(reason?.message||'');
@@ -1130,7 +1134,7 @@
         if(item.benefit_instrument_id){$('[data-benefit]').add(new Option('Привязанный учёт сеансов',item.benefit_instrument_id));$('[data-benefit]').value=item.benefit_instrument_id;$('[data-benefit-wrapper]').hidden=false;}
         fieldInputs(); lock(false);
         tab('create'); $('[data-canvas]').hidden = false; $('[data-certificate-empty]').hidden = true;
-        $('[data-download]').disabled = false; $('[data-share]').disabled = false; $('[data-print]').disabled=false; printQuality(); message(`Просмотр выданного сертификата № ${item.number}.`);
+        $('[data-download]').disabled = false; $('[data-share]').disabled = false; $('[data-print]').disabled=false; printQuality(); message(`Просмотр выданного сертификата № ${item.number}.`, 'record');
         // An issued snapshot stays immutable. The explicit new action starts a separate issue.
       } catch (reason) { if (valid()) fail(reason); }
     }
@@ -1267,7 +1271,11 @@
     function tab(name) {
       approval.close();chooser.close();
       ++openingRevision;
-      if (name !== 'create') { enlarged.close(); if (placement) leavePlacement(); }
+      if (name !== 'create') {
+        if ($('[data-record-notice]')) message('');
+        enlarged.close();
+        if (placement) leavePlacement();
+      }
       root.querySelectorAll('[data-panel]').forEach(node => { node.hidden = node.dataset.panel !== name; });
       selectTab(name==='create' && viewing?'history':name);
       if(name!=='create')toggleFormat(false);
@@ -1449,7 +1457,7 @@
       $('[data-drafts-more]').hidden = true;
       listStatus($('[data-drafts-state]'));
       listStatus($('[data-history-state]'));
-      $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; $('[data-message]').textContent = ''; $('[data-print-quality]').textContent=''; clearError();
+      $('[data-canvas]').hidden = true; $('[data-certificate-empty]').hidden = false; message(''); $('[data-print-quality]').textContent=''; clearError();
       $('[data-form]').reset(); $('[data-download]').textContent='Скачать PNG'; root.hidden = !organization;
       clearIssueFields();
       editorScope = organization ? { ...capture(), role:organization.current_role } : null;
