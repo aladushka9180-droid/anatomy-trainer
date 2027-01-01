@@ -154,7 +154,7 @@
 
 /* Only the regular client form receives a step from the slot controller. */
 @media(max-width:760px) {
-  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingForm[data-quick-visit]
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card:has(#newBookingForm[data-quick-visit]) #newBookingForm[data-quick-visit]
   #newBookingDateTimeEditor:not([hidden]):has(>.qv-step) {
     display:grid;column-gap:2px;grid-template-columns:44px minmax(0,1fr) 106px 44px;
     & > .qv-step {grid-column:3;min-width:0;align-self:center;position:relative}
