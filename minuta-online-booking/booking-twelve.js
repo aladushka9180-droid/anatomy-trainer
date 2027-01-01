@@ -252,15 +252,28 @@
   function servicePageSize(height){
     return height<300?1:height<500?2:height<600?4:5;
   }
+  function servicePageStarts(heights,space,limit){
+    const starts=[];
+    let used=0,count=0;
+    for(let i=0;i<heights.length;i++){
+      if(!count||count>=limit||used+heights[i]>space){
+        starts.push(i);
+        count=used=0;
+      }
+      used+=heights[i];
+      count++;
+    }
+    return starts;
+  }
   function services(){
     const dialog=by('newBookingServiceDialog'),list=by('newBookingServiceList'),search=by('newBookingServiceSearch');
     if(!dialog||!list||!search)return;
     const nav=document.createElement('div'),label=document.createElement('span');
     nav.className='bt-nav';nav.hidden=true;
     label.setAttribute('role','status');
-    let page=0;
-    const back=control('Назад',()=>{page--;draw()});
-    const next=control('Далее',()=>{page++;draw()});
+    let anchor=0;
+    const back=control('Назад',()=>draw(false,-1));
+    const next=control('Далее',()=>draw(false,1));
     nav.append(back,label,next);list.after(nav);
     function position(){
       if(!current||!enabled()||!dialog.open||!viewport||viewport.scale!==1){
@@ -271,30 +284,34 @@
       dialog.style.setProperty('--picker-height',viewport.height+'px');
       dialog.style.setProperty('--picker-top',viewport.offsetTop+'px');
     }
-    function draw(reset=false){
+    function draw(reset=false,step=0){
       position();
       const rows=[...list.querySelectorAll('[data-pick-new-booking-service]')];
       for(const row of rows)row.removeAttribute('data-bt-away');
       nav.hidden=true;
       if(!dialog.open||!enabled()||!current)return;
       const visible=rows.filter(row=>!row.hidden);
-      // Re-page around the first result on screen when the keyboard closes.
-      const height=viewport?.height||innerHeight;
-      const size=servicePageSize(height);
-      if(!reset&&nav.dataset.size)page=Math.floor(page*Number(nav.dataset.size)/size);
-      nav.dataset.size=String(size);
-      if(reset)page=Math.floor(Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'))/size);
-      const pages=Math.ceil(visible.length/size);
-      page=Math.max(0,Math.min(page,pages-1));
-      visible.forEach((row,i)=>row.toggleAttribute('data-bt-away',Math.floor(i/size)!==page));
+      // Reserve the controls before measuring wrapped names. Read layout in one batch.
+      nav.hidden=visible.length===1;
+      back.hidden=next.hidden=!visible.length;
+      const limit=servicePageSize(viewport?.height||innerHeight);
+      const space=list.clientHeight-1;
+      const heights=visible.map(row=>row.getBoundingClientRect().height);
+      const starts=servicePageStarts(heights,space,limit);
+      const pages=starts.length;
+      if(reset)anchor=Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'));
+      const prior=starts.findLastIndex(i=>i<=anchor);
+      const page=Math.max(0,Math.min(prior+step,pages-1));
+      anchor=starts[page]??0;
+      const end=starts[page+1]??visible.length;
+      visible.forEach((row,i)=>row.toggleAttribute('data-bt-away',i<anchor||i>=end));
       nav.hidden=pages===1;
-      back.hidden=next.hidden=!pages;
       back.disabled=!page;next.disabled=page>=pages-1;
       label.textContent=pages?(page+1)+' из '+pages:'Нет совпадений';
       list.scrollTop=0;
     }
     new MutationObserver(()=>draw(true)).observe(dialog,{attributes:true,attributeFilter:['open']});
-    search.addEventListener('input',()=>queueMicrotask(()=>{page=0;draw()}));
+    search.addEventListener('input',()=>queueMicrotask(()=>{anchor=0;draw()}));
     mobile.addEventListener('change',()=>draw(true));
     viewport?.addEventListener('resize',()=>{if(dialog.open)draw()});
     viewport?.addEventListener('scroll',()=>{if(dialog.open)position()});

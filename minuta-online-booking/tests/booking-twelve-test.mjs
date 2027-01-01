@@ -133,3 +133,24 @@ test('selected badge, palette and guest view preserve controls',()=>{
   assert.match(family,/viewport\.removeEventListener\('resize',positionGuest\)/);
   assert.match(family,/viewport\.removeEventListener\('scroll',positionGuest\)/);
 });
+
+test('wrap long services onto complete reachable pages in the measured list',()=>{
+  const starts=vm.runInNewContext('('+extract('booking-twelve.js','servicePageStarts')+')');
+  assert.deepEqual([...starts([],300,5)],[]);
+  assert.deepEqual([...starts([68,56,105,105,123,105,105,105,105,105],470,5)],[0,5,9]);
+  assert.deepEqual([...starts([99,99,99],184,2)],[0,1,2]);
+  assert.deepEqual([...starts([60,60,64],184,2)],[0,2]);
+  assert.deepEqual([...starts([234,60,70],180,2)],[0,1]);
+  for(const height of [110,121,184,228,324,470,515,689]){
+    const data=Array.from({length:31},(_,i)=>54+i%7*8.75);
+    for(const limit of [1,2,4,5]){
+      const pages=[...starts(data,height,limit),data.length];
+      assert.equal(pages[0],0);
+      for(let i=1;i<pages.length;i++){
+        const rows=data.slice(pages[i-1],pages[i]);
+        assert(rows.length&&rows.length<=limit);
+        assert(rows.reduce((a,b)=>a+b,0)<=height);
+      }
+    }
+  }
+});

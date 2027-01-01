@@ -65,7 +65,7 @@
         & #newBookingAdvanced>summary {padding-block:4px}
         & #newBookingAdvanced>summary::after {top:5px}
         & .new-booking-advanced-content {padding-block:6px}
-        & .booking-sheet-submit-bar {margin-top:0;padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
+        & .booking-sheet-submit-bar {margin:0 -16px;padding-inline:16px;padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
         & #seriesSummary {gap:3px;padding:6px 0}
         & #seriesRetry {min-height:44px}
         & #newBookingAdvanced>.bt-button:not([hidden]) {display:inline-block;width:50%;padding-inline:3px}
