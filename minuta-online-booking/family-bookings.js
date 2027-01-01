@@ -80,6 +80,7 @@
     const list=add(dialog,'fieldset','');list.style.cssText='display:grid;gap:8px;padding:0;border:none;min-width:0';
     const join=add(list,'label','Время подряд ');
     const auto=add(join,'input','',{type:'checkbox',checked:true});
+    const shared=add(list,'p','',{className:'bt-shared',hidden:true});
     const rows=add(list,'div',''),guests=[];
     const compact=form.hasAttribute('data-bt');
     dialog.toggleAttribute('data-bt-family',compact);
@@ -90,12 +91,18 @@
     const next=button(nav,'Далее',()=>{page++;display()});
     const more=button(list,'＋ Добавить ещё человека',()=>{append(guests.at(-1).service.value);edit(guests.at(-1))});
     const done=button(list,'К списку гостей',()=>{const row=editing;editing=null;display();row?.summary.focus()});
+    // List the common service once, keeping each individual choice editable.
+    const sameService=()=>compact&&guests.length>1&&guests.every(row=>row.service.value===guests[0].service.value);
+    const perPage=()=>compact&&!sameService()&&matchMedia('(max-height:730px)').matches?2:3;
     function edit(row){
       if(!compact)return;
-      page=Math.floor(guests.indexOf(row)/3);editing=row;display();row.name.focus();
+      editing=row;display();row.name.focus();
     }
     function display(){
-      const pages=Math.ceil(guests.length/3);
+      const size=perPage(),pages=Math.ceil(guests.length/size);
+      if(editing)page=Math.floor(guests.indexOf(editing)/size);
+      shared.hidden=!!editing||!sameService();
+      shared.textContent=shared.hidden?'':'Для всех · '+guests[0].service.selectedOptions[0].text;
       page=Math.max(0,Math.min(page,pages-1));
       nav.hidden=!compact||pages<2||!!editing;
       done.hidden=!editing;
@@ -104,8 +111,8 @@
       more.hidden=!!editing||guests.length>=6;
       guests.forEach((row,i)=>{
         row.group.hidden=compact&&editing!==row;
-        row.summary.hidden=!compact||!!editing||Math.floor(i/3)!==page;
-        row.summary.textContent=(row.name.value.trim()||row.name.placeholder)+' · '+(row.time.value||'Выбрать время')+' — '+row.service.selectedOptions[0].text;
+        row.summary.hidden=!compact||!!editing||Math.floor(i/size)!==page;
+        row.summary.textContent=(row.name.value.trim()||row.name.placeholder)+' · '+(row.time.value||'Выбрать время')+(shared.hidden?' — '+row.service.selectedOptions[0].text:'');
       });
     }
     const status=add(dialog,'p','');status.setAttribute('role','status');

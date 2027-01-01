@@ -90,6 +90,23 @@
       &[data-bt=block][data-quick-visit] {
         & #newBookingDateTimeEditor:not([hidden]) {display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:3px}
         & #newBookingDateTimeEditor>:not(.qv-action,.new-booking-date-field) {grid-column:1/-1}
+        gap:4px;
+        & .new-booking-layout, & .new-booking-section {gap:4px;padding-block:0}
+        & #newBookingBlockFields {gap:0;margin:0;padding:0}
+        & #newBookingBlockTitle {margin:0;min-height:44px}
+        & #newBookingBlockFields .sr-only, & .new-booking-date-field>.sr-only {
+          position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip-path:inset(50%)!important;
+        }
+        & .bt-reasons button[aria-pressed=true] {background:var(--theme-accent-soft);font-weight:650}
+        & #newBookingDateTimeEditor>.new-booking-date-field {grid-column:2;grid-row:auto;padding:0;margin:0}
+        & #newBookingDate {margin:0;width:100%;text-align:center}
+        & #newBookingBlockDurationField:not([hidden]) {
+          display:grid;grid-template-columns:auto minmax(90px,1fr) auto;gap:6px;align-items:center;margin:0;
+          & select {min-width:0;margin:0;min-height:44px;padding-inline:6px 22px}
+        }
+        & #newBookingTimes {margin:0;padding:0}
+        & #newBookingAdvanced {margin:0}
+        & .booking-sheet-submit-bar {margin-top:0;padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
         & .qv-day {display:none}
         & .qv-action, & #newBookingDate {min-height:44px;min-width:0;padding:4px}
         & .qv-action {border:0;background:none;color:var(--theme-accent);box-shadow:none}
@@ -136,6 +153,14 @@ dialog[data-bt-family] {
   & button.bt-guest {text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.3}
   & select, & select+button {grid-column:1/-1}
   & fieldset {margin:0}
+  & .bt-shared {margin:0;font-weight:600}
+  & button.bt-guest {border-radius:10px;text-align:left;background:var(--theme-accent-soft)}
+  @media(max-height:730px) {
+    max-height:98dvh!important;padding:12px!important;
+    & fieldset {gap:3px!important}
+    & button {margin-block:1px!important}
+    & h2, & p {margin-block:2px}
+  }
 }
 @media(max-width:760px) {
   #newBookingServiceDialog .bt-nav {display:flex;justify-content:space-between;align-items:center}

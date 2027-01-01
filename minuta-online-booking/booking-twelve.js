@@ -90,9 +90,10 @@
       if(input.disabled||input.readOnly)return;
       input.value=text;
       input.dispatchEvent(new Event('input',{bubbles:true}));
-      get('BlockFields').open=false;
-      get('BlockFields').querySelector('summary').focus({preventScroll:true});
     }));
+    get('BlockTitle')?.addEventListener('input',e=>{
+      for(const button of presets.children)button.setAttribute('aria-pressed',String(button.textContent===e.target.value));
+    },opts);
     get('BlockFields')?.append(presets);
     const end=document.createElement('output');
     end.className='bt-end';
