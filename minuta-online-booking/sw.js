@@ -70,6 +70,7 @@ const ASSETS = [
 ];
 
 const OPTIONAL_ASSETS = [
+  './provider-offline-views.js?v=1210',
   './provider-test-contour.js?v=1210',
   './integration-management.js?v=1210',
   './provider-feedback.js?v=1210',

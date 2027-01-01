@@ -104,7 +104,12 @@
       $('#feedbackInboxCount').textContent = '0';
     }
 
+    function showCopy(copy) {
+      ++revision;loading=false;canManage=false;items=copy||[];render();
+      if(!copy)setState('error','Для загрузки обращений подключитесь к сети.');
+    }
     async function load({ force = false } = {}) {
+      if(globalThis.offlineWorkspace?.offline())return showCopy(globalThis.offlineWorkspace.panelData('feedback-inbox'));
       const organization = getOrganization?.();
       const nextOrganizationId = organization?.id || '';
       if (organizationId !== nextOrganizationId) {
@@ -235,7 +240,7 @@
 
     return {
       bind,
-      load,
+      load,showCopy,
       setOrganization(organization) {
         const nextId = organization?.id || '';
         if (nextId === organizationId) return;

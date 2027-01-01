@@ -1017,6 +1017,12 @@
     if (options.signal) listen(options.signal, 'abort', destroy);
 
     const controller = Object.freeze({
+      showCopy(items) {
+        conversations=items||[];selectedId=conversations[0]?.id||'';
+        messages=[];renderConversationList();renderThreadHeader();renderTimeline();
+        setConnection('offline','Нет сети');
+        if(!items)setNotice('Нет сохранённых диалогов','Подключитесь к сети для загрузки.');
+      },
       initialize,
       isActive,
       reload:() => initialize(),

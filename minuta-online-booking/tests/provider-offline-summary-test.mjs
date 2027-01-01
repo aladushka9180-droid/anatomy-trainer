@@ -5,10 +5,13 @@ for (const file of ['scripts/provider-offline.src.js','provider-offline.js']){
   let output=[];
   const panel={querySelector:()=>null,classList:{toggle(){}},prepend(){}};
   const document={
-    querySelector:k=>k==='#dashboard'?{dataset:{activeView:'messages'}}:panel,
+    querySelector:k=>k==='#syncState'?null:k==='#dashboard'?{dataset:{activeView:'messages'}}:panel,
     createElement:()=>({append:node=>output.push(node.textContent)})
   };
-  const context={window:{},navigator:{onLine:false},document};
+  const views={show:(view,snapshot,read)=>{
+    if(snapshot)for(const row of read(view)||[])output.push(row[0]);
+  }};
+  const context={window:{MinutaOfflineViews:views},navigator:{onLine:false},document};
   vm.runInNewContext(readFileSync(new URL('../'+file,import.meta.url),'utf8'),context);
   for(const [state,list,match] of [
     ['missing',null,/ещё не загружена/],
@@ -23,7 +26,7 @@ for (const file of ['scripts/provider-offline.src.js','provider-offline.js']){
       panels:{messages:list},times:{messages:state==='missing'?null:Date.now()-(state==='expired'?864000000:0)},
       states:{messages:state==='expired'?'ready':state}};
     const model=context.window.MinutaOfflineWorkspace.create({user:()=>data.user,generation:()=>1,
-      ttl:604800000,store:{get:async()=>null},organization:()=>null,read:async()=>({data}),restore(){}});
+      ttl:604800000,ready:()=>false,store:{get:async()=>null},organization:()=>null,read:async()=>({data}),restore(){}});
     await model.restore();
     const text=output.join(' ');
     assert.match(text,match);

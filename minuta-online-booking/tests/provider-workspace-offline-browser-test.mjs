@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import {launch} from './commerce-recovery-fixture.mjs';
+import {pathToFileURL} from 'node:url';
+const {chromium}=await import(process.env.MINUTA_PLAYWRIGHT_MODULE?pathToFileURL(process.env.MINUTA_PLAYWRIGHT_MODULE).href:'playwright');
+const launch=()=>chromium.launch({headless:true,args:[
+ '--disable-background-networking','--disable-component-update','--disable-sync','--disable-quic',
+ '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+ '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=<-loopback>;127.0.0.1'
+]});
 
 process.env.NATIVE_CAPTURE_GUIDES='1';
 process.env.NATIVE_CAPTURE_ADDITIONAL='1';
@@ -44,15 +50,17 @@ f.server.on('request',(req,res)=>{
 });
 let browser;
 try {
+  assert.match(f.origin,/^http:\/\/127\.0\.0\.1:\d+$/);
   browser=await launch();
   for (const width of [390,760,1440]) {
     const mobile=width<=760;
     const p=await browser.newPage({viewport:{width,height:mobile?844:900},isMobile:mobile,hasTouch:mobile,
       serviceWorkers:'allow',locale:'ru-RU',timezoneId:'Europe/Samara'});
+    await p.context().route('**/*',route=>new URL(route.request().url()).origin===f.origin?route.continue():route.abort());
     p.setDefaultTimeout(12000);
     p.on('pageerror',error=>errors.push(error.message));
     // Acknowledge only the local fixture's subscriptions. Never connect to a real channel.
-    await p.routeWebSocket('**/*',ws=>{
+    await p.context().routeWebSocket('**/*',ws=>{
       const u=new URL(ws.url());
       if(u.host!==new URL(f.origin).host||u.pathname!=='/realtime/v1/websocket'){return ws.close()}
       ws.onMessage(bytes=>{
@@ -94,7 +102,10 @@ try {
         const matched=await Promise.all(assets.map(async url=>!!(await caches.match(url))));
         return matched.every(Boolean);
       },null,{timeout:25000,polling:500});
-      await p.waitForFunction(async()=>!!(await readProviderCache('workspace-read-v1'))?.data.panels.analytics);
+      await p.waitForFunction(async()=>{
+        const data=(await readProviderCache('workspace-read-v2'))?.data;
+        return !!data?.panels.organization && !!data?.panels.messages;
+      });
       console.log(width,'warm',await p.evaluate(()=>[writesAllowed,offlineBookingInputsReady,offlineBookingAccessReady,ownServices.length]));
 
       const go=async view=>{
@@ -109,43 +120,66 @@ try {
       };
       changes=[];offline=true;conflict=width===760;await p.context().setOffline(true);
       await go('organization');
-      await p.waitForSelector('.provider-local-copy h3');
+      await p.waitForSelector('#organizationWorkspace .of-count');
       const shot=async tag=>{if(process.env.QA)await p.screenshot({path:process.env.QA+'/'+tag+width+'.png'})};
       await shot('organization');
       const open=async view=>{
-        await p.evaluate(view=>setProviderView(view),view);
-        const box=p.locator('[data-provider-panel="'+view+'"] .provider-local-copy');
-        await box.waitFor({timeout:3000});
-        return box;
+        await p.evaluate(view=>setProviderView(view,{focusHeading:false}),view);
+        const pane=p.locator('[data-provider-panel="'+view+'"]');
+        await pane.waitFor({timeout:4000});
+        await p.waitForTimeout(400);
+        return pane;
       };
-      const edit=async(view,name,value)=>{
-        const box=await open(view);
-        await box.locator('summary').last().click({timeout:3000});
-        await box.locator('[name="'+name+'"]').fill(value,{timeout:3000});
-        await shot(view);
-        await box.locator('button[type=submit]').click();
-        await box.getByText('Ожидают отправки',{exact:false}).waitFor({timeout:3000});
-      };
-      await edit('bookings','time','12:00');
-      const clients=await open('clients');
-      await clients.locator('summary').last().click();
-      await clients.locator('[name=name]').fill('Пример');
-      await clients.locator('[name=phone]').fill('70000000005');
-      await clients.locator('button[type=submit]').click();
-      await edit('services','price','3499');
-      await edit('schedule','start','09:30');
-      console.log('queue',await p.evaluate(async()=> (await reliability.get('provider-offline-edits-v1:'+currentUser.id+':'+(await readProviderCache('workspace-read-v1')).data.org))?.data.map(i=>i.type)));
+      const queued=async n=>p.waitForFunction(n=>globalThis.offlineWorkspace?.count()===n,n,{timeout:4000});
+      await open('bookings');
+      await p.evaluate(()=>openBookingEditor('77777777-7777-4777-8777-777777777777'));
+      await p.locator('[data-edit-booking-hour]').first().click();
+      await p.locator('[data-edit-booking-time]').first().click();
+      await shot('move');
+      await p.locator('#bookingEditForm button[type=submit]').click();
+      await queued(1);
+      await open('clients');
+      await p.locator('#clientDirectoryTools summary').first().click();
+      await p.getByRole('button',{name:'Добавить клиента',exact:true}).click();
+      await p.fill('#offlineContactName','Пример');
+      await p.fill('#offlineContactPhone','70000000005');
+      await p.locator('#offlineContactForm button[type=submit]').click();
+      await queued(2);
+      await open('services');
+      await p.locator('[data-edit-service]:visible').first().click();
+      await p.fill('#editServicePrice','3499');
+      await shot('service-edit');
+      await p.locator('#serviceEditForm button[type=submit]').click();
+      await queued(3);
+      await open('schedule');
+      await p.evaluate(()=>{
+        const field=document.querySelector('[data-schedule-day="1"] [data-schedule-start]');
+        field.value='09:30';field.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+      await p.locator('#saveSchedule').click();await queued(4);
+      console.log(width,'native forms queued',await p.evaluate(()=>globalThis.offlineWorkspace.count()));
       const shell=await p.reload({waitUntil:'domcontentloaded'});
       assert.equal(shell.fromServiceWorker(),true);
       await p.waitForFunction(()=>typeof providerSessionTrust!=='undefined' && providerSessionTrust==='cached' && document.querySelector('#dashboard:not([hidden])'));
-      await p.waitForFunction(()=>document.querySelector('.provider-local-copy')?.innerText.includes('Ожидают отправки · 4'));
-      for (const v of ['bookings','clients','schedule','services','analytics','organization','waitlist','messages','portfolio','notifications','settings','feedback-inbox']){
-        const box=await open(v);
-        assert.match(await box.innerText(),/Ожидают отправки · 4/);
-        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),v);
-        if (v==='organization') assert.match(await box.innerText(),/Сотрудники · 2/);
+      await queued(4);
+      const visible={organization:'#organizationWorkspace .of-count',messages:'[data-message-total]',
+        'feedback-inbox':'.feedback-inbox-card',waitlist:'.waitlist-provider-card',portfolio:'.portfolio-card',
+        services:'[data-edit-service]',clients:'#clientSearch',schedule:'#scheduleQuickStart'};
+      for (const v of ['organization','messages','feedback-inbox','waitlist','portfolio','clients','bookings','services','schedule','notifications','analytics','settings']){
+        const pane=await open(v);
+        assert.equal(await pane.locator('.provider-local-copy').count(),0);
         await shot('cold-'+v);
+        const text=await pane.innerText();
+        console.log(width,v,text.slice(0,82).replaceAll('\n',' '));
+        if(visible[v])assert.ok(await pane.locator(visible[v]).count(),v+' lost its native controls');
+        if(v==='organization') assert.match(text,/Учебный кабинет/);
+        if(v==='messages') assert.match(text,/Клиент примера А/);
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),v);
       }
+      await p.locator('#syncState').click();
+      await p.locator('#connectionLogDialog').getByText('Ожидают отправки · 4',{exact:false}).waitFor();
+      await shot('queue');
+      await p.evaluate(()=>document.querySelector('#connectionLogDialog').close());
       assert.equal(changes.length,0);
       const writes=new Promise(resolve=>{replayed=resolve;});
       offline=false;
@@ -162,20 +196,21 @@ try {
         const q=(await reliability.get('provider-offline-edits-v1:'+currentUser.id+':'+org))?.data;
         return Boolean(q && !q.some(i=>i.status==='pending'));
       });
-      await p.waitForFunction(()=>!document.querySelector('.provider-view.active .provider-local-copy')?.innerText.includes('Ожидают отправки · 4'));
+      await queued(conflict?1:0);
       const remaining=await p.evaluate(async()=>{
-        const org=(await readProviderCache('workspace-read-v1')).data.org;
+        const org=(await readProviderCache('workspace-read-v2')).data.org;
         return (await reliability.get('provider-offline-edits-v1:'+currentUser.id+':'+org)).data.map(i=>i.status);
       });
       assert.deepEqual(remaining,conflict?['conflict']:[]);
       console.log('flushed',changes);
       assert.deepEqual(changes.sort(),['create_minuta_offline_client','provider_schedule','reschedule_minuta_provider_booking_v143','services']);
-      if(conflict) await p.getByText('Требуют проверки',{exact:false}).first().waitFor();
+      if(conflict) assert.match(await p.locator('#connectionLogDialog').textContent(),/Требуют проверки/);
     } catch(e) {
+      await p.screenshot({path:(process.env.QA||'.')+'/error-'+width+'.png'});
       console.log(changes,errors.slice(0,5),await p.evaluate(()=>document.body.innerText.slice(0,300)).catch(()=>''));
       throw e;
     }
     finally {await p.close()}
   }
   assert.deepEqual(errors,[]);
-} finally {await browser?.close(); f.server.close()}
+} finally {await browser?.close(); console.log('closed',!browser?.isConnected()); f.server.close()}

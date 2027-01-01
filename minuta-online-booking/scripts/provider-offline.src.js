@@ -17,7 +17,7 @@
   const validTime = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
   const changes = {
     service: v => ({name:v.name.trim(),price_rub:Number(v.price)}),
-    schedule: v => ({start_time:v.start,end_time:v.end,enabled:v.enabled==='on'}),
+    schedule: v => ({start_time:v.start,end_time:v.end,enabled:v.enabled==='on',break_start:v.break_start,break_end:v.break_end,slot_interval_minutes:v.slot_interval_minutes}),
     booking: v => ({booking_date:v.date,booking_time:v.time}),
     client: v => ({name:v.name.trim(),phone:normalizePhone(v.phone)})
   };
@@ -26,7 +26,8 @@
     switch (type) {
       case 'service': return nameOk && Number.isSafeInteger(v.price_rub) && v.price_rub>=0 && v.price_rub<=1000000;
       case 'schedule': return validTime(v.start_time) && validTime(v.end_time) && v.start_time<v.end_time &&
-        (!base.break_start || (clock(base.break_start)>=v.start_time && clock(base.break_end)<=v.end_time));
+        Number.isInteger(v.slot_interval_minutes) && v.slot_interval_minutes>=5 && v.slot_interval_minutes<=240 &&
+        ((!v.break_start && !v.break_end) || (validTime(v.break_start) && validTime(v.break_end) && v.break_start>=v.start_time && v.break_end<=v.end_time && v.break_start<v.break_end));
       case 'booking': return /^\d{4}-\d\d-\d\d$/.test(v.booking_date) && validTime(v.booking_time);
       case 'client': return nameOk && /^7\d{10}$/.test(v.phone);
       default: return false;
@@ -57,9 +58,9 @@
     if (!valid()) return 'pending';
     if (!row || (type==='booking' && row.organization_id!==org)) return 'conflict';
     const patch=type==='service'?{name:v.name,price_rub:v.price_rub}:type==='schedule'
-      ?{start_time:v.start_time,end_time:v.end_time,enabled:v.enabled}
+      ?compact(v,columns.schedule)
       :{booking_date:v.booking_date,booking_time:v.booking_time};
-    const matches=r=>r && Object.keys(patch).every(k=>/_time$/.test(k)?clock(r[k])===patch[k]:r[k]===patch[k]);
+    const matches=r=>r && Object.keys(patch).every(k=>/_time$|^break_/.test(k)?clock(r[k])===clock(patch[k]):r[k]===patch[k]);
     if (matches(row)) return type!=='booking' || (row.status===base.status && row.service_id===base.service_id && row.duration_minutes===base.duration_minutes) ? 'done':'conflict';
     if (!fields.every(k=>Object.hasOwn(base,k)) || !same(row,compact(base,columns[type]))) return 'conflict';
     if (type==='booking') {
@@ -82,7 +83,7 @@
   function create(api) {
     const {db,store}=api;
     let issue='', lastTime=0, snapshot=null, queue=[], epoch=0, timer, lastFetch=0, syncing=false;
-    const cacheName='workspace-read-v1';
+    const cacheName='workspace-read-v2';
     const queueKey=s=>'provider-offline-edits-v1:'+s.user+':'+s.org;
     const current=s=>s && s.generation===api.generation() && s.user===api.user() && s.epoch===epoch && s===snapshot;
     const manager=o=>o?.can_manage===true && ['owner','admin'].includes(o.current_role);
@@ -96,6 +97,7 @@
     const fresh=s=>s && s.user===api.user() && s.time<=Date.now()+300000 && Date.now()-s.time<api.ttl;
     const readQueue=async s=>rows((await store.get(queueKey(s)))?.data).filter(j=>j?.user===s.user && j.org===s.org && j.role===s.role && j.manage===s.manage && j.value && operations.includes(j.type));
     function reset(){
+      global.MinutaOfflineViews?.reset();
       issue='';lastTime=0;++epoch; clearTimeout(timer); lastFetch=0; snapshot=null; queue=[]; syncing=false;
       document.querySelectorAll('.provider-local-copy').forEach(el=>el.remove());
       document.querySelectorAll('.provider-local-only').forEach(el=>el.classList.remove('provider-local-only'));
@@ -128,25 +130,7 @@
       const tasks={
         notifications:async()=>api.notifications(),
         settings:async()=>api.settings(),
-        portfolio:async()=> {
-          const {data,error}=await db.from('portfolio_items').select('procedure_name,description').eq('performer_id',s.user).limit(100);
-          return error?null:data?.map(i=>[i.procedure_name,i.description]);
-        },
-        waitlist:async()=> {
-          const results=await Promise.all(['booking_waitlist_requests','organization_waitlist_requests'].map((t,i)=>
-            db.from(t).select('desired_date,client_name,time_period').eq(i?'organization_id':'performer_id',i?s.org:s.user)
-              .in('status',['waiting','contacted']).order('desired_date').limit(200)));
-          return results.some(r=>r.error)?null:results.flatMap(r=>rows(r.data).map(i=>[i.client_name,i.desired_date,i.time_period]));
-        },
-        messages:async()=>{
-          const data=await rpc('list_minuta_provider_conversations_v162',{...scope,p_limit:50,p_before_activity:null,p_before_id:null,p_query:''});
-          const list=data?.items || data?.conversations || data;
-          return Array.isArray(list)?list.map(i=>[i.title||i.counterparty_name||i.client_name||'Диалог',i.last_message_preview||i.last_preview||i.preview]):null;
-        },
-        'feedback-inbox':async()=> {
-          const data=await rpc('get_minuta_feedback_inbox_v146');
-          return data?.items?.map(i=>[i.request_number,i.message]);
-        },
+        ...global.MinutaOfflineViews?.sources(db,s,rpc,today,compact),
         analytics:async()=>{
           const start=today.slice(0,8)+'01';
           const data=await rpc('get_minuta_finance_screen_v163',{...scope,p_start:start,p_end:today,p_performer:null,p_limit:30,p_before_occurred_at:null,p_before_key:null});
@@ -161,7 +145,7 @@
         catch {if (verified(s)) s.states[key]='error';return;}
         if (verified(s)) {
           s.states[key]=data?'ready':'error';
-          if (data) {s.panels[key]=data.slice(0,400).map(entry=>entry.map(v=>String(v??'').slice(0,240)));s.times[key]=Date.now();}
+          if (data) {s.panels[key]=data.slice(0,400);s.times[key]=Date.now();}
           else {delete s.panels[key];delete s.times[key];}
         }
       }));
@@ -207,8 +191,8 @@
       if (!current(snapshot) || !matchesScope(snapshot,org)) reset();
       const s=snapshot ||= {org:org.id,user,role:org.current_role,generation:api.generation(),epoch,panels:{},times:{},states:{}};
       Object.assign(s,{time:Date.now(),statistics:api.statistics(org.id),name:org.name,manage:manager(org),
-        members:rows(org.members).filter(i=>i.active).map(i=>[i.display_name]),
-        locations:rows(org.locations).filter(i=>i.active).map(i=>[i.name,i.address]),clients:api.clients()});
+        slug:org.public_slug,bookable:org.public_booking_enabled,members:rows(org.members).map(i=>compact(i,'id user_id display_name active is_bookable role')),
+        locations:rows(org.locations).map(i=>compact(i,'id name address active is_primary timezone')),clients:api.clients()});
       await persist(s);
       const items=await readQueue(s);
       if (!verified(s)) return;
@@ -251,9 +235,6 @@
       }
     }
 
-    const labels={bookings:'Записи',services:'Услуги',schedule:'Расписание',clients:'Клиенты',organization:'Организация',
-      portfolio:'Портфолио',messages:'Сообщения',waitlist:'Лист ожидания','feedback-inbox':'Обращения',analytics:'Статистика'};
-    const localOnly=['organization','messages','waitlist','portfolio','feedback-inbox'];
     function add(parent,tag,text='',attrs={}) {
       const node=document.createElement(tag);
       node.textContent=text;
@@ -261,89 +242,53 @@
       parent.append(node);
       return node;
     }
-    function editor(box,s,type) {
+    const editable=()=>current(snapshot)&&fresh(snapshot)&&offline()&&api.ready();
+    async function enqueue(type,edits) {
+      const s=snapshot;
+      if (!editable() || !edits.length || !operations.includes(type)) return false;
       const source=api.source(type,s);
-      if (type==='client'?!s.manage:!source.length) return;
-      const details=add(box,'details');
-      add(details,'summary',({service:'Изменить услугу',booking:'Перенести запись',client:'Добавить клиента',schedule:'Изменить рабочие часы'})[type]);
-      const form=add(details,'form');
-      const field=(text,name,kind='text',props={})=>{
-        const label=add(form,'label',text);
-        return add(label,'input','',{type:kind,name,required:kind!=='checkbox',...props});
-      };
-      let select;
-      if (type!=='client') {
-        select=add(add(form,'label',({service:'Услуга',booking:'Запись',schedule:'День недели'})[type]),'select');
-        source.forEach((item,i)=>add(select,'option',item.label,{value:String(i)}));
-      }
-      const fields=add(form,'div');
-      const inputs={};
-      function fill() {
-        const row=source[Number(select?.value)] || {};
-        for (const input of Object.values(inputs)) input.parentElement.remove();
-        if(type==='service' || type==='client') inputs.name=field(type==='client'?'Имя':'Название','name','text',{value:row.name || '',maxLength:type==='client'?80:120,minLength:2});
-        if(type==='service') inputs.price=field('Цена, ₽','price','number',{value:row.price_rub,min:0,max:1000000,step:1});
-        if(type==='client') inputs.phone=field('Телефон','phone','tel');
-        if(type==='booking'){
-          inputs.date=field('Новая дата','date','date',{value:row.booking_date,min:api.today()});
-          inputs.time=field('Начало','time','time',{value:clock(row.booking_time)});
-        }
-        if(type==='schedule'){
-          inputs.enabled=field('Рабочий день','enabled','checkbox',{checked:row.enabled});
-          inputs.start=field('Начало','start','time',{value:clock(row.start_time)});
-          inputs.end=field('Окончание','end','time',{value:clock(row.end_time)});
-          fields.textContent=row.break_start?'Перерыв '+clock(row.break_start)+'–'+clock(row.break_end):'';
-        }
-        form.append(button,notice);
-      }
-      const button=add(form,'button','Сохранить на устройстве',{type:'submit'});
-      const notice=add(form,'small');
-      notice.setAttribute('role','status');
-      fill();
-      select?.addEventListener('change',fill);
-      form.addEventListener('submit',async e=>{
-        e.preventDefault();
-        if (button.disabled) return;
-        if (!current(s) || !fresh(s) || !offline() || !api.ready()) {
-          notice.textContent='Данные изменились. Откройте раздел заново.';return;
-        }
-        const row=source[Number(select?.value)];
-        const value=changes[type](Object.fromEntries(new FormData(form)));
+      const jobs=[];
+      for(const {ref,fields} of edits) {
+        const row=source.find(item=>String(target(type,item))===String(ref));
+        if(type==='client' ? !s.manage : !row)return false;
+        const value=changes[type](fields);
         const base=row?compact(row,columns[type]):{};
-        if (!validate(type,value,base)) {notice.textContent='Проверьте данные и время перерыва.';return;}
-        if (type==='client' && api.hasPhone(value.phone)) {notice.textContent='Клиент с таким телефоном уже есть.';return;}
-        const ref=row?target(type,row):value.phone;
-        const id=type+':'+ref;
-        const label=row?.label || value.name;
-        const job={id,ref,type,base,value,label,user:s.user,org:s.org,role:s.role,manage:s.manage,request:crypto.randomUUID(),status:'pending'};
-        button.disabled=true;
-        try {
-          if (!await store.changeQueue(queueKey(s),[],[job])) {
-            notice.textContent='Уже есть изменение для этой строки. Проверьте очередь.';return;
-          }
-          const next=await readQueue(s);
-          if (!current(s)) return;
-          queue=next;render();
-          if (verified(s)) void protect(s,()=>flush(s)).catch(()=>{});
-        } catch {notice.textContent='Сохранить не удалось. Проверьте свободное место.';}
-        finally {button.disabled=false;}
-      });
+        if (!validate(type,value,base) || type==='client' && api.hasPhone(value.phone)) return false;
+        const key=row?target(type,row):value.phone;
+        jobs.push({id:type+':'+key,ref:key,type,base,value,label:row?.label||value.name,user:s.user,org:s.org,
+          role:s.role,manage:s.manage,request:crypto.randomUUID(),status:'pending'});
+      }
+      if (new Set(jobs.map(j=>j.id)).size!==jobs.length) return false;
+      try {
+        if (!await store.changeQueue(queueKey(s),[],jobs)) return false;
+        const next=await readQueue(s);
+        if (!current(s)) return false;
+        queue=next;render();
+        if (verified(s)) void protect(s,()=>flush(s)).catch(()=>{});
+        return true;
+      } catch {return false;}
+    }
+    function panelData(view) {
+      const s=snapshot;
+      return current(s)&&fresh(s)&&Date.now()-s.times?.[view]<api.ttl?s.panels[view]:null;
     }
     function render(){
       const view=document.querySelector('#dashboard')?.dataset.activeView;
-      const panel=document.querySelector('[data-provider-panel="'+view+'"]');
+      const panel=document.querySelector('#connectionLogDialog');
       if (!panel || !api.user()) return;
       const s=current(snapshot) && fresh(snapshot)?snapshot:null;
       const local=offline();
       panel.querySelector('.provider-local-copy')?.remove();
-      panel.classList.toggle('provider-local-only',local && localOnly.includes(view));
-      if (view==='more' || (!local && !queue.length)) return;
+      const button=document.querySelector('#syncState');
+      if(button) {
+        if(queue.length) button.dataset.queued=String(queue.length);
+        else delete button.dataset.queued;
+      }
+      global.MinutaOfflineViews?.show(view,local?s:null,panelData,editable());
+      if (!local && !queue.length) return;
       const box=document.createElement('section');
-      box.className='panel provider-local-copy';
-      const anchor=panel.querySelector(':scope > .view-title');
-      if (!localOnly.includes(view) && anchor) anchor.after(box);
-      else panel.prepend(box);
-      if (local && localOnly.includes(view)) add(box,'h2',labels[view]);
+      box.className='provider-local-copy';
+      panel.querySelector('.connection-log-head')?.after(box);
       const at=s?.times?.[view];
       const scoped=['portfolio','messages','feedback-inbox','waitlist','analytics','settings','notifications'].includes(view);
       const expired=at && Date.now()-at>=api.ttl;
@@ -372,23 +317,11 @@
         }
       }
       if (!local) return;
-      const type=({services:'service',clients:'client',bookings:'booking',schedule:'schedule'})[view];
-      if(type && s && api.ready()) editor(box,s,type);
-      let list=s?.panels[view];
-      if (list && (expired || !at)) list=null;
-      if (view==='analytics' && s) list=[...rows(s.statistics),...rows(list)];
-      if (view==='organization' && s) {
-        add(box,'h3',s.name);
-        list=[['Сотрудники · '+s.members.length],...s.members,['Филиалы · '+s.locations.length],...s.locations];
+      const list=panelData(view);
+      if (['analytics','settings','notifications'].includes(view)) {
+        for(const row of [...(view==='analytics'?rows(s?.statistics):[]),...rows(list)])add(box,'p',row.join(' · '));
       }
-      if (list) {
-        if (!list.length) add(box,'p','На момент обновления данных нет.');
-        for (const entry of list) {
-          const line=add(box,'div');
-          add(line,'strong',String(entry[0] || ''));
-          if (entry.length>1) add(line,'span',entry.slice(1).filter(Boolean).join(' · '));
-        }
-      } else if (localOnly.includes(view)) add(box,'p','Раздел обновится при подключении.');
+      if(list && !list.length)add(box,'p','На момент обновления данных нет.');
     }
     function scopeChanged(org,temporary) {
       if (!snapshot || temporary || (!org && !navigator.onLine)) return;
@@ -427,7 +360,7 @@
         return false;
       }
     }
-    return {render,reset,online,restore,offline,scopeChanged,clientsLoaded,count:()=>queue.length,confirmLogout,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
+    return {render,reset,online,restore,offline,scopeChanged,editable,enqueue,panelData,clientsLoaded,count:()=>queue.length,confirmLogout,clear:user=>store.removePrefix('provider-offline-edits-v1:'+user+':')};
   }
   const attach=()=>create({
   db, store:reliability, ttl:PROVIDER_CACHE_MAX_AGE, today:businessTodayIso,
