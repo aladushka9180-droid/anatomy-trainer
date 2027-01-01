@@ -58,6 +58,7 @@ try {
       serviceWorkers:'allow',locale:'ru-RU',timezoneId:'Europe/Samara'});
     await p.context().route('**/*',route=>new URL(route.request().url()).origin===f.origin?route.continue():route.abort());
     p.setDefaultTimeout(12000);
+    p.on('requestfailed',req=>{if(offline && ['script','stylesheet'].includes(req.resourceType()))console.log('missing',new URL(req.url()).pathname.split('/').pop(),req.failure()?.errorText);});
     p.on('pageerror',error=>errors.push(error.message));
     // Acknowledge only the local fixture's subscriptions. Never connect to a real channel.
     await p.context().routeWebSocket('**/*',ws=>{
@@ -94,13 +95,22 @@ try {
       await p.evaluate(async()=>{
         const version=new URL(document.querySelector('script[src^="provider.js?"]').src).searchParams.get('v');
         await navigator.serviceWorker.register('./sw.js?v='+version);
-        await navigator.serviceWorker.ready;
-        navigator.serviceWorker.controller?.postMessage({type:'warm-provider-features'});
+        const {active}=await navigator.serviceWorker.ready;
+        await new Promise((resolve,reject)=>{
+          const channel=new MessageChannel();
+          const timer=setTimeout(()=>reject(Error('warmup timeout')),25000);
+          channel.port1.onmessage=({data})=>{
+            clearTimeout(timer);channel.port1.close();
+            if(data.finished)resolve();else reject(Error('warmup failed'));
+          };
+          active.postMessage({type:'warm-provider-features'},[channel.port2]);
+        });
       });
+      console.log('assets',await p.evaluate(async()=>[document.scripts.length,(await (await caches.open((await caches.keys())[0])).keys()).length]));
       await p.waitForFunction(async()=>{
         const assets=[...document.querySelectorAll('script[src],link[rel=stylesheet]')].map(el=>el.src||el.href);
         const matched=await Promise.all(assets.map(async url=>!!(await caches.match(url))));
-        return matched.every(Boolean);
+        return assets.length>50 && matched.every(Boolean);
       },null,{timeout:25000,polling:500});
       await p.waitForFunction(async()=>{
         const data=(await readProviderCache('workspace-read-v2'))?.data;

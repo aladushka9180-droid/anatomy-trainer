@@ -114,7 +114,14 @@
       waitlistRequests=items||[];waitlistRemoteAvailable=!!items;waitlistLoaded=true;
       renderWaitlist();
     }
-    if(view==='feedback-inbox')feedbackInboxController.showCopy(data(view));
+    if(view==='feedback-inbox'){
+      if(feedbackInboxController.showCopy)feedbackInboxController.showCopy(data(view));
+      else notify('Обращения не загружены на устройство. Подключитесь к сети.');
+    }
+    if(view==='messages' && (!global.MinutaProviderMessages || !global.MinutaMessagesCore)){
+      $('#providerMessagesRoot').textContent='Сообщения не загружены на устройство. Подключитесь к сети.';
+      return;
+    }
     if(view==='messages' && !providerMessagesController && !messageCopy && global.MinutaProviderMessages) {
       const root=$('#providerMessagesRoot');
       messageCopy=global.MinutaProviderMessages.createMessageCenter({root,bridge:{},actorKind:'provider',

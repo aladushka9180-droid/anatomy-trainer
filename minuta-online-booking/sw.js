@@ -71,6 +71,12 @@ const ASSETS = [
 
 const OPTIONAL_ASSETS = [
   './provider-offline-views.js?v=1210',
+  './messages-center.css?v=1210',
+  './messages-core.js?v=1210',
+  './provider-messages-center.js?v=1210',
+  './organization-group-navigation.css?v=1210',
+  './organization-group-navigation.js?v=1210',
+  './provider-feedback-inbox.js?v=1210',
   './provider-test-contour.js?v=1210',
   './integration-management.js?v=1210',
   './provider-feedback.js?v=1210',
@@ -158,8 +164,6 @@ const OPTIONAL_ASSETS = [
   './retention-management.js?v=1210',
   './payment-review.js?v=1210',
   './organization-overview.css?v=1044',
-  './organization-group-navigation.css?v=1210',
-  './organization-group-navigation.js?v=1210',
   './resource-management.js?v=1210',
   './shift-management.js?v=1210',
   './team-schedule-ui.js?v=1210',
@@ -235,9 +239,6 @@ const OPTIONAL_ASSETS = [
   './messages.html',
   './support.html',
   './support-console.js?v=1210',
-  './messages-center.css?v=1210',
-  './messages-core.js?v=1210',
-  './provider-messages-center.js?v=1210',
   './client-messages.js?v=1210',
   './provider-portfolio-responsive.css?v=811',
   './portfolio-soft-ui.css?v=1085',
@@ -252,7 +253,6 @@ const OPTIONAL_ASSETS = [
   './report-worker.js?v=811',
   './benefit-lifecycle.css?v=1140',
   './benefit-lifecycle.js?v=1140',
-  './provider-feedback-inbox.js?v=1210',
   './client-messaging.js?v=811',
   './free-slots-compact.css?v=931',
   './vendor/qrcodegen.js?v=811',
@@ -344,7 +344,8 @@ self.addEventListener('message', event => {
       }
     })().finally(() => { optionalWarmup = null; });
   }
-  event.waitUntil(optionalWarmup.catch(() => {}));
+  event.waitUntil(optionalWarmup.then(() => event.ports?.[0]?.postMessage({finished:true}),
+    () => event.ports?.[0]?.postMessage({finished:false})));
 });
 
 self.addEventListener('install', event => {
