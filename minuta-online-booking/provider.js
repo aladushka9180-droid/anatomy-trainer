@@ -11740,13 +11740,13 @@ function newBookingClientCandidates(query) {
 
 // allBookings is already scoped to the signed-in performer. Use creation time,
 // not the scheduled date, and never carry a visit or a guest into the new form.
-function recentBookingContacts(userId, organizationId) {
+function recentBookingContacts(userId, organizationId, limit=5) {
   const recent = [];
   for (const row of allBookings) {
     if (!row.id || row.organization_id !== organizationId || (row.performer_id && row.performer_id !== userId)
       || row.is_imported_history || !['new','confirmed','completed'].includes(row.status) || isScheduleBlock(row)) continue;
     const time = Date.parse(row.created_at);
-    if (!Number.isFinite(time) || (recent.length === 5 && time < recent[4].time)) continue;
+    if (!Number.isFinite(time) || (recent.length === limit && time < recent[limit-1].time)) continue;
     const phone = normalizePhone(row.client_phone);
     const name = String(row.client_name || '').trim();
     if (!phone || !name || name.length > 80) continue;
@@ -11757,7 +11757,7 @@ function recentBookingContacts(userId, organizationId) {
     }
     recent.push({ id:row.id, time, name, phone, displayPhone:newBookingClientPhoneLabel(phone) });
     recent.sort((a,b) => b.time - a.time);
-    if (recent.length > 5) recent.pop();
+    if (recent.length > limit) recent.pop();
   }
   return recent;
 }
@@ -11784,12 +11784,13 @@ function bindNewBookingRecents(request) {
   button.addEventListener('click', () => {
     clearTimeout(newBookingClientSuggestionTimer);
     if (panel.dataset.recent || !available()) return hideNewBookingClientSuggestions();
-    const contacts = recentBookingContacts(userId, organizationId);
+    const limit = form.dataset.bt === 'client' ? 20 : 5;
+    const contacts = recentBookingContacts(userId, organizationId, limit);
     if (!contacts.length) return notify('Пока нет недавних клиентов');
     const select = chosen => {
       hideNewBookingClientSuggestions();
       if (!available()) return;
-      const current = recentBookingContacts(userId, organizationId).find(item =>
+      const current = recentBookingContacts(userId, organizationId, limit).find(item =>
         item.id === chosen.id && item.phone === chosen.phone && item.name === chosen.name);
       if (!current) return notify('Список изменился. Откройте недавних клиентов ещё раз.');
       applyNewBookingClient(current);
@@ -12322,10 +12323,12 @@ function openNewBookingSheet(preferredTime = '', preset = {}) {
   }
   refreshNewBookingCard();
   void mountNewBookingSeries($('#newBookingForm'), draft);
+  const opened = $('#newBookingForm');
   setTimeout(() => {
+    if (!opened?.isConnected || opened !== $('#newBookingForm') || $('#bookingSheet').hidden || opened.contains(document.activeElement)) return;
     const target = preset.clientName
       ? (newBookingPreferredTime && !newBookingRepeatVisit ? ($('#bookingSheet').classList.contains('new-booking-card') ? $('#newBookingServiceOpen') : $('#newBookingService')) : $('#newBookingDate'))
-      : $('#newBookingName');
+      : opened.dataset.bt ? $('#bookingSheet .booking-sheet-close') : $('#newBookingName');
     target?.focus();
   }, 0);
 }
