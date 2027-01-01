@@ -270,7 +270,7 @@
           & .qv-tabs:has(button:nth-child(3)[aria-pressed=true])+.qv-grid {animation:bt-evening 160ms ease-out}
         }
         min-height:147px;
-        & .qv-picker {position:relative}
+        & .qv-picker {position:relative;min-height:inherit}
         & .qv-picker .qv-grid {grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(44px,auto))}
         /* Keep all three hit areas stationary even when just one period has more times. */
         & .qv-picker .qv-tabs {padding-inline:2px!important;gap:6px;--gap:6px}
@@ -285,7 +285,7 @@
       /* Share the next line with the summary, in separate horizontal hit areas. */
       &[data-quick-visit]:has(#newBookingAdvanced:not([hidden])):has(#newBookingDateTimeEditor:not([hidden])) {
         & #newBookingTimes[data-qv-picker] .qv-pages:not([hidden]) {
-          position:relative;z-index:1;margin-bottom:-44px;top:3px;
+          position:absolute;z-index:1;right:0;top:calc(100% + 3px);margin:0;
         }
         &:has(.qv-pages:not([hidden])) #newBookingAdvanced>summary {
           box-sizing:border-box;width:calc(100% - 126px);padding-right:28px;min-height:44px;

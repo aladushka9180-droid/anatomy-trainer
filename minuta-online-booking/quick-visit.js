@@ -218,10 +218,11 @@
       root.addEventListener('touchcancel',()=>{finger=null},{passive:true});
       root.addEventListener('touchend',e=>{
         const a=finger,b=e.changedTouches[0];finger=null;
-        if(!a||!b||e.touches.length||a.identifier!==b.identifier||!e.cancelable)return;
+        if(!a||!b||e.touches.length||a.identifier!==b.identifier)return;
         const n=swipe(b.clientX-a.clientX,b.clientY-a.clientY);
         if(!n)return;
-        e.preventDefault();
+        // Chromium can finish a horizontal pan with a non-cancelable touchend.
+        if(e.cancelable)e.preventDefault();
         // Swiping the tabs changes period. The grid first traverses its own pages.
         if (!tabs.contains(e.target) && (n>0 ? !more.disabled : !back.disabled)) {
           turn(n);
