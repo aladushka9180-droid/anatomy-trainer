@@ -1689,7 +1689,7 @@ function applyWriteAvailability() {
       delete control.dataset.reliabilityDisabled;
       return;
     }
-    const controlAllowed = control.matches(bookingFormLauncherSelector) || writesAllowed || (bookingCreationReady && control.matches(bookingCreationWriteSelector)) || (canQueueOfflineBooking() && control.matches(offlineBookingCreateSelector)) || (canQueueOfflineOutcome() && control.matches(offlineOutcomeWriteSelector));
+    const controlAllowed = (globalThis.offlineWorkspace?.editable() && control.matches('#serviceEditForm button[type="submit"],#bookingEditForm button[type="submit"],#saveSchedule,[data-slot-interval]')) || control.matches(bookingFormLauncherSelector) || writesAllowed || (bookingCreationReady && control.matches(bookingCreationWriteSelector)) || (canQueueOfflineBooking() && control.matches(offlineBookingCreateSelector)) || (canQueueOfflineOutcome() && control.matches(offlineOutcomeWriteSelector));
     if (!controlAllowed && !control.disabled) {
       control.disabled = true;
       control.dataset.reliabilityDisabled = 'true';
@@ -5528,6 +5528,7 @@ function renderAnalytics() {
     else if (scopedStatus === 'failed') loadState.innerHTML = '<span>Не удалось обновить статистику.</span><button type="button" class="secondary-button" data-report-retry>Повторить</button>';
     else loadState.textContent = scopedStatus === 'loading' ? 'Обновляем статистику…' : 'Статистика ещё не загружена.';
   }
+  globalThis.MinutaOfflineViews?.summary?.();
   const items = reportBookings(range);
   const completed = reportCompletedItems(items);
   const noShows = items.filter(item => item.status !== 'cancelled' && bookingOutcome(item).visit_status === 'no_show');
@@ -6218,7 +6219,13 @@ function importantNotificationGroupMarkup(label, rows, readIds) {
   }).join('')}</section>`;
 }
 function renderImportantNotifications() {
-  const t=$('#importantNotificationList'),i=$('#markImportantEventsRead');if(!t)return;const empty='<div class="provider-empty notification-empty"><span class="provider-empty-icon">✓</span><strong>Важных событий пока нет</strong><small>Здесь появятся новые действия клиентов и команды. Полная история остаётся в статистике.</small></div>';if(importantNotificationState.status==='loading'||importantNotificationState.status==='idle'){t.innerHTML='<div class="loading-state compact"><i></i><span>Загружаем события…</span></div>'+empty.replace('<div','<div aria-hidden="true"');if(i)i.hidden=true;return}if(importantNotificationState.status==='failed'){t.innerHTML='<div class="provider-empty notification-empty"><span class="provider-empty-icon">!</span><strong>События временно недоступны</strong><small>Полный журнал по-прежнему доступен в «Статистика» → «Деньги».</small></div>';if(i)i.hidden=true;return}const n=importantNotificationRows(),a=new Set(importantNotificationReadState().ids),o=businessTodayIso();const e=[...n].sort(((t,i)=>Number(a.has(String(t.id)))-Number(a.has(String(i.id)))||new Date(i.occurred_at)-new Date(t.occurred_at)));const r=e.filter((t=>importantNotificationDay(t)===o));const s=e.filter((t=>importantNotificationDay(t)!==o));if(i){const t=n.filter((t=>!a.has(String(t.id)))).length;i.hidden=t===0;i.textContent=t?`Прочитать все · ${t}`:'Прочитать все'}t.innerHTML=n.length?importantNotificationGroupMarkup('Сегодня',r,a)+importantNotificationGroupMarkup('Ранее',s,a):empty;if(importantNotificationState.partial){if(!n.length)t.replaceChildren();const i=document.createElement('small');i.textContent='Показана часть истории. Полный журнал — в разделе «Статистика» → «Деньги».';t.append(i)}
+  const t=$('#importantNotificationList'),i=$('#markImportantEventsRead');if(!t)return;const empty='<div class="provider-empty notification-empty"><span class="provider-empty-icon">✓</span><strong>Важных событий пока нет</strong><small>Здесь появятся новые действия клиентов и команды. Полная история остаётся в статистике.</small></div>';if(importantNotificationState.status==='loading'||importantNotificationState.status==='idle'){
+    if(globalThis.offlineWorkspace?.offline()){
+      t.innerHTML='<div class="provider-empty notification-empty"><span class="provider-empty-icon">!</span><strong>События временно недоступны</strong><small>Список обновится при подключении к интернету.</small></div>';
+      if(i)i.hidden=true;
+      return;
+    }
+    t.innerHTML='<div class="loading-state compact"><i></i><span>Загружаем события…</span></div>'+empty.replace('<div','<div aria-hidden="true"');if(i)i.hidden=true;return}if(importantNotificationState.status==='failed'){t.innerHTML='<div class="provider-empty notification-empty"><span class="provider-empty-icon">!</span><strong>События временно недоступны</strong><small>Полный журнал по-прежнему доступен в «Статистика» → «Деньги».</small></div>';if(i)i.hidden=true;return}const n=importantNotificationRows(),a=new Set(importantNotificationReadState().ids),o=businessTodayIso();const e=[...n].sort(((t,i)=>Number(a.has(String(t.id)))-Number(a.has(String(i.id)))||new Date(i.occurred_at)-new Date(t.occurred_at)));const r=e.filter((t=>importantNotificationDay(t)===o));const s=e.filter((t=>importantNotificationDay(t)!==o));if(i){const t=n.filter((t=>!a.has(String(t.id)))).length;i.hidden=t===0;i.textContent=t?`Прочитать все · ${t}`:'Прочитать все'}t.innerHTML=n.length?importantNotificationGroupMarkup('Сегодня',r,a)+importantNotificationGroupMarkup('Ранее',s,a):empty;if(importantNotificationState.partial){if(!n.length)t.replaceChildren();const i=document.createElement('small');i.textContent='Показана часть истории. Полный журнал — в разделе «Статистика» → «Деньги».';t.append(i)}
 }
 async function loadImportantNotificationEvents({ force=false }={}) {
   const t=currentUser?.id||'',e=sessionGeneration,n=reportOrganizationId();const i=`${n}:${t}`;if(!n||!currentUser||!navigator.onLine){renderImportantNotifications();return}if(!force&&importantNotificationState.key===i&&['loading','ready'].includes(importantNotificationState.status)){renderImportantNotifications();return}const a={key:i,rows:[],status:'loading'};importantNotificationState=a;const o=()=>sessionIsCurrent(t,e)&&importantNotificationState===a&&reportOrganizationId()===n;renderImportantNotifications();const r=parseLocalIsoDate(businessTodayIso()),s=new Date(r);s.setDate(s.getDate()-89);const c={p_organization:n,p_start:localIsoDate(s),p_end:localIsoDate(r)};const f=new Set,d=[];let l=false,u=0,p=false;try{for(let t=0;t<5;t++){const e=t?500:100;let n=await db.rpc('get_minuta_booking_events_v97',{...c,p_limit:e,p_offset:u});if(!o())return;const i=!t&&n.error&&(n.error.code==='PGRST202'||/could not find.*get_minuta_booking_events|function .* does not exist/i.test(n.error.message||''));if(i)n=await db.rpc('get_minuta_booking_events',{...c,p_limit:500});if(!o())return;if(n.error||!Array.isArray(n.data?.events)){p=true;break}for(const t of n.data.events){if(!importantNotificationEventIsRelevant(t)||f.has(String(t.id)))continue;f.add(String(t.id));d.push(t);if(d.length===100)break}l=i?n.data.events.length>=500:n.data.has_more===true;if(i||!l||d.length===100)break;const a=n.data.next_offset;if(!Number.isSafeInteger(a)||a<=u)break;u=a}}catch{p=true}if(!o())return;importantNotificationState={key:i,rows:d,status:p&&!d.length?'failed':'ready',partial:(p||l)&&d.length<100};if(!p)initializeImportantNotificationReads(d);renderNotifications()
@@ -7208,18 +7215,19 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
     mobileCreate.hidden = !['bookings', 'clients'].includes(view);
     if (bookingUsesDemoData()) mobileCreate.hidden = true;
   }
+  globalThis.offlineWorkspace?.render();
   if (view === 'notifications') renderNotificationTemplates();
   if (view === 'analytics' || view === 'notifications') renderProviderBookingView(view, true);
-  if (view === 'analytics') void refreshReportGoalsFromAccount();
-  if (view === 'notifications') void loadImportantNotificationEvents();
-  if (view === 'messages') void loadProviderMessagesCenter();
+  if (view === 'analytics' && !globalThis.offlineWorkspace?.offline()) void refreshReportGoalsFromAccount();
+  if (view === 'notifications' && !globalThis.offlineWorkspace?.offline()) void loadImportantNotificationEvents();
+  if (view === 'messages' && !globalThis.offlineWorkspace?.offline()) void loadProviderMessagesCenter();
   if (view === 'clients' && currentUser && navigator.onLine && !clientAvatarsLoaded) void loadClientAvatars();
   if (view === 'portfolio') { renderPortfolio(); renderProviderReviews(); }
   if (view === 'settings' && !document.querySelector('.settings-nav-scroll-shell')) {
     void loadProviderFeatureScript('settings-nav-scroll.js').then(refreshSectionNavigation).catch(() => {});
   }
   if (view === 'settings') void window.MinutaEldionConnection?.refresh();
-  if (view === 'feedback-inbox') void feedbackInboxController.load();
+  if (view === 'feedback-inbox' && !globalThis.offlineWorkspace?.offline()) void feedbackInboxController.load();
   if (view === 'portfolio' && currentUser && navigator.onLine && portfolioSyncDirty && providerSessionTrust === 'verified') {
     portfolioSyncDirty = false;
     void synchronizePortfolio();
@@ -7229,7 +7237,7 @@ function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
     if (currentUser && navigator.onLine && !waitlistLoaded) void loadWaitlist();
   }
   if (['clients', 'messages', 'notifications', 'settings', 'organization', 'more'].includes(view)) void loadProviderGuidance().catch(() => {});
-  if (view === 'organization') {
+  if (view === 'organization' && !globalThis.offlineWorkspace?.offline()) {
     if (organizationController.availability === null) organizationController.load();
     else organizationController.render();
   }
@@ -10429,7 +10437,7 @@ function openServiceEditor(id) {
   if(pendingServiceEdits.has(sessionGeneration+':'+id))return notify('Дождитесь сохранения услуги');
   const item = ownServices.find(service => service.id === id);
   if (!item) return;
-  if (!servicePublicDetailsReady) {
+  if (!servicePublicDetailsReady && !globalThis.offlineWorkspace?.editable()) {
     notify('Карточка услуги не загрузилась. Обновите данные и повторите.');
     return;
   }
@@ -10454,10 +10462,18 @@ function openServiceEditor(id) {
   bindServiceScheduleNameSetting({ prefix:'edit', nameSelector:'#editServiceName' });
   bindServiceDefaultDurationPresets('[data-edit-service-default-duration]', '#editServiceDefaultDuration');
   bindServicePublicCardEditor('edit', details);
+  globalThis.MinutaOfflineViews?.service();
   setTimeout(() => $('#editServiceName')?.focus(), 0);
 }
 
-async function saveServiceChanges(event) { return saveServiceForm(event,true); }
+async function saveServiceChanges(event) {
+  // Local name and price edits are handled before this full-card submit.
+  if (!servicePublicDetailsReady) {
+    event.preventDefault();
+    return showFormError('#serviceEditError','Карточка услуги не загрузилась. Обновите данные и повторите.');
+  }
+  return saveServiceForm(event,true);
+}
 
 async function loadBookingEditSlots(id, preserveCurrent = false) {
   const form = $('#bookingEditForm');
@@ -10490,7 +10506,9 @@ async function loadBookingEditSlots(id, preserveCurrent = false) {
     const duration = isScheduleBlock(item)
       ? Math.max(1, Number($('#editBookingBlockDuration')?.value || item.duration_minutes || 60))
       : Math.max(1, Number(item.duration_minutes || item.services?.duration_minutes || 60));
-    const { data, error } = isScheduleBlock(item)
+    const { data, error } = globalThis.offlineWorkspace?.editable() && !isScheduleBlock(item)
+      ? {data:offlineCandidateSlots(service,date,duration).map(booking_time=>({booking_time}))}
+      : isScheduleBlock(item)
       ? await db.rpc('get_provider_block_slots_v141', {
         p_organization:item.organization_id,
         p_location:item.location_id,
@@ -15565,6 +15583,7 @@ function synchronizeProvider({ tables = null, background = false } = {}) {
     setBookingCreationReady(bookingReady && providerSessionTrust === 'verified');
     setWritesAllowed(complete);
     if (complete) {
+      void globalThis.offlineWorkspace?.online().catch(()=>{});
       clearTimeout(synchronizationRetryTimer);
       synchronizationRetryTimer = null;
       await flushPendingMetadata();
@@ -15637,12 +15656,16 @@ async function refreshAfterWrite() {
   return synchronizeProvider();
 }
 
-async function clearProviderDeviceData(userId, { preserveOfflineBookings = false } = {}) {
+async function clearProviderDeviceData(userId, { preserveOfflineBookings = false, keepQueues = false } = {}) {
   if (!userId) return;
   try { await reliability?.removePrefix(`provider:${userId}:`); } catch {}
+  try { localStorage.removeItem('workspace-stamp:'+userId); } catch {}
   if (!preserveOfflineBookings) {
-    await offlineBookingSavePromise.catch(() => {});
-    try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}
+    if (!keepQueues) {
+      try { await globalThis.offlineWorkspace?.clear(userId); } catch {}
+      await offlineBookingSavePromise.catch(() => {});
+      try { await reliability?.remove?.(offlineBookingQueueKey(userId)); } catch {}
+    }
     clearProviderBookingAttempt('', userId);
     clearNewBookingDraft(userId);
   }
@@ -15692,7 +15715,7 @@ async function applyProviderLogoutSignal(userId) {
   try {
     await handleSession(null);
   } finally {
-    await clearProviderDeviceData(userId);
+    await clearProviderDeviceData(userId,{keepQueues:true});
     try { await db.auth.signOut({ scope:'local' }); } catch {}
   }
   return true;
@@ -15772,10 +15795,9 @@ function renderProviderRecentLogins() {
 
 async function logout() {
 const userId=currentUser?.id;
-const logoutWarnings=[];
-if (offlineBookingQueue.length) logoutWarnings.push(`На устройстве есть ${offlineBookingQueue.length} несинхронизированных записей.`);
-if (readProviderBookingAttempt(userId)) logoutWarnings.push('Результат последнего создания записи ещё не подтверждён.');
-if (logoutWarnings.length && !confirm(`${logoutWarnings.join('\n')} При выходе защитные данные будут удалены. Всё равно выйти?`)) return;
+if (window.MinutaOfflineWorkspace) {
+  if (!await globalThis.offlineWorkspace.confirmLogout(userId)) return;
+} else if (!confirm('Не удалось проверить очередь. Выйти без удаления отложенных изменений?')) return;
 providerSessionTrust='none';offlineBookingInputsReady=false;offlineBookingAccessReady=false;
 ++sessionGeneration;clientResultsController.reset();clientRecordsController.reset();clientBenefitLifecycleController?.reset();
 resetClientCertificates();void certificateController?.setOrganization(null);
@@ -15788,7 +15810,7 @@ try {
 try { await db.auth.signOut(); } catch {}
 } finally {
 providerAuthStorage.forget();providerAuthStorage.removeItem(providerAuthStorageKey);broadcastProviderLogout(userId);
-try { await clearProviderDeviceData(userId); }
+try { await clearProviderDeviceData(userId,{keepQueues:true}); }
 finally { await handleSession(null); }
 }
 }
@@ -15817,6 +15839,10 @@ async function handleSession(session) {
   const previousUserId = currentUser?.id;
   if (previousUserId && !sameUser) {
     $('#dashboard').hidden = true;
+    offlineBookingQueue=[];
+    offlineBookingBase=[];
+    dismissOfflineBookingCompletion();
+    renderOfflineBookingQueue();
     ownServices = [];
     allBookings = [];
     providerBookingViewRevisions.clear();
@@ -15964,7 +15990,7 @@ async function handleSession(session) {
   $('#scheduleQuickStatus').textContent = '';
   delete $('#scheduleQuickStatus').dataset.state;
   updateScheduleSaveState();
-  if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId);
+  if (previousUserId && currentUser?.id && previousUserId !== currentUser.id) await clearProviderDeviceData(previousUserId,{preserveOfflineBookings:true});
   else if (!currentUser && previousUserId) await clearProviderDeviceData(previousUserId, { preserveOfflineBookings:true });
   if (generation !== sessionGeneration) return;
   syncProviderDisplayTimers();
@@ -16050,6 +16076,8 @@ async function handleSession(session) {
   await providerCacheMaintenance;
   if (!sessionIsCurrent(userId, generation)) return;
   if (localSessionOnly) {
+    await globalThis.offlineWorkspace?.restore().catch(()=>{});
+    if (!sessionIsCurrent(userId,generation)) return;
     setProviderView(providerViewFromLocation(), { historyMode:'replace', focusHeading:false });
     syncScheduleContextHistory();
     return;
@@ -16721,6 +16749,11 @@ function updateScheduleSaveState() {
   const button = $('#saveSchedule');
   const status = $('#scheduleSaveState');
   if (!button || !status) return;
+  renderScheduleSaveState(button, status, writesAllowed || Boolean(globalThis.offlineWorkspace?.editable()));
+}
+
+// Rendering accepts either permission to save online or permission to queue the week locally.
+function renderScheduleSaveState(button, status, writesAllowed) {
   const busy = button.dataset.operationDisabled === 'true';
   button.disabled = busy || !writesAllowed || !scheduleDirty;
   button.hidden = !busy && (!writesAllowed || !scheduleDirty);
@@ -16836,7 +16869,7 @@ scheduleRows=g;const h=$('#scheduleQuickStatus');const i=h.dataset.state==='pend
 if(!i){if(!d?.length)h.dataset.state='initial';else delete h.dataset.state;}$('#slotInterval').value=String(scheduleRows[0]?.slot_interval_minutes||5);
 syncSlotIntervalOptions();renderSchedule();renderBookings();return{ok:true};
 }
-async function saveSchedule(){if(!requireWrites()||$('#saveSchedule').dataset.operationDisabled==='true')return;const a=currentUser.id;
+async function saveSchedule(){if(globalThis.offlineWorkspace?.editable())return globalThis.MinutaOfflineViews?.schedule();if(!requireWrites()||$('#saveSchedule').dataset.operationDisabled==='true')return;const a=currentUser.id;
 const b=sessionGeneration;clearFormError('#scheduleError');const c=scheduleRowsFromForm().map(d=>({...d,performer_id:a}));
 const e=c.length!==7||c.some(d=>!d.start_time||!d.end_time||d.end_time<=d.start_time||((d.break_start!=null||d.break_end!=null)&&(!d.break_start||!d.break_end||d.break_end<=d.break_start||d.break_start<d.start_time||d.break_end>d.end_time)));
 if(e){$('#scheduleWeekEditor').open=true;$('#weeklyScheduleDetails').open=true;setScheduleSaveError('Проверьте расписание');
@@ -18945,6 +18978,7 @@ window.addEventListener('offline', async () => {
   synchronizationRetryTimer = null;
   setBookingCreationReady(false);
   setWritesAllowed(false);
+  globalThis.offlineWorkspace?.render();
   setSyncState('offline', 'Нет интернета · открываем сохранённую копию');
   const userId = currentUser?.id;
   const generation = sessionGeneration;
@@ -18954,6 +18988,7 @@ window.addEventListener('offline', async () => {
   }
   if (!sessionIsCurrent(userId, generation)) return;
   setSyncState('offline', offlineBookingStatusText());
+  globalThis.offlineWorkspace?.render();
   renderOfflineBookingQueue();
   updateNewBookingConnectivity();
   if ($('#newBookingForm')) loadNewBookingSlots();
@@ -19370,6 +19405,7 @@ const clientImportController = window.MinutaClientImport?.createController ? win
   onLoaded: (clients, historyRows, summary, historyState) => {
     importedLoyaltyHistoryComplete = Boolean(historyState?.complete);
     importedClients = Array.isArray(clients) ? clients : [];
+    globalThis.offlineWorkspace?.clientsLoaded();
     importedBookingHistory = (Array.isArray(historyRows) ? historyRows : []).map(item => ({
       id:`imported-history:${item.id}`,
       organization_id:item.organization_id,
@@ -19430,6 +19466,7 @@ const organizationController = window.MinutaOrganization.createController({
   sessionIsCurrent,
   applyWriteAvailability,
   onActiveOrganizationChange: organization => {
+    globalThis.offlineWorkspace?.scopeChanged(organization,$('#organizationOverviewSection')?.dataset.retryWorkspace==='true');
     if (organization?.can_manage === false) closeOrganizationHistory();
     if (globalThis.MinutaPortfolioReviews && portfolioReviewsController) {
       portfolioReviewsController.clear();
@@ -19518,6 +19555,8 @@ const organizationController = window.MinutaOrganization.createController({
   }
 });
 organizationController.bind();
+globalThis.offlineWorkspace = window.MinutaOfflineWorkspace?.attach();
+window.addEventListener('minuta:provider-session-reset',()=>globalThis.offlineWorkspace?.reset());
 visitOrganization=()=>organizationController?.getActiveOrganization?.();
 globalThis.providerDayRuntime=window.PrimeTimeProviderDayRuntime?.create({db,storage:localStorage,
  read:()=>({userId:currentUser?.id,...activeProviderBlockContext(),date:selectedDate,sessionGeneration,write:writesAllowed&&!bookingDeferredMode()&&!bookingUsesDemoData()&&!teamCalendarController?.isTeamMode}),services:()=>ownServices,bookings:()=>allBookings,
@@ -20767,7 +20806,7 @@ tools.id='clientDirectoryTools';
 tools.className='clients-tools ux-disclosure';
 tools.innerHTML='<summary>Ещё</summary><div aria-label="Импорт и поля клиента"></div>';
 tools.onkeydown=e=>{if(e.key==='Escape'&&tools.open&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();tools.open=false;tools.firstElementChild.focus();}};
-const panels=[$('#clientImportPanel'), $('#clientFieldsSettings')].filter(Boolean);
+const panels=[$('#clientImportPanel'), $('#clientFieldsSettings'),globalThis.MinutaOfflineViews?.clientButton()].filter(Boolean);
 panels.forEach(panel => tools.lastElementChild.append(panel));
 const filters=$('#clientDirectoryFilters');
 toolbar.append(search);

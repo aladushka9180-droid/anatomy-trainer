@@ -96,6 +96,7 @@
       const shown = visible();
       if (!shown) clearTimeout(dayTimer);
       if (shown && !wasVisible && organization?.id) {
+        if(globalThis.offlineWorkspace?.offline()){wasVisible=true;void load();return;}
         // The shift RPC alone cannot refresh the address, role or public booking flag.
         const refresh = new Event('minuta:refresh-organization', { cancelable: true });
         if (root.dispatchEvent(refresh)) void load();
@@ -162,6 +163,13 @@
 
     async function load() {
       if (disposed || !organization?.id || !getCurrentUser()?.id) return { ok: false };
+      if (globalThis.offlineWorkspace?.offline()) {
+        const copy=globalThis.offlineWorkspace.panelData('organization')?.[0];
+        ++revision; request=null;
+        start=day(now());end=addDays(start,13);
+        payload=copy?.organization_id===organization.id && copy.start===start?copy:null;
+        state=payload?'ready':'error';render();return {ok:false,cached:!!payload};
+      }
       if (request && start === day(now())) return request;
       if (find('.of-notice').textContent === 'Настройки проверены') find('.of-notice').textContent = '';
       const id = organization.id, user = getCurrentUser().id, generation = getSessionGeneration(), token = ++revision;

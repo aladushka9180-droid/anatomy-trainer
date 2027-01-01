@@ -164,5 +164,26 @@
   }
 
   try { localStorage.removeItem('minuta-last-booking-url'); } catch {}
-  window.MinutaReliability = { get, put, changeQueue, remove, removePrefix, removeExpired, removeMatching, savedAtLabel };
+  // Confirm one immutable account-wide snapshot. Delete only if it still matches inside this transaction.
+  function reviewQueues(user,expected,valid) {
+    return withStore(expected?'readwrite':'readonly',store=>{
+      const items=[],request=store.openCursor();
+      request.onsuccess=()=>{
+        const c=request.result;
+        if(c){
+          const key=String(c.key);
+          if(key==='minuta-offline-bookings-v1:'+user || key.startsWith('provider-offline-edits-v1:'+user+':')){
+            if(!Array.isArray(c.value?.data))return store.transaction.abort();
+            items.push([key,c.value]);
+          }
+          c.continue();
+        }else if(expected){
+          if(!valid() || JSON.stringify(items)!==JSON.stringify(expected))return store.transaction.abort();
+          for(const [key] of items)store.delete(key);
+        }
+      };
+      return items;
+    });
+  }
+  window.MinutaReliability = { reviewQueues, get, put, changeQueue, remove, removePrefix, removeExpired, removeMatching, savedAtLabel };
 })();

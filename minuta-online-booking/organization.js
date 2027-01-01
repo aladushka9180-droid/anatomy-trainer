@@ -467,7 +467,7 @@
       $('#organizationOverviewSection')?.addEventListener('minuta:refresh-organization', event => {
         if (write || availability !== 'ready') return;
         event.preventDefault();
-        void load(true);
+        if (window.navigator?.onLine !== false) void load(true);
       });
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('click', handleClick);
@@ -481,7 +481,15 @@
       return org.audit.slice(0,20).map(({id,action,actor_id,subject_id,created_at}) =>
         ({id,action,actor_id,subject_id,created_at}));
     }
-    return { bind, load, render, reset, getActiveOrganization, getOrganizations, getAuditSnapshot, get availability() { return availability; } };
+    // Render only. Cached roles must never become authority for live controllers.
+    function showCopy(org) {
+      const prior=[organizations,pendingInvitations,activeOrganizationId,availability];
+      try {
+        organizations=[org];pendingInvitations=[];activeOrganizationId=org.id;availability='copy';
+        render();
+      } finally { [organizations,pendingInvitations,activeOrganizationId,availability]=prior; }
+    }
+    return { bind, load, render, reset, showCopy, getActiveOrganization, getOrganizations, getAuditSnapshot, get availability() { return availability; } };
   }
 
   window.MinutaOrganization = { createController };

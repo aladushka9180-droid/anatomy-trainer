@@ -1,0 +1,16 @@
+#syncState[data-queued]::after {
+  content:attr(data-queued);
+  display:inline-grid;place-items:center;
+  min-width:17px;height:17px;padding:0 4px;border-radius:20px;
+  font:700 11px/1 system-ui;color:inherit;
+  background:color-mix(in srgb,currentColor 12%,transparent)
+}
+.provider-local-copy {padding:8px 0;overflow-wrap:anywhere}
+.provider-local-copy summary {padding:10px 0;cursor:pointer;font-weight:700}
+.provider-local-copy small {display:block;line-height:1.45}
+.provider-local-copy p {margin:6px 0}
+.provider-local-copy button {min-height:44px;color:inherit;background:transparent;font:inherit}
+
+[data-local-section]>:not(.panel-head,[data-local-note]),[data-local-section] .panel-count{display:none!important}
+#analyticsView:not([data-report-tab="overview"]) [data-local-finance]{display:none!important}
+#analyticsView [data-local-finance] .finance-center__hero{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}
