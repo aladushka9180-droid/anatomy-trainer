@@ -8163,10 +8163,10 @@ function minutaBookingStep(form,n) {
       newBookingMode!=='client'||!(selectedNewBookingService()?.duration_minutes>1))) return 0;
   const steps=bookingSteps.get(form)||{block:5,client:30},step=steps[newBookingMode];
   if(n===undefined || n===step) return step;
-  if(![5,10,15,30].includes(n) || providerBookingWritePromise || form.dataset.creationUncertain) return 0;
+  if(![5,10,15,30].includes(n)||providerBookingWritePromise||form.dataset.creationUncertain)return 0;
   steps[newBookingMode]=n;
   bookingSteps.set(form,steps);
-  if(!isNewBookingGridTime(newBookingPreferredTime,n)) newBookingPreferredTime='';
+  if(!isNewBookingGridTime(newBookingPreferredTime,n))newBookingPreferredTime='';
   loadNewBookingSlots();
   updateNewBookingSubmitCaption();
   return n;
@@ -11366,9 +11366,10 @@ async function loadNewBookingSlots() {
     renderNewBookingOutsideSchedulePrompt({ preferredTime });
     return;
   }
-  const serverTimes = data.map(slot => String(slot.booking_time).slice(0, 5));
+  const serverTimes=data.map(s=>String(s.booking_time).slice(0,5));
   const step=globalThis.minutaBookingStep?.($('#newBookingForm'))||(mode==='block'?5:30);
-  newBookingSlots = newBookingGridSlots(serverTimes,step).filter(time => !bookingMoveTimeIsPast(date, time) && !bookingPlacementIssue({ id:'new-booking-candidate', duration_minutes:duration },
+  newBookingSlots=newBookingGridSlots(mode==='block'?serverTimes.filter(isNewBookingFiveMinuteTime):serverTimes,step)
+    .filter(time=>!bookingMoveTimeIsPast(date,time)&&!bookingPlacementIssue({id:'new-booking-candidate',duration_minutes:duration},
     date,
     minutesFromTime(time),
     { respectAutomaticBreakReleases:true,ignoreSchedule:Boolean(dayException) }
