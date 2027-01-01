@@ -163,8 +163,8 @@
     & #newBookingDate {width:100%;margin:0;padding-inline:0}
     & .qv-day {font-size:15px;line-height:1.35;padding:0;align-content:center}
     & .qv-step :is(select:not(.pro-select-native),button.pro-select-trigger) {
-      box-sizing:border-box;width:100%;margin:0;min-height:44px;min-width:0;gap:3px;
-      padding:5px 6px;border:0;border-radius:12px;background:var(--card-soft);box-shadow:none;
+      box-sizing:border-box;width:100%;margin:0;min-height:44px;min-width:0;gap:2px;
+      padding:5px 2px;border:0;border-radius:12px;background:var(--card-soft);box-shadow:none;
       justify-content:center;color:var(--card-ink);font-size:14px;font-weight:550;line-height:1.35;
     }
     & .qv-step .pro-select-value {flex:0 1 auto;white-space:normal;overflow-wrap:anywhere}
