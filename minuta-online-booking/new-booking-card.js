@@ -42,6 +42,17 @@
   }
   installLookPicker($('#providerDisplayForm'), 'bookingLookPicker');
 
+  const visitDate = new Intl.DateTimeFormat('ru-RU', { day:'numeric', month:'short', year:'numeric', timeZone:'UTC' });
+  function visitSummary(count, iso) {
+    if (!Number.isSafeInteger(count) || count <= 0) return '';
+    const word = window.PrimeTimeClientRelationship?.visitWord(count);
+    const summary = word ? count + ' ' + word : 'Визитов: ' + count;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return summary;
+    const date = new Date(iso + 'T00:00:00Z');
+    if (!Number.isFinite(+date) || !date.toISOString().startsWith(iso)) return summary;
+    return summary + ' · Последний ' + visitDate.format(date).replace(/\s+г\.$/, '');
+  }
+
   function render(options) {
     const form = $('#newBookingForm');
     if (!form) return;
@@ -59,7 +70,7 @@
     if (!$('#newBookingSelectedClient')) {
       const selected = document.createElement('div');
       selected.id = 'newBookingSelectedClient';
-      selected.innerHTML = '<span class="new-booking-selected-avatar"></span><span class="new-booking-selected-copy"><strong></strong><small></small></span><span class="new-booking-selected-actions"><button type="button">Изменить</button><button type="button" data-open-selected-client>Карточка и история</button></span>';
+      selected.innerHTML = '<span class="new-booking-selected-avatar"></span><span class="new-booking-selected-copy"><strong></strong><small></small><span class="new-booking-visit-history"></span></span><span class="new-booking-selected-actions"><button type="button">Изменить</button><button type="button" data-open-selected-client>Карточка и история</button></span>';
       $('#newBookingClientEntry').before(selected);
       selected.querySelector('button').addEventListener('click', () => {
         delete $('#newBookingClientFields').dataset.clientLookupState;
@@ -101,6 +112,9 @@
     $('#newBookingName').placeholder = 'Имя или телефон';
     const selected = $('#newBookingSelectedClient');
     selected.hidden = !options.selected;
+    const hasCount = options.selected && Number.isSafeInteger(options.visitCount) && options.visitCount >= 0;
+    selected.toggleAttribute('data-visit-count', Boolean(hasCount));
+    text(selected.querySelector('.new-booking-visit-history'), hasCount ? visitSummary(options.visitCount, options.lastVisit) : '');
     $('#newBookingClientEntry').hidden = Boolean(options.selected);
     selected.querySelector('[data-open-selected-client]').hidden = !options.clientExists;
     if (options.selected) {
@@ -108,6 +122,9 @@
       text(selected.querySelector('.new-booking-selected-copy small'), options.phone);
       const avatar = selected.querySelector('.new-booking-selected-avatar');
       if (avatar.innerHTML !== options.avatar) avatar.innerHTML = options.avatar;
+      // The framed avatar otherwise announces the same count a second time.
+      if (hasCount) avatar.setAttribute('aria-hidden', 'true');
+      else avatar.removeAttribute('aria-hidden');
     }
     const serviceMeta = `${options.duration} мин · ${options.price}`;
     text($('#newBookingServiceMeta'), serviceMeta);
