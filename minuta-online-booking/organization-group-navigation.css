@@ -157,6 +157,10 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
     box-sizing:border-box;
     max-width:100%;
     overflow:visible;
+    @media(max-width:350px) {
+      column-gap:3px;
+      padding-inline:0;
+    }
   }
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] #organizationSectionNav[data-active-organization-group="sales"] button {
     flex:1 1 auto;
@@ -165,6 +169,7 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
     white-space:normal;
     overflow-wrap:anywhere;
     padding:6px 3px;
+    @media(max-width:350px) { padding-inline:1px; }
   }
 }
 
