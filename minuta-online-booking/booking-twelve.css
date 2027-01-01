@@ -111,7 +111,8 @@
         & #seriesSummaryText {white-space:pre-line}
         & #seriesSummaryText::first-line {font-weight:600}
         & #seriesRetry {min-height:44px}
-        & #newBookingAdvanced>.bt-button:not([hidden]) {display:inline-block;width:50%;padding-inline:3px}
+        & #newBookingAdvanced>.bt-button:not([hidden]) {display:inline-block;width:calc(50% - 4px);padding-inline:3px;vertical-align:middle}
+        & #newBookingAdvanced>.bt-series-switch:not([hidden]) {margin-inline-end:8px}
         & #newBookingAdvanced>.bt-button[hidden] {display:none}
         &[data-bt-series=notes] #newBookingRecurrence {display:none!important}
         &[data-bt-series=schedule] {

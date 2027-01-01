@@ -6,6 +6,7 @@ import {runInNewContext} from 'node:vm';
 const source=readFileSync(new URL('../quick-visit.js',import.meta.url),'utf8');
 const code=source.slice(source.indexOf('  function startStep('),source.indexOf('  function mount(form)'));
 function fixture(mode='client'){
+  const remembered=[];
   let box,select,current=true,step=30;
   const writes=[];
   const form={contains:node=>node===box&&box.isConnected};
@@ -28,8 +29,8 @@ function fixture(mode='client'){
   const mount=runInNewContext('('+code+')',ctx);
   const control=mount(form,mode,()=>current,{isConnected:true,after(node){
     assert.equal(node,box);assert.equal(box.isConnected,false);node.isConnected=true;
-  }});
-  return {box,select,ctx,control,writes,setStep:n=>{step=n},retire:()=>{current=false},
+  }},n=>remembered.push(n));
+  return {box,select,ctx,control,writes,remembered,setStep:n=>{step=n},retire:()=>{current=false},
     choose:n=>{select.value=String(n);select.change()}};
 }
 test('uses the controller value and exposes all four choices in order',()=>{
@@ -40,6 +41,7 @@ test('uses the controller value and exposes all four choices in order',()=>{
   assert.deepEqual(f.select.children[0].children.map(o=>o.value),['5','10','15','30']);
   for(const n of [30,5,5,10,15,30,7,0])f.choose(n);
   assert.deepEqual(f.writes,[5,10,15,30]);
+  assert.deepEqual(f.remembered,f.writes);
   assert.equal(f.select.value,'30');
 });
 test('native form is unchanged for block, no adapter, unsupported or unavailable values',()=>{
@@ -67,6 +69,25 @@ test('a rejected selection never sticks and a synchronous teardown cannot reinse
   const f=fixture();f.control.update();
   f.ctx.minutaBookingStep=(_,n)=>n===undefined?30:0;
   f.choose(5);assert.equal(f.select.value,'30');
+  assert.deepEqual(f.remembered,[]);
   f.ctx.minutaBookingStep=(_,n)=>{if(n)f.control.dispose();return 10};
   f.choose(15);assert.equal(f.box.isConnected,false);
+});
+test('a different interval keeps the visible period and closest page without choosing a time',()=>{
+  const start=source.indexOf('  function keepPeriod(');
+  const keep=runInNewContext('('+source.slice(start,source.indexOf('  function startStep('))+')',{
+    size:6,period:t=>t<'13:00'?0:t<'16:00'?1:2
+  });
+  const list=times=>times.map(newBookingTime=>Object.freeze({dataset:{newBookingTime}}));
+  const data={groups:[list(['10:00']),[],list(['16:00','16:10','16:20','16:30','16:40','16:50','17:00','17:10'])],index:0,page:0};
+  keep(data,'16:05');
+  assert.deepEqual([data.index,data.page],[2,0]);
+  keep(data,'17:00');
+  assert.deepEqual([data.index,data.page],[2,1]);
+  keep(data,'18:15');
+  assert.deepEqual([data.index,data.page],[2,1]);
+  data.index=0;data.page=0;
+  keep(data,'13:00');
+  assert.deepEqual([data.index,data.page],[0,0]);
+  assert.equal(data.groups.flat().length,9);
 });

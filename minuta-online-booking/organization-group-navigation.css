@@ -151,21 +151,20 @@ html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [d
     top:6px;
   }
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] #organizationSectionNav[data-active-organization-group="sales"] {
-    flex-wrap:nowrap;
-    gap:20px;
+    flex-wrap:wrap;
+    gap:2px 6px;
     padding:var(--sales-tab-top,13px) 4px 4px;
     box-sizing:border-box;
     max-width:100%;
-    overflow-x:auto;
-    overflow-y:hidden;
-    overscroll-behavior-x:contain;
-    scrollbar-width:none;
+    overflow:visible;
   }
-  html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] #organizationSectionNav[data-active-organization-group="sales"]::-webkit-scrollbar { display:none; }
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard [data-provider-panel="organization"] #organizationWorkspace[data-organization-groups-ready] #organizationSectionNav[data-active-organization-group="sales"] button {
-    flex:0 0 auto;
-    max-width:none;
-    white-space:nowrap;
+    flex:1 1 auto;
+    max-width:100%;
+    text-align:center;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    padding:6px 3px;
   }
 }
 

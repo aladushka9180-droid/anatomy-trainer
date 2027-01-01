@@ -178,7 +178,7 @@ try {
         JSON.stringify({width,scale,metrics}));
     }
   } finally {await compact.page.close();}
-  for(const width of[390,760,1440])for(const theme of['pink-porcelain','midnight','sage']){
+  for(const width of[320,360,390,760,1440])for(const theme of['pink-porcelain','midnight','sage']){
     const f=await fixture({width,theme,longPanels:true});try{
       for(const[group,sections]of Object.entries(grouping))for(const section of sections){
         await choose(f.page,group,section);
@@ -187,12 +187,21 @@ try {
             const nav=document.querySelector('#organizationSectionNav'),bounds=nav.getBoundingClientRect();
             const buttons=[...nav.querySelectorAll('button')].filter(button=>button.checkVisibility());
             const active=nav.querySelector('.active').getBoundingClientRect();
-            return {overflowX:getComputedStyle(nav).overflowX,wrap:getComputedStyle(nav).flexWrap,
-              rows:new Set(buttons.map(button=>Math.round(button.getBoundingClientRect().top))).size,
+            return {overflow:nav.scrollWidth-nav.clientWidth,wrap:getComputedStyle(nav).flexWrap,
+              allFit:buttons.every(button=>{
+                const r=button.getBoundingClientRect();
+                return r.left>=bounds.left-1&&r.right<=bounds.right+1&&r.height>=44&&
+                  button.scrollWidth<=button.clientWidth+1&&button.scrollHeight<=button.clientHeight+1;
+              }),
               pageOverflow:document.documentElement.scrollWidth>innerWidth+2,activeVisible:active.left>=bounds.left-1&&active.right<=bounds.right+1};
           });
-          assert.equal(strip.pageOverflow,false,'Scrollable sales tabs cannot overflow the page');
-          if(width<=760){assert.equal(strip.wrap,'nowrap');assert.equal(strip.overflowX,'auto');assert.equal(strip.rows,1);assert.equal(strip.activeVisible,true,'Selected sales tab is revealed');}
+          assert.equal(strip.pageOverflow,false,'Sales tabs cannot overflow the page');
+          if(width<=760){
+            assert.equal(strip.wrap,'wrap');
+            assert.ok(strip.overflow<=1,'No horizontal scrolling inside the sales group');
+            assert.equal(strip.allFit,true,'Every permitted sales tab fits with its full label');
+            assert.equal(strip.activeVisible,true,'Selected sales tab is revealed');
+          }
         }
         if(output&&theme==='pink-porcelain'&&[390,1440].includes(width)&&['inventoryPanel','retentionPanel','paymentProviderPanel'].includes(section)){
           await f.page.screenshot({path:resolve(output,`organization-groups-after-click-${section}-${width}.png`),animations:'disabled'});

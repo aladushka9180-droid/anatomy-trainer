@@ -58,7 +58,15 @@
     b.addEventListener('click',fn);
     return b;
   }
-  function startStep(form,mode,current,field) {
+  function keepPeriod(data,anchor) {
+    if(!anchor)return;
+    const index=period(anchor),list=data.groups[index];
+    if(!list.length)return;
+    const offset=list.findIndex(button=>button.dataset.newBookingTime>=anchor);
+    data.index=index;
+    data.page=Math.floor((offset<0?list.length-1:offset)/size);
+  }
+  function startStep(form,mode,current,field,remember=()=>{}) {
     const allowed=[5,10,15,30];
     const box=make('div','qv-step');
     const select=make('select','qv-step-choice');
@@ -96,7 +104,7 @@
       const n=Number(select.value);
       const old=read();
       if(old&&box.isConnected&&form.contains(box)&&allowed.includes(n)&&n!==old){
-        globalThis.minutaBookingStep(form,n);
+        if(globalThis.minutaBookingStep(form,n)===n)remember(n);
       }
       // Only the active controller can confirm or reject a new step.
       update();
@@ -125,8 +133,13 @@
       sameSession() && form===sheet.querySelector('#newBookingForm') &&
       mobile.matches && ordinary(form);
     const mode=newBookingMode;
-    const spacing=startStep(form,mode,current,field);
-    let view,focusTime;
+    let view,focusTime,pending;
+    const spacing=startStep(form,mode,current,field,n=>{
+      // The controller can replace the slot list synchronously. Read the
+      // previous visible page, without writing any preferred or selected time.
+      const time=view?.anchor()||pending?.time;
+      pending=time?{time,day:date.value,step:n,service:find('Service')?.value,location:find('Location')?.value}:null;
+    });
     function watchKey(e){
       if(e.detail===0 && e.target.matches('button[data-new-booking-time]')) {
         focusTime=e.target.dataset.newBookingTime;
@@ -218,10 +231,18 @@
         paint();
         holder.dataset.qvPicker='1';
       } catch(error){remove();throw error}
-      return {root,remove,buttons:groups.flat(),chosen:newBookingTime,slots:newBookingSlots,times:newBookingSlots.join()};
+      const anchor=()=>groups[index][page*size]?.dataset.newBookingTime;
+      return {root,remove,anchor,buttons:groups.flat(),chosen:newBookingTime,slots:newBookingSlots,times:newBookingSlots.join()};
     }
     function update(){
       const compact=spacing.update();
+      if(pending&&(!compact||pending.day!==date.value||globalThis.minutaBookingStep(form)!==pending.step||
+          pending.service!==find('Service')?.value||pending.location!==find('Location')?.value))pending=null;
+      // The native layout restores Advanced to the service section on resize.
+      if(mode==='client'&&section.nextElementSibling!==extra&&extra.isConnected&&section.isConnected){
+        if(section.parentElement.moveBefore)section.parentElement.moveBefore(extra,section.nextSibling);
+        else if(!extra.contains(document.activeElement))section.after(extra);
+      }
       const value=date.valueAsDate;
       const formatted=value?value.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:compact?'short':'long',year:'numeric',timeZone:'UTC'}).replace(/ г\.$/,''):'';
       if(day.textContent!==formatted)day.textContent=formatted;
@@ -236,7 +257,11 @@
       }
       if(ok&&!view){
         const data=inventory([...holder.querySelectorAll('.booking-time-slots button[data-new-booking-time]')],newBookingSlots,newBookingTime);
-        if(data)view=build(data);
+        if(data){
+          if(!newBookingTime)keepPeriod(data,pending?.time);
+          pending=null;
+          view=build(data);
+        }
       }
       const total=view&&!submit.disabled&&submit.textContent.trim()==='Создать запись' &&
         caption(find('ServiceMeta')?.textContent||'',newBookingTime,

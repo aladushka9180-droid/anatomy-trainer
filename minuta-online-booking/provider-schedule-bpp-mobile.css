@@ -1,6 +1,22 @@
 /* Only the personal B++ mobile day; keep the provider's selected palette and time scale. */
 :root {--md-sheet-ready:1}
 @media(max-width:760px) {
+  /* The selected sections can be in any order. Share spare width after
+     accounting for each label, rather than clipping the longest fifth. */
+  html body.provider-body[data-provider-theme][data-provider-layout]:not([data-porcelain-editor-open]) #dashboard .provider-mobile-nav:not([hidden]):has(>button[data-provider-view="organization"]) {
+    display:flex!important;
+    column-gap:1px;
+    & >button {
+      flex:1 1 auto;
+      width:auto!important;
+      min-width:44px!important;
+      padding-inline:1px!important;
+    }
+    & >button>span:not(.ui-icon,.mobile-nav-badge) {
+      display:block;min-width:0;max-width:100%;
+      white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;
+    }
+  }
   body.provider-body[data-provider-resolved-color-mode="dark"] #dashboard.md-active {--md-green:#a4e9bb!important}
   html body.provider-body[data-provider-theme][data-provider-layout] #dashboard.md-active[data-active-view="bookings"][data-schedule-look="soft"] {
     --md-green:color-mix(in srgb,#29764d 68%,var(--theme-ink));
