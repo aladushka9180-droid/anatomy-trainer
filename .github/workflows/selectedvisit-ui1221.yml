@@ -1,0 +1,73 @@
+name: Selected appointment client and worker update
+on:
+  push:
+    branches: ['codex/selectedvisit-ui1221-qa-fit-a']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PIN: 'c1ad9a982ded48bee3d00f249728e41d97a645b8'
+      TREE: '1be81f890194f7fdc9ee2bac57bbb0377905a1d5'
+      MODE: 'local'
+      MINUTA_BASELINE_REF: 'b80ddb39e194698b274726af2bf55acb04e0ed21'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Pin product and QA inputs
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only "$PIN" HEAD | grep -vE '^\.github/(selectedvisit/|workflows/selectedvisit-ui1221\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          cp -r .github/selectedvisit "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --verify "$MINUTA_BASELINE_REF^{commit}")" = "$MINUTA_BASELINE_REF"
+          if [ "$MODE" = public ]; then
+            git fetch --no-tags 'https://github.com/aladushka9180-droid/anatomy-trainer.git' main:refs/remotes/origin/main
+            test "$(git rev-parse origin/main)" = "$PIN"
+          fi
+          node minuta-online-booking/client-url-redirect-test.mjs
+          dest="$RUNNER_TEMP/qa/publish-c1ad9a982"
+          mkdir "$dest"
+          cp "$RUNNER_TEMP/qa/published.py" "$dest/"
+          python "$dest/published.py" "$PIN" "$TREE" --prepare
+          if [ "$MODE" = public ]; then
+            python "$dest/published.py" "$PIN" "$TREE"
+          fi
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --check
+      - name: Install Chromium in the temporary runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Check selection, history, change and expanded time picker
+        run: |
+          export QA="$RUNNER_TEMP/qa/local-c1ad9a982-workspace" NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          mkdir "$QA"
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --run
+      - name: Service worker update and offline checks
+        if: success() && true
+        run: |
+          test -f "$MINUTA_PLAYWRIGHT_MODULE"
+          node "$RUNNER_TEMP/qa/pwa.mjs" "$PWD" "$PIN" "$RUNNER_TEMP/qa/publish-c1ad9a982" "$MODE"
+      - name: Save synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: selectedvisit-c1ad9a982-local
+          retention-days: 2
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/qa/local-c1ad9a982-*/*.png
+            ${{ runner.temp }}/qa/local-c1ad9a982-*/result.json
+            ${{ runner.temp }}/qa/publish-c1ad9a982/*PUBLIC.json
