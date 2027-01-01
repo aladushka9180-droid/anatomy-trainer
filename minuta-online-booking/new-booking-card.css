@@ -92,7 +92,7 @@ body.provider-body:is([data-provider-theme="noir-rose"],[data-provider-theme="mi
   body.provider-body[data-provider-theme] #bookingSheet.new-booking-card.compact-selected-booking:is(:not([data-bt-lift]),:has(#newBookingDate:focus)):has(#newBookingForm[data-bt=client][data-quick-visit]:not([data-bt-series],[data-bt-lookup])):has(#newBookingSelectedClient:not([hidden])) {
     /* Keep Done under the pointer when the native date field loses focus. */
     align-items:end;
-    & .booking-sheet-panel {height:auto;max-height:min(98dvh,var(--bt-height,98dvh))}
+    & .booking-sheet-panel {height:auto;max-height:min(98dvh,var(--bt-height,98dvh));margin-bottom:0}
     & .booking-sheet-submit-bar {padding-bottom:max(10px,env(safe-area-inset-bottom))}
   }
   body.provider-body[data-provider-theme="pink-porcelain"] #bookingSheet.new-booking-card.compact-selected-booking #newBookingForm[data-bt=client][data-quick-visit]:not([data-bt-series],[data-bt-lookup]) {
