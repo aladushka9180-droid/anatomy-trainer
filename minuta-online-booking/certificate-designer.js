@@ -110,7 +110,7 @@
             <button type="button" data-phone-editor hidden>${icon('M15 5l4 4M4 20l4-1L21 6a2 2 0 0 0 0-2l-1-1a2 2 0 0 0-2 0L5 16Z')}Редактировать</button>
             <button type="button" data-layout-edit aria-expanded="false">Редактировать</button>
             <button type="button" data-pick>Макет</button>
-            <button type="button" data-guide-start hidden>Разметить поля</button>
+            <button type="button" data-guide-start hidden>Разметка</button>
             <button type="button" data-guide-back aria-label="На шаг назад" hidden>←</button>
             <strong data-guide-step aria-live="polite" hidden></strong>
             <button type="button" data-guide-exit aria-label="Отменить расстановку" hidden>×</button>

@@ -119,7 +119,9 @@ function followField({panel, shadow, view, hits, tabs, signal, selection, fieldI
     const top = Math.max(start,nav?.getBoundingClientRect().bottom || 0,
       page.closest('.certificate-designer')?.querySelector('.certificate-tabs')?.getBoundingClientRect().bottom || 0) + 5;
     const end = start + (viewport?.height || innerHeight);
-    const bottom = Math.min(end,footer?.getBoundingClientRect().top || end)-5;
+    const actions=page.querySelector('.certificate-actions')?.getBoundingClientRect();
+    const limit=actions && actions.top>top && actions.top<end ? actions.top : end;
+    const bottom = Math.min(limit,footer?.getBoundingClientRect().top || end)-5;
     const focus = document.activeElement;
     const typing = page.contains(focus) && focus.matches('[data-custom-text],[data-number],[data-date],[data-sessions]');
     const index = typing ? (focus.matches('[data-number]') ? 2 : focus.matches('[data-date]') ? 1 : 0) : selection();

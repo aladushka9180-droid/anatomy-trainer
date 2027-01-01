@@ -421,8 +421,8 @@ body.provider-body[data-provider-theme="pink-porcelain"] #dashboard #certificate
 
 
 /* Collapse only the organization navigation, with a way back in the panel. */
-#organizationWorkspace:has(> #certificateDesignerPanel:not([hidden]):not([data-show-navigation])) .organization-group-navigation,
-[data-provider-panel="organization"]:has(#certificateDesignerPanel:not([hidden]):not([data-show-navigation])) > .view-title {display:none!important}
+#organizationWorkspace:has(> #certificateDesignerPanel.certificate-designer:not([hidden]):not([inert]):not([data-show-navigation])) .organization-group-navigation,
+[data-provider-panel="organization"]:has(#certificateDesignerPanel.certificate-designer:not([hidden]):not([inert]):not([data-show-navigation])) > .view-title {display:none!important}
 #certificateDesignerPanel [data-workspace-nav] {border:0;font-size:20px;min-width:40px;padding:0}
 #certificateDesignerPanel .certificate-heading h3 {margin-right:auto}
 #certificateDesignerPanel [data-design]:has([data-compact]) {height:0;min-height:0;margin:0;padding:0}
@@ -453,4 +453,9 @@ body.provider-body[data-provider-theme="pink-porcelain"] #dashboard #certificate
 #certificateDesignerPanel [data-status]+.pro-select-trigger {display:none!important}
 @container cert (max-width:480px){
   #certificateDesignerPanel .cert-period button {font-size:clamp(12px,3.8cqw,14px);padding-inline:4px}
+}
+@media(max-width:600px){
+  #certificateDesignerPanel .certificate-preview figcaption :is([data-guide-start],[data-pick],[data-phone-editor]) {padding-inline:6px;min-height:42px;font-size:clamp(12px,3.8cqw,14px)}
+  #certificateDesignerPanel .certificate-preview figcaption [data-guide-start] {margin:0}
+  #certificateDesignerPanel .certificate-preview figcaption [data-zoom] {padding:0;min-width:32px}
 }
