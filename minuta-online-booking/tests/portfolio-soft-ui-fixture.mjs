@@ -12,7 +12,7 @@ export const portfolioFixtureCssLayers=[...html.replace(/<template\b[^>]*>[\s\S]
  if(!href||/^(?:[a-z]+:|\/\/|\/)/i.test(href)||href.includes('..'))throw Error('Fixture CSS must be local');
  return {href,media};
 });
-const section = html.match(/<section class="provider-view" data-provider-panel="portfolio" hidden>[\s\S]*?\n        <\/section>/)?.[0].replace('data-provider-panel="portfolio" hidden', 'data-provider-panel="portfolio"').replaceAll('ui-icons.svg#', '#');
+const section = html.match(/<section class="provider-view" data-provider-panel="portfolio" hidden>[\s\S]*?<\/section>(?=\s*<section\b[^>]*\bdata-provider-panel=)/)?.[0].replace('data-provider-panel="portfolio" hidden', 'data-provider-panel="portfolio"').replaceAll('ui-icons.svg#', '#');
 const actions = html.match(/<dialog[^>]+id="portfolioActionDialog"[\s\S]*?<\/dialog>/)?.[0].replaceAll('ui-icons.svg#', '#');
 const sidebar = html.match(/<aside class="provider-sidebar">[\s\S]*?<\/aside>/)?.[0].replaceAll('ui-icons.svg#', '#').replaceAll('ui-icons.svg?v=1023#', '#').replace('class="active" type="button" data-provider-view="bookings"','type="button" data-provider-view="bookings"').replace('type="button" data-provider-view="portfolio"','class="active" type="button" data-provider-view="portfolio"');
 if (!section || !actions || !sidebar) throw Error('Actual portfolio markup missing');
