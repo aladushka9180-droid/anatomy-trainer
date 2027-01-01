@@ -173,6 +173,8 @@
       form.toggleAttribute('data-bt-extra',plain&&advanced.open&&(count===1||showNotes));
       const label=results.dataset.recent?'Недавние клиенты':show?'Найденные клиенты':'Клиент';
       if(title.textContent!==label)title.textContent=label;
+      const selectedBadge=get('SelectedClient')?.querySelector('.client-framed-count');
+      if(selectedBadge)selectedBadge.toggleAttribute('data-bt-zero',selectedBadge.textContent.trim()==='0');
       if(last!==results.firstElementChild){
         last=results.firstElementChild;results.scrollTop=0;
         clearScroll();
@@ -247,6 +249,9 @@
       current.refresh();
     }
   }
+  function servicePageSize(height){
+    return height<300?1:height<500?2:height<600?4:5;
+  }
   function services(){
     const dialog=by('newBookingServiceDialog'),list=by('newBookingServiceList'),search=by('newBookingServiceSearch');
     if(!dialog||!list||!search)return;
@@ -257,13 +262,27 @@
     const back=control('Назад',()=>{page--;draw()});
     const next=control('Далее',()=>{page++;draw()});
     nav.append(back,label,next);list.after(nav);
+    function position(){
+      if(!current||!enabled()||!dialog.open||!viewport||viewport.scale!==1){
+        dialog.removeAttribute('data-bt-picker');
+        return;
+      }
+      dialog.dataset.btPicker=String(viewport.height<500);
+      dialog.style.setProperty('--picker-height',viewport.height+'px');
+      dialog.style.setProperty('--picker-top',viewport.offsetTop+'px');
+    }
     function draw(reset=false){
+      position();
       const rows=[...list.querySelectorAll('[data-pick-new-booking-service]')];
       for(const row of rows)row.removeAttribute('data-bt-away');
       nav.hidden=true;
       if(!dialog.open||!enabled()||!current)return;
       const visible=rows.filter(row=>!row.hidden);
-      const size=(viewport?.height||innerHeight)<500?2:5;
+      // Re-page around the first result on screen when the keyboard closes.
+      const height=viewport?.height||innerHeight;
+      const size=servicePageSize(height);
+      if(!reset&&nav.dataset.size)page=Math.floor(page*Number(nav.dataset.size)/size);
+      nav.dataset.size=String(size);
       if(reset)page=Math.floor(Math.max(0,visible.findIndex(row=>row.getAttribute('aria-checked')==='true'))/size);
       const pages=Math.ceil(visible.length/size);
       page=Math.max(0,Math.min(page,pages-1));
@@ -278,6 +297,7 @@
     search.addEventListener('input',()=>queueMicrotask(()=>{page=0;draw()}));
     mobile.addEventListener('change',()=>draw(true));
     viewport?.addEventListener('resize',()=>{if(dialog.open)draw()});
+    viewport?.addEventListener('scroll',()=>{if(dialog.open)position()});
   }
   services();
   new MutationObserver(sync).observe(sheet,{childList:true,subtree:true,attributes:true,

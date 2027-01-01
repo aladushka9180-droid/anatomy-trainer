@@ -40,7 +40,8 @@
   new MutationObserver(mount).observe(host,{childList:true});
   mount();
   let panel;
-  function dispose(){panel?.remove();panel=null}
+  let releaseViewport;
+  function dispose(){releaseViewport?.();releaseViewport=null;panel?.remove();panel=null}
   window.addEventListener('minuta:provider-session-reset',dispose);
   function start(form){
     if(panel?.isConnected||!requireBookingWrites())return;
@@ -98,7 +99,26 @@
       if(!compact)return;
       editing=row;display();row.name.focus();
     }
+    const viewport=window.visualViewport;
+    function positionGuest(){
+      const lift=compact&&editing&&viewport&&viewport.scale===1&&viewport.height<innerHeight-90;
+      dialog.toggleAttribute('data-guest-lift',Boolean(lift));
+      if(lift){
+        dialog.style.setProperty('--guest-top',viewport.offsetTop+'px');
+        dialog.style.setProperty('--guest-height',viewport.height+'px');
+      }
+    }
+    if(compact&&viewport){
+      viewport.addEventListener('resize',positionGuest);
+      viewport.addEventListener('scroll',positionGuest);
+      releaseViewport=()=>{
+        viewport.removeEventListener('resize',positionGuest);
+        viewport.removeEventListener('scroll',positionGuest);
+      };
+    }
     function display(){
+      dialog.toggleAttribute('data-guest-edit',Boolean(compact&&editing));
+      positionGuest();
       const size=perPage(),pages=Math.ceil(guests.length/size);
       if(editing)page=Math.floor(guests.indexOf(editing)/size);
       shared.hidden=!!editing||!sameService();
@@ -143,6 +163,7 @@
       for(const s of offers)service.add(new Option(s.name+' · '+s.duration_minutes+' мин · '+money(s.price_rub),s.id));
       service.value=id;
       const summary=button(rows,'',()=>edit(row));
+      summary.setAttribute('aria-description','Изменить имя, время или услугу');
       summary.classList.add('bt-guest');
       const remove=button(group,'Убрать',()=>{guests.splice(guests.indexOf(row),1);editing=null;group.remove();summary.remove();recalc();more.focus()});
       for(const [input,label] of [[person,'Имя гостя'],[service,'Услуга'],[time,'Время']]){

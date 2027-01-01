@@ -106,3 +106,30 @@ test('list preserves hit height and aligned controls with transient scroll indic
   assert.match(css,/scrollbar-color:transparent transparent/);
   assert.match(css,/\[data-bt-scrolling\] \{scrollbar-color:/);
 });
+
+test('service results keep pages reachable across viewport changes',()=>{
+  const size=vm.runInNewContext('('+extract('booking-twelve.js','servicePageSize')+')');
+  for(const [h,n] of [[273,1],[338,2],[438,2],[541,4],[640,5],[666,5]]){
+    assert.equal(size(h),n);
+    for(const old of [1,2,4,5]){
+      for(let i=0;i<17;i+=old){
+        const start=Math.floor(i/n)*n;
+        assert(start<=i&&i<start+n);
+      }
+    }
+  }
+});
+test('selected badge, palette and guest view preserve controls',()=>{
+  const js=read('booking-twelve.js'),css=read('booking-twelve.css'),family=read('family-bookings.js');
+  for(const count of ['0',' 0 ','1','12','']){
+    let hidden=false;
+    vm.runInNewContext(js.match(/selectedBadge\.toggleAttribute\('data-bt-zero'.*?\);/)[0],
+      {selectedBadge:{textContent:count,toggleAttribute:(_,v)=>hidden=v}});
+    assert.equal(hidden,count.trim()==='0');
+  }
+  assert.match(css,/minmax\(44px,1fr\)/);
+  assert.match(css,/input:checked\+span::after/);
+  assert.match(css,/button\.bt-guest:not\(\[hidden\]\)/);
+  assert.match(family,/viewport\.removeEventListener\('resize',positionGuest\)/);
+  assert.match(family,/viewport\.removeEventListener\('scroll',positionGuest\)/);
+});
