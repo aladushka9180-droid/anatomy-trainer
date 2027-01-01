@@ -8,6 +8,30 @@
       top:var(--bt-top);bottom:auto;height:var(--bt-height);align-items:flex-start;
       & .booking-sheet-panel {height:100%;max-height:100%;overflow-y:auto;scroll-padding-block:6px}
     }
+    &[data-bt-lift].new-booking-card:has(#newBookingForm[data-bt-lookup][data-bt-field]) {
+      & .booking-sheet-panel {padding:8px 14px 0}
+      /* The dialog still takes its name from this heading. */
+      & #bookingSheetTitle {
+        position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;
+        clip-path:inset(50%);overflow:hidden;white-space:nowrap;
+      }
+      & .booking-sheet-close {top:8px;right:14px;width:44px;height:44px;z-index:2}
+      & #newBookingForm[data-bt-field] {
+        & .bt-bar {padding-right:48px;gap:2px}
+        & #newBookingClientEntry {padding:0;gap:0}
+        & #newBookingClientEntry>label:has(#newBookingPhone) {min-height:44px;gap:0}
+        & :is(#newBookingName,#newBookingPhone) {
+          box-sizing:border-box;height:44px;min-height:44px;padding:6px 12px;
+          background:var(--card-soft)!important;border:1px solid var(--card-line)!important;
+          border-radius:12px!important;font-size:16px;
+          &:focus {border-color:var(--card-accent)!important;outline:2px solid var(--card-accent)!important;outline-offset:-2px}
+        }
+        & #newBookingName {padding-left:42px}
+        & #newBookingClientSuggestions:not([hidden]) {
+          max-height:max(64px,calc(var(--bt-height,98dvh) - 124px - env(safe-area-inset-bottom)));
+        }
+      }
+    }
     & #newBookingForm[data-bt] {
       & .bt-bar {display:none}
       & .bt-button {
