@@ -31,6 +31,32 @@
       }
       & #newBookingContactPicker {min-height:44px;min-width:44px}
       & #newBookingAdvanced>summary {min-height:44px}
+      &[data-bt-series] {
+        & #newBookingAdvanced>summary {padding-block:4px}
+        & #newBookingAdvanced>summary::after {top:5px}
+        & .new-booking-advanced-content {padding-block:6px}
+        & .booking-sheet-submit-bar {margin-top:0;padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom))}
+        & #seriesSummary {gap:3px;padding:6px 0}
+        & #seriesRetry {min-height:44px}
+        & #newBookingAdvanced>.bt-button:not([hidden]) {display:inline-block;width:50%;padding-inline:3px}
+        & #newBookingAdvanced>.bt-button[hidden] {display:none}
+        &[data-bt-series=notes] #newBookingRecurrence {display:none!important}
+        &[data-bt-series=schedule] {
+          & #newBookingModeToggle, & .new-booking-section>:not(#newBookingAdvanced,#seriesSummary),
+          & .new-booking-advanced-content>:not(#newBookingRecurrence) {display:none!important}
+          & #newBookingRecurrence {gap:4px}
+          & .series-interval-choices {gap:4px;margin-top:4px}
+          & [data-series-interval], & #seriesOtherInterval {padding:4px 8px}
+          & .series-stepper {margin-top:4px}
+        }
+        &[data-bt-series=overview]:has(#seriesShowDates:enabled) {
+          & #newBookingDateTimeEditor {display:none!important}
+          & #newBookingModeToggle {margin-bottom:3px}
+          & #newBookingClientEntry {padding-bottom:2px}
+          & .new-booking-service-label {padding-top:4px}
+          & #newBookingServiceOpen {padding-block:3px}
+        }
+      }
       &[data-bt-extra] {
         & .new-booking-layout:not(:has(#newBookingAdvanced)), & #newBookingModeToggle,
         & .new-booking-section:not(:has(#newBookingAdvanced)),

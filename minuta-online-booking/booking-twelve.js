@@ -82,7 +82,15 @@
     const finish=control('Готово',()=>{
       advanced.open=false;advanced.querySelector('summary').focus({preventScroll:true});
     });
-    advanced.append(finish);
+    let showNotes=false;
+    const seriesSwitch=control('Заметка и цвет',()=>{
+      showNotes=!showNotes;
+      refresh();
+      seriesSwitch.focus({preventScroll:true});
+    });
+    seriesSwitch.classList.add('bt-series-switch');
+    seriesSwitch.hidden=true;
+    advanced.append(seriesSwitch,finish);
     const presets=document.createElement('div');
     presets.className='bt-reasons';
     for(const text of ['Обед','Личное','Перерыв'])presets.append(control(text,()=>{
@@ -113,8 +121,20 @@
         form.dataset.btField=selected===phone?'phone':'name';
         switches.forEach(button=>button.setAttribute('aria-pressed',String(button.getAttribute('aria-controls')===selected.id)));
       }else delete form.dataset.btField;
-      form.toggleAttribute('data-bt-extra',advanced.open&&!advanced.hidden&&get('Occurrences')?.value==='1'&&
-        get('Error')?.hidden&&!form.querySelector('#newBookingDurationField:not([hidden]),#newBookingFlexibleEndField:not([hidden])'));
+      const plain=!advanced.hidden&&get('Error')?.hidden&&
+        !form.querySelector('#newBookingDurationField:not([hidden]),#newBookingFlexibleEndField:not([hidden])');
+      const count=Number(get('Occurrences')?.value);
+      const series=plain&&count>1&&newBookingMode==='client'&&form.dataset.bookingLook==='soft'&&
+        get('Recurrence')?.hidden===false&&form.querySelector('#seriesSummary:not([hidden])')&&form.querySelector('#seriesCountInput');
+      if(!series||!advanced.open)showNotes=false;
+      const phase=series?(advanced.open?(showNotes?'notes':'schedule'):'overview'):'';
+      if(phase)form.dataset.btSeries=phase;
+      else delete form.dataset.btSeries;
+      const hideSwitch=!series||!advanced.open;
+      if(seriesSwitch.hidden!==hideSwitch)seriesSwitch.hidden=hideSwitch;
+      const caption=showNotes?'Интервал и даты':'Заметка и цвет';
+      if(seriesSwitch.textContent!==caption)seriesSwitch.textContent=caption;
+      form.toggleAttribute('data-bt-extra',plain&&advanced.open&&(count===1||showNotes));
       const label=results.dataset.recent?'Недавние клиенты':show?'Найденные клиенты':'Клиент';
       if(title.textContent!==label)title.textContent=label;
       if(last!==results.firstElementChild){
@@ -163,8 +183,8 @@
       form.removeAttribute('data-bt-lookup');
     },{...opts,capture:true});
     return {form,refresh,dispose(){
-      events.abort();bar.remove();finish.remove();presets.remove();end.remove();
-      for(const key of ['btLookup','btField','btExtra','bt'])delete form.dataset[key];
+      events.abort();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();end.remove();
+      for(const key of ['btLookup','btField','btExtra','btSeries','bt'])delete form.dataset[key];
     }};
   }
   function sync(){
