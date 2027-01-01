@@ -32,7 +32,7 @@ function declaration(name) {
 const construction = between('const paymentController = ', 'paymentController.bind();', true);
 const history = providerSource.includes('const openHistoryViews =') ? between('const openHistoryViews =','function openBookingSheet(id)') : '';
 const loginHints = between('const providerRecentKey =', 'async function logout()');
-const sessionFunction = history + loginHints + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
+const sessionFunction = declaration('dismissOfflineBookingCompletion') + '\n' + history + loginHints + between('async function handleSession(session) {', 'async function providerAccessAllowed(');
 const orgBlock = between('onActiveOrganizationChange: organization => {', '\n  }\n});\norganizationController.bind();');
 const orgCallback = `${orgBlock.slice('onActiveOrganizationChange: '.length)}\n  }`;
 const lifecycleDeclarations = ['bookingSeriesCancellationRevision', 'bookingEditorRevision', 'bookingMetadataRevision', 'portfolioEditorRevision', 'clientBenefitLifecycleController', 'clientProfileDetailsState', 'clientBlockRoleAllowed'].map(name => {
@@ -351,7 +351,10 @@ const transitions = {
   },
   'account A -> account B with replaced maps -> reopen B': async h => {
     const oldOutcomes = h.ctx.bookingOutcomes, oldBookings = h.ctx.allBookings;
+    h.ctx.offlineBookingCompletion={client:'Account A'};
     await h.session(actorB); await h.switchOrg(orgB);
+    assert.equal(h.ctx.offlineBookingCompletion,null);
+    assert.ok(h.deviceClears.some(([user,options]) => user===actorA && options?.preserveOfflineBookings===true));
     assert.notEqual(h.ctx.bookingOutcomes, oldOutcomes); assert.notEqual(h.ctx.allBookings, oldBookings);
     assert.equal(h.ctx.bookingOutcomes.get('current').actor, actorB);
     assert.ok(h.deviceClears.some(([user]) => user === actorA));
