@@ -7,6 +7,33 @@
   const mobile=matchMedia('(max-width:760px)');
   const viewport=window.visualViewport;
   const enabled=()=>mobile.matches&&getComputedStyle(sheet).getPropertyValue('--bt-ready').trim()==='1';
+  // Only compare rendered text. Masked digits never enter the match.
+  function matchRange(text,query,number){
+    const q=query.trim();
+    if(!q)return null;
+    if(!number){
+      const at=text.toLowerCase().indexOf(q.toLowerCase());
+      return at<0?null:[at,at+q.length];
+    }
+    if(!/^[+()\d\s-]+$/.test(q))return null;
+    const digits=q.replace(/\D/g,'');
+    if(!digits)return null;
+    const positions=[];
+    for(let i=0;i<text.length;i++)if(/[0-9]/.test(text[i]))positions.push(i);
+    const at=positions.map(i=>text[i]).join('').indexOf(digits);
+    return at<0?null:[positions[at],positions[at+digits.length-1]+1];
+  }
+  function highlight(results,query){
+    for(const label of results.querySelectorAll('button[data-new-booking-client] > span > :is(strong,small)')){
+      if(label.childElementCount)continue;
+      const text=label.textContent;
+      const range=matchRange(text,query,label.tagName==='SMALL');
+      if(!range)continue;
+      const [from,to]=range,mark=document.createElement('mark');
+      mark.textContent=text.slice(from,to);
+      label.replaceChildren(text.slice(0,from),mark,text.slice(to));
+    }
+  }
   function phoneText(raw,paste){
     const digits=raw.replace(/\D/g,'');
     if(!/^\s*\+?[\d\s()-]+$/.test(raw)||digits.length>11||raw.trim().startsWith('+')&&!digits.startsWith('7'))return raw;
@@ -106,7 +133,16 @@
     const end=document.createElement('output');
     end.className='bt-end';
     get('BlockDurationField')?.append(end);
-    let last;
+    let last,scrollTimer;
+    const clearScroll=()=>{
+      clearTimeout(scrollTimer);
+      delete results.dataset.btScrolling;
+    };
+    results.addEventListener('scroll',()=>{
+      clearTimeout(scrollTimer);
+      results.dataset.btScrolling='1';
+      scrollTimer=setTimeout(clearScroll,650);
+    },{...opts,passive:true});
     function refresh(){
       const active=document.activeElement;
       const typing=active===name||active===phone;
@@ -139,6 +175,8 @@
       if(title.textContent!==label)title.textContent=label;
       if(last!==results.firstElementChild){
         last=results.firstElementChild;results.scrollTop=0;
+        clearScroll();
+        if(show&&!results.dataset.recent)highlight(results,selected.value);
         for(const badge of results.querySelectorAll('.client-framed-count'))
           badge.toggleAttribute('data-bt-zero',badge.textContent.trim()==='0');
       }
@@ -183,7 +221,7 @@
       form.removeAttribute('data-bt-lookup');
     },{...opts,capture:true});
     return {form,refresh,dispose(){
-      events.abort();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();end.remove();
+      events.abort();clearScroll();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();end.remove();
       for(const key of ['btLookup','btField','btExtra','btSeries','bt'])delete form.dataset[key];
     }};
   }

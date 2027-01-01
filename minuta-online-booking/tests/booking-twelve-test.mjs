@@ -73,3 +73,36 @@ test('only explicit selected-client time editor stays expanded, edit resets it',
     assert.equal(form.dataset.whenExpanded,'false');
   }
 });
+
+test('mobile client matches use visible characters only, preserving original text',()=>{
+  const match=vm.runInNewContext('('+extract('booking-twelve.js','matchRange')+')');
+  const marked=(text,q,number=false)=>{
+    const span=match(text,q,number);
+    return span?text.slice(...span):null;
+  };
+  assert.equal(marked('Анна Миронова',' ан '),'Ан');
+  assert.equal(marked('Антон Мельников','МЕЛЬ'),'Мель');
+  assert.equal(marked('Анна',''),null);
+  assert.equal(marked('••• 1234','70001234',true),null);
+  assert.equal(marked('••• 1234','1234',true),'1234');
+  assert.equal(marked('+7 (000) 000-12-30','1230',true),'12-30');
+  assert.equal(marked('+7 (000) 000-12-30','+7 (000) 000-12',true),'7 (000) 000-12');
+  assert.equal(marked('••• 1234','Ан',true),null);
+});
+test('markup stays literal and selection text is unchanged',()=>{
+  const label={textContent:'Анна <img>',tagName:'STRONG',replaceChildren(a,b,c){
+    assert.equal(b.textContent,'<img>');
+    assert.equal(a+b.textContent+c,this.textContent);
+  }};
+  const highlight=vm.runInNewContext(extract('booking-twelve.js','matchRange')+'\n('+extract('booking-twelve.js','highlight')+')',
+    {document:{createElement:tag=>{assert.equal(tag,'mark');return {};}}});
+  highlight({querySelectorAll:()=>[label]},'<img>');
+});
+test('list preserves hit height and aligned controls with transient scroll indicator',()=>{
+  const css=read('booking-twelve.css');
+  assert.match(css,/\.new-booking-phone-control \{margin-top:0\}/);
+  assert.match(css,/\.client-framed-photo \{inset:2px;width:32px;height:32px/);
+  assert.match(css,/min-height:58px/);
+  assert.match(css,/scrollbar-color:transparent transparent/);
+  assert.match(css,/\[data-bt-scrolling\] \{scrollbar-color:/);
+});
