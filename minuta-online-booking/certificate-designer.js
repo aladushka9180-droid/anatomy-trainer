@@ -79,7 +79,7 @@
         <label>Шрифт<button type="button" data-font-open aria-haspopup="dialog"><span></span>${chevron}</button></label>
         <div data-font-sample aria-live="polite"></div>
         <select data-font hidden aria-label="Шрифт"><option value="Times New Roman">Классический</option><option value="Gabriola">Gabriola</option><option value="History Pro 02">History Pro 02</option></select>
-        <label data-font-upload hidden>Файл выбранного шрифта<input type="file" accept=".ttf,.otf,.woff,.woff2" data-font-file></label>
+        <small class="certificate-help" data-font-status role="status"></small>
         <details data-template-settings><summary>Загрузить и настроить макет</summary><div class="certificate-form">
           <label>Изображение макета<input type="file" accept="image/png,image/jpeg,image/webp" data-image></label>
           <p class="certificate-help">Загрузи пустой макет. Проверь предложенные места для услуги, даты и номера.</p>
@@ -164,11 +164,13 @@
     const approval = $('[data-approval]');
     const chooser = $('[data-chooser]');
     const fontPicker = $('[data-font-picker]'), fontSelect = $('[data-font]');
+    for (const name of R.library) fontSelect.add(new Option(name,name));
+    fontSelect.value = R.library[0];
     const specimen = 'Массаж на сумму 5000 рублей';
     function paintFace(node, name, text, available = true) {
       node.textContent = text;
       node.style.fontFamily = available ? '"' + name + '"' : '';
-      node.toggleAttribute('data-calligraphic', available && name === 'Gabriola');
+      node.toggleAttribute('data-calligraphic', available && ['Gabriola','Great Vibes','Caveat'].includes(name));
     }
     function syncFontSample(available) {
       const name = fontSelect.value;
@@ -181,47 +183,127 @@
       sample.hidden = !available;
       paintFace(sample, name, available ? specimen : '', available);
     }
+    // Device-independent preferences contain only allowlisted family names.
+    const recentKey = 'minuta_certificate_fonts_v1';
+    const auth = options.db?.auth;
+    let recent = [], unsent = [], fontQueue = Promise.resolve(), fontGeneration = 0;
+    function validNames(names) {
+      return Array.isArray(names) ? [...new Set(names.filter(name => R.library.includes(name)))].slice(0,5) : [];
+    }
+    function syncRecent() {
+      const scope = capture(), epoch = fontGeneration;
+      if (!auth?.getUser || !scope.user || !scope.org) return Promise.resolve();
+      const valid = () => epoch === fontGeneration && current(scope) && scope.user === options.getCurrentUser?.()?.id;
+      fontQueue = fontQueue.then(async () => {
+        if (!valid()) return;
+        try {
+          const {data,error} = await auth.getUser();
+          if (!valid()) return;
+          if (error || data?.user?.id !== scope.user) throw Error('account');
+          const remote = validNames(data.user.user_metadata?.[recentKey]);
+          recent = validNames([...unsent, ...remote]);
+          const batch = unsent;
+          if (batch.length && JSON.stringify(recent) !== JSON.stringify(remote)) {
+            if (!writesAllowed()) throw Error('offline');
+            const saved = recent;
+            const answer = await auth.updateUser({data:{[recentKey]:saved}});
+            if (!valid()) return;
+            const user = answer.data?.user;
+            if (answer.error || user?.id !== scope.user ||
+                JSON.stringify(user.user_metadata?.[recentKey]) !== JSON.stringify(saved)) throw Error('save');
+          }
+          if (unsent === batch) unsent = [];
+          $('[data-font-status]').textContent = '';
+        } catch {
+          if (valid()) $('[data-font-status]').textContent = unsent.length
+            ? 'Недавние шрифты пока не синхронизированы. Повторим при открытии списка.'
+            : 'Не удалось обновить недавние шрифты.';
+        }
+      });
+      return fontQueue;
+    }
+    function rememberFont(name) {
+      if (!R.library.includes(name)) return;
+      recent = validNames([name, ...recent]);
+      unsent = validNames([name, ...unsent]);
+      void syncRecent();
+    }
+    function restorePortableFont() {
+      if (intent || viewing || R.library.includes(fontSelect.value) || fontSelect.value === 'Times New Roman'
+          || template?.font_files?.[fontSelect.value]) return;
+      startWithRecent();
+      $('[data-font-status]').textContent = 'Прежний шрифт отсутствует в макете. Для просмотра выбран ' + fontSelect.value + '.';
+    }
+    function startWithRecent() {
+      fontSelect.value = recent[0] || R.library[0];
+      syncFontSample(true);
+    }
     function pickFont(options, selected, choose, signal) {
       const list = $('[data-font-choices]');
       list.replaceChildren();
-      for (const {name, value, inherited} of options) {
+      const orderAtOpen = recent.join();
+      const rows = new Map();
+      function arrange() {
+        const heading = text => {
+          const label = document.createElement('h4');
+          label.textContent = text;
+          list.append(label);
+        };
+        list.replaceChildren();
+        const pinned = recent.map(name => rows.get(name)).filter(Boolean);
+        if (pinned.length) {
+          heading('Недавно использованные');
+          list.append(...pinned);
+          heading('Другие шрифты');
+        }
+        list.append(...[...rows.values()].filter(row => !pinned.includes(row)));
+      }
+      for (const option of options) {
+        const {name, value, inherited} = option;
         const row = document.createElement('button');
         row.type = 'button';
         row.dataset.fontChoice = value;
         row.setAttribute('aria-pressed', String(value === selected));
         const title = document.createElement('span'), example = document.createElement('span');
         row.append(title, example);
-        list.append(row);
+        rows.set(name,row);
         const show = available => {
           paintFace(title, name, name, available);
-          paintFace(example, name, available ? specimen : signal ? 'Нет на устройстве' : 'Выберите и подключите файл шрифта', available);
+          paintFace(example, name, available ? specimen : 'Шрифт сейчас недоступен', available);
           row.toggleAttribute('data-missing', !available);
-          row.disabled = !available && !!signal && !inherited;
+          row.disabled = !available;
         };
         if (inherited) title.dataset.inherited = '';
-        if (template?.font_files?.[name] || name === 'Manrope') {
-          row.disabled = true;
-          title.textContent = name;
-          const ready = name === 'Manrope'
-            ? loadManrope()
-            : ensureFont(name);
-          ready.then(show, () => show(false));
-        } else show(systemFontAvailable(name));
+        row.disabled = true;
+        title.textContent = name;
+        ensureFont(name).then(show, () => show(false));
         row.onclick = () => {
           fontPicker.close();
-          if (!signal?.aborted && selected !== value) choose(value);
+          if (signal?.aborted) return;
+          if (selected !== value) choose(value);
+          rememberFont(name);
         };
       }
+      arrange();
       const close = () => fontPicker.close();
       signal?.addEventListener('abort', close, {once:true});
       fontPicker.addEventListener('close', () => signal?.removeEventListener('abort', close), {once:true});
       fontPicker.showModal();
-      list.querySelector('[aria-pressed=true]:enabled')?.focus();
+      fontPicker.scrollTop = 0;
+      const first = list.firstElementChild;
+      void syncRecent().then(() => {
+        if (!fontPicker.open || list.firstElementChild !== first || orderAtOpen === recent.join()
+          || fontPicker.scrollTop || list.contains(document.activeElement)) return;
+        // Update an already open menu after a choice on another device.
+        arrange();
+      });
     }
     $('[data-font-close]').onclick = () => fontPicker.close();
     $('[data-font-open]').onclick = () => {
-      const options = Array.from(fontSelect.options, ({value}) => ({name:value, value}));
+      const names = [...R.library, ...['Gabriola','History Pro 02'].filter(name => template?.font_files?.[name])];
+      const options = names.map(name => ({name, value:name}));
       pickFont(options, fontSelect.value, value => {
+        $('[data-font-status]').textContent = '';
         fontSelect.value = value;
         fontSelect.dispatchEvent(new Event('input', {bubbles:true}));
         fontSelect.dispatchEvent(new Event('change', {bubbles:true}));
@@ -437,7 +519,7 @@
       invalid_certificate:'Проверь номер и срок действия.', invalid_layout:'Проверь положение, ширину и размер поля.', invalid_image:'Выбери макет в PNG, JPEG или WebP размером до 8 МБ.',
       invalid_image_size:'Макет должен быть от 200 до 6000 пикселей по каждой стороне и не более 20 мегапикселей.', text_does_not_fit:'Текст не помещается. Увеличь ширину поля или уменьши шрифт.',
       certificate_number_exists:'Этот номер уже есть в истории. Выбери другой.', certificate_request_conflict:'Сохранённая выдача содержит другие данные. Проверь историю перед повтором.',
-      font_missing:'Подключи файл выбранного шрифта, чтобы он одинаково выглядел на всех устройствах.', template_not_saved:'Сначала сохрани настройки макета.',
+      font_missing:'Шрифт не удалось открыть. Выберите другой шрифт или повторите при подключении к сети.', template_not_saved:'Сначала сохрани настройки макета.',
       unavailable:'Раздел ещё не подключён к сохранению в кабинете. Выдача не сохранена.', stale_session:'Контекст кабинета изменился. Открой раздел снова.',
       storage_failed:'Не удалось сохранить защиту от повторной выдачи. Попробуй снова.', image_too_large:'Макет должен быть не больше 8 МБ.', font_too_large:'Файл шрифта должен быть не больше 2 МБ.',
       certificate_number_exhausted:'Достигнут предел автоматической нумерации. Выбери ручной номер.',
@@ -811,6 +893,13 @@
         issued_on:$('[data-date]').value,
         expires_on:$('[data-expiry]').value, number:$('[data-number]').value.trim(), remind_days:remind,
         font_family:$('[data-font]').value, template_id:template?.id, layout:structuredClone(template?.layout || R.fields) };
+      // v203 retains the legacy family for old files. New faces are layout
+      // attributes, just like field-level overrides, and travel with the issue.
+      delete value.layout.typeface;
+      if (R.library.includes(value.font_family)) {
+        value.layout.typeface = value.font_family;
+        value.font_family = 'Times New Roman';
+      }
       if (custom) value.content_mode = 'custom';
       if (automaticNumber()) value.number_mode='auto';
       if (activeDraft?.revision) Object.assign(value,{draft_id:activeDraft.id,draft_revision:activeDraft.revision});
@@ -864,8 +953,22 @@
         if (key !== face.family + '\u0000' + files?.[face.family]) document.fonts.delete(face);
       }
     }
-    function loadManrope() {
-      return document.fonts.load('18px Manrope', specimen).then(() => systemFontAvailable('Manrope'));
+    const readyFonts = new Map();
+    function loadFace(name) {
+      if (!readyFonts.has(name)) {
+        const ready = document.fonts.load('18px "' + name + '"', specimen + ' ABC').then(faces => {
+          if (!faces.length) throw Error('font_missing');
+          return true;
+        }).catch(() => { readyFonts.delete(name); throw Error('font_missing'); });
+        readyFonts.set(name, ready);
+      }
+      return readyFonts.get(name);
+    }
+    function loadFields(layout) {
+      return Promise.all(['procedure','date','number'].map(key => {
+        const name = layout[key]?.font;
+        return R.library.includes(name) ? loadFace(name) : null;
+      }));
     }
     function systemFontAvailable(family) {
       if (family === 'Times New Roman') return true;
@@ -877,6 +980,7 @@
     }
     async function ensureFont(family, file = template?.font_files?.[family]) {
       const scope = capture();
+      if (R.library.includes(family)) return loadFace(family);
       if (file) {
         const key = family + '\u0000' + file;
         let face = loadedFonts.get(key);
@@ -900,8 +1004,9 @@
     }
     async function preview() {
       studioControls();
+      restorePortableFont();
       releaseOtherFaces(template?.font_files);
-      if (!image) syncFontSample(systemFontAvailable(fontSelect.value));
+      if (!image) syncFontSample(R.library.includes(fontSelect.value) || systemFontAvailable(fontSelect.value));
       const ticket = ++renderRevision; record = null; $('[data-download]').disabled = true; $('[data-share]').disabled = true; $('[data-print]').disabled = true;
       $('[data-certificate-empty]').textContent=image?'Заполни данные, чтобы увидеть сертификат':'Загрузи макет, чтобы увидеть сертификат';
       if (invalidLayoutInput) {
@@ -911,12 +1016,12 @@
       if (!image || !workspace) return;
       try {
         const value = readRecord();
-        if (Object.values(value.layout).some(field => field?.font === 'Manrope')) await loadManrope();
+        const family = R.recordFamily(value);
+        await loadFields(value.layout);
         if (ticket !== renderRevision) return;
-        const available = await ensureFont(value.font_family);
+        const available = await ensureFont(family);
         if (ticket !== renderRevision) return;
         syncFontSample(available);
-        $('[data-font-upload]').hidden = value.font_family === 'Times New Roman' || Boolean(template?.font_files?.[value.font_family]);
         if (!available) throw new Error('font_missing');
         const incomplete = !value.procedure || !value.issued_on || !value.expires_on || !value.number;
         clearError();
@@ -982,7 +1087,7 @@
           if(pending.benefit_instrument_id){$('[data-benefit]').add(new Option('Сохранённая привязка',pending.benefit_instrument_id));$('[data-benefit]').value=pending.benefit_instrument_id;$('[data-benefit-wrapper]').hidden=false;}
           restoreContent(pending);
           $('[data-date]').value = pending.issued_on; $('[data-expiry]').value = pending.expires_on;
-          $('[data-number]').value = pending.number; $('[data-remind]').value = pending.remind_days; $('[data-font]').value = pending.font_family;
+          $('[data-number]').value = pending.number; $('[data-remind]').value = pending.remind_days; $('[data-font]').value = R.recordFamily(pending);
           $('[data-number-mode]').value=pending.number_mode==='auto'?'auto':'manual';
           activeDraft=pending.draft_id?{id:pending.draft_id,revision:pending.draft_revision}:null;
           if (!data.templates.some(t=>t.id===pending.template_id)) {
@@ -1204,9 +1309,9 @@
         if (data.organization_id !== scope.org || !data.template) throw new Error('unavailable');
         const nextTemplate = { ...data.template, saved:true }, nextImage = await R.loadImage(nextTemplate.image_data);
         if (!valid()) return;
-        if (Object.values(item.layout).some(field => field?.font === 'Manrope')) await loadManrope();
+        await loadFields(item.layout);
         if (!valid()) return;
-        if (!await ensureFont(item.font_family, nextTemplate.font_files?.[item.font_family] ?? null)) throw new Error('font_missing');
+        if (!await ensureFont(R.recordFamily(item), nextTemplate.font_files?.[R.recordFamily(item)] ?? null)) throw new Error('font_missing');
         if (!valid()) return;
         ++renderRevision;
         ++clientRevision;
@@ -1215,7 +1320,7 @@
         R.render($('[data-canvas]'), image, item, item.layout, item.font_family); record = structuredClone(item); viewing = true;
         $('[data-canvas]').setAttribute('aria-label', item.procedure + '. Дата ' + R.dateLabel(item.issued_on) + '. Номер ' + item.number + '.');
         restoreContent(item); $('[data-date]').value=item.issued_on;
-        $('[data-number]').value=item.number; $('[data-expiry]').value=item.expires_on; $('[data-remind]').value=item.remind_days; $('[data-font]').value=item.font_family;
+        $('[data-number]').value=item.number; $('[data-expiry]').value=item.expires_on; $('[data-remind]').value=item.remind_days; $('[data-font]').value=R.recordFamily(item);
         $('[data-number-mode]').value=item.number_mode==='auto'?'auto':'manual';
         clientSelection(item.client_phone?{phone:item.client_phone,name:item.client_name,account_id:item.client_account_id}:null);
         if(item.benefit_instrument_id){$('[data-benefit]').add(new Option('Привязанный учёт сеансов',item.benefit_instrument_id));$('[data-benefit]').value=item.benefit_instrument_id;$('[data-benefit-wrapper]').hidden=false;}
@@ -1460,23 +1565,12 @@
     $('[data-print]').addEventListener('click',()=>{try{printCertificate()}catch(reason){fail(reason)}});
     for (const selector of ['[data-custom-text]','[data-service]','[data-sessions]','[data-date]','[data-number]','[data-expiry]','[data-remind]','[data-font]']) $(selector).addEventListener('input', () => {
       if (busy || draftIntent) return;
-      if (selector === '[data-font]') $('[data-font-file]').value = '';
       if(selector==='[data-service]'||selector==='[data-sessions]')benefitOptions();
       if (selector === '[data-date]') updateExpiry();
       if (selector === '[data-expiry]') manualExpiry = Boolean($('[data-expiry]').value);
       preview();
     });
-    $('[data-font-file]').addEventListener('change', async () => {
-      if (!template || busy) return;
-      const scope = capture(), family = $('[data-font]').value, file = $('[data-font-file]').files[0]; if (!file) return;
-      try {
-        if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) throw new Error('font_missing');
-        const data = await readFile(file, 2 * 1024 * 1024, 'font_too_large'); const available = await ensureFont(family, data);
-        if (!current(scope) || !available) return;
-        draftTemplate(); template.font_files ||= {}; template.font_files[family] = data; template.saved = false; $('[data-issue]').disabled = true;
-        $('[data-options]').open = true; message('Шрифт подключён. Сохрани макет, чтобы использовать его на других устройствах.'); await preview();
-      } catch (reason) { if (current(scope)) fail(reason); }
-    });
+
     $('[data-form]').addEventListener('submit', issue); $('[data-download]').addEventListener('click', () => download().catch(fail)); $('[data-share]').addEventListener('click', () => share().catch(fail));
     function expiryFor(date) {
       if (!date) return '';
@@ -1497,6 +1591,7 @@
       viewing=false; activeDraft=null; selectOptions($('[data-service]'),workspace.services,s=>s.name); $('[data-sessions]').value='1'; $('[data-content-mode]').value='catalog'; $('[data-custom-text]').value='';
       clientSelection(null);++clientRevision;copyValidity=null;
       clearIssueFields();
+      startWithRecent();
       message(''); lock(false); await preview();
     });
     function validity(issued,expires){
@@ -1507,9 +1602,9 @@
     $('[data-similar]').addEventListener('click',async()=>{
       if(busy||intent||!viewing||!record)return;
       const source=structuredClone(record);viewing=false;record=null;activeDraft=null;++clientRevision;clientSelection(null);
-      template.layout=structuredClone(source.layout);fieldInputs();
+      template.layout=structuredClone(source.layout);delete template.layout.typeface;fieldInputs();
       selectOptions($('[data-service]'),workspace.services,s=>s.name);$('[data-service]').value=source.service_id;
-      $('[data-sessions]').value=source.sessions;$('[data-font]').value=source.font_family;$('[data-remind]').value=source.remind_days;
+      $('[data-sessions]').value=source.sessions;$('[data-font]').value=R.recordFamily(source);$('[data-remind]').value=source.remind_days;
       $('[data-content-mode]').value=source.content_mode==='custom'?'custom':'catalog';$('[data-custom-text]').value=source.content_mode==='custom'?source.procedure:'';
       clearIssueFields();
       copyValidity=validity(source.issued_on,source.expires_on);
@@ -1532,9 +1627,10 @@
         return;
       }
       approval.close();chooser.close();fontPicker.close();approvedSnapshot=null;toggleFormat(false);
-      fontSelect.value = 'Times New Roman';
-      syncFontSample(true);
-      $('[data-font-upload]').hidden = true;
+      ++fontGeneration;
+      recent = []; unsent = []; fontQueue = Promise.resolve();
+      $('[data-font-choices]').replaceChildren();
+      $('[data-font-status]').textContent = '';
       pages.get('drafts')();
       $('[data-draft-search]').value='';$('[data-draft-count]').textContent='';
       closeStudio(); enlarged.close(); $('[data-options]').open=false; $('[data-template-settings]').open=false;
@@ -1553,6 +1649,12 @@
       editorScope = organization ? { ...capture(), role:organization.current_role } : null;
       if (!organization) { lock(false); return; }
       try { const stored = localStorage.getItem(intentKey()); if (stored) intent = JSON.parse(stored); } catch { fail(new Error('storage_failed')); return; }
+      recent = validNames(options.getCurrentUser?.()?.user_metadata?.[recentKey]);
+      const scope = capture();
+      // A slow preferences read must never prevent access to the editor.
+      await Promise.race([syncRecent(), new Promise(resolve => setTimeout(resolve,1500))]);
+      if (!current(scope)) return;
+      startWithRecent();
       await loadWorkspace();
     }
     return { bind() {}, setOrganization, reload:loadWorkspace, openIssued:openRecord };

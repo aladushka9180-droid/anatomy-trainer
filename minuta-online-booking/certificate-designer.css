@@ -502,3 +502,36 @@ body.provider-body[data-provider-theme="pink-porcelain"] #dashboard #certificate
   #certificateDesignerPanel dialog[data-font-picker] {padding:10px;width:95vw}
   #certificateDesignerPanel [data-font-choice] {padding:9px}
 }
+
+/* Self-hosted OFL fonts. See certificate-fonts/ for each license. */
+@font-face { font-family:"Caveat"; src:url("certificate-fonts/caveat-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Caveat"; src:url("certificate-fonts/caveat-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Marck Script"; src:url("certificate-fonts/marck-script-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Marck Script"; src:url("certificate-fonts/marck-script-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Bad Script"; src:url("certificate-fonts/bad-script-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Bad Script"; src:url("certificate-fonts/bad-script-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Great Vibes"; src:url("certificate-fonts/great-vibes-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Great Vibes"; src:url("certificate-fonts/great-vibes-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Cormorant Garamond"; src:url("certificate-fonts/cormorant-garamond-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Cormorant Garamond"; src:url("certificate-fonts/cormorant-garamond-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Lora"; src:url("certificate-fonts/lora-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Lora"; src:url("certificate-fonts/lora-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Playfair Display"; src:url("certificate-fonts/playfair-display-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Playfair Display"; src:url("certificate-fonts/playfair-display-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"EB Garamond"; src:url("certificate-fonts/eb-garamond-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"EB Garamond"; src:url("certificate-fonts/eb-garamond-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Montserrat"; src:url("certificate-fonts/montserrat-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Montserrat"; src:url("certificate-fonts/montserrat-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Nunito"; src:url("certificate-fonts/nunito-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Nunito"; src:url("certificate-fonts/nunito-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family:"Comfortaa"; src:url("certificate-fonts/comfortaa-latin.woff2") format("woff2"); font-display:swap; }
+@font-face { font-family:"Comfortaa"; src:url("certificate-fonts/comfortaa-cyrillic.woff2") format("woff2"); font-display:swap; unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+#certificateDesignerPanel [data-font-picker] header {position:sticky;top:-16px;z-index:1;background:var(--cert-surface);padding:10px 0}
+#certificateDesignerPanel [data-font-picker] h4 {margin:14px 10px 4px;color:var(--cert-muted);font-size:14px;font-weight:550}
+#certificateDesignerPanel [data-font-picker] h4:first-child {margin-top:0}
+#certificateDesignerPanel [data-font-choice] {scroll-margin-top:70px}
+#certificateDesignerPanel [data-font-status]:empty {display:none}
+#certificateDesignerPanel [data-font-choice] span {line-height:1.55}
+@media(max-width:360px) {
+  #certificateDesignerPanel [data-font-picker] header {top:-10px}
+}

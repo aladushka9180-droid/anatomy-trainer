@@ -20,15 +20,17 @@ try{
   await page.reload();await page.getByRole('tab',{name:'Черновики',exact:true}).click();await page.getByRole('button',{name:'Продолжить',exact:true}).click();
   assert.equal(await page.locator('[data-content-mode]').inputValue(),'custom');assert.equal(await page.locator('[data-custom-text]').inputValue(),'');assert.equal(await page.locator('[data-date]').inputValue(),'');checks++;
   await page.locator('[data-custom-text]').fill('Любая услуга\nПодарок к празднику');await page.locator('[data-date]').fill('2026-10-03');await showOptions(page);await page.locator('[data-expiry]').fill('2027-05-04');await page.locator('[data-remind]').fill('14');await showOptions(page);await page.locator('[data-format]').selectOption('pdf');await page.locator('[data-paper]').selectOption('a4');
-  await chooseFont(page,'History Pro 02');await page.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
-  await page.locator('[data-message]').filter({hasText:'Шрифт подключён'}).waitFor();
+  await chooseFont(page,'Great Vibes');
+  assert.equal(await page.locator('[data-font-file]').count(),0);
+  await page.locator('[data-certificate-studio] #bold').click();
+  await page.locator('[data-save-template]').waitFor();
   const version=await page.evaluate(()=>window.certificateFixture.getState().drafts[0].revision);
   await saved();assert.equal(await page.evaluate(()=>window.certificateFixture.getState().drafts.length),1);assert.notEqual(await page.evaluate(()=>window.certificateFixture.getState().drafts[0].revision),version);checks++;
   const snapshot=await page.evaluate(()=>window.certificateFixture.getState().drafts[0].body);
-  assert.ok(snapshot.template.font_files['History Pro 02']);assert.equal(snapshot.template.saved,false);checks++;
+  assert.deepEqual(snapshot.template.font_files,{});assert.equal(snapshot.template.saved,false);checks++;
   await page.reload();await page.getByRole('tab',{name:'Черновики',exact:true}).click();await page.getByRole('button',{name:'Продолжить',exact:true}).click();
   await page.locator('[data-canvas]').waitFor({state:'visible'});
-  for(const [field,value] of Object.entries({'custom-text':'Любая услуга\nПодарок к празднику',font:'History Pro 02',date:'2026-10-03',expiry:'2027-05-04',remind:'14',format:'pdf',paper:'a4'}))assert.equal(await page.locator(`[data-${field}]`).inputValue(),value);checks++;
+  for(const [field,value] of Object.entries({'custom-text':'Любая услуга\nПодарок к празднику',font:'Great Vibes',date:'2026-10-03',expiry:'2027-05-04',remind:'14',format:'pdf',paper:'a4'}))assert.equal(await page.locator(`[data-${field}]`).inputValue(),value);checks++;
   assert.equal(await page.locator('[data-issue]').isDisabled(),true);assert.equal(await page.locator('[data-font-upload]').isVisible(),false);checks++;
   await showOptions(page);await page.getByText('Загрузить и настроить макет',{exact:true}).click();await page.locator('[data-save-template]').click();await page.locator('[data-message]').filter({hasText:'Макет сохранён'}).waitFor();await saved();
   for(const width of [390,760,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:output+`/draft-create-${width}.png`,fullPage:true});checks++;}
@@ -38,7 +40,7 @@ try{
   // Another specialist takes the suggested number after preview. The ACK must redraw the assigned one.
   await page.evaluate(()=>{const repo=window.certificateFixture.repository,issue=repo.issue;let first=true;window.autoRequests=[];repo.issue=async(org,record,request)=>{window.autoRequests.push({record:structuredClone(record),request});if(first){first=false;const competing={...record,number_mode:undefined,draft_id:undefined,draft_revision:undefined};delete competing.number_mode;delete competing.draft_id;delete competing.draft_revision;await issue(org,competing,crypto.randomUUID());const result=await issue(org,record,request);throw new Error('unknown response after commit');}return issue(org,record,request)}});
   await page.locator('[data-issue]').click();await page.locator('[data-confirm-issue]').click();await page.locator('[data-error]').waitFor({state:'visible'});assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-number]').isDisabled(),true);checks++;
-  const dispatched=await page.evaluate(()=>window.autoRequests[0]);await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});
+  const dispatched=await page.evaluate(()=>window.autoRequests[0]);assert.equal(dispatched.record.layout.typeface,'Great Vibes');await page.reload();await page.locator('[data-canvas]').waitFor({state:'visible'});
   assert.equal(await page.locator('[data-number]').inputValue(),'1');assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
   await page.evaluate(first=>{const repo=window.certificateFixture.repository,issue=repo.issue;window.autoRequests=[first];repo.issue=(org,record,request)=>{window.autoRequests.push({record:structuredClone(record),request});return issue(org,record,request)}},dispatched);
   await page.locator('[data-issue]').click();await page.locator('[data-message]').filter({hasText:'№ 2 сохранён'}).waitFor();

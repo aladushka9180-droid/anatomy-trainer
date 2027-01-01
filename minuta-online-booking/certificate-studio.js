@@ -686,7 +686,7 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
   $('font').onclick = () => {
     const selected = layout()[current].font || '';
     const options = [{name:family(),value:'',inherited:true}];
-    for (const name of R.studioFonts) {
+    for (const name of R.library) {
       if (name !== family() || name === selected) options.push({name,value:name});
     }
     pickFont(options, selected, font => change({font}), signal);

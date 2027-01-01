@@ -57,8 +57,11 @@ try{
   const png=readFileSync(output+'/certificate-267.png');assert.equal(png.subarray(1,4).toString(),'PNG');assert.equal(downloaded.suggestedFilename(),'certificate-267.png');checks++;
   const original=await page.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL());
   await page.locator('[data-sessions]').fill('3');await page.waitForFunction(old=>document.querySelector('[data-canvas]').toDataURL()!==old,original);checks++;
-  await showOptions(page);await chooseFont(page,'History Pro 02');await page.locator('[data-font-upload]').waitFor({state:'visible'});assert.equal(await page.locator('[data-download]').isDisabled(),true);checks++;
-  await showOptions(page);await chooseFont(page,'Times New Roman');await page.locator('[data-download]').waitFor({state:'visible'});await page.locator('[data-sessions]').fill('1');
+  await showOptions(page);await chooseFont(page,'Caveat');
+  assert.equal(await page.locator('[data-font-file]').count(),0);
+  assert.equal(await page.locator('[data-sessions]').inputValue(),'3');
+  assert.equal(await page.locator('[data-canvas]').isVisible(),true);checks++;
+  await chooseFont(page,'Lora');await page.locator('[data-sessions]').fill('1');
   await page.locator('[data-issue]').click();await page.locator('[data-confirm-issue]').click();await page.getByRole('status').filter({hasText:'267'}).waitFor();assert.equal(await page.locator('[data-new]').isVisible(),true);checks++;
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.locator('.certificate-row').waitFor();assert.equal(await page.locator('.certificate-row').count(),1);checks++;
   await page.getByRole('searchbox').fill('спины+швз');await page.locator('[data-history-state]').waitFor({state:'hidden'});assert.equal(await page.locator('.certificate-row').count(),1);
@@ -93,10 +96,25 @@ try{
   // Real, existing test font binaries exercise version switching; they are not the named commercial fonts.
   const fontPage=await context.newPage();fontPage.on('pageerror',e=>errors.push(e.message));
   await fontPage.goto(url+'/fixture.html?store='+store+'-fonts');await fontPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(fontPage);
-  await showOptions(fontPage);await chooseFont(fontPage,'History Pro 02');
-  await fontPage.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
-  await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
-  await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
+  // Seed the two legacy attachments directly. New designs do not expose file inputs.
+  async function legacyTemplate(subset) {
+    const binary = readFileSync(new URL('../manrope-'+subset+'-v20.woff2',import.meta.url)).toString('base64');
+    const id = await fontPage.evaluate(async bytes=>{
+      const f=certificateFixture, source=f.getState().templates[0];
+      const embedded='data:font/woff2;base64,'+bytes;
+      const item={...source,id:crypto.randomUUID(),font_files:{'History Pro 02':embedded,Gabriola:embedded}};
+      await f.repository.saveTemplate(null,item);
+      await f.controller.reload();
+      return item.id;
+    },binary);
+    await fontPage.locator('[data-pick]').click();
+    await fontPage.locator('[data-choices] button[value="'+id+'"]').click();
+    await fontPage.waitForFunction(()=>!document.querySelector('[data-font-open]').disabled);
+    await fillCertificate(fontPage);await showOptions(fontPage);
+    await chooseFont(fontPage,'History Pro 02');
+    await fontPage.locator('[data-download]').waitFor({state:'visible'});
+  }
+  await legacyTemplate('cyrillic');
   assert.match(await fontPage.locator('[data-font-open] span').evaluate(e=>getComputedStyle(e).fontFamily),/History Pro 02/);
   assert.equal(await fontPage.locator('[data-font-sample]').textContent(),'Массаж на сумму 5000 рублей');
   await fontPage.locator('[data-font-open]').click();
@@ -104,22 +122,13 @@ try{
   assert.equal(await fontPage.locator('[data-font]').inputValue(),'History Pro 02');
   const fontSnapshot=await fontPage.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL());
   await chooseFont(fontPage,'Gabriola');
-  await fontPage.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-cyrillic-v20.woff2',import.meta.url)));
-  await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
-  await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
+  await fontPage.locator('[data-download]').waitFor({state:'visible'});
   assert.equal(await fontPage.locator('[data-canvas]').evaluate(canvas=>canvas.toDataURL())===fontSnapshot,true,'the same binary registers under the selected family, without system fallback');checks++;
   await showOptions(fontPage);await chooseFont(fontPage,'History Pro 02');await fontPage.locator('[data-download]').waitFor({state:'visible'});
   await fontPage.locator('[data-issue]').click();await fontPage.locator('[data-confirm-issue]').click();await fontPage.getByRole('status').filter({hasText:'267'}).waitFor();
   await fontPage.locator('[data-new]').click();await assertBlank(fontPage);await fillCertificate(fontPage);await fontPage.locator('[data-number]').fill('font-version-B');
-  const imageData=await fontPage.evaluate(()=>window.certificateFixture.getState().templates[0].image_data),mime=imageData.slice(5,imageData.indexOf(';'));
-  await showOptions(fontPage);
-  await fontPage.locator('[data-template-settings] > summary').click();
-  await fontPage.locator('[data-image]').setInputFiles({name:'font-version-B.'+mime.split('/')[1],mimeType:mime,buffer:Buffer.from(imageData.split(',')[1],'base64')});
-  await fontPage.getByRole('status').filter({hasText:'Макет загружен'}).waitFor();
-  await fontPage.locator('[data-cancel-detect]').waitFor({state:'visible'});await fontPage.locator('[data-cancel-detect]').click();
-  await fontPage.locator('[data-font-file]').setInputFiles(fileURLToPath(new URL('../manrope-latin-v20.woff2',import.meta.url)));
-  await fontPage.getByRole('status').filter({hasText:'Шрифт подключён'}).waitFor();await fontPage.locator('[data-save-template]').click();
-  await fontPage.getByRole('status').filter({hasText:'Макет сохранён'}).waitFor();
+  await legacyTemplate('latin');
+  await fontPage.locator('[data-number]').fill('font-version-B');
   await fontPage.locator('[data-issue]').click();await fontPage.locator('[data-confirm-issue]').click();await fontPage.getByRole('status').filter({hasText:'font-version-B'}).waitFor();
   await fontPage.getByRole('tab',{name:'История',exact:true}).click();await fontPage.getByRole('searchbox').fill('267');
   await fontPage.locator('.certificate-row').filter({hasText:'267'}).getByRole('button',{name:'Открыть'}).click();
@@ -128,6 +137,50 @@ try{
   await fontPage.locator('[data-number]').fill('font-copy');await fontPage.locator('[data-issue]').click();await fontPage.locator('[data-confirm-issue]').click();await fontPage.getByRole('status').filter({hasText:'font-copy'}).waitFor();checks++;
   await fontPage.evaluate(async()=>{await window.certificateFixture.controller.setOrganization(null)});
   assert.equal(await fontPage.evaluate(()=>[...document.fonts].filter(face=>['History Pro 02','Gabriola'].includes(face.family)).length),0);checks++;await fontPage.close();
+  const devices = await browser.newContext();
+  const key = 'minuta_certificate_fonts_v1', accounts = {alice:{other:'keep'}, bob:{}};
+  await devices.exposeFunction('accountMetadata', (id, patch) => {
+    if (patch) {
+      assert.deepEqual(Object.keys(patch),[key]);
+      Object.assign(accounts[id], patch);
+    }
+    return {data:{user:{id,user_metadata:accounts[id]}}};
+  });
+  await devices.addInitScript(() => {
+    const id = new URLSearchParams(location.search).get('account');
+    window.testAccount = {id,auth:{
+      getUser:()=>accountMetadata(id),
+      updateUser:({data})=>accountMetadata(id,data)
+    }};
+  });
+  const device = async (id,width) => {
+    const p = await devices.newPage();
+    p.on('pageerror', e=>errors.push(e.message));
+    await p.setViewportSize({width,height:840});
+    await p.goto(url+'/fixture.html?account='+id+'&store='+id+width);
+    await p.locator('[data-canvas]').waitFor();await showOptions(p);
+    return p;
+  };
+  const phone=await device('alice',390);
+  for (const name of ['Caveat','Lora','Nunito','EB Garamond','Manrope','Marck Script','Nunito']) await chooseFont(phone,name);
+  const five=['Nunito','Marck Script','Manrope','EB Garamond','Lora'];
+  await phone.waitForFunction(async key=>(await accountMetadata('alice')).data.user.user_metadata[key]?.[0]==='Nunito',key);
+  assert.deepEqual(accounts.alice,{other:'keep',[key]:five});checks++;
+  const pc=await device('alice',1440);
+  assert.equal(await pc.locator('[data-font]').inputValue(),'Nunito');checks++;
+  await pc.locator('[data-font-open]').click();
+  const choices = await pc.locator('[data-font-choice]').evaluateAll(nodes=>nodes.map(n=>n.dataset.fontChoice));
+  assert.deepEqual(choices.slice(0,5),five);
+  assert.equal(new Set(choices).size,12);assert.equal(choices.length,12);checks++;
+  await pc.locator('[data-font-choice="Comfortaa"]').click();
+  await pc.waitForFunction(async key=>(await accountMetadata('alice')).data.user.user_metadata[key][0]==='Comfortaa',key);
+  await phone.locator('[data-font-open]').click();
+  await phone.waitForFunction(()=>document.querySelector('[data-font-choice]').dataset.fontChoice==='Comfortaa');
+  assert.equal(await phone.locator('[data-font]').inputValue(),'Nunito');checks++;
+  const other=await device('bob',390);
+  await other.locator('[data-font-open]').click();
+  assert.equal(await other.locator('[data-font-choices] h4').count(),0);checks++;
+  await devices.close();
   const linkedPage=await context.newPage();linkedPage.on('pageerror',e=>errors.push(e.message));
   await linkedPage.goto(url+'/fixture.html?store='+store+'-clients');await linkedPage.locator('[data-canvas]').waitFor({state:'visible'});await fillCertificate(linkedPage);
   await linkedPage.locator('[data-sessions]').fill('3');await showOptions(linkedPage);await linkedPage.locator('[data-client-settings] summary').click();
