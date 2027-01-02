@@ -227,12 +227,13 @@
       const slots=x.slots.map((v,i)=>pick('time-'+i,v.time,v.time===draft.time,!deadline(v,v.minLead,Date.now()))).join('');
       const locations=x.locations.length>1 || (x.locations.length===1 && !x.locationId);
       const fields=edit?line(day(current.date)+' · '+current.time,current.name):'<div class="hw-when'+(locations?' hw-two':'')+'">'+
-        '<label>Дата<input type="date" data-hw-field="date" required min="'+esc(x.today)+'" value="'+esc(x.date)+'"></label>'+
+        '<label>Дата<input type="date" data-hw-field="date" required min="'+esc(x.today)+'"'+(x.lastDay?' max="'+esc(x.lastDay)+'"':'')+' value="'+esc(x.date)+'"></label>'+
         (locations?select('locationId','Филиал',x.locations,x.locationId):'')+'</div>'+
         select('serviceId','Услуга',x.services,x.serviceId)+
         (service?'<div class="hw-service">'+esc(service.name)+' · '+esc(service.duration)+' мин</div>':'')+
         (slots?'<div class="hw-times" aria-label="Свободное время" role="group">'+slots+'</div>':
-        hint(service?'Нет доступного времени. Измените дату или услугу.':'Выберите услугу, чтобы увидеть время.'));
+        hint(x.lastDay&&(x.date<x.today||x.date>x.lastDay)?'Выберите дату с '+day(x.today)+' по '+day(x.lastDay)+'.':
+          service?'Нет доступного времени. Измените дату или услугу.':'Выберите услугу, чтобы увидеть время.'));
       render(edit?'edit':'create',fields+'<div class="hw-price">'+line('Обычная цена',money(edit?current.base:service?.price))+
         '<div class="hw-grid">'+[10,15,20].map(v=>pick('price-'+v,'−'+v+'%',draft.pct===v)).join('')+
         pick('custom','Своя',draft.pct===null)+'</div><div class="hw-two">'+number('amount','Цена, ₽',draft.price)+

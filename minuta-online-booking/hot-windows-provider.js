@@ -4,7 +4,9 @@
   const clientOrigin='https://primetime-booking.primetime-booking-ru.workers.dev';
   const uuid=v=>typeof v==='string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v);
   const refusal=code=>Object.assign(new Error('hot_window'),{code});
-  const validDay=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v);
+  const validDay=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+  // Match the eight dates exposed by the connected calendar, using the server's Samara day.
+  const within=(x,day)=>day>=x.today&&day<=x.lastDay;
   function checked(data,ctx,date,service) {
     if(data?.role!==ctx.role || data.capabilities?.read!==true || data.locationId!==ctx.locationId ||
       data.timeZone!=='Europe/Samara'||!validDay(data.today)||data.date!==date ||
@@ -24,7 +26,9 @@
       const month=new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'}).format(new Date(stats.period+'-01T00:00:00Z'));
       stats.period=month[0].toUpperCase()+month.slice(1)+' '+stats.period.slice(0,4);
     }
-    return {...data,stats,locations:ctx.locations,capabilities,slots:[...data.slots].sort((a,b)=>a.time.localeCompare(b.time)),
+    const lastDay=new Date(Date.parse(data.today)+7*86400000).toISOString().slice(0,10);
+    const slots=within({today:data.today,lastDay},date)?[...data.slots].sort((a,b)=>a.time.localeCompare(b.time)):[];
+    return {...data,lastDay,stats,locations:ctx.locations,capabilities,slots,
       offers:data.offers.map(o=>({...o,url:undefined}))};
   }
   async function publicLink(ctx,offer,get) {
@@ -71,7 +75,7 @@
       verify(ctx,n);
       const x=checked(data,ctx,date,service);
       const offer=x.offers.find(o=>o.offerId===params.offerId);
-      if(offer&&data.capabilities.share===true){
+      if(offer&&within(x,offer.date)&&data.capabilities.share===true){
         const url=await publicLink(ctx,offer,get).catch(()=>'');
         verify(ctx,n);
         if(url){
@@ -80,7 +84,7 @@
           x.capabilities.waitlist=data.capabilities.waitlist===true&&ctx.waitlist===true;
         }
       }
-      selection={scope:ctx.scope,locationId:ctx.locationId,date,serviceId:x.serviceId};
+      selection={scope:ctx.scope,locationId:ctx.locationId,date,serviceId:x.serviceId,lastDay:x.lastDay};
       return x;
     }
     async function write(cmd) {
@@ -88,7 +92,7 @@
       if(!s||!uuid(cmd?.requestId))throw refusal('invalid');
       const ctx=context(s.locationId);
       if(ctx.scope!==s.scope)throw refusal('denied');
-      if(cmd.action==='publish'&&(cmd.date!==s.date||cmd.serviceId!==s.serviceId||cmd.locationId!==s.locationId))throw refusal('stale');
+      if(cmd.action==='publish'&&(cmd.date!==s.date||cmd.date>s.lastDay||cmd.serviceId!==s.serviceId||cmd.locationId!==s.locationId))throw refusal('stale');
       if(['publish','edit','settings'].includes(cmd.action)){
         const lead=cmd.action==='settings'?cmd.settings?.lead:cmd.lead;
         if(!Number.isInteger(lead)||lead<15||lead>10080)throw refusal('invalid');

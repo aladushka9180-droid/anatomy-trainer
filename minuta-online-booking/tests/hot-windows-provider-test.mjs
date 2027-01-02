@@ -34,6 +34,24 @@ test('exact public target only and no personal data',async()=>{
   assert.equal(await publicLink(ctx,offer,result(rows)),'');
  }
 });
+test('single-service window follows Samara server day through day seven, including month and leap-day boundaries',async()=>{
+ for(const [today,lastDay,beyond] of [['2031-12-29','2032-01-05','2032-01-06'],['2032-02-22','2032-02-29','2032-03-01']]){
+  for(const d of [today,lastDay,beyond,'2031-01-01']){
+   const {api,state}=demo();
+   const open=d===today||d===lastDay;
+   state.ok=()=>({data:{...raw,today,date:d,offers:[{...offer,date:d}]}});
+   const view=await api.read({date:d,offerId});
+   assert.equal(view.lastDay,lastDay);
+   assert.equal(view.slots.length,open?1:0);
+   assert.equal(view.capabilities.share,open);
+   assert.equal(view.offers.length,1);
+   if(d===beyond){
+    await assert.rejects(api.write({...write,date:d}),{code:'stale'});
+    assert.equal(state.log.length,0);
+   }
+  }
+ }
+});
 test('menu does not resolve profiles en masse, reads the saved ID after successful commit',async()=>{
  const {api,state}=demo();
  assert.equal((await api.read({},false)).capabilities.share,false);

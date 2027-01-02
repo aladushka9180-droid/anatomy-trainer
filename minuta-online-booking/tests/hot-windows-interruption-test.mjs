@@ -131,6 +131,26 @@ test('switch office without a foreign service, open its offer, verify the interr
   }finally{app.dom.window.close()}
 });
 
+test('dates outside client availability do not divert ordinary creation or prevent changing to a valid day',async()=>{
+  const app=cabinet();
+  try{
+    const {w,snapshot,api,reads,calls,events,click}=app,d=w.document;
+    await tick();w.selectedDate='2031-01-14';await api.refresh(true);
+    assert.equal(api.choose('17:00',w.selectedDate,()=>{}),false);
+    click('#openHotWindows');await tick();click('[data-hw=start]');await tick();
+    const input=d.querySelector('[data-hw-field=date]');
+    assert.equal(input.min,snapshot.today);assert.equal(input.max,'2031-01-13');
+    assert.equal(d.querySelector('[data-hw=commit]').disabled,true);
+    assert.equal(d.querySelector('[data-hw=time-0]'),null);
+    const count=reads.length;
+    for(const date of ['2031-01-15',input.max]){
+      input.value=date;input.dispatchEvent(new w.Event('change',{bubbles:true}));await tick();
+    }
+    assert.equal(reads.length,count+1);assert.equal(reads.at(-1).p_date,'2031-01-13');
+    assert.ok(d.querySelector('[data-hw=time-0]'));assert.deepEqual(calls,[]);assert.deepEqual(events,[]);
+  }finally{app.dom.window.close()}
+});
+
 for(const refusal of ['stale','slot_unavailable','lost-access']){
   test('refresh after refusal keeps office and date or closes on revocation · '+refusal,async()=>{
     const app=cabinet({refusal:refusal==='lost-access'?'stale':refusal});
