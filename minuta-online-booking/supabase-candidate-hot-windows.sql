@@ -71,6 +71,12 @@ language sql immutable strict set search_path='' as $$
  select pg_catalog.sha256(pg_catalog.convert_to(v::text,'UTF8'))
 $$;
 
+-- The connected calendar exposes today and the next seven dates, inclusive.
+create function minuta_hot.calendar_days(at_time timestamptz default statement_timestamp()) returns daterange
+language sql stable strict set search_path='' as $$
+ select daterange(first_day,first_day+8,'[)') from (select (at_time at time zone 'Europe/Samara')::date as first_day) d
+$$;
+
 create function minuta_hot.guard_scope(org uuid,loc uuid,who uuid default null)
 returns text language plpgsql stable set search_path='' as $$
 declare who_role text;
@@ -109,9 +115,11 @@ $$;
 
 create function public.get_minuta_hot_windows_v1(p_slug text,p_location uuid,p_service uuid,p_start date,p_end date)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare org uuid; out_list jsonb;
+declare org uuid; out_list jsonb; days daterange:=minuta_hot.calendar_days();
 begin
  if p_start is null or p_end is null or p_end-p_start not between 0 and 30 then raise exception 'invalid';end if;
+ p_start:=greatest(p_start,lower(days));p_end:=least(p_end,upper(days)-1);
+ if p_start>p_end then return '[]'::jsonb;end if;
  select id into org from public.organizations where public_slug=lower(trim(p_slug)) and status='active' and public_booking_enabled;
  if org is null then return '[]'::jsonb;end if;
  if not exists(select 1 from minuta_hot.offers h where h.organization_id=org and h.location_id=p_location and h.service_id=p_service
@@ -140,6 +148,7 @@ create function minuta_hot.require_slot(org uuid,loc uuid,sid uuid,d date,t time
 returns uuid language plpgsql set search_path='' as $$
 declare c record;
 begin
+ if (d <@ minuta_hot.calendar_days()) is not true then raise exception 'slot_unavailable';end if;
  select * into c from minuta_hot.catalog(org,loc) s where s.sid=$3;
  if not found or c.base is distinct from amt or c.minutes is distinct from minutes
  then raise exception 'hot_terms_changed';end if;
@@ -194,7 +203,7 @@ begin
  'transfer',s.transfer,'bonuses',false,'revision',s.revision) into cfg from minuta_hot.settings s
  where s.organization_id=p_organization and s.location_id=p_location;
  cfg:=coalesce(cfg,'{"discount":15,"minPrice":0,"lead":30,"afterCancel":false,"transfer":"reprice","bonuses":false,"revision":"00000000-0000-0000-0000-000000000000"}'::jsonb);
- if selected_id is not null and selected>=today then
+ if selected_id is not null and selected <@ minuta_hot.calendar_days() then
   with slots as (
    select x.booking_time as t, (x.booking_date+x.booking_time) at time zone 'Europe/Samara' as instant, c.minutes
    from minuta_hot.catalog(p_organization,p_location) c
@@ -453,6 +462,7 @@ begin
    and o.performer_id=b.performer_id and o.service_id=b.service_id and o.day=p_date and o.start_time=p_time
    and o.state='active' and o.expires_at>statement_timestamp();
  if prev.booking_id is null and h.id is null then return null;end if;
+ if not (p_date <@ minuta_hot.calendar_days()) then raise exception 'slot_unavailable';end if;
  select * into c from minuta_hot.catalog(b.organization_id,b.location_id) s where s.sid=b.service_id and s.who=b.performer_id;
  if not found or b.duration_minutes is distinct from c.minutes or b.total_price_rub is distinct from coalesce(prev.price,c.base)
   or b.original_price_rub is distinct from coalesce(prev.base,c.base) or b.original_price_rub is distinct from c.base

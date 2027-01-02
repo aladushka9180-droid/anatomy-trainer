@@ -179,6 +179,43 @@ for(const refusal of ['stale','slot_unavailable','lost-access']){
   });
 }
 
+for(const kind of ['one','several-days','other-owner','block','still-busy','open-editor','lost-access','booking','removed']){
+  test('refresh of confirmed bookings and offers · '+kind,async()=>{
+    const app=cabinet({links:kind==='booking'||kind==='removed'});
+    try {
+      const {w,snapshot,api,calls,events,reads}=app,d=w.document;
+      Object.defineProperty(d,'hidden',{value:false});
+      d.body.insertAdjacentHTML('beforeend','<section id="dashboard" data-active-view="bookings"></section>');
+      w.isScheduleBlock=b=>!!b.block;
+      await tick();
+      const b={id:randomUUID(),booking_date:snapshot.date,booking_time:'17:00:00',service_id:snapshot.serviceId,
+        location_id:snapshot.locationId,organization_id:app.org.id,performer_id:w.currentUser.id,status:'confirmed'};
+      if(kind==='booking'||kind==='removed'){
+        assert.ok(d.querySelector('.hw34-badge'));
+        snapshot.offers[1].state=kind==='booking'?'taken':'removed';
+        api.cancelled([],kind==='booking'?[b]:[]);
+        await api.refresh();await tick();
+        assert.equal(d.querySelector('.hw34-badge'),null);
+      }else{
+        if(kind==='other-owner')b.performer_id=randomUUID();
+        if(kind==='block')b.block=true;
+        const previous=[b];
+        if(kind==='several-days')previous.push({...b,id:randomUUID(),booking_date:'2031-01-07'});
+        const offer=api.cancelled(previous,previous.map(x=>({...x,status:'cancelled'})));
+        const count=reads.length;
+        if(kind==='open-editor')d.body.insertAdjacentHTML('beforeend','<dialog open></dialog>');
+        if(kind==='still-busy')snapshot.slots=[];
+        if(kind==='lost-access')w.sessionGeneration++;
+        offer?.();await tick();
+        assert.equal(reads.length-count,['one','still-busy'].includes(kind)?1:0);
+        assert.equal(d.querySelector('dialog.hw34').open,kind==='one');
+        if(kind==='one')assert.equal(d.querySelector('dialog.hw34').dataset.screen,'cancel');
+      }
+      assert.deepEqual(calls,[]);assert.deepEqual(events,[]);
+    }finally{app.dom.window.close()}
+  });
+}
+
 for(const expanded of [true,false]){
   test('open list expires locally twice, retains scroll, archive state and useful focus · '+expanded,async()=>{
     const app=cabinet({links:true});

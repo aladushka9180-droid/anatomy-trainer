@@ -31,6 +31,16 @@ try {
  stage='install';await db.exec(migration);
  stage='rollback';await db.exec(rollback);
  await db.exec(migration);
+ stage='Samara midnight';
+ for(const [instant,first,last] of [
+   ['2031-12-31T19:59:59.999Z','2031-12-31','2032-01-07'],
+   ['2031-12-31T20:00:00Z','2032-01-01','2032-01-08'],
+   ['2032-02-21T20:00:00Z','2032-02-22','2032-02-29'],
+   ['2032-02-22T20:00:00Z','2032-02-23','2032-03-01'],
+ ]){
+   assert.deepEqual(await scalar("select jsonb_build_array(lower(d),upper(d)-1) from (select minuta_hot.calendar_days($1) d) x",instant),[first,last]);
+ }
+ const [today,last,beyond]=await scalar('select jsonb_build_array(lower(d),upper(d)-1,upper(d)) from (select minuta_hot.calendar_days() d) x');
  stage='scope';await actor(null);
  await assert.rejects(load,/permission denied/);
  await assert.rejects(()=>db.exec('select * from minuta_hot.offers'),/permission denied/);
@@ -56,6 +66,23 @@ try {
  await assert.rejects(()=>write({...settings,settings:{...settings.settings,discount:20}}),/request_conflict/);
  assert.equal((await load()).services.length,2);
  const rev=enabled.revision;
+ stage='Pro and public +7 inclusive';
+ const atDay=d=>JSON.parse(JSON.stringify(publish(14,rev)).replaceAll(date,d));
+ const dayView=d=>rpc('get_minuta_hot_workspace_v1',org,loc,d,svc);
+ assert.equal((await dayView(last)).slots.length,13);
+ assert.equal((await dayView(beyond)).slots.length,0);
+ await assert.rejects(()=>write(atDay(beyond)),/slot_unavailable/);
+ await db.exec('begin');
+ const lastOffer=await write(atDay(last));
+ await actor(null);
+ const through=end=>rpc('get_minuta_hot_windows_v1','demo',loc,svc,today,end);
+ const all=await through(last);
+ assert.equal(all.length,1);assert.equal(all[0].offerId,lastOffer.savedId);
+ assert.deepEqual(await through(beyond),all);
+ assert.deepEqual(await rpc('get_minuta_hot_windows_v1','demo',loc,svc,beyond,beyond),[]);
+ assert.equal((await rpc('resolve_minuta_hot_window_v1','demo',loc,lastOffer.savedId)).date,last);
+ await db.exec('rollback');await actor();
+ stage='limits';
  await assert.rejects(()=>write(publish(10,rev,174900)),/invalid/);
  await assert.rejects(()=>write(publish(10,rev,199999)),/invalid/);
  await assert.rejects(()=>write(publish(10,ws.settings.revision)),/stale/);
@@ -102,6 +129,9 @@ try {
  assert.equal(await scalar('select count(*)::int from bookings'),1);
  await actor(null);stage='quote';
  const token=receipt.manage_token,q=await quote(token,12);
+ assert.ok(await rpc('quote_minuta_hot_move_v1',token,last,'12:00'));
+ await assert.rejects(()=>rpc('quote_minuta_hot_move_v1',token,beyond,'12:00'),/slot_unavailable/);
+ await assert.rejects(()=>rpc('move_minuta_hot_window_v1',token,beyond,'12:00',randomUUID(),q.sourceRevision,null,null,q.price/100),/slot_unavailable/);
  stage='legacy v236';
  const legacy=await rpc('client_visit_v236',token,null,date,null,null);
  assert(legacy.slots.includes('11:00')&&legacy.locked);assert.equal(legacy.price,2000);
@@ -195,7 +225,7 @@ try {
  await assert.rejects(()=>move(token,12,q,mid),/hot_terms_changed/);
  await db.exec('reset role');
  stage='rollback safety';await assert.rejects(()=>db.exec(rollback),/hot_data_present/);await db.exec('rollback');
- console.log('PASS isolated scope, defaults, floor, stale, idempotency, catalogue, v2/v3, legacy, v122 moves, rollback guard');
+ console.log('PASS isolated scope, Samara midnight, +7/+8, defaults, floor, stale, idempotency, catalogue, v2/v3, legacy, v122 moves, rollback guard');
 } catch(error) {
  console.error(stage,error.code,String(error.message).slice(0,191),error.where?.slice(0,350));
  process.exitCode=1;

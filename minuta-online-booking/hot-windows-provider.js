@@ -247,16 +247,16 @@
       hot.onclick=()=>{choice.close();if(valid())ui.open(offer?{date,offerId:offer.offerId}:{date,time,serviceId,view:'create'});};
       choice.showModal();return true;
     }
-    function cancelled(previous,next) {
+    function afterCancellation(previous,next) {
       if(!day?.settings.afterCancel||!previous.length||!next.length)return;
       const ctx=current(day.locationId);
       if(!ctx||ctx.scope!==identity)return;
       const key=b=>[b.id,b.booking_date,b.booking_time,b.service_id,b.location_id,b.organization_id,b.performer_id].join('|');
       const matches=b=>b.booking_date===ctx.date&&b.location_id===ctx.locationId&&b.organization_id===ctx.organizationId&&
         b.performer_id===ctx.actor&&uuid(b.service_id)&&!isScheduleBlock(b);
-      const prior=new Set(previous.filter(b=>matches(b)&&['new','confirmed'].includes(b.status)).map(key));
-      const changed=next.filter(b=>b.status==='cancelled'&&matches(b)&&prior.has(key(b)));
-      if(changed.length!==1)return;
+      const prior=new Set(previous.filter(b=>['new','confirmed'].includes(b.status)).map(b=>b.id));
+      const changed=next.filter(b=>b.status==='cancelled'&&prior.has(b.id));
+      if(changed.length!==1||!matches(changed[0])||!previous.some(b=>b.id===changed[0].id&&matches(b)&&key(b)===key(changed[0])))return;
       const [booking]=changed;
       const {scope}=ctx;
       return ()=>{
@@ -266,6 +266,12 @@
         ui.open({view:'cancel',date:booking.booking_date,time:booking.booking_time.slice(0,5),
           serviceId:booking.service_id,locationId:booking.location_id});
       };
+    }
+    function cancelled(previous,next){
+      const prompt=afterCancellation(previous,next);
+      // The confirmed calendar just changed. Its next render must not reuse cached offers.
+      ++turn;loading=false;key='';day=null;clearTimeout(timer);clearBadges();
+      return prompt;
     }
     window.addEventListener('minuta:provider-session-reset',reset);
     window.addEventListener('offline',disconnect);

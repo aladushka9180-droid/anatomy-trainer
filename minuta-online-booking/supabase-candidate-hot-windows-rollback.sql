@@ -27,6 +27,7 @@ drop function minuta_hot.describe_offer(minuta_hot.offers);
 drop function minuta_hot.paid_period(uuid,uuid,uuid,date);
 drop function minuta_hot.catalog(uuid,uuid);
 drop function minuta_hot.guard_scope(uuid,uuid,uuid);
+drop function minuta_hot.calendar_days(timestamptz);
 drop function minuta_hot.digest(jsonb);
 drop table minuta_hot.moving,minuta_hot.terms,minuta_hot.receipts,minuta_hot.settings,minuta_hot.offers;
 drop schema minuta_hot;
