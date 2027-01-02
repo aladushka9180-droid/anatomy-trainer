@@ -491,3 +491,85 @@
   });
   sync();
 })();
+
+// A contact can return after the sheet, account or client has changed.
+(() => {
+  'use strict';
+  let pending;
+  const by = id => document.getElementById(id);
+  const bridge = () => {
+    try {
+      const calls = globalThis.PrimeTimeAndroidCalls;
+      if (typeof calls?.openContactPicker === 'function' && calls.isAvailable?.() === true) return calls;
+    } catch {}
+  };
+  globalThis.minutaContactPending = id => !!(pending?.id && id === pending.id && pending.current());
+  globalThis.minutaContactResult = (id,status,name,phone) => {
+    if (!globalThis.minutaContactPending(id)) return;
+    if (status === 'ok' && typeof name === 'string' && typeof phone === 'string') {
+      pending.finish({name:[name],tel:[phone]});
+    } else {
+      pending.finish(null,status === 'cancel' ? 'Выбор отменён' : 'Контакты недоступны');
+    }
+  };
+
+  async function pick(form,button,web,apply,hint) {
+    if (pending?.current()) return;
+    const calls = bridge(), events = new AbortController();
+    const user = currentUser?.id, generation = sessionGeneration, org = activeClientOrganizationId;
+    const revision = organizationFeatureContextRevision, editor = bookingEditorRevision;
+    const fields = ['newBookingName','newBookingPhone','newBookingLocation'].map(by);
+    const values = fields.map(e => e?.value);
+    const request = {current,finish};
+    let timer;
+    function close() {
+      if (pending !== request) return;
+      pending = null;
+      clearTimeout(timer);
+      events.abort();
+      button.disabled = false;
+    }
+    function current() {
+      if (pending !== request) return false;
+      if (user && sessionIsCurrent(user,generation) && activeClientOrganizationId === org &&
+          organizationFeatureContextRevision === revision && bookingEditorRevision === editor &&
+          newBookingMode === 'client' && form.isConnected && form.ownerDocument === document &&
+          form === by('newBookingForm') && by('bookingSheet')?.hidden === false &&
+          button === by('newBookingContactPicker') && fields[0] && fields[1] &&
+          fields.every((e,i) => !e || (e === by(e.id) && e.value === values[i]))) return true;
+      close();
+      return false;
+    }
+    function finish(contact,error) {
+      if (!current()) return;
+      close();
+      if (error) hint(error);
+      else apply(contact);
+    }
+    pending = request;
+    if (!current()) return;
+    button.disabled = true;
+    const options = {signal:events.signal,capture:true};
+    for (const event of ['pagehide','minuta:provider-session-reset']) window.addEventListener(event,close,options);
+    for (const event of ['input','change','reset','submit']) form.addEventListener(event,close,options);
+    form.addEventListener('click',e => {
+      if (e.target.closest('[data-new-booking-mode],[data-new-booking-client]')) close();
+    },options);
+    timer = setTimeout(close,120000);
+    try {
+      if (calls && window === window.top) {
+        const words = crypto.getRandomValues(new Uint32Array(2));
+        request.id = String(words[0]) + String(words[1]).padStart(10,'0');
+        if (calls.openContactPicker(request.id) !== true) finish(null,'Контакты недоступны');
+        return;
+      }
+      const result = await web();
+      if (Array.isArray(result)) finish(result[0]);
+      else finish(null,'Контакты недоступны');
+    } catch (error) {
+      finish(null,error?.name === 'AbortError' ? 'Выбор отменён' : 'Контакты недоступны');
+    }
+  }
+  pick.available = () => !!bridge();
+  globalThis.minutaPickContact = pick;
+})();

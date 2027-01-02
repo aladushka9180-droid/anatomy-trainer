@@ -11685,36 +11685,29 @@ async function refreshNewBookingContactPicker() {
   const button = $('#newBookingContactPicker');
   if (!button) return;
   button.hidden = false;
-  if (!newBookingContactPickerSupported()) {
-    button.title = 'Телефонная книга недоступна в этом браузере';
-    return;
-  }
+  let supported = false;
   try {
-    const properties = await navigator.contacts.getProperties();
-    if (button === $('#newBookingContactPicker')) button.title = properties?.includes('name') && properties?.includes('tel')
+    const properties = newBookingContactPickerSupported() && await navigator.contacts.getProperties();
+    supported = properties && properties.includes('name') && properties.includes('tel');
+  } catch {}
+  if (button === $('#newBookingContactPicker')) {
+    button.title = supported || globalThis.minutaPickContact?.available()
       ? 'Выбрать из телефонной книги' : 'Телефонная книга недоступна в этом браузере';
-  } catch {
-    if (button === $('#newBookingContactPicker')) button.title = 'Телефонная книга недоступна в этом браузере';
   }
 }
 
 async function chooseNewBookingContact() {
-  const form = $('#newBookingForm');
-  const button = $('#newBookingContactPicker');
-  if (!form || !button) return;
-  if (!newBookingContactPickerSupported() || button.title.includes('недоступна')) {
-    notify('Телефонная книга недоступна в этом браузере');
-    return;
-  }
-  button.disabled = true;
-  try {
-    const contacts = await navigator.contacts.select(['name','tel'], { multiple:false });
-    if (form !== $('#newBookingForm') || !contacts?.length) return;
-    const contact = contacts[0];
+  const form = $('#newBookingForm'), button = $('#newBookingContactPicker');
+  if (!form || !button || button.disabled) return;
+  const hint = text => globalThis.minutaBookingHint?.(form,text) || notify(text);
+  const web = () => newBookingContactPickerSupported() && !button.title.includes('недоступна')
+    ? navigator.contacts.select(['name','tel'], { multiple:false }) : null;
+  const apply = contact => {
+    if (!contact) return hint('Выбор отменён');
     const name = String(contact?.name?.[0] || '').trim().slice(0, 80);
     const rawPhone = (Array.isArray(contact?.tel) ? contact.tel : []).find(value => normalizePhone(value)) || '';
     if (!name || !normalizePhone(rawPhone)) {
-      notify('В контакте нужны имя и российский номер телефона');
+      hint('Нужны имя и номер с +7');
       return;
     }
     clearTimeout(newBookingClientSuggestionTimer);
@@ -11731,8 +11724,14 @@ async function chooseNewBookingContact() {
     newBookingAutoFilledPhone = '';
     handleNewBookingPhoneInput();
     saveNewBookingDraft();
+  };
+  if (globalThis.minutaPickContact) return globalThis.minutaPickContact(form,button,web,apply,hint);
+  button.disabled = true;
+  try {
+    const contacts = await web();
+    if (form === $('#newBookingForm')) contacts ? apply(contacts[0]) : hint('Контакты недоступны');
   } catch (error) {
-    if (form === $('#newBookingForm') && error?.name !== 'AbortError') notify(error?.message || 'Не удалось открыть телефонную книгу');
+    if (form === $('#newBookingForm')) hint(error?.name === 'AbortError' ? 'Выбор отменён' : 'Контакты недоступны');
   } finally {
     if (button === $('#newBookingContactPicker')) button.disabled = false;
   }
