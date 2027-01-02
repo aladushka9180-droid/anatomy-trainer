@@ -20,6 +20,7 @@ drop function minuta_hot.observe_booking();
 drop function minuta_hot.apply_price(public.bookings,integer);
 drop function minuta_hot.require_slot(uuid,uuid,uuid,date,time,integer,integer);
 drop function minuta_hot.describe_offer(minuta_hot.offers);
+drop function minuta_hot.paid_period(uuid,uuid,uuid,date);
 drop function minuta_hot.catalog(uuid,uuid);
 drop function minuta_hot.guard_scope(uuid,uuid,uuid);
 drop function minuta_hot.digest(jsonb);

@@ -138,17 +138,41 @@ begin
  return c.who;
 end $$;
 
+-- Attribute money to the month of the visit, never to the date a price was advertised.
+-- v103 reports per organization, so it cannot supply a denominator for a split location.
+create function minuta_hot.paid_period(org uuid,loc uuid,staff uuid,first_day date)
+returns jsonb language plpgsql stable set search_path='' as $$
+declare last_day date:=(first_day+interval '1 month')::date-1; paid bigint; saving bigint;
+ hours jsonb; per_hour bigint;
+begin
+ select coalesce(sum(outcome.amount_rub),0)*100,coalesce(sum(t.base-t.price),0)*100
+ into paid,saving
+ from public.bookings b join minuta_hot.terms t on t.booking_id=b.id
+ join public.booking_outcomes outcome on outcome.booking_id=b.id
+ where b.organization_id=org and b.location_id=loc and (staff is null or b.performer_id=staff)
+ and b.booking_date between first_day and last_day and b.status<>'cancelled'
+ and outcome.visit_status='completed' and outcome.payment_method in ('cash','card','transfer') and outcome.amount_rub>0;
+ if not exists(select 1 from public.locations l where l.organization_id=org and l.id<>loc) then
+  hours:=public.get_minuta_staff_report_availability(org,first_day,last_day,staff);
+  if (hours->>'complete')::boolean and (hours->>'completeness_version')::int>=2
+    and (hours->>'available_minutes')::bigint>0 then
+   per_hour:=round(paid::numeric*60/(hours->>'available_minutes')::bigint);
+  end if;
+ end if;
+ return jsonb_strip_nulls(jsonb_build_object('revenue',paid,'discount',saving,'perHour',per_hour));
+end $$;
+
 create function public.get_minuta_hot_workspace_v1(p_organization uuid,p_location uuid,p_date date,p_service uuid)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare
  role_name text:=minuta_hot.guard_scope(p_organization,p_location);
  today date:=(statement_timestamp() at time zone 'Europe/Samara')::date;
  selected date:=coalesce(p_date,today); selected_id uuid:=p_service;
- location_name text; cfg jsonb; opts jsonb; hours jsonb; items jsonb; stats jsonb; slug text; start_month date:=date_trunc('month',selected)::date;
+ location_name text; cfg jsonb; opts jsonb; hours jsonb; items jsonb; stats jsonb; start_month date:=date_trunc('month',selected)::date;
+ staff uuid:=case when role_name='specialist' then auth.uid() end;
 begin
  if selected<today-366 or selected>today+366 then raise exception 'invalid';end if;
  select l.name into location_name from public.locations l where l.id=p_location;
- select o.public_slug into slug from public.organizations o where o.id=p_organization;
  select jsonb_agg(jsonb_build_object('id',s.sid,'name',s.label,'price',s.base*100,'duration',s.minutes) order by s.label,s.sid)
  into opts from minuta_hot.catalog(p_organization,p_location) s where role_name<>'specialist' or s.who=auth.uid();
  if selected_id is null then selected_id:=(opts->0->>'id')::uuid;end if;
@@ -169,7 +193,7 @@ begin
     'endsAt',instant+make_interval(mins=>minutes),'minLead',15,'maxLead',least(10080,floor(extract(epoch from instant-statement_timestamp())/60)::int-1))
     order by instant) into hours from slots where instant>statement_timestamp()+interval '16 minutes';
  end if;
- select jsonb_agg(minuta_hot.describe_offer(h)||jsonb_build_object('name',s.name,
+ select jsonb_agg(minuta_hot.describe_offer(h)||jsonb_build_object('name',s.name,'performerId',h.performer_id,
     'state',case when h.state='active' and h.expires_at<=statement_timestamp() then 'expired' else h.state end,
     'lead',round(extract(epoch from h.start_at-h.expires_at)/60)::int,'minLead',15,
     'maxLead',least(10080,floor(extract(epoch from h.start_at-statement_timestamp())/60)::int-1),
@@ -178,13 +202,17 @@ begin
  where h.organization_id=p_organization and h.location_id=p_location and (role_name<>'specialist' or h.performer_id=auth.uid())
  and ((h.state='active' and h.expires_at>statement_timestamp()) or h.day between start_month and (start_month+interval '1 month')::date-1);
  select jsonb_build_object('period',to_char(start_month,'YYYY-MM'),'published',count(*),
-  'booked',count(t.booking_id),'completed',count(t.booking_id) filter(where b.visit_status='completed'))
+  'booked',count(t.booking_id),'completed',count(t.booking_id) filter(where b.visit_status='completed' and v.status<>'cancelled'))
  into stats from minuta_hot.offers o left join minuta_hot.terms t on t.first_offer=o.id
+ left join public.bookings v on v.id=t.booking_id
  left join public.booking_outcomes b on b.booking_id=t.booking_id
  where o.organization_id=p_organization and o.location_id=p_location and (role_name<>'specialist' or o.performer_id=auth.uid())
  and o.day>=start_month and o.day<(start_month+interval '1 month')::date;
+ stats:=stats||minuta_hot.paid_period(p_organization,p_location,staff,start_month)||
+   jsonb_strip_nulls(jsonb_build_object('previousPerHour',minuta_hot.paid_period(p_organization,p_location,staff,
+    (start_month-interval '1 month')::date)->'perHour'));
  return jsonb_build_object('role',role_name,'capabilities',jsonb_build_object('read',true,'publish',true,'edit',true,'remove',true,
-   'settings',role_name='owner','stats',true,'waitlist',false,'share',false,'bonuses',false),
+   'settings',role_name='owner','stats',true,'waitlist',true,'share',true,'bonuses',false),
    'timeZone','Europe/Samara','today',today,'date',selected,'serviceId',selected_id,'locationId',p_location,
    'services',coalesce(opts,'[]'::jsonb),'locations',jsonb_build_array(jsonb_build_object('id',p_location,'name',location_name)),
    'slots',coalesce(hours,'[]'::jsonb),'offers',coalesce(items,'[]'::jsonb),'settings',cfg,'stats',stats);
@@ -388,7 +416,7 @@ begin
  if prev.booking_id is null and h.id is null then return null;end if;
  select * into c from minuta_hot.catalog(b.organization_id,b.location_id) s where s.sid=b.service_id and s.who=b.performer_id;
  if not found or b.duration_minutes is distinct from c.minutes or b.total_price_rub is distinct from coalesce(prev.price,c.base)
-  or b.original_price_rub is distinct from coalesce(prev.base,c.base)
+  or b.original_price_rub is distinct from coalesce(prev.base,c.base) or b.original_price_rub is distinct from c.base
   or (p_date,p_time)=(b.booking_date,b.booking_time)
   or coalesce(b.deposit_amount_rub,0)>0 or coalesce(b.payment_status,'not_required')<>'not_required'
   or exists(select 1 from public.benefit_redemptions r where r.booking_id=b.id and r.status in ('reserved','redeemed'))

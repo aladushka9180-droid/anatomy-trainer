@@ -39,7 +39,11 @@ create table public.bookings(
  payment_status text default 'not_required',deposit_amount_rub int default 0,reschedule_count int default 0
 );
 create unique index occupied on public.bookings(performer_id,booking_date,booking_time) where status<>'cancelled';
-create table public.booking_outcomes(booking_id uuid,visit_status text);
+create table public.booking_outcomes(booking_id uuid primary key,visit_status text,payment_method text,amount_rub int);
+create function public.get_minuta_staff_report_availability(uuid,date,date,uuid) returns jsonb language sql as $$
+ select jsonb_build_object('complete',current_setting('test.incomplete',true) is distinct from 'yes',
+   'completeness_version',2,'available_minutes',120)
+$$;
 create table public.benefit_redemptions(booking_id uuid,status text);
 create table public.loyalty_redemptions(booking_id uuid);
 create table public.client_reschedule_requests(request_id uuid primary key,booking_id uuid,requested_date date,requested_time time,result_code text);
