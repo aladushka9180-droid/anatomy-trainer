@@ -159,6 +159,42 @@ for(const refusal of ['stale','slot_unavailable','lost-access']){
   });
 }
 
+for(const expanded of [true,false]){
+  test('open list expires locally twice, retains scroll, archive state and useful focus · '+expanded,async()=>{
+    const app=cabinet({links:true});
+    try {
+      const {w,snapshot,api,reads,calls,events,click}=app,d=w.document;
+      await tick();
+      let now=Date.parse('2031-01-06T16:44:55+04:00'),serial=0;
+      const timers=new Map();
+      w.Date.now=()=>now;
+      w.setTimeout=(fn,ms)=>{timers.set(++serial,{fn,at:now+ms});return serial;};
+      w.clearTimeout=id=>timers.delete(id);
+      const advance=async ms=>{
+        now+=ms;
+        for(const [id,t] of [...timers])if(t.at<=now&&timers.delete(id))t.fn();
+        await tick();
+      };
+      snapshot.offers.push({...snapshot.offers[1],offerId:randomUUID(),expiresAt:'2031-01-06T16:46:00+04:00'});
+      await api.refresh(true);click('#openHotWindows');await tick();
+      const count=reads.length,port=d.querySelector('.hw-body'),archive=port.querySelector('details');
+      archive.open=expanded;port.scrollTop=51;
+      const focus=port.querySelector('[data-hw=offer-2]');focus.focus();
+      await advance(5100);
+      assert.match(port.textContent,/Активные · 1/);
+      assert.ok(archive.querySelector('[data-hw=offer-1]').textContent.includes('Срок истёк'));
+      assert.equal(d.activeElement,focus);assert.equal(port.scrollTop,51);assert.equal(archive.open,expanded);
+      await advance(60000);
+      assert.match(port.textContent,/Нет активных предложений/);
+      assert.match(archive.textContent,/Архив за месяц · 3/);
+      assert.equal(archive.open,expanded);assert.equal(port.scrollTop,51);
+      assert.equal(d.activeElement,expanded?focus:archive.querySelector('summary'));
+      assert.equal(reads.length,count);assert.equal(calls.length,0);assert.deepEqual(events,[]);
+      assert.equal(d.querySelectorAll('.hw34-badge').length,0);
+    }finally{app.dom.window.close()}
+  });
+}
+
 test('active and archived offers, stats and access-controlled navigation use only the selected profile',async()=>{
   const app=cabinet({links:true});
   try{

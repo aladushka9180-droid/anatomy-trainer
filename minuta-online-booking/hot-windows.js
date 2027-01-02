@@ -136,9 +136,10 @@
     const card = o => '<div class="hw-card"><b>'+flame+esc(day(o.date)+' · '+o.time)+'</b><span>'+esc(o.name)+' · '+esc(o.duration)+' мин</span>'+
       '<strong>'+esc(money(o.price))+' <s>'+esc(money(o.base))+'</s></strong><span>'+esc(live(o)?'До '+stamp(o.expiresAt,snapshot.timeZone):status(o))+'</span></div>';
     function showList(info) {
-      const active=[],archive=[];
+      const active=[],archive=[],deadlines=[];
       snapshot.offers.forEach((o,i)=>{
         const available=live(o);
+        if(available)deadlines.push({index:i,at:instant(o.expiresAt)});
         const label=available&&text(o.deadline)?'До '+o.deadline:status(o);
         (available?active:archive).push('<button type="button" data-hw="offer-'+i+'" class="hw-item">'+
           '<strong>'+esc(day(o.date)+' · '+o.time)+'</strong><span>'+esc(label)+'</span><span>'+esc(o.name)+
@@ -147,8 +148,32 @@
       const body='<div class="hw-actions">'+(can('stats')&&snapshot.stats?button('stats','Статистика','link'):'')+
         (can('settings')?button('settings','Настройки','link'):'')+'</div>'+
         (active.length?'<h3>Активные · '+active.length+'</h3>'+active.join(''):hint('Нет активных предложений.'))+
-        (archive.length?'<details class="hw-archive"><summary>Архив за месяц · '+archive.length+'</summary>'+archive.join('')+'</details>':'');
+        '<details class="hw-archive"'+(archive.length?'':' hidden')+'><summary>Архив за месяц · '+archive.length+'</summary>'+archive.join('')+'</details>';
       render('list',body,can('publish')?pub('Создать предложение','start'):'','',info);
+      // Move only elapsed rows. Do not rebuild the dialog around the reader.
+      deadlines.sort((a,b)=>b.at-a.at);
+      function schedule(){
+        if(!deadlines.length)return;
+        timer=setTimeout(()=>{
+          if(!valid())return invalidate();
+          if(screen!=='list'||!dialog.open)return;
+          const port=find('.hw-body'),history=find('.hw-archive'),summary=history.querySelector('summary');
+          const top=port.scrollTop,now=Date.now();
+          while(deadlines.length&&deadlines.at(-1).at<=now){
+            const row=find('[data-hw="offer-'+deadlines.pop().index+'"]');
+            const focused=document.activeElement===row;
+            row.querySelector('span').textContent=labels.expired;
+            history.hidden=false;
+            summary.after(row);
+            if(focused)(history.open?row:summary).focus({preventScroll:true});
+          }
+          find('.hw-body>h3').textContent=deadlines.length?'Активные · '+deadlines.length:'Нет активных предложений.';
+          summary.textContent='Архив за месяц · '+(snapshot.offers.length-deadlines.length);
+          port.scrollTop=top;
+          schedule();
+        },Math.min(2147483647,Math.max(1,deadlines.at(-1).at-Date.now()+30)));
+      }
+      schedule();
     }
     function urlFor(o) {
       if(!live(o)||!can('share')||!text(o.url))return '';

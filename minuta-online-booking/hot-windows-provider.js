@@ -200,7 +200,7 @@
         next=Math.min(next,Date.parse(o.expiresAt));
       }
       badges.hidden=!badges.childElementCount;
-      if(Number.isFinite(next))timer=setTimeout(()=>refresh(true),Math.min(2147483647,Math.max(1,next-Date.now()+10)));
+      if(Number.isFinite(next))timer=setTimeout(()=>place(x,ctx),Math.min(2147483647,Math.max(1,next-Date.now()+10)));
     }
     async function refresh(force=false){
       const ctx=current();
