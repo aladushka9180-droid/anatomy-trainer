@@ -11,6 +11,12 @@ function snippet(n, begin, end) {
 }
 export const id=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
 export const org=id(1),loc=id(2),svc=id(3),owner=id(4),staff=id(5),other=id(6);
+function fragment(path,begin,end) {
+ const s=read(path),i=s.indexOf(begin),j=s.indexOf(end,i+1);
+ if(i<0||j<=i)throw Error('missing fixture segment: '+begin);
+ return s.slice(i,j);
+}
+const visitFixture=(a,b)=>fragment('tests/visit-edit-v236.sql',a,b);
 export const fixture=`
 create role anon;
 create role authenticated;
@@ -92,4 +98,13 @@ ${snippet(153,'create or replace function public.book_minuta_appointment_v2','al
 ${snippet(170,'create or replace function public.book_minuta_appointment_v3','alter function public.book_minuta_appointment_v3')}
 ${snippet(76,'create or replace function public.reschedule_booking_v2','revoke all on function public.reschedule_booking_v2')}
 ${snippet(122,'create or replace function public.reschedule_booking_v2','revoke all on function public.reschedule_booking_v2')}
+alter table public.bookings add column refund_status text,add column client_confirmed_at timestamptz,
+ add column slot_start timestamp generated always as (booking_date+booking_time) stored,
+ add column slot_end timestamp generated always as (booking_date+booking_time+make_interval(mins=>duration_minutes)) stored;
+create schema minuta_offer_private;
+${visitFixture('create table booking_policies','create table booking_outcomes')}
+${visitFixture('create table minuta_offer_private.booking_requests','create table organization_booking_policy_settings')}
+${visitFixture('create table service_resource_requirements','create table client_guests_v207')}
+${visitFixture('create function get_public_minuta_catalog_v5','create function get_minuta_inventory_role')}
+${fragment('recovery/visit-edit-v236.sql','create function public.client_visit_v236','-- The account supplies only tokens')}
 `;

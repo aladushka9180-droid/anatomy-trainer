@@ -95,6 +95,12 @@ try {
  assert.equal(await scalar('select count(*)::int from bookings'),1);
  await actor(null);stage='quote';
  const token=receipt.manage_token,q=await quote(token,12);
+ stage='legacy v236';
+ const legacy=await rpc('client_visit_v236',token,null,date,null,null);
+ assert(legacy.slots.includes('11:00')&&legacy.locked);assert.equal(legacy.price,2000);
+ await assert.rejects(()=>rpc('client_visit_v236',token,[svc],date,time(11),legacy.revision),/hot_terms_changed/);
+ await assert.rejects(()=>rpc('client_visit_v236',token,[id(7)],date,null,null),/protected_booking/);
+ stage='move quote';
  assert.deepEqual([q.previous,q.price,q.delta],[200000,250000,50000]);
  assert.equal(q.serviceId,svc);assert.equal(q.base,250000);
  await assert.rejects(()=>rpc('reschedule_booking_v2',token,date,time(12),randomUUID()),/hot_terms_changed/);
