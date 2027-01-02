@@ -135,12 +135,19 @@
       mode===newBookingMode && mobile.matches && ordinary(form);
     const mode=newBookingMode;
     let view,focusTime,pending;
-    const spacing=startStep(form,mode,current,field,n=>{
+    function rememberPage(n){
       // The controller can replace the slot list synchronously. Read the
       // previous visible page, without writing any preferred or selected time.
       const time=view?.anchor()||pending?.time;
       pending=time?{time,day:date.value,step:n,service:find('Service')?.value,location:find('Location')?.value}:null;
-    });
+    }
+    const spacing=startStep(form,mode,current,field,rememberPage);
+    function changingDuration(e){
+      if(mode!=='block'||e.target!==find('BlockDuration')||!current())return;
+      // Capture before the native change listener empties the grid.
+      const n=globalThis.minutaBookingStep?.(form);
+      if(n)rememberPage(n);
+    }
     function watchKey(e){
       if(e.detail===0 && e.target.matches('button[data-new-booking-time]')) {
         focusTime=e.target.dataset.newBookingTime;
@@ -151,12 +158,14 @@
       field.before(prev);field.after(next);field.append(day);
       if(mode==='client'){extra.before(anchor);section.after(extra)}
       holder.addEventListener('click',watchKey);
+      form.addEventListener('change',changingDuration,true);
       if(typeof date.showPicker==='function')field.classList.add('qv-calendar');
       form.dataset.quickVisit='1';
     }
     function dispose(){
       view?.remove();
       holder.removeEventListener('click',watchKey);
+      form.removeEventListener('change',changingDuration,true);
       spacing.dispose();
       prev.remove();next.remove();day.remove();field.classList.remove('qv-calendar');
       if(anchor.parentNode){

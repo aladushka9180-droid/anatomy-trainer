@@ -7,6 +7,15 @@
     &:has(#newBookingForm[data-bt][data-quick-visit]) .booking-sheet-panel {
       box-sizing:border-box;height:98dvh;max-height:98dvh;overflow-y:auto;overflow-anchor:none;
     }
+    /* Fit ordinary sheets to content, including the native loading state. */
+    &:not(.compact-selected-booking):is(:not([data-bt-lift]),:has(#newBookingDate:focus)):has(#newBookingForm[data-bt][data-quick-visit]:not([data-bt-series],[data-bt-lookup],[data-bt-extra])) {
+      align-items:end;
+      & .booking-sheet-panel {height:auto;max-height:min(98dvh,var(--bt-height,98dvh));margin-bottom:0}
+      & #newBookingTimes:has(>span:only-child) {min-height:147px}
+      @media(min-height:681px) {
+        & .booking-sheet-submit-bar {padding-bottom:max(10px,env(safe-area-inset-bottom))}
+      }
+    }
     &.new-booking-card:has(#newBookingForm[data-bt-series]) {
       & .booking-sheet-panel {height:98dvh;max-height:98dvh;padding:10px 16px 0;overflow-y:auto}
       & #bookingSheetTitle {margin:0 46px 3px 0;min-height:42px;display:flex;align-items:center}
