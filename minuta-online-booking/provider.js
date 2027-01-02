@@ -19001,7 +19001,10 @@ document.addEventListener('keydown', event => {
   else if ($('#portfolioCameraDialog')?.open) { event.preventDefault(); window.MinutaPortfolioCamera?.close?.(); }
   else if ($('#portfolioPhotoSourceDialog')?.open) { event.preventDefault(); closePortfolioPhotoSource(); }
   else if ($('#portfolioEditorDialog').open) closePortfolioEditor();
-  else if (!$('#bookingSheet').hidden) closeBookingSheet();
+  else if (!$('#bookingSheet').hidden) {
+    // A pending guest check can blur its button. Escape still belongs to the modal.
+    if (!$('dialog[open][aria-labelledby="familyTitle"]')) closeBookingSheet();
+  }
   else if (providerMobileMoreIsOpen()) { event.preventDefault(); dismissProviderMobileMore(); }
 });
 function resumeProviderConnection(force = false) {

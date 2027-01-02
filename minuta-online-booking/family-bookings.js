@@ -260,8 +260,6 @@
         }else status.textContent='Не удалось проверить время. Повторите позже.';
       }finally{busy=false;lock()}
     }
-    // The parent sheet also handles Escape. Let only this dialog handle its native cancel.
-    dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation()});
     dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();else remember()});
     dialog.addEventListener('close',()=>{if(panel===dialog)dispose()},{once:true});
     list.addEventListener('input',recalc);
