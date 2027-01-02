@@ -8,31 +8,35 @@
   const probe = document.createElement('div');
   probe.style.cssText = 'position:fixed;inset:0 auto auto 0;width:64px;height:64px;overflow:scroll;visibility:hidden;pointer-events:none';
   body.append(probe);
-  const overlay = probe.offsetWidth > 0 && probe.offsetWidth === probe.clientWidth;
-  probe.remove();
-  root.dataset.proRails = overlay ? 'overlay' : 'native';
-  if (overlay) {
-    const timers = new WeakMap();
-    document.addEventListener('scroll', event => {
-      const area = event.target === document ? root : event.target;
-      if (!(area instanceof HTMLElement) || area.id === 'newBookingClientSuggestions') return;
-      if (!timers.has(area)) area.setAttribute('data-pro-scrolling', '');
-      clearTimeout(timers.get(area));
-      timers.set(area, setTimeout(() => {
-        timers.delete(area);
-        area.removeAttribute('data-pro-scrolling');
-      }, 750));
-    }, { capture: true, passive: true });
+  function updateRails() {
+    const overlay = probe.offsetWidth > 0 && probe.offsetWidth === probe.clientWidth;
+    root.dataset.proRails = overlay ? 'overlay' : 'native';
   }
+  updateRails();
+  if (window.ResizeObserver) new ResizeObserver(updateRails).observe(probe);
+  else probe.remove();
+
+  const timers = new WeakMap();
+  document.addEventListener('scroll', event => {
+    if (root.dataset.proRails !== 'overlay') return;
+    const area = event.target === document ? root : event.target;
+    if (!(area instanceof HTMLElement) || area.id === 'newBookingClientSuggestions') return;
+    if (!timers.has(area)) area.setAttribute('data-pro-scrolling', '');
+    clearTimeout(timers.get(area));
+    timers.set(area, setTimeout(() => {
+      timers.delete(area);
+      area.removeAttribute('data-pro-scrolling');
+    }, 750));
+  }, { capture: true, passive: true });
 
   const clients = document.getElementById('clientsList');
   const nav = document.querySelector('.provider-mobile-nav');
   const viewport = window.visualViewport;
-  const compact = matchMedia('(max-width:980px)');
+  const compact = window.matchMedia?.('(max-width:980px)');
   let frame = 0;
   function fit() {
     frame = 0;
-    const visible = compact.matches && (!viewport || viewport.scale === 1);
+    const visible = compact?.matches && (!viewport || viewport.scale === 1);
     const height = Math.floor(viewport?.height || innerHeight);
     // Window resizes and the on-screen keyboard need not change the layout viewport.
     const keyboard = visible && height < innerHeight - 80;

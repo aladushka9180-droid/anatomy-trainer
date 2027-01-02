@@ -13,6 +13,10 @@ body.provider-body :is(dialog:modal, .booking-sheet-panel, .mobile-more-sheet,
 
 /* Size the list from its actual position, after filters, text scaling and safe areas. */
 @media (max-width:980px) {
+  /* The measured room already excludes the fixed navigation. */
+  #dashboard[data-active-view=clients] .provider-workspace:has(.clients-soft #clientsLayout:not(.is-detail) #clientsList[data-pro-bounded]) {
+    padding-bottom: 0 !important;
+  }
   #dashboard .clients-soft #clientsLayout:not(.is-detail) #clientsList[data-pro-bounded] {
     box-sizing: border-box;
     max-height: var(--pro-client-room);
@@ -54,6 +58,16 @@ body.provider-body #connectionLogDialog #connectionLogList,
 body.provider-body #analyticsView .report-segment-dialog .report-audit-list {
   min-height: min(74px, 16dvh);
   scroll-padding-block: 6px;
+}
+
+/* Keep just one focus outline around the search field and its icon. */
+body.provider-body #servicePresetsDialog.profession-picker .profession-tools label:focus-within input:focus {
+  outline: none !important;
+}
+@media (forced-colors:active) {
+  body.provider-body #servicePresetsDialog.profession-picker .profession-tools label:focus-within {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* A short keyboard viewport and a large text size both need one continuous scroll. */
