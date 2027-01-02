@@ -198,13 +198,22 @@
       hot.onclick=()=>{choice.close();if(valid())ui.open(offer?{date,offerId:offer.offerId}:{date,time,view:'create'});};
       choice.showModal();return true;
     }
-    function cancelled(booking) {
-      const ctx=current(booking?.location_id);
-      if(!ctx||!booking||ctx.actor!==booking.performer_id||ctx.organizationId!==booking.organization_id||
-        !uuid(booking.service_id)||!day?.settings.afterCancel||day.locationId!==ctx.locationId)return;
+    function cancelled(previous,next) {
+      if(!day?.settings.afterCancel||!previous.length||!next.length)return;
+      const ctx=current(day.locationId);
+      if(!ctx||ctx.scope!==identity)return;
+      const key=b=>[b.id,b.booking_date,b.booking_time,b.service_id,b.location_id,b.organization_id,b.performer_id].join('|');
+      const matches=b=>b.booking_date===ctx.date&&b.location_id===ctx.locationId&&b.organization_id===ctx.organizationId&&
+        b.performer_id===ctx.actor&&uuid(b.service_id)&&!isScheduleBlock(b);
+      const prior=new Set(previous.filter(b=>matches(b)&&['new','confirmed'].includes(b.status)).map(key));
+      const changed=next.filter(b=>b.status==='cancelled'&&matches(b)&&prior.has(key(b)));
+      if(changed.length!==1)return;
+      const [booking]=changed;
       const {scope}=ctx;
       return ()=>{
-        if(scope!==host.scope()||document.querySelector('dialog[open]'))return;
+        if(scope!==host.scope()||selectedDate!==ctx.date||document.hidden||
+          document.getElementById('dashboard').dataset.activeView!=='bookings'||
+          document.querySelector('dialog[open],#bookingSheet:not([hidden]),input:focus,textarea:focus,[contenteditable]:focus'))return;
         ui.open({view:'cancel',date:booking.booking_date,time:booking.booking_time.slice(0,5),
           serviceId:booking.service_id,locationId:booking.location_id});
       };

@@ -17985,6 +17985,7 @@ async function loadBookings(options = {}) {
   if (!isCurrent()) return { ok:false, stale:true };
   let changed = !options.silent || !providerBookingRenderRevision || automaticBreakResult.changed || automaticBreakResult.missing
     || !sameBookingData(allBookings, data || []);
+  const freed=changed && globalThis.minutaHotSchedule?.cancelled(allBookings,data||[]);
   allBookings = data || [];
   if (!automaticBreakResult.ok && !automaticBreakResult.missing)
     return { ok:false, failure:automaticBreakResult.failure || 'other' };
@@ -17995,6 +17996,7 @@ async function loadBookings(options = {}) {
   bookingsSnapshotSavedAt = String(savedSnapshot?.savedAt || new Date().toISOString());
   bookingsSnapshotFromCache = false;
   if (changed) renderBookingData();
+  if(freed)freed();
   if (!options.skipTimelineMoveRecovery) {
     const recover = () => { void recoverPendingTimelineBookingMove(); };
     if (typeof queueMicrotask === 'function') queueMicrotask(recover);
@@ -18886,8 +18888,6 @@ document.addEventListener('click', async event => {
   }
   if (booking) {
     const bookingItem = allBookings.find(item => item.id === booking.dataset.bookingId);
-    const freed=bookingItem && !isScheduleBlock(bookingItem) && booking.dataset.bookingStatus==='cancelled'
-      ? globalThis.minutaHotSchedule?.cancelled(bookingItem) : null;
     const visitChanged = captureLoyaltyVisitChange();
     let { error } = await db.rpc('provider_set_booking_status_v2', { p_booking:booking.dataset.bookingId, p_status:booking.dataset.bookingStatus });
     if (error && isMissingRpc(error, 'provider_set_booking_status_v2')) {
@@ -18900,7 +18900,6 @@ document.addEventListener('click', async event => {
     closeBookingSheet();
     notify(isScheduleBlock(bookingItem) && booking.dataset.bookingStatus === 'cancelled' ? 'Время освобождено' : 'Статус записи обновлён');
     await refreshAfterWrite();
-    freed?.();
   }
   if (waitlistStatus) {
     const button = waitlistStatus, key = waitlistKey(button);
