@@ -39,6 +39,10 @@ create table public.bookings(
  payment_status text default 'not_required',deposit_amount_rub int default 0,reschedule_count int default 0
 );
 create unique index occupied on public.bookings(performer_id,booking_date,booking_time) where status<>'cancelled';
+-- Exercise both outcomes of v154 without credentials. A synthetic flag exists in this in-memory fixture only.
+create function public.lookup_primetime_booking_request_v154(uuid) returns setof public.bookings language sql stable as $$
+ select * from public.bookings where request_id=$1 and current_setting('test.lookup_enabled',true)='yes'
+$$;
 create table public.booking_outcomes(booking_id uuid primary key,visit_status text,payment_method text,amount_rub int);
 create function public.get_minuta_staff_report_availability(uuid,date,date,uuid) returns jsonb language sql as $$
  select jsonb_build_object('complete',current_setting('test.incomplete',true) is distinct from 'yes',

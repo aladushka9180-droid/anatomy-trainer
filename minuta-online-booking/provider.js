@@ -9006,9 +9006,9 @@ function openTimelineBooking(stage, event) {
 function openTimelineBookingAtTime(time, dateIso = selectedDate) {
   if (!requireBookingWrites() || !/^\d{2}:\d{2}$/.test(String(time)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso))) return;
   const today = businessTodayIso();
-  const historical=dateIso < today || (dateIso === today && bookingMoveTimeIsPast(dateIso, time));
-  const book=()=>openNewBookingSheet(time,{date:dateIso,historical});
-  if(historical||!globalThis.minutaHotSchedule?.choose(time,dateIso,book))book();
+  const options={date:dateIso,historical:dateIso < today || (dateIso === today && bookingMoveTimeIsPast(dateIso, time))};
+  const book=()=>openNewBookingSheet(time,options);
+  if(options.historical||!globalThis.minutaHotSchedule?.choose(time,dateIso,book))book();
 }
 
 function timelineKeyboardMinute(stage, minute=stage.dataset.timelineKeyboardMinute) {

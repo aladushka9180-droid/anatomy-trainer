@@ -62,6 +62,9 @@ try {
  const [first]=await list();
  assert.equal(first.offerId,ack.savedId);assert.equal(first.price,200000);assert.equal(first.bonuses,false);
  assert.equal(first.revision,ack.revision);
+ const resolve=(slug='demo',branch=loc)=>rpc('resolve_minuta_hot_window_v1',slug,branch,first.offerId);
+ assert.deepEqual(await resolve(),first);
+ assert.equal(await resolve('other'),null);assert.equal(await resolve('demo',randomUUID()),null);
  await assert.rejects(()=>book(first,randomUUID(),1700),/hot_terms_changed/);
  await actor();
  const edit=await write({action:'edit',requestId:randomUUID(),offerId:first.offerId,revision:first.revision,
@@ -74,20 +77,33 @@ try {
  const rid=randomUUID(),receipt=await book(fresh,rid);
  assert.equal(receipt.total_price_rub,2000);assert.equal(receipt.original_price_rub,2500);
  assert.deepEqual(await book(fresh,rid),receipt);
+ assert.equal(await resolve(),null);
+ const lookup=()=>rpc('lookup_minuta_hot_booking_v1',rid);
+ assert.equal(await lookup(),null);await db.exec("set test.lookup_enabled='yes'");
+ assert.deepEqual(await lookup(),receipt);
+ await actor();await assert.rejects(lookup,/permission denied/);await actor(null);
  await assert.rejects(()=>book(fresh,rid,2000,'Иное имя'),/request_conflict/);
  await assert.rejects(()=>book(fresh),/slot_unavailable/);
  assert.deepEqual(await list(),[]);
  await db.exec('reset role');
  const money=()=>scalar("select jsonb_build_array(b.total_price_rub,i.price_rub,r.total_price_rub,s.price_rub) from bookings b join booking_session_items i on b.id=i.booking_id join services s on s.id=b.service_id join lateral (select * from booking_session_revisions where booking_id=b.id order by created_at desc limit 1) r on true where b.request_id=$1",rid);
  assert.deepEqual(await money(),[2000,2000,2000,2500]);
+ for(const change of ['duration_minutes=90','total_price_rub=2500','original_price_rub=2000',
+    "booking_time='12:00',duration_minutes=45,total_price_rub=1100,status='new'"]){
+   await assert.rejects(()=>db.exec('update bookings set '+change),/hot_terms_changed/);
+ }
  assert.equal(await scalar('select count(*)::int from bookings'),1);
  await actor(null);stage='quote';
  const token=receipt.manage_token,q=await quote(token,12);
  assert.deepEqual([q.previous,q.price,q.delta],[200000,250000,50000]);
+ assert.equal(q.serviceId,svc);assert.equal(q.base,250000);
  await assert.rejects(()=>rpc('reschedule_booking_v2',token,date,time(12),randomUUID()),/hot_terms_changed/);
  await assert.rejects(()=>move(token,12,q,randomUUID(),2000),/hot_terms_changed/);
  stage='move';const mid=randomUUID(),moved=await move(token,12,q,mid);
  assert.deepEqual(await move(token,12,q,mid),moved);
+ assert.equal(moved.request_id,mid);assert.equal(moved.offer_id,null);assert.equal(moved.offer_revision,null);
+ assert.equal(moved.booking_date,date);assert.equal(moved.total_price_rub,2500);
+ assert.equal(await lookup(),null);await assert.rejects(()=>book(fresh,rid),/hot_terms_changed/);
  await db.exec('reset role');assert.deepEqual(await money(),[2500,2500,2500,2500]);
  assert.equal(await scalar('select reschedule_count from bookings where request_id=$1',rid),1);
  await actor();await write(publish(14,rev));await actor(null);

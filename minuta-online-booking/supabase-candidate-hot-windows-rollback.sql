@@ -10,6 +10,8 @@ begin
  end if;
 end $guard$;
 drop trigger minuta_hot_claim on public.bookings;
+drop function public.resolve_minuta_hot_window_v1(text,uuid,uuid);
+drop function public.lookup_minuta_hot_booking_v1(uuid);
 drop function public.get_minuta_hot_windows_v1(text,uuid,uuid,date,date);
 drop function public.get_minuta_hot_workspace_v1(uuid,uuid,date,uuid);
 drop function public.write_minuta_hot_window_v1(uuid,uuid,jsonb);

@@ -13,7 +13,7 @@ create table minuta_hot.settings (
   revision uuid not null default gen_random_uuid(),
   discount integer not null check(discount between 1 and 99),
   min_price integer not null check(min_price between 0 and 1000000),
-  lead integer not null check(lead between 0 and 10080),
+  lead integer not null check(lead between 15 and 10080),
   after_cancel boolean not null,
   transfer text not null check(transfer in ('keep','reprice')),
   primary key(organization_id,location_id)
@@ -34,7 +34,7 @@ create table minuta_hot.offers (
   transfer text not null check(transfer in ('keep','reprice')),
   created_at timestamptz not null default clock_timestamp(),
   creator uuid not null,
-  check(start_at>=expires_at and expires_at>created_at)
+  check(start_at-expires_at between interval '15 minutes' and interval '7 days' and expires_at>created_at)
 );
 create unique index hot_active on minuta_hot.offers(location_id,service_id,day,start_time) where state='active';
 create index hot_team on minuta_hot.offers(organization_id,location_id,day);
@@ -125,6 +125,16 @@ begin
             where a.booking_date=h.day and a.booking_time=h.start_time);
  return coalesce(out_list,'[]'::jsonb);
 end $$;
+
+-- A forwarded URL names one offer. The caller must supply the already resolved, published profile.
+create function public.resolve_minuta_hot_window_v1(p_slug text,p_location uuid,p_offer_id uuid)
+returns jsonb language sql stable security definer set search_path='' as $$
+ select found.item from minuta_hot.offers h
+ join public.organizations org on org.id=h.organization_id and org.public_slug=lower(trim(p_slug))
+ cross join lateral jsonb_array_elements(public.get_minuta_hot_windows_v1(
+   org.public_slug,p_location,h.service_id,h.day,h.day)) as found(item)
+ where h.id=p_offer_id and h.location_id=p_location and found.item->>'offerId'=p_offer_id::text
+$$;
 
 create function minuta_hot.require_slot(org uuid,loc uuid,sid uuid,d date,t time,amt integer,minutes integer)
 returns uuid language plpgsql set search_path='' as $$
@@ -309,12 +319,15 @@ end $$;
 -- Existing writers can take a free slot normally. That must retire the offer even after a later cancellation.
 create function minuta_hot.observe_booking() returns trigger language plpgsql security definer set search_path='' as $$
 begin
- if tg_op='UPDATE' and (old.booking_date,old.booking_time,old.service_id,old.performer_id,old.location_id,old.organization_id)
-   is distinct from (new.booking_date,new.booking_time,new.service_id,new.performer_id,new.location_id,new.organization_id)
+ if tg_op='UPDATE' and (old.booking_date,old.booking_time,old.service_id,old.performer_id,old.location_id,old.organization_id,
+     old.duration_minutes,old.total_price_rub,old.original_price_rub)
+   is distinct from (new.booking_date,new.booking_time,new.service_id,new.performer_id,new.location_id,new.organization_id,
+     new.duration_minutes,new.total_price_rub,new.original_price_rub)
    and exists(select 1 from minuta_hot.terms z where z.booking_id=old.id)
    and not exists(select 1 from minuta_hot.moving m where m.booking_id=old.id and m.xid=pg_current_xact_id()
     and m.day=new.booking_date and m.start_time=new.booking_time and old.service_id=new.service_id
-    and old.location_id=new.location_id and old.organization_id=new.organization_id and old.performer_id=new.performer_id) then
+    and old.location_id=new.location_id and old.organization_id=new.organization_id and old.performer_id=new.performer_id
+    and old.duration_minutes=new.duration_minutes and old.original_price_rub=new.original_price_rub) then
     raise exception 'hot_terms_changed';
  end if;
  if new.status<>'cancelled' then
@@ -325,7 +338,8 @@ begin
  end if;
  return new;
 end $$;
-create trigger minuta_hot_claim after insert or update of booking_date,booking_time,service_id,performer_id,location_id,organization_id,status
+create trigger minuta_hot_claim after insert or update of booking_date,booking_time,service_id,performer_id,location_id,organization_id,
+  status,duration_minutes,total_price_rub,original_price_rub
  on public.bookings for each row execute function minuta_hot.observe_booking();
 
 -- Commit the same amount to the visit, primary line and revision. Never edit a deposit or external instrument.
@@ -365,6 +379,8 @@ begin
  if found then
   if ack.fingerprint is distinct from fp then raise exception 'request_conflict';end if;
   select * into strict v from public.bookings where id=ack.object_id and request_id=p_request_id;
+  if (v.booking_date,v.booking_time,v.total_price_rub,v.service_id,v.duration_minutes) is distinct from
+    (p_date,p_time,p_expected_price_rub,p_service,p_expected_duration_minutes) then raise exception 'hot_terms_changed';end if;
   return ack.result||jsonb_build_object('manage_token',v.manage_token,'status',v.status);
  end if;
  if exists(select 1 from public.bookings where request_id=p_request_id) then raise exception 'request_conflict';end if;
@@ -401,6 +417,27 @@ begin
  return response||jsonb_build_object('manage_token',v.manage_token);
 end $$;
 
+-- Preserve the existing v154 server-only authorization check. A generic price match is insufficient.
+create function public.lookup_minuta_hot_booking_v1(p_request_id uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare existing record; saved jsonb;
+begin
+ select * into existing from public.lookup_primetime_booking_request_v154(p_request_id);
+ if not found or existing.status not in ('new','confirmed') then return null;end if;
+ select r.result into saved from minuta_hot.receipts r
+ join public.bookings b on b.id=r.object_id and b.request_id=r.request_id
+ join minuta_hot.terms t on t.booking_id=b.id
+ where r.request_id=p_request_id and b.manage_token=existing.manage_token
+ and t.current_offer=t.first_offer and r.result->>'offer_id'=t.first_offer::text
+ and r.result->>'offer_revision' is not null and r.result->>'booking_code'=existing.booking_code
+ and (r.result->>'booking_date')::date=existing.booking_date and (r.result->>'booking_time')::time=existing.booking_time
+ and (r.result->>'original_price_rub')::int=existing.original_price_rub
+ and (r.result->>'total_price_rub')::int=existing.total_price_rub
+ and (r.result->>'duration_minutes')::int=existing.duration_minutes and (r.result->>'service_id')::uuid=existing.service_id;
+ if not found then return null;end if;
+ return saved||jsonb_build_object('manage_token',existing.manage_token,'status',existing.status);
+end $$;
+
 create function public.quote_minuta_hot_move_v1(p_token uuid,p_date date,p_time time) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare
@@ -434,7 +471,8 @@ begin
  source_rev:=encode(minuta_hot.digest(jsonb_build_array(b.id,b.booking_date,b.booking_time,b.reschedule_count,b.service_id,
     b.total_price_rub,prev.revision,p_date,p_time,h.id,h.revision,c.base,target)),'hex');
  return jsonb_build_object('previous',b.total_price_rub*100,'price',target*100,'delta',(target-b.total_price_rub)*100,
-    'duration',c.minutes,'offerId',h.id,'revision',h.revision,'sourceRevision',source_rev,'transfer',transfer_mode);
+    'serviceId',b.service_id,'base',c.base*100,'duration',c.minutes,'offerId',h.id,'revision',h.revision,
+    'sourceRevision',source_rev,'transfer',transfer_mode);
 end $$;
 
 create function public.move_minuta_hot_window_v1(p_token uuid,p_date date,p_time time,p_request_id uuid,
@@ -470,25 +508,31 @@ begin
   or (offer_quote->>'price')::int/100 is distinct from p_expected_price_rub then raise exception 'hot_terms_changed';end if;
  insert into minuta_hot.moving values(b.id,pg_current_xact_id(),p_date,p_time);
  code:=public.reschedule_booking_v2(p_token,p_date,p_time,p_request_id);
- delete from minuta_hot.moving where booking_id=b.id;
  if code is distinct from b.booking_code or not exists(select 1 from public.bookings
     where id=b.id and booking_date=p_date and booking_time=p_time and total_price_rub=b.total_price_rub)
    then raise exception 'booking_unavailable';end if;
  if h.id is not null and (h.expires_at<=clock_timestamp() or not exists(select 1 from minuta_hot.offers where id=h.id and state='taken'))
     then raise exception 'hot_expired';end if;
  perform minuta_hot.apply_price(b,p_expected_price_rub);
+ delete from minuta_hot.moving where booking_id=b.id;
  update minuta_hot.terms set revision=gen_random_uuid(),price=p_expected_price_rub,current_offer=h.id,
    transfer=coalesce(h.transfer,transfer) where booking_id=b.id;
  if not found then
    insert into minuta_hot.terms(booking_id,first_offer,current_offer,transfer,base,price)
    values(b.id,h.id,h.id,h.transfer,b.original_price_rub,p_expected_price_rub);
  end if;
- payload:=jsonb_build_object('result_code','ok','booking_code',code,'total_price_rub',p_expected_price_rub);
+ payload:=jsonb_build_object('result_code','ok','booking_code',code,'total_price_rub',p_expected_price_rub,
+   'original_price_rub',b.original_price_rub,'request_id',p_request_id,'booking_date',p_date,'booking_time',p_time,
+   'service_id',b.service_id,'duration_minutes',b.duration_minutes,'offer_id',p_offer_id,'offer_revision',p_revision);
  insert into minuta_hot.receipts values(p_request_id,fp,null,b.id,payload);
  return payload;
 end $$;
 
 revoke all on all functions in schema minuta_hot from public,anon,authenticated,service_role;
+revoke all on function public.resolve_minuta_hot_window_v1(text,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.resolve_minuta_hot_window_v1(text,uuid,uuid) to anon,authenticated;
+revoke all on function public.lookup_minuta_hot_booking_v1(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.lookup_minuta_hot_booking_v1(uuid) to anon;
 revoke all on function public.get_minuta_hot_windows_v1(text,uuid,uuid,date,date) from public,anon,authenticated,service_role;
 grant execute on function public.get_minuta_hot_windows_v1(text,uuid,uuid,date,date) to anon,authenticated;
 revoke all on function public.get_minuta_hot_workspace_v1(uuid,uuid,date,uuid) from public,anon,authenticated,service_role;
