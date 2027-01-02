@@ -92,3 +92,9 @@ dialog.hw34[data-screen=create] .hw-result{padding-block:6px;min-height:50px}
   dialog.hw34 .hw-when.hw-two label{font-size:13px}
   dialog.hw34 .hw-when.hw-two input{padding-inline:3px}
 }
+
+dialog.hw34[data-small][data-pricing] .hw-body>:not(.hw-price),
+dialog.hw34[data-small][data-pricing] .hw-price>.hw-grid{display:none}
+@media(max-width:599px){
+  dialog.hw34:not([data-small]){top:auto;bottom:max(0px,calc(100dvh - var(--hw-height,100dvh) - var(--hw-top,0px)));transform:none;border-radius:24px 24px 0 0}
+}

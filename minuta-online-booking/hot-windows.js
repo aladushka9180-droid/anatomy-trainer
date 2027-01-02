@@ -96,6 +96,9 @@
       dialog.style.setProperty('--hw-height',height+'px');
       dialog.style.setProperty('--hw-top', (vp?.offsetTop || 0)+'px');
       dialog.toggleAttribute('data-small',height<460);
+      const el=document.activeElement;
+      if(height>=460 || !dialog.querySelector('.hw-price')) dialog.removeAttribute('data-pricing');
+      else if(dialog.contains(el) && el.matches('input')) dialog.toggleAttribute('data-pricing',!!el.closest('.hw-price'));
       if(dialog.contains(document.activeElement)&&document.activeElement.matches('input,select'))
         document.activeElement.scrollIntoView({block:'nearest'});
     }
@@ -299,7 +302,12 @@
       busy=true;attempt=cmd;pending={scope,cmd};
       render('list',hint('Проверяем изменения…'));
       try{
-        const saved=await host.write(cmd);
+        let watchdog, saved;
+        try{
+          saved=await Promise.race([host.write(cmd),new Promise((_,reject)=>{
+            watchdog=setTimeout(()=>reject(new Error('timeout')),20000);
+          })]);
+        }finally{clearTimeout(watchdog);}
         if(id!==version)return;
         if(!valid())return clear();
         accept(saved);
@@ -411,6 +419,7 @@
       return b;
     }
     const vp=window.visualViewport;
+    dialog.addEventListener('focusin',resize);
     vp?.addEventListener('resize',resize);
     window.addEventListener('resize',resize);
     return {open,clear,badge,destroy(){vp?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);destroy();}};
