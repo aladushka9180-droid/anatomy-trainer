@@ -10,6 +10,14 @@
     if(!date)return ['Date','Выберите дату визита.'];
   }
   const issues=new WeakMap();
+  // Only keep unsubmitted rows for the lifetime of the parent editor.
+  let drafts=new WeakMap();
+  function takeDraft(form,scope,find){
+    const draft=drafts.get(form);
+    drafts.delete(form);
+    if(!draft||draft.scope!==scope)return;
+    if(draft.rows.every(row=>find(row.service)))return draft;
+  }
   function context(){
     const org=organizationController?.getActiveOrganization?.();
     const loc=org?.locations?.find(x=>x.id===byId('newBookingLocation')?.value && x.active!==false);
@@ -39,6 +47,12 @@
     form.addEventListener('input',clear);
     form.addEventListener('change',clear);
     new MutationObserver(clear).observe(fields,{attributes:true,attributeFilter:['data-client-lookup-state']});
+    const forget=e=>{
+      if(/^newBooking(Name|Phone|Location|Date|Service)$/.test(e.target.id))drafts.delete(form);
+    };
+    form.addEventListener('input',forget);
+    form.addEventListener('change',forget);
+    form.addEventListener('reset',()=>drafts.delete(form));
     open.onclick=()=>start(form);
   }
   new MutationObserver(mount).observe(host,{childList:true});
@@ -46,7 +60,7 @@
   let panel;
   let releaseViewport;
   function dispose(){releaseViewport?.();releaseViewport=null;panel?.remove();panel=null}
-  window.addEventListener('minuta:provider-session-reset',dispose);
+  window.addEventListener('minuta:provider-session-reset',()=>{drafts=new WeakMap();dispose()});
   function start(form){
     if(panel?.isConnected||!requireBookingWrites())return;
     const fail=reason=>{
@@ -75,6 +89,8 @@
     const offers=ownServices.filter(s=>s.active&&Number(s.duration_minutes)>1);
     const find=id=>offers.find(s=>s.id===id);
     if(!find(first))return fail('Выберите услугу фиксированной длительности.');
+    const scope=JSON.stringify([user,generation,ctx.org,ctx.location,name,phone,date,first,newBookingTime]);
+    const draft=takeDraft(form,scope,find);
     const dialog=document.createElement('dialog');panel=dialog;
     dialog.style.cssText='padding:18px;border:none;border-radius:22px;width:min(420px,94vw);max-height:90dvh;overflow:auto;background:var(--theme-card,#fff);color:var(--theme-ink,#222)';
     const add=(parent,tag,text,attrs={})=>{
@@ -147,10 +163,16 @@
     }
     const status=add(dialog,'p','');status.setAttribute('role','status');
     const save=button(dialog,'Проверить время',submit);save.className='primary';save.style.width='100%';
-    const back=button(dialog,'Назад',()=>dialog.close());back.style.width='100%';
+    const back=button(dialog,'Назад',()=>{remember();dialog.close()});back.style.width='100%';
     let attempt=null,confirmed=false,busy=false,version=0;
     const current=()=>sessionIsCurrent(user,generation)&&form.isConnected&&panel===dialog&&
       context().org===ctx.org&&context().location===ctx.location&&dialog.open;
+    function remember(){
+      if(busy||attempt||!current()||form!==byId('newBookingForm'))return;
+      drafts.set(form,{scope,auto:auto.checked,page,rows:guests.map(row=>({
+        name:row.name.value,service:row.service.value,time:row.time.value
+      }))});
+    }
     function recalc(){
       version++;confirmed=false;save.textContent='Проверить время';
       let total=0,finish=0;
@@ -165,13 +187,14 @@
       display();
       status.textContent='Итого '+money(total);
     }
-    function append(id){
+    function append(id,saved){
       const group=add(rows,'div','');group.style.cssText='display:grid;gap:8px;border-top:1px solid var(--theme-line,#ddd);padding:10px 0;grid-template-columns:minmax(0,1fr) 100px';
       const person=add(group,'input','',{maxLength:80,autocomplete:'off'});
       const time=add(group,'input','',{type:'time',value:guests.length?'':newBookingTime||''});
       const service=add(group,'select','');
       for(const s of offers)service.add(new Option(s.name+' · '+s.duration_minutes+' мин · '+money(s.price_rub),s.id));
       service.value=id;
+      if(saved){person.value=saved.name;time.value=saved.time}
       const summary=button(rows,'',()=>edit(row));
       summary.setAttribute('aria-description','Изменить имя, время или услугу');
       summary.classList.add('bt-guest');
@@ -237,9 +260,14 @@
         }else status.textContent='Не удалось проверить время. Повторите позже.';
       }finally{busy=false;lock()}
     }
-    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
+    dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();else remember()});
     dialog.addEventListener('close',()=>{if(panel===dialog)dispose()},{once:true});
-    list.addEventListener('input',recalc);append(first);append(first);
-    document.body.append(dialog);dialog.showModal();(compact?guests[0].summary:guests[0].name).focus();
+    list.addEventListener('input',recalc);
+    if(draft){
+      auto.checked=draft.auto;
+      for(const row of draft.rows)append(row.service,row);
+      page=draft.page;display();
+    }else{append(first);append(first)}
+    document.body.append(dialog);dialog.showModal();(compact?guests.find(row=>!row.summary.hidden).summary:guests[0].name).focus();
   }
 })();

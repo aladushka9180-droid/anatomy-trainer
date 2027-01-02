@@ -49,6 +49,44 @@ try{
  assert.equal(calls.length,2);
  assert.equal(calls[0],calls[1]);
  assert.equal(JSON.parse(calls[0]).p_items.length,3);
+ // A fresh editor on the same form has no submitted guests.
+ const reopen=async()=>{
+   await dialog.getByRole('button',{name:'Назад',exact:true}).click();
+   await dialog.waitFor({state:'detached'});
+   await page.locator('[data-family-open]').click();
+ };
+ await page.evaluate(()=>{
+   document.getElementById('newBookingForm').dataset.bt='client';
+   ownServices.push({id:'s2',name:'Уход',duration_minutes:45,active:true,price_rub:950});
+ });
+ await page.setViewportSize({width:360,height:722});
+ await page.locator('[data-family-open]').click();
+ const guest=dialog.locator('.bt-guest');
+ const snapshot=()=>dialog.locator('input[type=time]').evaluateAll(inputs=>inputs.map(el=>[
+   el.previousElementSibling.value,el.value,el.nextElementSibling.value
+ ]));
+ assert.deepEqual(await snapshot(),[['','10:00','s'],['','10:30','s']]);
+ await guest.first().click();
+ await dialog.locator('input[aria-label="Имя гостя"]').first().fill('Гость 1');
+ await dialog.locator('select').first().selectOption('s2');
+ await reopen();
+ assert.deepEqual(await snapshot(),[['Гость 1','10:00','s2'],['','10:45','s']]);
+ await dialog.locator('input[type=checkbox]').uncheck();
+ await guest.nth(1).click();
+ await dialog.locator('input[aria-label="Имя гостя"]').nth(1).fill('Гость 2');
+ await dialog.locator('input[type=time]').nth(1).fill('11:15');
+ await dialog.getByText('К списку гостей').click();
+ await dialog.getByText('＋ Добавить ещё человека').click();
+ await dialog.locator('input[aria-label="Имя гостя"]').last().fill('Гость 3');
+ await dialog.locator('input[type=time]').last().fill('13:00');
+ await reopen();
+ assert.equal(await dialog.locator('input[type=checkbox]').isChecked(),false);
+ assert.deepEqual(await snapshot(),[['Гость 1','10:00','s2'],['Гость 2','11:15','s'],['Гость 3','13:00','s']]);
+ assert.equal(await guest.last().isVisible(),true);
+ await page.evaluate(()=>{document.getElementById('newBookingPhone').value='70000000002'});
+ await reopen();
+ assert.deepEqual(await snapshot(),[['','10:00','s'],['','10:30','s']]);
+ assert.equal(await page.evaluate(()=>window.calls.length),2);
  assert.deepEqual(errors,[]);
  console.log('Pro: same phone, 3 guests, time, 5 widths and identical retry PASS');
 }finally{await browser.close()}
