@@ -1,0 +1,117 @@
+/* Keep the document at its current position behind a modal, including at the list edges. */
+html:has(> body.provider-body dialog:modal),
+html:has(> body.provider-body.booking-sheet-open) {
+  overflow: hidden;
+}
+body.provider-body :is(dialog:modal, .booking-sheet-panel, .mobile-more-sheet,
+    .service-presets-shell > main, .service-profession-grid, #proSelectList,
+    #newBookingClientSuggestions, .new-booking-service-list, .message-center-timeline,
+    .message-center-list, .settings-search-results, .settings-section-picker-menu,
+    .service-actions-menu, .clients-tools > div, .client-directory-fields) {
+  overscroll-behavior-y: contain;
+}
+
+/* Size the list from its actual position, after filters, text scaling and safe areas. */
+@media (max-width:980px) {
+  #dashboard .clients-soft #clientsLayout:not(.is-detail) #clientsList[data-pro-bounded] {
+    box-sizing: border-box;
+    max-height: var(--pro-client-room);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 6px;
+  }
+}
+
+/* The roster is one table on wide screens and a list for the selected day on phones. */
+@media (min-height:480px) {
+  #shiftsPanel[data-team-schedule-ready] :is(.ts-desktop, .ts-mobile) {
+    max-height: 58dvh;
+    overflow: auto;
+    scroll-padding-block: 5rem 8px;
+  }
+  #shiftsPanel[data-team-schedule-ready] .ts-desktop { scroll-padding-inline-start: 204px; }
+  #shiftsPanel[data-team-schedule-ready] :is(.ts-days, thead th, tbody th) {
+    position: sticky;
+    z-index: 1;
+    background-color: var(--theme-surface,#fff);
+  }
+  #shiftsPanel[data-team-schedule-ready] :is(.ts-days, thead th) { top: 0; z-index: 2; }
+  #shiftsPanel[data-team-schedule-ready] :is(tbody th, thead th:first-child) { left: 0; }
+  #shiftsPanel[data-team-schedule-ready] thead th:first-child { z-index: 3; }
+}
+
+/* Only the repeated rows should shrink. Leave room for keyboard focus outlines. */
+body.provider-body #connectionLogDialog[open],
+body.provider-body #analyticsView .report-segment-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+body.provider-body #connectionLogDialog > :not(.connection-log-list),
+body.provider-body #analyticsView .report-segment-dialog > :not(.report-audit-list) {
+  flex: none;
+}
+body.provider-body #connectionLogDialog #connectionLogList,
+body.provider-body #analyticsView .report-segment-dialog .report-audit-list {
+  min-height: min(74px, 16dvh);
+  scroll-padding-block: 6px;
+}
+
+/* A short keyboard viewport and a large text size both need one continuous scroll. */
+@media (max-height:30rem), (max-width:20rem) and (max-height:34rem) {
+  body.provider-body #connectionLogDialog #connectionLogList,
+  body.provider-body #analyticsView .report-segment-dialog .report-audit-list,
+  body.provider-body #priceListDialog .price-list-items {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+}
+@media (max-width:980px) {
+  /* WebView can shrink only visualViewport when an input opens the keyboard. */
+  html[data-pro-keyboard] body.provider-body #servicePresetsDialog:modal {
+    inset-block: var(--pro-visible-top) auto;
+    margin-block: 0;
+    max-height: var(--pro-visible-height);
+  }
+  html[data-pro-keyboard] body.provider-body #servicePresetsDialog:modal .service-presets-shell {
+    height: calc(var(--pro-visible-height) - 2px);
+  }
+  html[data-pro-keyboard] body.provider-body #servicePresetsDialog.profession-picker .service-profession-grid {
+    flex: none;
+    overflow: visible;
+    container-type: normal;
+  }
+}
+
+/* Do not override persistent system rails, high contrast, or the recent clients indicator.
+   The same passive scroll listener covers lazy-loaded panels and content on normal pages. */
+@media (forced-colors:none) and (prefers-contrast:no-preference) {
+  html[data-pro-rails="overlay"],
+  html[data-pro-rails="overlay"] body.provider-body :is(
+    #clientsList, #proSelectList, #providerRecentLogins, .clients-tools > div,
+    .client-directory-fields, .client-directory-options, .client-profile, .client-profile-dialog,
+    .provider-client-theme-options, .client-theme-options, .client-message-presets,
+    .client-message-variables, .mobile-more-sheet, .sidebar-scroll, .settings-search-results,
+    .settings-section-picker-menu, .voice-assistant-scroll, .service-profession-grid,
+    .service-presets-shell > main, .service-actions-menu, .service-card-scroll,
+    .service-offers-dialog, .service-offers-primary, .price-list-items, .specialist-filter-list,
+    .bookings-list, .booking-editor-times, .booking-time-slots-all, .new-booking-service-list,
+    .connection-log-list, .message-center-list, .message-center-timeline, .message-center-dialog-body,
+    .notification-template-fields, .smart-delivery-list, .report-audit-list, .report-event-list,
+    .report-heatmap, .ts-mobile, .ts-desktop, .ts-drawer, .benefit-service-options,
+    .cc-cart-list, .cc-import-preview, .cc-bundle-editor, .cs-picker-list, .is-editor,
+    .inventory-usage .organization-list, .finance-center__detail-dialog,
+    .finance-center__payment-dialog, #freeSlotsTimeChoices
+  ) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    &[data-pro-scrolling] {
+      scrollbar-color: color-mix(in srgb,var(--theme-muted,#736d74) 78%,transparent) transparent;
+    }
+  }
+  /* scrollbar-color is inherited. Do not hide unlisted controls such as text areas. */
+  html[data-pro-rails="overlay"] body.provider-body,
+  html[data-pro-rails="overlay"] body.provider-body :where(input,textarea,select) {
+    scrollbar-color: auto;
+  }
+}
