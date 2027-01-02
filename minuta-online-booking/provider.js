@@ -2714,7 +2714,7 @@ function groupMobileMoreNavigation() {
   });
   const groups = [
     { title:'Ежедневная работа', keys:['bookings','clients','messages','notifications','waitlist'] },
-    { title:'Настройка бизнеса', keys:['schedule','services','organization'] },
+    { title:'Настройка бизнеса', keys:['schedule','services','organization'], extras:['[data-open-certificates]'] },
     { title:'Развитие', keys:['analytics','portfolio'], extras:['.mobile-master-profile-link'] },
     { title:'Система', keys:['feedback-inbox','settings'], extras:['.mobile-help-shortcut','[data-open-product-feedback]'] }
   ];
@@ -7212,6 +7212,17 @@ async function openProviderMessageForBooking(bookingId) {
   if (!selected) notify('Диалог пока недоступен. Записи и уведомления продолжают работать.');
 }
 function setProviderViewImmediate(view, focusHeading = false, returnTop = 0) {
+  const certificates=$('#certificateDesignerPanel[data-cert-direct]');
+  if(certificates){
+    certificates.removeAttribute('data-cert-direct');
+    $$('[data-open-certificates]').forEach(node=>{
+      node.classList.remove('active');node.removeAttribute('aria-current');
+    });
+    if(view==='organization'){
+      const first=$('#organizationSectionNav [data-section-target="organizationOverviewSection"]');
+      if(first)rememberProviderSection(first);
+    }
+  }
   if (view !== 'settings' && typeof telegramPairing !== 'undefined') telegramPairing?.reset?.();
   if (view !== 'bookings' && offlineBookingCompletion) dismissOfflineBookingCompletion();
   $('#dashboard').dataset.activeView = view;
@@ -18313,6 +18324,11 @@ document.addEventListener('click', async event => {
     return;
   }
   const authTab = event.target.closest('[data-auth-tab]');
+  if(event.target.closest('[data-open-certificates]')){
+    event.preventDefault();
+    void openCertificateWorkspace();
+    return;
+  }
   const view = event.target.closest('[data-provider-view]');
   const closeMobileMoreButton = event.target.closest('[data-close-mobile-more]');
   const sectionTarget = event.target.closest('[data-section-target]');
@@ -19235,6 +19251,7 @@ function organizationFeatureOptions() {
 }
 
 function prepareOrganizationFeatures(organization) {
+  $$('[data-open-certificates]').forEach(button=>{button.hidden=!organization?.id;});
   if(organization?.id)void providerFour('organization');else providerFourController?.reset();
   const context = `${currentUser?.id || ''}:${sessionGeneration}:${organization?.id || ''}:${organization?.current_role || ''}`;
   if (organizationFeatureContext !== context) {
@@ -19437,6 +19454,33 @@ async function loadClientCertificates(client){
   if(!current())return;
   if(!clientCertificateController)clientCertificateController=window.MinutaCertificateClientCard.createController({...organizationFeatureOptions(),onOpen:openClientCertificate});
   await clientCertificateController.setClient(client,organization);
+}
+async function openCertificateWorkspace(){
+  const user=currentUser?.id, generation=sessionGeneration;
+  const org=organizationController?.getActiveOrganization?.()?.id;
+  if(!user || !org)return;
+  const current=()=>sessionIsCurrent(user,generation) && organizationController.getActiveOrganization()?.id===org
+    && $('#dashboard').dataset.activeView==='organization';
+  try{
+    await setProviderView('organization')?.updateCallbackDone;
+    if(!current())return;
+    const target=$('#certificateDesignerPanel');
+    const button=$('#organizationSectionNav [data-section-target="certificateDesignerPanel"]');
+    if(!button || button.hidden)return;
+    target.setAttribute('data-cert-direct','');
+    target.removeAttribute('data-show-navigation');
+    scrollToProviderSection(button);
+    await activateOrganizationSectionFeature(target,{retry:true});
+    if(!current() || target.inert || !target.hasAttribute('data-cert-direct'))return;
+    certificateController?.openOverview();
+    target.scrollIntoView({block:'start',behavior:'instant'});
+    $$('.provider-nav [data-provider-view="organization"]').forEach(node=>{
+      node.classList.remove('active');node.removeAttribute('aria-current');
+    });
+    $$('[data-open-certificates]').forEach(node=>{
+      node.classList.add('active');node.setAttribute('aria-current','page');
+    });
+  }catch{if(current())notify('Не удалось открыть сертификаты. Попробуйте ещё раз.');}
 }
 async function openClientCertificate(item,organization){
   const userId=currentUser?.id,generation=sessionGeneration,phone=selectedClientPhone;
