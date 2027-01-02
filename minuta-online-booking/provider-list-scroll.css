@@ -103,6 +103,11 @@ body.provider-body #servicePresetsDialog.profession-picker .profession-tools lab
   html[data-pro-rails="overlay"],
   html[data-pro-rails="overlay"] body.provider-body :is(
     #clientsList, #proSelectList, #providerRecentLogins, .clients-tools > div,
+    .provider-topbar-tools > div, .portfolio-action-panel, .notification-template-dialog,
+    .client-messaging-dialog, .loyalty-level-dialog, .client-result-preview-dialog,
+    #certificateDesignerPanel [data-font-choices], .shift-enable-review, .cc-dialog,
+    #servicePresetsDialog.service-studio, dialog.ss-popup, .service-details-dialog,
+    .report-audit-dialog, dialog.rp33, #freeSlotsDialog, .connection-log-dialog,
     .client-directory-fields, .client-directory-options, .client-profile, .client-profile-dialog,
     .provider-client-theme-options, .client-theme-options, .client-message-presets,
     .client-message-variables, .mobile-more-sheet, .sidebar-scroll, .settings-search-results,
@@ -112,7 +117,7 @@ body.provider-body #servicePresetsDialog.profession-picker .profession-tools lab
     .bookings-list, .booking-editor-times, .booking-time-slots-all, .new-booking-service-list,
     .connection-log-list, .message-center-list, .message-center-timeline, .message-center-dialog-body,
     .notification-template-fields, .smart-delivery-list, .report-audit-list, .report-event-list,
-    .report-heatmap, .ts-mobile, .ts-desktop, .ts-drawer, .benefit-service-options,
+    .ts-mobile, .ts-desktop, .ts-drawer, .benefit-service-options,
     .cc-cart-list, .cc-import-preview, .cc-bundle-editor, .cs-picker-list, .is-editor,
     .inventory-usage .organization-list, .finance-center__detail-dialog,
     .finance-center__payment-dialog, #freeSlotsTimeChoices
@@ -127,5 +132,25 @@ body.provider-body #servicePresetsDialog.profession-picker .profession-tools lab
   html[data-pro-rails="overlay"] body.provider-body,
   html[data-pro-rails="overlay"] body.provider-body :where(input,textarea,select) {
     scrollbar-color: auto;
+  }
+}
+
+/* Keep the existing recent-client timer on overlay systems. Its old rule also
+   applied to persistent rails, where hiding the thumb can hide the only scroll cue. */
+html[data-pro-rails="native"] body.provider-body #newBookingClientSuggestions,
+html[data-pro-rails="native"] body.provider-body :is(#proSelectList, #connectionLogList) {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+}
+html[data-pro-rails="native"] body.provider-body #newBookingClientSuggestions::-webkit-scrollbar-thumb {
+  background: revert !important;
+}
+@media (prefers-contrast:more), (prefers-contrast:less), (forced-colors:active) {
+  body.provider-body :is(#newBookingClientSuggestions, #connectionLogList, #proSelectList) {
+    scrollbar-color: auto !important;
+    scrollbar-width: auto !important;
+  }
+  body.provider-body #newBookingClientSuggestions::-webkit-scrollbar-thumb {
+    background: revert !important;
   }
 }
