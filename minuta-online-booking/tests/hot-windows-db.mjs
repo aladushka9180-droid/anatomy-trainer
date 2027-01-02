@@ -39,11 +39,18 @@ try {
  await actor(staff);
  assert.equal((await load()).services.length,1);
  const ws=await load();
+ assert.equal(ws.services[0].performerId,staff);
  assert(!ws.capabilities.bonuses&&ws.capabilities.publish&&!ws.capabilities.settings);
  assert.equal(ws.slots.length,13);
  const settings={action:'settings',requestId:randomUUID(),settings:{...ws.settings,minPrice:175000}};
  await assert.rejects(()=>write(settings),/denied/);
  await actor();stage='settings';
+ await db.exec("reset role; update organization_memberships set role='owner' where role='specialist' and user_id='"+staff+"'");
+ await actor(staff);
+ const ownDay=await rpc('get_minuta_hot_workspace_v1',org,loc,date,null);
+ assert.equal(ownDay.services.length,2);assert.equal(ownDay.serviceId,svc);
+ await db.exec("reset role; update organization_memberships set role='specialist' where user_id='"+staff+"'");
+ await actor();
  const enabled=await write(settings);assert.deepEqual(await write(settings),enabled);
  await assert.rejects(()=>write({...settings,requestId:randomUUID()}),/stale/);
  await assert.rejects(()=>write({...settings,settings:{...settings.settings,discount:20}}),/request_conflict/);

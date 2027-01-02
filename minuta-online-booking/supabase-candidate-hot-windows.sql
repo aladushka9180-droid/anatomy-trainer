@@ -183,7 +183,9 @@ declare
 begin
  if selected<today-366 or selected>today+366 then raise exception 'invalid';end if;
  select l.name into location_name from public.locations l where l.id=p_location;
- select jsonb_agg(jsonb_build_object('id',s.sid,'name',s.label,'price',s.base*100,'duration',s.minutes) order by s.label,s.sid)
+ -- A shortcut from the personal calendar must not default to a colleague's service.
+ select jsonb_agg(jsonb_build_object('id',s.sid,'name',s.label,'performerId',s.who,'price',s.base*100,
+    'duration',s.minutes) order by (s.who=auth.uid()) desc,s.label,s.sid)
  into opts from minuta_hot.catalog(p_organization,p_location) s where role_name<>'specialist' or s.who=auth.uid();
  if selected_id is null then selected_id:=(opts->0->>'id')::uuid;end if;
  if selected_id is not null and not exists(select 1 from jsonb_array_elements(opts) x where x->>'id'=selected_id::text)

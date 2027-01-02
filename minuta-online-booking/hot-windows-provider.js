@@ -10,9 +10,10 @@
       data.timeZone!=='Europe/Samara'||!validDay(data.today)||data.date!==date ||
       !Array.isArray(data.locations)||!data.locations.some(l=>l.id===ctx.locationId) ||
       !Array.isArray(data.services)||!Array.isArray(data.offers)||!Array.isArray(data.slots)||
-      !uuid(data.settings?.revision)||data.settings.lead<15||!Number.isInteger(data.settings.lead)||
+      !uuid(data.settings?.revision)||data.settings.lead<15||data.settings.lead>10080||!Number.isInteger(data.settings.lead)||
+      data.services.some(s=>!uuid(s.performerId)||ctx.role==='specialist'&&s.performerId!==ctx.actor)||
       (service&&service!==data.serviceId) || (data.serviceId&&!data.services.some(s=>s.id===data.serviceId)) ||
-      data.slots.some(s=>!Number.isInteger(s.minLead)||s.minLead<15||!Number.isInteger(s.maxLead)||s.maxLead<s.minLead) ||
+      data.slots.some(s=>!Number.isInteger(s.minLead)||s.minLead<15||!Number.isInteger(s.maxLead)||s.maxLead<s.minLead||s.maxLead>10080) ||
       data.offers.some(o=>o.locationId!==ctx.locationId||!uuid(o.offerId)||!uuid(o.revision)||
         (ctx.role==='specialist'&&o.performerId!==ctx.actor)||o.minLead!==15||!validDay(o.date)))
       throw refusal('denied');
@@ -221,13 +222,15 @@
     function choose(time,date,book) {
       const ctx=current();
       if(!ctx||identity!==ctx.scope||!day?.capabilities.publish||date!==day.date||ctx.date!==date||
-        date<day.today||!day.services.length||!day.slots.some(s=>s.time===time&&Date.parse(s.startsAt)>Date.now()+900000))return false;
+        date<day.today||!day.services.some(s=>s.id===day.serviceId&&s.performerId===ctx.actor)||
+        !day.slots.some(s=>s.time===time&&Date.parse(s.startsAt)>Date.now()+900000))return false;
       const offer=day.offers.find(o=>o.date===date&&o.time===time&&o.performerId===ctx.actor&&o.state==='active'&&Date.parse(o.expiresAt)>Date.now());
       choice.querySelector('h2').textContent='Свободное время · '+time;
       hot.textContent=offer?'Открыть предложение':'Горящее окно';
       const valid=()=>ctx.scope===host.scope()&&ctx.date===selectedDate;
       normal.onclick=()=>{choice.close();if(valid()&&requireBookingWrites())book();};
-      hot.onclick=()=>{choice.close();if(valid())ui.open(offer?{date,offerId:offer.offerId}:{date,time,view:'create'});};
+      const serviceId=day.serviceId;
+      hot.onclick=()=>{choice.close();if(valid())ui.open(offer?{date,offerId:offer.offerId}:{date,time,serviceId,view:'create'});};
       choice.showModal();return true;
     }
     function cancelled(previous,next) {

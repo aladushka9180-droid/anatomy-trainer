@@ -7,7 +7,7 @@ const actor=randomUUID(),organizationId=randomUUID(),locationId=randomUUID(),ser
 const role='owner', date='2031-02-20',ctx={actor,organizationId,role,locationId,serviceId,slug:'minuta-'+'a'.repeat(22),locations:[{id:locationId}],scope:'A',date,waitlist:true};
 const offer={offerId,revision:randomUUID(),performerId:actor,locationId,serviceId,date,time:'17:00',state:'active',minLead:15,expiresAt:'2100-01-01T14:00:00Z'};
 const raw={locationId,serviceId,date,today:date,role,locations:ctx.locations,offers:[offer],slots:[{minLead:15,maxLead:35}],
-  settings:{lead:15,revision:randomUUID()},timeZone:'Europe/Samara',capabilities:{read:true,share:true,waitlist:true},services:[{id:serviceId}]};
+  settings:{lead:15,revision:randomUUID()},timeZone:'Europe/Samara',capabilities:{read:true,share:true,waitlist:true},services:[{id:serviceId,performerId:actor}]};
 const profile={locationId,hotWindowsVersion:1,shortCode:'demo',url:'https://primetime-booking.primetime-booking-ru.workers.dev/r/demo'};
 const result=profiles=>async()=>({ok:true,json:async()=>({connected:true,profiles})});
 const write={action:'publish',date,serviceId,locationId,lead:15,requestId:randomUUID()};
@@ -46,6 +46,7 @@ test('menu does not resolve profiles en masse, reads the saved ID after successf
 });
 test('no UI admission for stale role, branch, unsafe time limits or invalid ownership',async()=>{
  for(const bad of [{role:'specialist'},{slots:[{minLead:14,maxLead:1440}]},{settings:{...raw.settings,lead:0}},
+   {slots:[{minLead:15,maxLead:10081}]},{settings:{...raw.settings,lead:10081}},{services:[{id:serviceId}]},
    {locationId:randomUUID()},{offers:[{...offer,locationId:randomUUID()}]},{capabilities:{read:false}}]){
   const {api,state}=demo();state.ok=()=>({data:{...raw,...bad}});await assert.rejects(api.read({}),{code:'denied'});
  }
