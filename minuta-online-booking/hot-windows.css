@@ -98,3 +98,7 @@ dialog.hw34[data-small][data-pricing] .hw-price>.hw-grid{display:none}
 @media(max-width:599px){
   dialog.hw34:not([data-small]){top:auto;bottom:max(0px,calc(100dvh - var(--hw-height,100dvh) - var(--hw-top,0px)));transform:none;border-radius:24px 24px 0 0}
 }
+@media(max-height:600px){
+  dialog.hw34:not([data-small]) .hw-times{max-height:48px;min-height:48px;scroll-snap-type:y mandatory;scroll-padding-top:2px}
+  dialog.hw34 .hw-times button{scroll-snap-align:start}
+}

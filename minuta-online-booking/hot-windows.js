@@ -199,7 +199,7 @@
       result.classList.toggle('hw-warn',!!q.issue||q.below);
       const sum=q.balance===null ? (q.saving?'Скидка '+money(q.saving):'') :
         (q.below?'Ниже затрат на '+money(-q.balance):'После затрат '+money(q.balance));
-      result.textContent=[q.issue||'До '+stamp(q.expiresAt,snapshot.timeZone),sum].filter(Boolean).join(' · ');
+      result.textContent=[q.issue?.replace(/\.$/,'')||'До '+stamp(q.expiresAt,snapshot.timeZone),sum].filter(Boolean).join(' · ');
       const btn=find('[data-hw=commit]');
       btn.textContent=(screen==='edit'?'Сохранить':'Опубликовать')+(int(draft.price)?' за '+money(draft.price):'');
       btn.disabled=!!q.issue;
