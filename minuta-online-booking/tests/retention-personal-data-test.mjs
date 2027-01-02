@@ -54,10 +54,10 @@ async function setup(change=()=>{}) {
       }}},
     document:{
       getElementById(id){assert.equal(id,'retentionWorkspace'); return {prepend(node){host=node;}};},
-      createElement:()=>({remove(){host=null;}}),head:{append(link){assert.equal(link.href,'retention-personal.css?v=1227');link.onload();}}
+      createElement:()=>({remove(){host=null;}}),head:{append(link){assert.equal(link.href,'retention-personal.css?v=1228');link.onload();}}
     },
     loadProviderFeatureScript:async name=>assert.equal(name,'retention-personal.js'),
-    providerAssetVersion:'1227',navigator:{onLine:true},providerSessionTrust:'verified',organizationFeatureContextRevision:5,
+    providerAssetVersion:'1228',navigator:{onLine:true},providerSessionTrust:'verified',organizationFeatureContextRevision:5,
     organizationController:{getActiveOrganization:()=>({id:'org',current_role:'owner'})},
     sessionIsCurrent:(user,n)=>user==='own' && n===2,retentionController:controller,
     businessTodayIso:()=>day,visitZone:()=>'UTC',
