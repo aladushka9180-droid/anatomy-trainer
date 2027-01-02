@@ -128,6 +128,7 @@ try {
       await press('#bold');
       await press('#font');
       await press('[data-font-choice="Manrope"]');
+      await press('[data-font-apply]');
       assert.equal(await page.locator('#font span').textContent(), 'Manrope');
       await press('#larger');
       await page.locator('#color').fill('#543111');

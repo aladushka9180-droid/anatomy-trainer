@@ -133,8 +133,33 @@
         <div class="cert-confirm"><button type="button" data-edit-issue autofocus>Изменить</button><button type="button" data-confirm-issue>Подтвердить выдачу</button></div>
       </dialog>
       <dialog data-font-picker class="cert-dialog" aria-label="Выбор шрифта">
-        <header><h3>Шрифт</h3><button type="button" data-font-close aria-label="Закрыть выбор шрифта">${icon('M6 6l12 12M6 18L18 6')}</button></header>
-        <div data-font-choices></div>
+        <div class="fp-head">
+          <h3 autofocus tabindex="-1">Шрифт<span> сертификата</span></h3>
+          <button type="button" data-font-grip aria-label="Развернуть список" aria-expanded="false"></button>
+          <button type="button" data-font-close aria-label="Закрыть выбор шрифта">${icon('M6 6l12 12M6 18L18 6')}</button>
+        </div>
+        <div class="fp-preview">
+          <div class="fp-tools">Предпросмотр
+            <button type="button" data-font-edit aria-label="Изменить текст">${icon('M4 16L16 4q2-2 4 0t0 4L8 20l-5 1zM14 6l4 4')}</button>
+            <button type="button" data-font-zoom aria-label="Увеличить сертификат">${icon('M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5')}</button>
+          </div>
+          <canvas data-font-paper role="img"></canvas><p data-font-fallback></p>
+          <label class="fp-text"><span>Текст на сертификате</span><textarea rows="2" data-font-text maxlength="260"></textarea></label>
+        </div>
+        <div class="fp-recent" hidden>
+          <h4>${icon('M4 9a9 9 0 1 1 0 7M4 4v5h5m3-2v5l3 2')}<span>Недавно использованные</span></h4>
+          <div data-font-recent role="group" aria-label="Недавно использованные"></div>
+        </div>
+        <div class="fp-library">
+          <div data-font-tabs role="group" aria-label="Категории шрифтов">
+            ${['Все','Рукописные','Классика','Современные'].map((name,i)=>`<button type="button" aria-pressed="${!i}">${name}</button>`).join('')}
+          </div>
+          <div data-font-choices role="group" aria-label="Шрифты"></div>
+        </div>
+        <div class="fp-actions"><span>Наведите на шрифт, чтобы примерить его</span>
+          <button type="button" data-font-cancel>Отмена</button>
+          <button type="button" data-font-apply>Применить</button>
+        </div>
       </dialog>
       <dialog data-chooser class="cert-dialog" aria-label="Выбор макета">
         <h3>Выбор макета</h3><div data-choices></div>
@@ -238,67 +263,208 @@
       fontSelect.value = recent[0] || R.library[0];
       syncFontSample(true);
     }
-    function pickFont(options, selected, choose, signal) {
-      const list = $('[data-font-choices]');
-      list.replaceChildren();
-      const orderAtOpen = recent.join();
-      const rows = new Map();
-      function arrange() {
-        const heading = text => {
-          const label = document.createElement('h4');
-          label.textContent = text;
-          list.append(label);
-        };
-        list.replaceChildren();
-        const pinned = recent.map(name => rows.get(name)).filter(Boolean);
-        if (pinned.length) {
-          heading('Недавно использованные');
-          list.append(...pinned);
-          heading('Другие шрифты');
+    function pickFont(options, selected, choose, signal, field) {
+      if (fontPicker.open || signal?.aborted) return;
+      const list = $('[data-font-choices]'), strip = $('[data-font-recent]');
+      const tabs = [...$('[data-font-tabs]').children], apply = $('[data-font-apply]');
+      const paper = $('[data-font-paper]'), fallback = $('[data-font-fallback]');
+      const input = $('[data-font-text]'), grip = $('[data-font-grip]');
+      const target = field || 'procedure', source = $('[data-custom-text]');
+      const canWrite = target === 'procedure' && !source.disabled && !source.readOnly;
+      const scope = capture();
+      let item;
+      try { item = readRecord(); } catch { /* Invalid form fields must not prevent font selection. */ }
+      const original = target === 'date' ? item?.issued_on && R.dateLabel(item.issued_on)
+        : target === 'number' ? item?.number : canWrite ? source.value : item?.procedure;
+      input.value = original || '';
+      input.readOnly = !canWrite;
+      $('[data-font-edit]').hidden = !canWrite;
+      $('.fp-text span').textContent = {procedure:'Текст на сертификате',date:'Дата выдачи',number:'Номер сертификата'}[target];
+      // Keep related styles side by side in the same order on both screens.
+      const displayOrder = ['Marck Script','Lora','Great Vibes','Manrope','Caveat','Cormorant Garamond',
+        'Bad Script','Montserrat','Playfair Display','Nunito','EB Garamond','Comfortaa'];
+      const rank = option => option.inherited ? -1 : displayOrder.includes(option.name) ? displayOrder.indexOf(option.name) : displayOrder.length;
+      options.sort((a,b)=>rank(a)-rank(b));
+      let trial = options.find(o => o.value === selected), category = 0;
+      const rows = new Map(), shortcuts = new Map();
+      const group = name => ['Caveat','Great Vibes','Bad Script','Marck Script','Gabriola'].includes(name) ? 1
+        : ['Manrope','Nunito','Montserrat','Comfortaa'].includes(name) ? 3 : 2;
+      const sample = () => input.value.trim() || (target === 'procedure' ? specimen : target === 'number' ? '037' : '01.01.2027');
+      const live = () => fontPicker.open && list.firstChild === rows.values().next().value && current(scope) && !signal?.aborted;
+      let painted;
+      function draw(option) {
+        if (!live()) return;
+        const name = option?.name;
+        const ready = option && !rows.get(option).disabled;
+        const label = sample();
+        if (ready && painted === option && !paper.hidden) return;
+        painted = ready ? option : null;
+        paper.hidden = true;
+        fallback.hidden = false;
+        paintFace(fallback, name, ready ? label : 'Выберите доступный шрифт', !!ready);
+        if (image && item && ready) {
+          const layout = structuredClone(item.layout);
+          if (field) layout[field].font = option.value;
+          else delete layout.typeface;
+          const preview = {...item};
+          if (target === 'procedure') preview.procedure = label;
+          if (target === 'number') preview.number = label;
+          if (target === 'date' && !preview.issued_on) preview.issued_on = '2027-01-01';
+          try {
+            R.renderPreview(paper, image, preview, layout, field ? fontSelect.value : name);
+            paper.setAttribute('aria-label', name + '. ' + label);
+            paper.hidden = false;
+            fallback.hidden = true;
+          } catch { /* Keep the specimen for an incomplete template. */ }
         }
-        list.append(...[...rows.values()].filter(row => !pinned.includes(row)));
+        $('[data-font-zoom]').hidden = paper.hidden;
       }
+      function mark() {
+        for (const [option,button] of [...rows,...shortcuts]) {
+          button.setAttribute('aria-pressed',String(option === trial));
+        }
+        apply.disabled = !trial || rows.get(trial).disabled;
+      }
+      function filter(index) {
+        category = index;
+        tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===index)));
+        for (const [option,row] of rows) row.hidden = !!index && group(option.name)!==index;
+        list.scrollTop = 0;
+      }
+      function wire(button,option) {
+        button.type = 'button';
+        button.onpointerenter = e => { if (e.pointerType === 'mouse' && !button.disabled) draw(option); };
+        button.onpointerleave = e => { if (e.pointerType === 'mouse') draw(trial); };
+        button.onfocus = () => { if (button.matches(':focus-visible')) draw(option); };
+        button.onblur = () => draw(trial);
+        button.onclick = () => {
+          trial = option;
+          if (category && category !== group(option.name)) filter(0);
+          mark();
+          draw(trial);
+        };
+      }
+      function history() {
+        strip.replaceChildren();
+        shortcuts.clear();
+        for (const name of recent) {
+          const option = options.find(o => o.name === name);
+          if (!option) continue;
+          const b = document.createElement('button');
+          const face = document.createElement('span'), title = document.createElement('small');
+          b.dataset.recentFont = name;
+          b.title = title.textContent = name;
+          b.setAttribute('aria-label',name);
+          b.disabled = rows.get(option).disabled;
+          paintFace(face,name,'Аа',!b.disabled);
+          b.append(face,title);
+          wire(b,option);
+          shortcuts.set(option,b);
+          strip.append(b);
+        }
+        $('.fp-recent').hidden = !shortcuts.size;
+        mark();
+      }
+      list.replaceChildren();
       for (const option of options) {
-        const {name, value, inherited} = option;
+        const {name,value,inherited} = option;
         const row = document.createElement('button');
-        row.type = 'button';
-        row.dataset.fontChoice = value;
-        row.setAttribute('aria-pressed', String(value === selected));
         const title = document.createElement('span'), example = document.createElement('span');
-        row.append(title, example);
-        rows.set(name,row);
-        const show = available => {
-          paintFace(title, name, name, available);
-          paintFace(example, name, available ? specimen : 'Шрифт сейчас недоступен', available);
-          row.toggleAttribute('data-missing', !available);
-          row.disabled = !available;
-        };
-        if (inherited) title.dataset.inherited = '';
+        row.dataset.fontChoice = value;
+        row.dataset.group = group(name);
         row.disabled = true;
+        if (inherited) title.dataset.inherited = '';
         title.textContent = name;
-        ensureFont(name).then(show, () => show(false));
-        row.onclick = () => {
-          fontPicker.close();
-          if (signal?.aborted) return;
-          if (selected !== value) choose(value);
-          rememberFont(name);
+        row.append(title,example);
+        wire(row,option);
+        rows.set(option,row);
+        list.append(row);
+        const show = available => {
+          if (!live()) return;
+          paintFace(title,name,name,available);
+          paintFace(example,name,available ? sample() : 'Шрифт сейчас недоступен',available);
+          row.toggleAttribute('data-missing',!available);
+          row.disabled = !available;
+          const b = shortcuts.get(option);
+          if (b) { b.disabled = !available; paintFace(b.firstChild,name,'Аа',available); }
+          if (trial === option) { mark(); draw(trial); }
         };
+        ensureFont(name).then(show,()=>show(false));
       }
-      arrange();
+      tabs.forEach((tab,i)=>tab.onclick=()=>filter(i));
+      const phone = matchMedia('(max-width:900px)');
+      const placeHistory = () => {
+        if (phone.matches) list.before($('.fp-recent'));
+        else $('.fp-preview').append($('.fp-recent'));
+      };
+      placeHistory();
+      phone.addEventListener('change',placeHistory);
+      filter(0);
+      history();
+      input.oninput = () => {
+        painted = null;
+        for (const row of rows.values()) if (!row.disabled) row.lastChild.textContent = sample();
+        draw(trial);
+      };
       const close = () => fontPicker.close();
-      signal?.addEventListener('abort', close, {once:true});
-      fontPicker.addEventListener('close', () => signal?.removeEventListener('abort', close), {once:true});
+      $('[data-font-cancel]').onclick = close;
+      $('[data-font-close]').onclick = close;
+      paper.onclick = $('[data-font-zoom]').onclick = () => zoom(paper);
+      $('[data-font-edit]').onclick = () => {
+        fontPicker.classList.toggle('fp-writing');
+        if (fontPicker.classList.contains('fp-writing')) input.focus();
+      };
+      function expand(open) {
+        fontPicker.classList.toggle('fp-full',open);
+        grip.setAttribute('aria-expanded',String(open));
+        grip.setAttribute('aria-label',open ? 'Показать сертификат' : 'Развернуть список');
+      }
+      let start, dragged;
+      grip.onpointerdown = e => { start=e.clientY; dragged=false; grip.setPointerCapture(e.pointerId); };
+      grip.onpointerup = e => { if (Math.abs(e.clientY-start)>20) { dragged=true; expand(e.clientY<start); } };
+      grip.onclick = e => { if (!dragged || !e.detail) expand(!fontPicker.classList.contains('fp-full')); dragged=false; };
+      apply.onclick = () => {
+        if (!live() || apply.disabled || busy || intent || draftIntent || viewing) return;
+        close();
+        if (selected !== trial.value) choose(trial.value);
+        if (canWrite && !source.disabled && input.value !== original) {
+          source.value = input.value;
+          source.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        rememberFont(trial.name);
+      };
+      signal?.addEventListener('abort',close,{once:true});
+      fontPicker.addEventListener('close',()=>{
+        phone.removeEventListener('change',placeHistory);
+        signal?.removeEventListener('abort',close);
+        if (fontPicker.open) return;
+        paper.width = paper.height = 0;
+        input.value = fallback.textContent = '';
+        list.replaceChildren();
+        strip.replaceChildren();
+        paper.removeAttribute('aria-label');
+        fontPicker.onkeydown = input.oninput = apply.onclick = null;
+        fontPicker.classList.remove('fp-writing','fp-full');
+      },{once:true});
+      expand(false);
+      fontPicker.onkeydown = event => {
+        const button = event.target.closest('button');
+        const group = button?.parentElement;
+        if (!group || ![strip,list,tabs[0].parentElement].includes(group)) return;
+        const buttons = [...group.children].filter(b=>!b.disabled && !b.hidden);
+        const i = buttons.indexOf(button);
+        const step = group === list && getComputedStyle(list).gridTemplateColumns.split(' ').length > 1 ? 2 : 1;
+        const index = {ArrowRight:i+1,ArrowLeft:i-1,ArrowDown:i+step,ArrowUp:i-step,Home:0,End:buttons.length-1}[event.key];
+        if (!Number.isInteger(index)) return;
+        event.preventDefault();
+        buttons[Math.max(0,Math.min(index,buttons.length-1))]?.focus();
+      };
       fontPicker.showModal();
-      fontPicker.scrollTop = 0;
-      const first = list.firstElementChild;
-      void syncRecent().then(() => {
-        if (!fontPicker.open || list.firstElementChild !== first || orderAtOpen === recent.join()
-          || fontPicker.scrollTop || list.contains(document.activeElement)) return;
-        // Update an already open menu after a choice on another device.
-        arrange();
-      });
+      list.scrollTop = 0;
+      draw(trial);
+      const orderAtOpen = recent.join();
+      void syncRecent().then(()=>{ if (live() && orderAtOpen!==recent.join() && !strip.contains(document.activeElement)) history(); });
     }
-    $('[data-font-close]').onclick = () => fontPicker.close();
     $('[data-font-open]').onclick = () => {
       const names = [...R.library, ...['Gabriola','History Pro 02'].filter(name => template?.font_files?.[name])];
       const options = names.map(name => ({name, value:name}));
@@ -829,8 +995,7 @@
       await uploadImage(event.target.files[0]);
     });
     const enlarged = $('[data-enlarged]');
-    function zoom() {
-      const currentCanvas = $('[data-canvas]');
+    function zoom(currentCanvas = $('[data-canvas]')) {
       if (!image || currentCanvas.hidden || enlarged.open) return;
       const copy = enlarged.querySelector('canvas');
       const scale = Math.min(1, 2400 / Math.max(currentCanvas.width,currentCanvas.height));
@@ -845,7 +1010,7 @@
       copy.width = copy.height = 0;
       copy.removeAttribute('aria-label');
     });
-    $('[data-zoom]').addEventListener('click', zoom);
+    $('[data-zoom]').addEventListener('click', () => zoom());
     $('[data-form]').addEventListener('invalid', event => {
       if (event.target === $('[data-expiry]') && !$('[data-date]').value) return;
       for (let node = event.target.closest('details'); node; node = node.parentElement.closest('details')) node.open = true;

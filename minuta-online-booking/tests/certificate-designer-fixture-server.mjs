@@ -8,6 +8,7 @@ export async function chooseFont(page, name) {
   const choice = page.locator('[data-font-choice="'+name+'"]');
   if (await choice.locator('span').first().textContent() !== name) throw Error('Wrong font name');
   await choice.click();
+  await page.locator('[data-font-apply]').click();
 }
 export async function showOptions(target) {
   const options = target.locator('[data-options]');

@@ -689,7 +689,7 @@ export async function openStudio({ host, view, marks, height, signal, editable, 
     for (const name of R.library) {
       if (name !== family() || name === selected) options.push({name,value:name});
     }
-    pickFont(options, selected, font => change({font}), signal);
+    pickFont(options, selected, font => change({font}), signal, current);
   };
   for (const k of ['bold','italic']) $(k).onclick = () => change({[k]:!layout()[current][k]});
   $('smaller').onclick = () => setSize(+$('size').value-1);
