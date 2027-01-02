@@ -35,12 +35,47 @@
     const chevron = icon('M6 9l6 6 6-6');
     root.innerHTML = `<div class="certificate-heading">
       <button type="button" data-workspace-nav aria-expanded="false" aria-label="Разделы организации" hidden>☰</button><h3>Сертификаты</h3><span data-certificate-demo hidden>Образец</span>
-      <div class="certificate-tabs" role="tablist" aria-label="Сертификаты">
-        <button type="button" role="tab" aria-selected="true" data-tab="create">Создать</button>
-        <button type="button" role="tab" aria-selected="false" data-tab="drafts">${icon('M9 3h7l4 4v11H9z M15 3v5h5 M5 7H4v14h11')}Черновики</button>
-        <button type="button" role="tab" aria-selected="false" data-tab="history">${icon('M3 4v6h6 M3.5 9A9 9 0 1 1 4 16 M12 7v5l3 2')}История</button>
+      <button type="button" class="cm-primary" data-create-now hidden>＋ Создать сертификат</button>
+      <button type="button" data-cert-jump aria-expanded="false" aria-controls="certSectionTabs"><span>Создать</span>${chevron}</button>
+      <div id="certSectionTabs" class="certificate-tabs" role="tablist" aria-label="Сертификаты">
+        ${[['overview','Обзор'],['create','Создать'],['templates','Мои шаблоны'],['history','Выданные'],['drafts','Черновики'],['settings','Настройки']].map(([key,title])=>`<button type="button" role="tab" aria-selected="${key==='create'}" data-tab="${key}">${title}</button>`).join('')}
       </div>
     </div>
+    <section data-panel="overview" hidden>
+      <div class="cm-stats cm-card">
+        <button type="button" data-summary="active"><strong>…</strong>Действуют</button>
+        <button type="button" data-summary="expiring"><strong>…</strong>Истекают</button>
+        <button type="button" data-summary="drafts"><strong>…</strong>Черновики</button>
+      </div>
+      <div class="cm-layout"><div class="cm-stack">
+        <section class="cm-card"><div class="cm-title"><h4>Скоро истекают</h4><button type="button" data-go="expiring">Смотреть все</button></div>
+          <div data-soon></div></section>
+        <section class="cm-card"><div class="cm-title"><h4>Продолжить работу</h4><button type="button" data-go="drafts">Черновики</button></div>
+          <div data-resume></div></section>
+      </div><section class="cm-card"><div class="cm-title"><h4>Мой шаблон</h4><button type="button" data-go="templates">Все шаблоны</button></div><div data-featured></div></section></div>
+    </section>
+    <section data-panel="templates" hidden>
+      <div class="cm-title"><h4>Мои шаблоны</h4><button type="button" data-upload-blank>Загрузить бланк</button></div>
+      <div class="cm-grid" data-saved-cards></div>
+      <h4>Готовые оформления</h4><div class="cm-grid" data-starter-cards></div>
+    </section>
+    <section data-panel="settings" hidden>
+      <form class="cm-layout" data-defaults>
+        <section class="cm-card cm-stack"><h4>Нумерация и сроки</h4>
+          <label>Нумерация<select data-default-number><option value="manual">Ввести вручную</option><option value="auto">Автоматически</option></select></label>
+          <small data-number-note></small>
+          <label>Срок действия<select data-default-months>${[1,3,6,12].map(m=>`<option value="${m}">${m} ${m===1?'месяц':m===3?'месяца':'месяцев'}</option>`).join('')}</select></label>
+          <label>Напомнить за, дней<input type="number" min="0" max="365" required data-default-lead></label>
+          <small>Для новых сертификатов в этой организации на этом устройстве. Текущий черновик и выданные сертификаты не изменятся.</small>
+          <div class="certificate-buttons"><button type="reset">Отмена</button><button type="submit" class="cm-primary">Сохранить</button></div>
+          <span data-default-state role="status"></span>
+        </section>
+        <section class="cm-card cm-stack"><h4>Оформление</h4><div data-default-preview></div>
+          <label>Шаблон по умолчанию<select data-default-template></select></label>
+          <small>Можно выбрать любой сохранённый шаблон. Готовое оформление сначала сохраните в редакторе.</small>
+        </section>
+      </form>
+    </section>
       <p class="certificate-message" role="status" data-message></p><p class="certificate-error" role="alert" data-error hidden></p>
       <div data-panel="create"><div class="certificate-layout"><form class="certificate-form" data-form>
         <div class="certificate-template">
@@ -176,7 +211,8 @@
         <p class="certificate-help" data-history-state role="status" hidden></p><div data-history></div><div class="certificate-buttons"><button type="button" data-more hidden>Показать ещё</button></div></div>
       <div data-panel="drafts" hidden><div class="cert-filter">
         <input type="search" data-draft-search aria-label="Поиск по черновикам" placeholder="Поиск по черновикам" maxlength="260">
-        <span data-draft-count aria-live="polite"></span><button type="button" data-draft-sort aria-pressed="false">Сначала новые ↓</button></div><p class="certificate-help" data-drafts-state role="status" hidden></p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>`;
+        <span data-draft-count aria-live="polite"></span><button type="button" data-draft-sort aria-pressed="false">Сначала новые ↓</button></div><p class="certificate-help" data-drafts-state role="status" hidden></p><div data-drafts></div><div class="certificate-buttons"><button type="button" data-drafts-more hidden>Показать ещё</button></div></div>
+      <div class="cm-dock" hidden><button type="button" class="cm-primary" data-go="create">＋ Создать сертификат</button></div>`;
     // The certificate form remains the single source of truth in every view.
     const menu=$('[data-workspace-nav]');
     const embedded=!!root.closest('#organizationWorkspace');
@@ -527,6 +563,9 @@
       if (shown) toggleFormat(false);
     }
     function selectTab(name){
+      $('[data-cert-jump] span').textContent=$('[data-tab="'+name+'"]').textContent;
+      $('[data-create-now]').hidden=name==='create'||name==='settings'||!$('[data-panel="create"]').hidden;
+      $('.cm-dock').hidden=$('[data-create-now]').hidden;
       root.querySelectorAll('[data-tab]').forEach(node=>node.setAttribute('aria-selected',String(node.dataset.tab===name)));
     }
     function changeSelect(select,value){
@@ -1261,6 +1300,9 @@
             data.templates.push(savedTemplate.template); selectOptions($('[data-template]'),data.templates,t=>t.name);
           }
           $('[data-template]').value = pending.template_id;
+        } else if(!activeDraft && !viewing && !$('[data-number]').value && !$('[data-date]').value) {
+          if(defaultDesign())$('[data-template]').value=defaultDesign().id;
+          applyNumberDefaults();
         }
         $('[data-certificate-demo]').hidden = !repository.demo; message(repository.demo ? 'Образец: выдачи сохраняются только в этой демонстрации.' : '');
         await selectTemplate($('[data-template]').value); if (!current(scope)) return;
@@ -1519,7 +1561,7 @@
         $('[data-reminders]').textContent = ` · ${data.expiring_count}`;
       } catch {
         if (current(scope) && ticket === historyRevision) {
-          listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить историю. Открой вкладку «История» ещё раз.');
+          listStatus(status, append ? 'Не удалось загрузить ещё. Нажми «Показать ещё» повторно.' : 'Не удалось загрузить историю. Открой вкладку «Выданные» ещё раз.');
         }
       } finally {
         if (current(scope) && ticket === historyRevision) more.disabled = false;
@@ -1625,7 +1667,254 @@
         if(!image){$('[data-canvas]').hidden=true;$('[data-certificate-empty]').hidden=false;}
       }catch(reason){if(current(scope))fail(reason);}finally{if(current(scope))lock(false);}
     }
+    // One workspace and one editor, including entry from the client card.
+    const starters = [
+      ['Пудровая роза','#fffaf6','#f3d9d4','#eac0bc','#85514a','Marck Script'],
+      ['Шалфей','#f2f6f0','#dbe6d6','#c5d7c3','#32594e','Lora'],
+      ['Лунный сад','#43344d','#5a4567','#655272','#fae6c6','Great Vibes'],
+      ['Тёплый песок','#fff3e5','#f5d6b8','#efc1a6','#815543','Cormorant Garamond']
+    ];
+    function blank(index,width) {
+      const [,base,tint,shade,ink] = starters[index];
+      const paper=document.createElement('canvas');
+      paper.width=width; paper.height=Math.round(width*.562);
+      const c=paper.getContext('2d');
+      c.scale(width/1000,width/1000);
+      c.fillStyle=base; c.fillRect(0,0,1000,562);
+      for (let side=0;side<2;side++) {
+        c.save();
+        if(side){ c.translate(1000,562);c.rotate(Math.PI); }
+        c.fillStyle=tint;
+        c.fill(new Path2D(index===1?'M0 0H212Q70 120 135 291T0 562Z':'M0 142Q99 198 127 363T416 562H0Z'));
+        c.fillStyle=shade;
+        c.fill(new Path2D('M0 255Q64 269 79 415T254 562H0Z'));
+        c.strokeStyle='#bd936b'; c.lineWidth=1.6;
+        c.stroke(new Path2D('M0 117C217 231 13 506 473 562'));
+        if(index<2){
+          c.translate(12,559); c.rotate(.62);
+          c.stroke(new Path2D('M0 0Q-43 -108 0 -263'));
+          for(let i=0;i<8;i++){
+            c.save();c.translate(-18*Math.sin(i/8*Math.PI),-18-i*26);
+            c.rotate((i%2?1:-1)*.84);c.scale(1-i*.05,1-i*.05);
+            c.stroke(new Path2D('M0 0 Q-6 -19 -15 -33 Q-36 -76 3 -105 Q16 -110 14 -129 Q39 -69 12 -46 Q-6 -31 0 0Z M0 0 Q-15 -54 6 -94'));
+            c.restore();
+          }
+        } else if(index===2){
+          c.fillStyle=ink;
+          for(let i=0;i<19;i++){c.save();c.translate(55+i*5,60+i*73%443);c.fill(new Path2D('M0-10Q0 0 8 0Q0 0 0 10Q0 0-8 0Q0 0 0-10'));c.restore();}
+        } else for(let i=0;i<12;i++)c.stroke(new Path2D(`M0 ${160+i*10}Q180 ${240+i*10} 160 562`));
+        c.restore();
+      }
+      c.strokeStyle='#c39972';c.lineWidth=1.6;c.strokeRect(24,24,952,514);
+      c.fillStyle=ink;c.textAlign='center';c.font='26px sans-serif';c.fillText('П О Д А Р О Ч Н Ы Й',500,115);
+      c.font='76px Georgia, serif';c.fillText('Сертификат',500,203);
+      c.font='22px sans-serif';c.fillText('Дата выдачи',365,435);c.fillText('Номер',635,435);
+      return paper;
+    }
+    const defaultsKey=()=> 'eldion:certificate:defaults:'+JSON.stringify([capture().user,organization?.id]);
+    const initialDefaults=()=>({months:6,lead:7,auto:false,id:''});
+    let defaults=initialDefaults(), sectionRevision=0, cardsObserver;
+    function readDefaults(){
+      defaults=initialDefaults();
+      if(!capture().user || !organization?.id)return;
+      try{
+        const saved=JSON.parse(localStorage.getItem(defaultsKey()));
+        if(saved && [1,3,6,12].includes(saved.months) && Number.isInteger(saved.lead) && saved.lead>=0 && saved.lead<=365)
+          defaults={months:saved.months,lead:saved.lead,auto:saved.auto===true,id:typeof saved.id==='string'?saved.id:''};
+      }catch{ /* The editor also works without device storage. */ }
+    }
+    function applyNumberDefaults(){
+      $('[data-remind]').value=defaults.lead;
+      if(defaults.auto && workspace.next_number){
+        $('[data-number-mode]').value='auto';
+        $('[data-number]').value=workspace.next_number;
+      }
+      numbering();
+    }
+    const defaultDesign=()=>workspace.templates.find(t=>t.id===defaults.id)||workspace.templates[0];
+    function element(tag,text){
+      const node=document.createElement(tag);
+      if(text!=null)node.textContent=text;
+      if(tag==='button')node.type='button';
+      return node;
+    }
+    function originalEditor(){
+      if(!workspace || busy || pendingEditor())return false;
+      if(viewing)$('[data-new]').click();
+      tab('create');
+      return true;
+    }
+    async function useStarter(index){
+      if(!workspace || busy || pendingEditor())return;
+      if(template && !template.saved && !confirm('Заменить несохранённый макет выбранным оформлением?'))return;
+      if(!originalEditor())return;
+      const scope=capture(), [name,,,,ink,font]=starters[index];
+      const canvas=blank(index,2000);
+      lock(true);
+      try{
+        const data=canvas.toDataURL('image/png'),loaded=await R.loadImage(data);
+        if(!current(scope))return;
+        closeStudio();cancelDetection();
+        const layout={
+          procedure:{x:.5,y:.627,width:.73,size:.089,italic:false,color:ink},
+          date:{x:.365,y:.858,width:.24,size:.047,italic:false,color:ink},
+          number:{x:.635,y:.858,width:.24,size:.047,italic:false,color:ink}
+        };
+        template={id:crypto.randomUUID(),name,image_data:data,layout,font_files:{},saved:false};
+        image=loaded;
+        selectOptions($('[data-template]'),workspace.templates,t=>t.name);
+        const opt=new Option(name+' (не сохранён)',template.id);
+        opt.disabled=true;$('[data-template]').add(opt);$('[data-template]').value=template.id;
+        fontSelect.value=font;
+        fieldInputs();clearError();await preview();
+        if(current(scope))message('Проверьте оформление и нажмите «Сохранить макет».');
+      }catch(reason){if(current(scope))fail(reason);}
+      finally{if(current(scope))lock(false);}
+    }
+    function card(target,design,index){
+      const button=element('button'), title=design?design.name:starters[index][0];
+      button.className='cm-design';
+      const canvas=design?element('canvas'):blank(index,600);
+      canvas.setAttribute('aria-hidden','true');
+      button.append(canvas,element('strong',title),element('span',design?'Использовать шаблон':'Открыть в редакторе'));
+      target.append(button);
+      if(!design){button.onclick=()=>useStarter(index);return;}
+      button.onclick=()=>{
+        if(!workspace || busy || pendingEditor())return;
+        if(template && !template.saved && !confirm('Перейти к другому шаблону без сохранения текущего макета?'))return;
+        if(!originalEditor())return;
+        if(template?.id!==design.id){
+          $('[data-template]').value=design.id;
+          void selectTemplate(design.id);
+        }
+      };
+      const scope=capture();
+      const valid=()=>current(scope)&&root.contains(button);
+      button.loadThumbnail=async()=>{
+        if(!valid())return;
+        const res=design.image_data?{template:design,organization_id:scope.org}:await repository.template(scope.org,design.id);
+        if(!valid()||res.organization_id!==scope.org||res.template?.id!==design.id)return;
+        const source=await R.loadImage(res.template.image_data);
+        if(!valid())return;
+        const scale=Math.min(600/source.width,600/source.height);
+        canvas.width=Math.max(1,Math.round(source.width*scale));
+        canvas.height=Math.max(1,Math.round(source.height*scale));
+        canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height);
+      };
+      cardsObserver.observe(button);
+    }
+    function prepareCards(){
+      cardsObserver?.disconnect();
+      let queue=Promise.resolve();
+      cardsObserver=new IntersectionObserver((entries,observer)=>{
+        for(const entry of entries)if(entry.isIntersecting){
+          const button=entry.target;
+          observer.unobserve(button);
+          queue=queue.then(()=>button.loadThumbnail()).catch(()=>{button.querySelector('canvas').hidden=true;});
+        }
+      });
+    }
+    function templatesPage(){
+      prepareCards();
+      const saved=$('[data-saved-cards]'),available=$('[data-starter-cards]');
+      saved.replaceChildren();available.replaceChildren();
+      workspace.templates.forEach(t=>card(saved,t));
+      if(!workspace.templates.length)saved.textContent='Выберите готовое оформление или загрузите свой бланк.';
+      starters.forEach((s,i)=>card(available,null,i));
+    }
+    function settingsPage(){
+      prepareCards();
+      const select=$('[data-default-template]');
+      selectOptions(select,workspace.templates,t=>t.name);
+      if(!workspace.templates.length)select.add(new Option('Пока нет сохранённых шаблонов',''));
+      select.value=defaultDesign()?.id||'';
+      $('[data-default-number]').value=defaults.auto?'auto':'manual';
+      $('[data-default-months]').value=defaults.months;
+      $('[data-default-lead]').value=defaults.lead;
+      $('[data-default-state]').textContent='';
+      $('[data-defaults] [type=submit]').disabled=!capture().user;
+      $('[data-number-note]').textContent='При автоматической нумерации окончательный номер назначается при выдаче.';
+      select.onchange=()=>{
+        const box=$('[data-default-preview]');
+        box.replaceChildren();
+        const selected=workspace.templates.find(t=>t.id===select.value);
+        if(selected)card(box,selected);else box.textContent='Сохраните макет в редакторе.';
+      };
+      select.onchange();
+    }
+    $('[data-defaults]').onreset=e=>{e.preventDefault();if(workspace)settingsPage();};
+    $('[data-defaults]').onsubmit=e=>{
+      e.preventDefault();
+      if(!workspace || !capture().user)return;
+      const next={auto:$('[data-default-number]').value==='auto',months:Number($('[data-default-months]').value),
+        lead:Number($('[data-default-lead]').value),id:$('[data-default-template]').value};
+      const status=$('[data-default-state]');
+      try{
+        localStorage.setItem(defaultsKey(),JSON.stringify(next));defaults=next;
+        status.textContent='Сохранено для новых сертификатов.';
+      }catch{status.textContent='Не удалось сохранить. Проверьте доступ к памяти устройства.';}
+    };
+    function overview(){
+      prepareCards();
+      const scope=capture(), rev=sectionRevision;
+      const valid=()=>current(scope)&&sectionRevision===rev;
+      const box=$('[data-featured]');
+      box.replaceChildren();
+      card(box,defaultDesign(),0);
+      for(const key of ['active','expiring','drafts']){
+        const count=$('[data-summary="'+key+'"] strong');
+        const list=key==='active'?null:$(key==='drafts'?'[data-resume]':'[data-soon]');
+        count.textContent='…';
+        if(list)list.textContent='Загрузка…';
+        Promise.resolve().then(()=>key==='drafts'?repository.drafts(scope.org,null):repository.history(scope.org,'',key,null))
+          .then(data=>{
+            if(!valid())return;
+            const rows=key==='drafts'?data.drafts:data.records;
+            if(data.organization_id!==scope.org || !Array.isArray(rows))throw new Error('unavailable');
+            count.textContent=key==='expiring'&&Number.isInteger(data.expiring_count)?String(data.expiring_count):rows.length+(data.next_cursor?'+':'');
+            if(!list)return;
+            list.replaceChildren();
+            if(!rows.length)list.textContent=key==='drafts'?'Сохранённых черновиков пока нет.':'Нет сертификатов с близким сроком окончания.';
+            for(const item of rows.slice(0,3)){
+              if(key==='expiring'){list.append(row(item));continue;}
+              const button=element('button');
+              button.className='cm-resume';
+              button.append(element('strong',item.text||workspace.services.find(s=>s.id===item.service_id)?.name||'Черновик'),
+                element('span',item.template_name||'Без макета'));
+              button.onclick=()=>openDraft(item.id);
+              list.append(button);
+            }
+          }).catch(()=>{if(valid()){count.textContent='—';if(list)list.textContent='Не удалось загрузить. Откройте раздел ещё раз.';}});
+      }
+    }
+    function navigateSection(name){
+      if(name==='create' && viewing && !busy)$('[data-new]').click();
+      if(name==='active'||name==='expiring'){
+        $('[data-search]').value='';
+        $('[data-status]').value=name;
+        root.querySelectorAll('[data-period]').forEach(n=>n.setAttribute('aria-pressed',String(n.dataset.period===name)));
+        name='history';
+      }
+      tab(name);
+      if(root.hasAttribute('data-cert-direct') && root.getBoundingClientRect().top<0)
+        root.scrollIntoView({block:'start',behavior:'instant'});
+    }
+    root.querySelectorAll('[data-go],[data-summary]').forEach(b=>b.onclick=()=>navigateSection(b.dataset.go||b.dataset.summary));
+    $('[data-upload-blank]').onclick=()=>{if(originalEditor())$('[data-studio]').click();};
+    $('[data-create-now]').onclick=()=>navigateSection('create');
+    $('[data-cert-jump]').onclick=()=>{
+      const open=root.toggleAttribute('data-tabs-open');
+      $('[data-cert-jump]').setAttribute('aria-expanded',String(open));
+    };
     function tab(name) {
+      if(!workspace && ['settings','templates','overview'].includes(name))return;
+      ++sectionRevision;
+      cardsObserver?.disconnect();
+      root.removeAttribute('data-tabs-open');
+      $('[data-cert-jump]').setAttribute('aria-expanded','false');
+      if(name==='overview')overview();
+      if(name==='templates')templatesPage();
+      if(name==='settings')settingsPage();
       approval.close();chooser.close();fontPicker.close();
       ++openingRevision;
       if (name !== 'create') {
@@ -1640,8 +1929,7 @@
       if (name === 'drafts') drafts(false);
     }
     root.querySelectorAll('[data-tab]').forEach(node => node.addEventListener('click', () => {
-      if(node.dataset.tab==='create' && viewing && !busy) $('[data-new]').click();
-      tab(node.dataset.tab);
+      navigateSection(node.dataset.tab);
     }));
     $('[data-template]').addEventListener('change', () => selectTemplate($('[data-template]').value)); $('[data-image]').addEventListener('change', uploadImage);
     $('[data-save-template]').addEventListener('click', saveTemplate); $('[data-field]').addEventListener('change', () => {
@@ -1739,7 +2027,7 @@
     $('[data-form]').addEventListener('submit', issue); $('[data-download]').addEventListener('click', () => download().catch(fail)); $('[data-share]').addEventListener('click', () => share().catch(fail));
     function expiryFor(date) {
       if (!date) return '';
-      return copyValidity ? copiedExpiry(date,copyValidity) : R.addMonths(date,6);
+      return copyValidity ? copiedExpiry(date,copyValidity) : R.addMonths(date,defaults.months);
     }
     function updateExpiry() {
       if (manualExpiry) return;
@@ -1756,7 +2044,14 @@
       viewing=false; activeDraft=null; selectOptions($('[data-service]'),workspace.services,s=>s.name); $('[data-sessions]').value='1'; $('[data-content-mode]').value='catalog'; $('[data-custom-text]').value='';
       clientSelection(null);++clientRevision;copyValidity=null;
       clearIssueFields();
+      applyNumberDefaults();
       startWithRecent();
+      if(defaults.id && defaultDesign()?.id===defaults.id && template?.id!==defaults.id) {
+        message('');lock(false);
+        $('[data-template]').value=defaults.id;
+        await selectTemplate(defaults.id);
+        return;
+      }
       message(''); lock(false); await preview();
     });
     function validity(issued,expires){
@@ -1792,6 +2087,16 @@
         return;
       }
       approval.close();chooser.close();fontPicker.close();approvedSnapshot=null;toggleFormat(false);
+      ++sectionRevision;
+      cardsObserver?.disconnect();
+      $('[data-default-state]').replaceChildren();
+      $('[data-default-lead]').value='';
+      $('[data-default-number]').value='manual';
+      $('[data-default-months]').value='6';
+      for(const key of ['soon','resume','featured','saved-cards','starter-cards','default-preview','default-template'])
+        $('[data-'+key+']').replaceChildren();
+      defaults=initialDefaults();
+      tab('create');
       ++fontGeneration;
       recent = []; unsent = []; fontQueue = Promise.resolve();
       $('[data-font-choices]').replaceChildren();
@@ -1819,10 +2124,11 @@
       // A slow preferences read must never prevent access to the editor.
       await Promise.race([syncRecent(), new Promise(resolve => setTimeout(resolve,1500))]);
       if (!current(scope)) return;
+      readDefaults();
       startWithRecent();
       await loadWorkspace();
     }
-    return { bind() {}, setOrganization, reload:loadWorkspace, openIssued:openRecord };
+    return { bind() {}, setOrganization, reload:loadWorkspace, openIssued:openRecord, openOverview:()=>tab(intent || draftIntent ? 'create' : 'overview') };
   }
   function createRepository(db) {
     async function rpc(name, params) { const {data,error} = await db.rpc(name,params); if (error) throw error; return data; }

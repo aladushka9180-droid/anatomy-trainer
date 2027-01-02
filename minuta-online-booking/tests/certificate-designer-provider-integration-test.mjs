@@ -102,7 +102,7 @@ try{
       assert.equal(await f.page.locator('[data-number-mode]').inputValue(),'manual');
       assert.equal(await f.page.locator('[data-canvas]').getAttribute('aria-label'),'Пустой бланк сертификата');
       assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),true);checks+=5;
-      for(const name of['Черновики','История','Создать'])await f.page.getByRole('tab',{name,exact:true}).click();
+      for(const name of['Черновики','Выданные','Создать'])await f.page.getByRole('tab',{name,exact:true}).click();
       await f.page.locator('[data-canvas]').waitFor({state:'visible'});checks++;
       await f.page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
       await f.page.waitForFunction(()=>scrollY===0);
