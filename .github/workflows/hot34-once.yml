@@ -1,0 +1,99 @@
+name: Hot window single isolated schema rehearsal
+on:
+  push:
+    branches: ['codex/hot34-test-509f16ca1-once']
+    paths: ['.github/workflows/hot34-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: minuta-test-database
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    if: github.event.created && github.run_attempt == 1 && github.repository == 'aladushka9180-droid/anatomy-trainer' && github.ref == 'refs/heads/codex/hot34-test-509f16ca1-once'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: minuta-test
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin candidate, extraction guard and isolated runner
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD^)" = '509f16ca1aa21f7fc4e48bd100d9863c953861c9'
+          test "$(git rev-parse HEAD:.github/workflows/eldion-booking-delete-isolated.yml)" = '7316cf4003622f335df7757078f0afa7c819fb83'
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/hot34/{catalog.sql,guard.cjs,run.sh} .github/workflows/hot34-once.yml)"
+          echo '3cd531f73de67b3ecdad19075e57142606a512b3222ac6da4152eb3c6f2456ff  .github/hot34/guard.cjs' | sha256sum -c -
+          echo 'b03e2684837d15696fb437c3206bbeef835bce48e30505206c260b80428cef5d  .github/hot34/run.sh' | sha256sum -c -
+          echo '0fd928f6f6ad009f48b381fee6fb84ff2aadf0d018ca0b8ccb3e4f08cac3dda1  .github/hot34/catalog.sql' | sha256sum -c -
+          docker pull postgres:17-bookworm >/dev/null
+          echo "HOT_IMAGE=$(docker image inspect postgres:17-bookworm --format '{{.Id}}')" >> "$GITHUB_ENV"
+          echo "HOT_DIR=$(mktemp -d /dev/shm/hw34-XXXXXXXX)" >> "$GITHUB_ENV"
+      - name: Single bounded read of the isolated test public schema
+        env:
+          MINUTA_TEST_DATABASE_URL: ${{ secrets.MINUTA_TEST_DATABASE_URL }}
+          MINUTA_TEST_PROJECT_REF: ${{ vars.MINUTA_TEST_PROJECT_REF }}
+          MINUTA_PRODUCTION_PROJECT_REF: ${{ vars.MINUTA_PRODUCTION_PROJECT_REF }}
+          MINUTA_TEST_MIGRATION_CONFIRM: ${{ vars.MINUTA_TEST_MIGRATION_CONFIRM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node minuta-online-booking/scripts/migration-config-guard.mjs >/dev/null 2>&1 || { echo 'STOP configuration mismatch'; exit 1; }
+          node .github/hot34/guard.cjs
+      - name: Prepare only DDL, strip outbound hooks, no client rows
+        run: |
+          set -euo pipefail
+          umask 077
+          test -z "${MINUTA_TEST_DATABASE_URL-}"
+          mkdir "$HOT_DIR/input"
+          node minuta-online-booking/tests/booking-delete-dialog-import.mjs prepare "$HOT_DIR/public.sql" "$HOT_DIR/input/schema.sql"
+          node --input-type=module - "$HOT_DIR/input/schema.sql" <<'JS'
+          import fs from 'node:fs';
+          import {splitRestoreSql} from './minuta-online-booking/scripts/crm-snapshot-target-sql.mjs';
+          try {
+            const parts=splitRestoreSql(fs.readFileSync(process.argv[2],'utf8'));
+            if(!parts.length||parts.some(p=>p.kind==='sql'&&/^(COPY|INSERT|DELETE|TRUNCATE|UPDATE|MERGE|CALL|DO|REFRESH|LOAD|IMPORT|EXECUTE|ALTER SYSTEM|CREATE (?:FOREIGN|SERVER|SUBSCRIPTION|DATABASE|EVENT TRIGGER))\b/i.test(p.mask)))throw Error();
+          } catch {console.log('STOP non-schema content or unsupported DDL');process.exit(1)}
+          JS
+          cd minuta-online-booking
+          cp scripts/crm-snapshot-offline-bootstrap.sql "$HOT_DIR/input/bootstrap.sql"
+          cp tests/booking-delete-dialog-bootstrap.sql "$HOT_DIR/input/fixture.sql"
+          cp supabase-candidate-hot-windows.sql "$HOT_DIR/input/forward.sql"
+          cp supabase-candidate-hot-windows-rollback.sql "$HOT_DIR/input/rollback.sql"
+          cp ../.github/hot34/{catalog.sql,run.sh} "$HOT_DIR/input/"
+          chmod 0555 "$HOT_DIR/input"
+          chmod 0444 "$HOT_DIR/input/"*
+      - name: Apply in networkless disposable PostgreSQL 17 and compare rollback
+        run: |
+          set -euo pipefail
+          test -z "${MINUTA_TEST_DATABASE_URL-}"
+          docker run --rm --name "hw-local-$GITHUB_RUN_ID" --network none --read-only \
+            --cap-drop=ALL --security-opt=no-new-privileges --log-driver=none --user postgres \
+            --tmpfs /tmp:rw,size=768m,mode=1777 --pids-limit 96 \
+            --mount "type=bind,src=$HOT_DIR/input,dst=/input,readonly" \
+            --entrypoint bash "$HOT_IMAGE" /input/run.sh
+      - name: Confirm removal of both containers and private temporary files
+        if: always()
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          for id in "hw-read-$GITHUB_RUN_ID" "hw-local-$GITHUB_RUN_ID"; do
+            if docker container inspect "$id" >/dev/null 2>&1; then docker rm -f "$id" >/dev/null; fi
+            test -z "$(docker ps -aq --filter "name=^/${id}$")"
+          done
+          if test -n "${HOT_DIR-}"; then
+            [[ "$HOT_DIR" =~ ^/dev/shm/hw34-[a-zA-Z0-9]{8}$ ]]
+            test ! -L "$HOT_DIR"
+            if test -d "$HOT_DIR/input"; then
+              chmod 0700 "$HOT_DIR/input"
+              rm -f -- "$HOT_DIR/input/"{run.sh,bootstrap.sql,fixture.sql,schema.sql,forward.sql,rollback.sql,catalog.sql}
+              rmdir -- "$HOT_DIR/input"
+            fi
+            rm -f -- "$HOT_DIR/public.sql"
+            rmdir -- "$HOT_DIR"
+            test ! -e "$HOT_DIR"
+          fi
+          echo 'PASS no containers or private temporary files remaining'
