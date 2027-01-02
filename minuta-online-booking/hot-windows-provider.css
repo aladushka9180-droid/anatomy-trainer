@@ -9,6 +9,20 @@
   color:var(--theme-accent,#9b2b58);background:var(--theme-surface,#fff);
   font-size:14px;font-weight:650;white-space:nowrap;cursor:pointer;
 }
+dialog.hw34[data-screen=create] :is(.hw-when:not(.hw-two) label,.hw-body>label) :is(input,select,.pro-select-trigger){
+  flex:1 1 0%;min-width:0;width:0;
+}
+dialog.hw34[data-screen=create] :is(.hw-when:not(.hw-two) label,.hw-body>label){overflow-wrap:normal}
+#providerBookings .timeline-stage .hw34-slot{
+  position:absolute;z-index:2;inset-inline-start:5px;max-width:calc(100% - 10px);
+  display:inline-flex;align-items:center;gap:7px;min-height:44px;
+  padding:6px 12px;border:1px solid #e6b694;border-radius:14px;
+  font-size:14px;line-height:1.2;font-weight:650;cursor:pointer;background:#fff1e5;color:#8f3919;
+}
+#providerBookings .hw34-slot:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+@media (forced-colors:active){
+  #providerBookings .timeline-stage .hw34-slot{border-color:ButtonText;color:ButtonText;background:ButtonFace}
+}
 dialog.hw-choice{
   box-sizing:border-box;margin:auto;padding:18px;border:0;border-radius:24px;
   background:var(--theme-surface,#fff);color:var(--theme-ink,#302530);
