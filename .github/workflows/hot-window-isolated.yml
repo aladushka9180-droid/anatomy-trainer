@@ -1,0 +1,29 @@
+name: Hot window simultaneous attempts
+on:
+  push:
+    branches: ['codex/pro-hot34-race-r2']
+permissions:
+  contents: read
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this workflow on the candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '89188f22b3c5140f6521d59c6ed08df153032be7'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/hot-window-isolated.yml'
+      - name: Two simultaneous PostgreSQL connections and a retry
+        working-directory: minuta-online-booking
+        run: |
+          set -euo pipefail
+          node tests/hot-windows-race.mjs "$RUNNER_TEMP/input"
+          cp tests/hot-windows-race.sh "$RUNNER_TEMP/input/run.sh"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 --user postgres \
+            --mount type=bind,src="$RUNNER_TEMP/input",dst=/input,readonly \
+            --entrypoint bash postgres:17-bookworm /input/run.sh
