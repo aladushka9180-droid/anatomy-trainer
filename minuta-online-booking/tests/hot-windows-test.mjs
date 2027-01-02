@@ -34,3 +34,12 @@ test('absolute time including branch offset, previous day, stale snapshot, lead 
   assert.equal(deadline({...slot,endsAt:'2031-02-02T01:05:00'},15,now),null);
   assert.equal(deadline({...slot,endsAt:slot.startsAt},15,now),null);
 });
+
+test('hourly balance is net of known direct costs only and scales by actual duration',()=>{
+  const {hourlyBalance}=ctx.MinutaHotWindows;
+  assert.equal(hourlyBalance(quote(250000,200000,150000,60000).balance,40),210000);
+  assert.equal(hourlyBalance(quote(250000,200000,150000,null).balance,40),null);
+  assert.equal(hourlyBalance(-10000,90),-6667);
+  assert.equal(hourlyBalance(0,30),0);
+  for(const minutes of [0,null,undefined,-1,NaN,1.2])assert.equal(hourlyBalance(10000,minutes),null);
+});
