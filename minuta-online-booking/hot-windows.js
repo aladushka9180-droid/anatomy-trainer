@@ -146,7 +146,7 @@
       const cfg=snapshot.settings;
       const check=(key,label)=>'<label class="hw-check">'+label+'<input type="checkbox" data-hw-field="'+key+'"'+(cfg[key]?' checked':'')+'></label>';
       render('settings','<div class="hw-settings"><label>Скидка, %<input type="number" min="1" max="99" inputmode="numeric" data-hw-field="discount" value="'+esc(cfg.discount)+'"></label>'+
-        number('floor','Минимум, ₽',cfg.minPrice)+'<label>За сколько минут снимать<input type="number" inputmode="numeric" min="0" data-hw-field="lead" value="'+esc(cfg.lead)+'"></label>'+
+        number('floor','Минимум, ₽',cfg.minPrice)+'<label>За сколько минут снимать<input type="number" inputmode="numeric" min="15" data-hw-field="lead" value="'+esc(cfg.lead)+'"></label>'+
         check('afterCancel','Предлагать после отмены')+(can('bonuses')?check('bonuses','Разрешать бонусы'):'')+
         select('transfer','При переносе',[{id:'reprice',name:'Пересчитать с подтверждением'},{id:'keep',name:'Сохранить цену'}],cfg.transfer,false)+
         '</div>'+hint('Правила действуют для новых предложений.'),pub('Сохранить'),'list');
@@ -174,8 +174,8 @@
       render(edit?'edit':'create',fields+'<div class="hw-price">'+line('Обычная цена',money(edit?current.base:service?.price))+
         '<div class="hw-grid">'+[10,15,20].map(v=>pick('price-'+v,'−'+v+'%',draft.pct===v)).join('')+
         pick('custom','Своя',draft.pct===null)+'</div><div class="hw-two">'+number('amount','Цена, ₽',draft.price)+
-        '<label>Снять за (мин)<input type="number" min="0" step="1" inputmode="numeric" data-hw-field="lead" value="'+esc(draft.lead)+'"></label></div>'+
-        '<div class="hw-grid hw-deadline">'+[0,15,30].map(v=>pick('lead-'+v,v?v+' мин':'К началу',false)).join('')+'</div>'+
+        '<label>Снять за (мин)<input type="number" min="15" step="1" inputmode="numeric" data-hw-field="lead" value="'+esc(draft.lead)+'"></label></div>'+
+        '<div class="hw-grid hw-deadline">'+[15,30,60].map(v=>pick('lead-'+v,v+' мин',false)).join('')+'</div>'+
         '<div class="hw-result" aria-live="polite"></div></div>',pub('Опубликовать'),edit?'active':'list',info);
       update();
       const el=find('.hw-times [aria-pressed=true]');
@@ -278,8 +278,8 @@
       if(screen==='settings' && can('settings')){
         const discount=input('discount').valueAsNumber, lead=input('lead').valueAsNumber, minPrice=kopecks(input('floor').value);
         const transfer=input('transfer').value;
-        if(!int(discount)||discount<1||discount>99||!int(lead)||!int(minPrice)||!['keep','reprice'].includes(transfer)){
-          message('Проверьте скидку от 1 до 99%, минимум и срок.');return;
+        if(!int(discount)||discount<1||discount>99||!int(lead)||lead<15||!int(minPrice)||!['keep','reprice'].includes(transfer)){
+          message('Укажите скидку от 1 до 99%, минимальную цену и срок от 15 минут.');return;
         }
         return {action:'settings',settings:{discount,lead,minPrice,transfer,afterCancel:input('afterCancel').checked,bonuses:input('bonuses')?.checked ?? snapshot.settings.bonuses,revision:snapshot.settings.revision}};
       }
