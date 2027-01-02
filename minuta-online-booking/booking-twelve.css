@@ -12,6 +12,27 @@
       align-items:end;
       & .booking-sheet-panel {height:auto;max-height:min(98dvh,var(--bt-height,98dvh));margin-bottom:0}
       & #newBookingTimes:has(>span:only-child) {min-height:147px}
+      & #newBookingForm[data-bt=block] #newBookingTimes:has(>span:only-child) {
+        /* Match the gap above the time grid while the next duration loads. */
+        margin-top:10px;
+      }
+      @media(max-width:350px) and (max-height:700px) {
+        /* The phone field wraps onto two lines. Keep the dialog name and share the header row. */
+        &:has(#newBookingForm[data-bt=client] .new-booking-phone-control) {
+          & #bookingSheetTitle {position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;clip-path:inset(50%);overflow:hidden}
+          & .booking-sheet-close {top:12px;right:12px;z-index:2}
+          & #newBookingForm {margin-top:0}
+          & #newBookingModeToggle {padding-right:46px;gap:14px}
+        }
+      }
+      @media(max-height:720px) {
+        & #newBookingForm[data-bt=block]:has(.qv-step:not([hidden])) #newBookingTimes:has(>.booking-time-warning) {
+          /* The step is already displayed next to the date. Keep the actual warning and choices. */
+          & >.booking-time-guide {display:none}
+          & >.booking-time-warning {padding:4px 8px;gap:6px;line-height:1.32;margin-bottom:4px}
+          & >:is(.booking-time-slots-nearby,.booking-more-times) {margin-top:4px}
+        }
+      }
       @media(min-height:681px) {
         & .booking-sheet-submit-bar {padding-bottom:max(10px,env(safe-area-inset-bottom))}
       }
