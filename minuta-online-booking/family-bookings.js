@@ -26,6 +26,8 @@
     const plus=document.createElement('span');
     plus.className='bt-plus';plus.textContent='＋ ';
     open.append(plus,'Добавить ещё человека');
+    open.setAttribute('aria-label','Добавить ещё человека');
+    open.title='Добавить гостя на этот номер';
     fields.append(open);
     const clear=()=>{
       const issue=issues.get(form),error=form.querySelector('#newBookingError');
@@ -47,18 +49,24 @@
   window.addEventListener('minuta:provider-session-reset',dispose);
   function start(form){
     if(panel?.isConnected||!requireBookingWrites())return;
-    const fail=reason=>showFormError('#newBookingError',reason);
+    const fail=reason=>{
+      if(!globalThis.minutaBookingHint?.(form,reason))showFormError('#newBookingError',reason);
+    };
     const ctx=context(),user=currentUser.id,generation=sessionGeneration;
     if(!ctx.org||!ctx.location||ctx.zone&&ctx.zone!=='Europe/Samara'||newBookingHistoricalMode||
        newBookingMode!=='client'||bookingDeferredMode()||newBookingRepeatVisit||editingOfflineBookingId||
-       form.dataset.creationUncertain||form.dataset.offlineSaving||byId('newBookingSubmit')?.disabled||
+       form.dataset.creationUncertain||form.dataset.offlineSaving||
        Number(byId('newBookingOccurrences')?.value||1)>1||globalThis.providerDayRuntime?.exception(form))
       return fail('Нужна обычная будущая запись с подключением к интернету.');
+    if(byId('newBookingSubmit')?.disabled){
+      return fail(typeof newBookingTime!=='undefined'&&!newBookingTime?'Сначала выберите время':'Запись пока недоступна');
+    }
     const name=byId('newBookingName').value.trim(),phone=normalizePhone(byId('newBookingPhone').value);
     const date=byId('newBookingDate').value,first=byId('newBookingService').value;
     const issue=contactIssue(name,phone,date);
     if(issue){
-      issues.set(form,issue);fail(issue[1]);
+      const explained=globalThis.minutaBookingHint?.(form,issue[0]==='Name'?'Введите имя от двух букв':issue[0]==='Phone'?'Введите полный номер с +7':issue[1]);
+      if(!explained){issues.set(form,issue);showFormError('#newBookingError',issue[1])}
       const target=byId('newBooking'+issue[0]);
       if(target.getClientRects().length)target.focus();
       else (issue[0]==='Date'?byId('newBookingWhen'):byId('newBookingSelectedClient')?.querySelector('button'))?.focus();

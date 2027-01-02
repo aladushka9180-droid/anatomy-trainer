@@ -106,12 +106,39 @@
     return !!select&&!select.matches(':disabled')&&
       [...select.options].some(o=>o.value===value&&!o.matches(':disabled')&&!o.hidden);
   }
+  // Reuse the search hint so feedback cannot cover a field or the submit bar.
+  globalThis.minutaBookingHint=(form,text)=>{
+    if(!current||current.form!==form||sheet.hidden||form!==by('newBookingForm')||
+       form.dataset.bt!=='client'||!form.hasAttribute('data-quick-visit'))return false;
+    return current.hint(text);
+  };
   function mount(form){
     const get=id=>form.querySelector('#newBooking'+id);
     const fields=get('ClientFields'),results=get('ClientSuggestions'),recent=get('RecentClients');
     const name=get('Name'),phone=get('Phone'),advanced=get('Advanced');
     if(!fields||!results||!name||!phone||!advanced)return;
     const events=new AbortController(),opts={signal:events.signal};
+    const help=form.querySelector('.new-booking-search-hint');
+    const original=help?.textContent;
+    let hintTimer;
+    function clearHint(){
+      clearTimeout(hintTimer);
+      if(!help?.hasAttribute('data-bt-message'))return;
+      help.removeAttribute('data-bt-message');
+      help.textContent=original;
+    }
+    function hint(text){
+      if(!help?.isConnected||fields.hidden||get('ClientEntry').hidden||advanced.open||
+          results.dataset.recent||!text)return false;
+      clearTimeout(hintTimer);
+      help.setAttribute('data-bt-message','');
+      help.textContent=text;
+      hintTimer=setTimeout(clearHint,6500);
+      return true;
+    }
+    help?.setAttribute('role','status');
+    form.addEventListener('input',clearHint,opts);
+    form.addEventListener('click',clearHint,{...opts,capture:true});
     const bar=document.createElement('div');
     bar.className='bt-bar';
     const title=document.createElement('strong');
@@ -209,6 +236,7 @@
       scrollTimer=setTimeout(clearScroll,650);
     },{...opts,passive:true});
     function refresh(){
+      if(newBookingMode!=='client'||fields.hidden||get('ClientEntry').hidden||results.dataset.recent)clearHint();
       const active=document.activeElement;
       const typing=active===name||active===phone;
       const show=!results.hidden&&!!results.querySelector('[data-new-booking-client]');
@@ -302,7 +330,8 @@
       if(!results.hidden)hideNewBookingClientSuggestions();
       form.removeAttribute('data-bt-lookup');
     },{...opts,capture:true});
-    return {form,refresh,dispose(){
+    return {form,refresh,hint,dispose(){
+      clearHint();help?.removeAttribute('role');
       events.abort();clearScroll();bar.remove();seriesSwitch.remove();finish.remove();presets.remove();shortcuts.remove();end.remove();
       for(const key of ['btLookup','btField','btExtra','btSeries','bt'])delete form.dataset[key];
     }};

@@ -3,6 +3,23 @@
 @keyframes bt-evening {from{opacity:.64}to{opacity:1}}
 @media(max-width:760px) {
   #bookingSheet {--bt-ready:1}
+  body.provider-body[data-provider-theme] #bookingSheet.new-booking-card #newBookingForm[data-bt=client][data-quick-visit] {
+    & .new-booking-search-hint[data-bt-message] {
+      display:block!important;color:var(--card-ink);font-weight:550;overflow-wrap:anywhere;
+    }
+    & #newBookingClientFields:has(>#newBookingClientEntry:not([hidden])) {
+      & :is(#newBookingContactPicker,#newBookingRecentCalls,[data-family-open]):not([hidden]) {
+        display:flex;flex-direction:column;align-items:center;justify-content:center;
+        padding:0;gap:1px;min-height:44px;width:44px;
+        &::after {font:500 10.5px/1.2 system-ui,sans-serif;letter-spacing:normal;color:var(--card-muted)}
+        & .ui-icon {width:20px;height:20px}
+      }
+      & #newBookingContactPicker::after {content:"Книга"}
+      & #newBookingRecentCalls::after {content:"Звонки"}
+      & [data-family-open]::after {content:"Гости"}
+      & [data-family-open]::before {width:20px;height:20px}
+    }
+  }
   body.provider-body[data-provider-theme] #bookingSheet {
     &:has(#newBookingForm[data-bt][data-quick-visit]) .booking-sheet-panel {
       box-sizing:border-box;height:98dvh;max-height:98dvh;overflow-y:auto;overflow-anchor:none;
