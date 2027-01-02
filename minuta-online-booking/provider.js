@@ -9006,7 +9006,9 @@ function openTimelineBooking(stage, event) {
 function openTimelineBookingAtTime(time, dateIso = selectedDate) {
   if (!requireBookingWrites() || !/^\d{2}:\d{2}$/.test(String(time)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso))) return;
   const today = businessTodayIso();
-  openNewBookingSheet(time, { date:dateIso, historical:dateIso < today || (dateIso === today && bookingMoveTimeIsPast(dateIso, time)) });
+  const historical=dateIso < today || (dateIso === today && bookingMoveTimeIsPast(dateIso, time));
+  const book=()=>openNewBookingSheet(time,{date:dateIso,historical});
+  if(historical||!globalThis.minutaHotSchedule?.choose(time,dateIso,book))book();
 }
 
 function timelineKeyboardMinute(stage, minute=stage.dataset.timelineKeyboardMinute) {
@@ -13289,6 +13291,7 @@ function renderCalendarOverview(view) {
 
 function renderBookings() {
   if (timelineBookingDrag) finishTimelineBookingDrag();
+  globalThis.minutaHotSchedule?.refresh();
   const holder = $('#providerBookings');
   renderBookingDataSourceNotice();
   updateBookingQueryTools();
@@ -18883,6 +18886,8 @@ document.addEventListener('click', async event => {
   }
   if (booking) {
     const bookingItem = allBookings.find(item => item.id === booking.dataset.bookingId);
+    const freed=bookingItem && !isScheduleBlock(bookingItem) && booking.dataset.bookingStatus==='cancelled'
+      ? globalThis.minutaHotSchedule?.cancelled(bookingItem) : null;
     const visitChanged = captureLoyaltyVisitChange();
     let { error } = await db.rpc('provider_set_booking_status_v2', { p_booking:booking.dataset.bookingId, p_status:booking.dataset.bookingStatus });
     if (error && isMissingRpc(error, 'provider_set_booking_status_v2')) {
@@ -18895,6 +18900,7 @@ document.addEventListener('click', async event => {
     closeBookingSheet();
     notify(isScheduleBlock(bookingItem) && booking.dataset.bookingStatus === 'cancelled' ? 'Время освобождено' : 'Статус записи обновлён');
     await refreshAfterWrite();
+    freed?.();
   }
   if (waitlistStatus) {
     const button = waitlistStatus, key = waitlistKey(button);
@@ -19544,6 +19550,7 @@ const organizationController = window.MinutaOrganization.createController({
     if (clientOrganizationChanged) {
       resetVisits();
       freeSlotsController?.invalidateScope();
+      globalThis.minutaHotSchedule?.reset();
     }
     activeClientOrganizationId = nextClientOrganizationId;
     if (clientOrganizationChanged) bookingSeriesCancellationRevision += 1;
