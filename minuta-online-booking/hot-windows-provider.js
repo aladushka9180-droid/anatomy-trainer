@@ -35,7 +35,7 @@
     const {url,shortCode}=matches[0];
     if(!/^[a-z0-9][a-z0-9-]{2,31}$/i.test(shortCode)||url!==clientOrigin+'/r/'+shortCode)return '';
     const target=new URL(url);
-    target.search=new URLSearchParams({hot:offer.offerId,service:offer.serviceId,location:offer.locationId,date:offer.date});
+    target.search=new URLSearchParams({hot:offer.offerId});
     return target.href;
   }
   function adapter({current,rpc,get}) {

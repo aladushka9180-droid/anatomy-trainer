@@ -28,7 +28,7 @@ test('exact public target only and no personal data',async()=>{
   assert.equal(u.searchParams.get('performerId'),actor);
   return result([profile])();
  });
- assert.equal(url,profile.url+'?hot='+offerId+'&service='+serviceId+'&location='+locationId+'&date='+date);
+ assert.equal(url,profile.url+'?hot='+offerId);
  for(const rows of [[],[profile,profile],[{...profile,hotWindowsVersion:undefined}],[{...profile,locationId:randomUUID()}],[{...profile,shortCode:'other'}],
   [{...profile,url:profile.url+'?fake'}],[{...profile,url:'https://other.invalid/r/demo'}]]){
   assert.equal(await publicLink(ctx,offer,result(rows)),'');
