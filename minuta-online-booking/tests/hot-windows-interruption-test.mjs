@@ -7,7 +7,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 const {JSDOM}=createRequire(process.env.MINUTA_JSDOM_PACKAGE||import.meta.url)('jsdom');
 const script=name=>readFileSync(new URL('../'+name+'.js',import.meta.url),'utf8');
 
-function cabinet({links=false,refusal}={}){
+function cabinet({links=false,refusal,version=1}={}){
   const dom=new JSDOM('<body><details id="providerTopbarTools"><button id="openFreeSlots"></button></details><div id="providerBookings"></div></body>',{url:'https://synthetic.invalid/',runScripts:'outside-only'});
   const w=dom.window,d=w.document,events=[],calls=[],reads=[];
   const actor=randomUUID(),locationId=randomUUID(),serviceId=randomUUID(),date='2031-01-06',revision=randomUUID();
@@ -62,6 +62,7 @@ function cabinet({links=false,refusal}={}){
     w.open=(...args)=>shown.push(args);
     w.setProviderView=name=>shown.push(name);
   }
+  w.MINUTA_CONFIG=Object.freeze(version===null?{}:{hotWindowsVersion:version});
   w.eval(script('hot-windows'));w.eval(script('hot-windows-provider'));
   const api=w.minutaHotSchedule,click=sel=>{const el=d.querySelector(sel);assert.ok(el&&!el.disabled&&!el.hidden,sel);el.click()};
   return {dom,w,api,events,calls,reads,org,snapshot,click,lookups,shown,target,
@@ -86,6 +87,18 @@ function cabinet({links=false,refusal}={}){
     retry:async()=>{click('[data-hw=retry]');await tick();assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.deepEqual(events,[])},
   };
 }
+
+test('no startup access or schedule controls without explicit release configuration',async()=>{
+  for(const version of [null,0,true,'1',2]){
+    const app=cabinet({version});
+    try {
+      await tick();
+      assert.equal(app.api,undefined);
+      assert.equal(app.w.document.querySelector('#openHotWindows, #scheduleHotWindows, dialog.hw-choice, dialog.hw34'),null);
+      assert.deepEqual([...app.events,...app.calls,...app.reads,...app.lookups],[]);
+    }finally{app.dom.window.close()}
+  }
+});
 
 for(const scenario of ['offline','before-event','logout','user','organization','lost-right','lost-branch','generation']){
   test('unconfirmed offer on reconnect · '+scenario,async()=>{

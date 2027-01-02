@@ -281,5 +281,5 @@
     refresh();
   }
   if(typeof module!=='undefined'&&module.exports)module.exports={adapter,publicLink};
-  else attach();
+  else if(globalThis.MINUTA_CONFIG?.hotWindowsVersion===1)attach();
 })();
