@@ -7,7 +7,7 @@ import {setImmediate as tick} from 'node:timers/promises';
 const {JSDOM}=createRequire(process.env.MINUTA_JSDOM_PACKAGE||import.meta.url)('jsdom');
 const script=name=>readFileSync(new URL('../'+name+'.js',import.meta.url),'utf8');
 
-function cabinet({links=false}={}){
+function cabinet({links=false,refusal}={}){
   const dom=new JSDOM('<body><details id="providerTopbarTools"><button id="openFreeSlots"></button></details><div id="providerBookings"></div></body>',{url:'https://synthetic.invalid/',runScripts:'outside-only'});
   const w=dom.window,d=w.document,events=[],calls=[],reads=[];
   const actor=randomUUID(),locationId=randomUUID(),serviceId=randomUUID(),date='2031-01-06',revision=randomUUID();
@@ -32,6 +32,7 @@ function cabinet({links=false}={}){
       if(name==='get_minuta_hot_workspace_v1'){
         reads.push(args);
         const row=structuredClone(snapshot);
+        row.date=args.p_date;
         if(args.p_location!==locationId){
           row.locationId=args.p_location;row.locations=[org.locations.find(l=>l.id===row.locationId)];
           row.serviceId=revision;row.services[0].id=revision;
@@ -42,6 +43,7 @@ function cabinet({links=false}={}){
         return {data:row};
       }
       assert.equal(name,'write_minuta_hot_window_v1');calls.push(structuredClone(args));
+      if(refusal)return {error:{code:'P0001',message:refusal}};
       if(calls.length===1)return new Promise((_,reject)=>{fail=()=>reject(Error('response lost'))});
       return {data:{savedId:randomUUID(),revision:randomUUID()}};
     }}}}});
@@ -128,6 +130,34 @@ test('switch office without a foreign service, open its offer, verify the interr
     await app.retry();
   }finally{app.dom.window.close()}
 });
+
+for(const refusal of ['stale','slot_unavailable','lost-access']){
+  test('refresh after refusal keeps office and date or closes on revocation · '+refusal,async()=>{
+    const app=cabinet({refusal:refusal==='lost-access'?'stale':refusal});
+    try{
+      const {w,org,api,click,reads,calls,events}=app,other={id:randomUUID(),name:'Второй филиал'};
+      await tick();org.locations.push(other);await api.refresh(true);
+      click('#openHotWindows');await tick();click('[data-hw=start]');await tick();
+      for(const [field,value] of [['locationId',other.id],['date','2031-01-08']]){
+        const el=w.document.querySelector('[data-hw-field='+field+']');
+        el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}));await tick();
+      }
+      click('[data-hw=back]');click('[data-hw=settings]');click('[data-hw=commit]');await tick();
+      assert.equal(calls[0].p_location,other.id);
+      const count=reads.length;
+      if(refusal==='lost-access')org.locations.pop();
+      click('[data-hw=reload]');await tick();
+      assert.equal(calls.length,1);assert.deepEqual(events,[]);
+      const dialog=w.document.querySelector('dialog.hw34');
+      if(refusal==='lost-access'){
+        assert.equal(reads.length,count);assert.equal(dialog.open,false);
+      }else{
+        assert.equal(reads.length,count+1);assert.equal(reads.at(-1).p_location,other.id);
+        assert.equal(reads.at(-1).p_date,'2031-01-08');assert.equal(dialog.dataset.screen,'list');
+      }
+    }finally{app.dom.window.close()}
+  });
+}
 
 test('active and archived offers, stats and access-controlled navigation use only the selected profile',async()=>{
   const app=cabinet({links:true});

@@ -446,7 +446,7 @@
       if(key==='close')return detach();
       if(busy)return;
       if(key==='back')return show(previous);
-      if(key==='reload')return open();
+      if(key==='reload')return open({locationId:snapshot.locationId,date:snapshot.date,view:'list'});
       if(key==='commit'||key==='retry')return write(key==='retry');
       if(['send','copy','link','story','preview','wait'].includes(key))return share(key);
       if(key==='start')return open({view:'create',locationId:snapshot.locationId,date:snapshot.date});
