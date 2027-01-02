@@ -1,0 +1,178 @@
+[
+  {
+    "name": "public.book_minuta_appointment",
+    "signatures": [
+      "uuid,text,uuid,uuid,date,time without time zone,text,text"
+    ],
+    "parts": [
+      [
+        68,
+        341,
+        432
+      ]
+    ],
+    "sourceHash": "ed498ca838d53d9c05a0f9177c4755e935e150de68647a836d776b18c10eb7f0",
+    "functionDigest": "d8267bc2f84421cbdedd287c309a8e9f5dfb654a58fa4831008a95ba7907c57a"
+  },
+  {
+    "name": "public.book_minuta_appointment_v2",
+    "signatures": [
+      "uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer"
+    ],
+    "parts": [
+      [
+        153,
+        260,
+        441
+      ]
+    ],
+    "sourceHash": "910f40058bbe90e3b6a50491d0afe34e397e33c112a3ab059695547fb58d77c3",
+    "functionDigest": "b5b413706cded20ce755fc42a675fd001be90e6a1dbfc6a39c7eb13b5a59a398"
+  },
+  {
+    "name": "public.book_minuta_appointment_v3",
+    "signatures": [
+      "uuid,text,uuid,uuid,date,time without time zone,text,text,integer,integer,text"
+    ],
+    "parts": [
+      [
+        170,
+        21,
+        106
+      ]
+    ],
+    "sourceHash": "24b1792c3d5a889709404c40a0702dd4fbb3b07001e2da5729673d309d442655",
+    "functionDigest": "4b0e5ff503f2ffb0826fbade645b7e621c4e498d19f2089ed68fa85b28e54171"
+  },
+  {
+    "name": "public.get_minuta_schedule_role",
+    "signatures": [
+      "uuid"
+    ],
+    "parts": [
+      [
+        71,
+        150,
+        163
+      ]
+    ],
+    "sourceHash": "2d47e90a5e471ae6842bb4c47d21609a8836258f40140d31b3e3bdb6b124a800",
+    "functionDigest": "31989631e4138d4c42e971ebbde9b35df457f68ef8b82d56331ba01f05919d1e"
+  },
+  {
+    "name": "public.get_minuta_staff_report_availability",
+    "signatures": [
+      "uuid,date,date,uuid"
+    ],
+    "parts": [
+      [
+        103,
+        4,
+        45
+      ]
+    ],
+    "sourceHash": "eea04a17d4c966d8650559427d90899acf2dc12986fcbdf96a2eba15ca62e9d4",
+    "functionDigest": "52d4bb71ef372d5ade39df4a1925fe676f42ebba104403d7b702e5c2097da26c"
+  },
+  {
+    "name": "public.get_public_minuta_available_slots_v101",
+    "signatures": [
+      "text,uuid,uuid,date,date"
+    ],
+    "parts": [
+      [
+        192,
+        376,
+        392
+      ],
+      [
+        168,
+        95,
+        98
+      ]
+    ],
+    "sourceHash": "25cf70f73d14948c88d82caa06e6e253114e3240a0833f096fa0ba4fa01f447d",
+    "functionDigest": "2ad177b0ee9cc2769405db86666329d163c2ee23607f7a82fa6529f5f97dd5bc"
+  },
+  {
+    "name": "public.get_reschedule_slots_v5",
+    "signatures": [
+      "uuid,date,date"
+    ],
+    "parts": [
+      [
+        76,
+        609,
+        642
+      ]
+    ],
+    "sourceHash": "648ef84476aa9a0460b444caeff717c8340cd5a5167c70fb190aedf276293cdd",
+    "functionDigest": "cd2ca2e3dbc7181611008e523bf1e199ef1841116c9ff389e0d890ac5b297ba9"
+  },
+  {
+    "name": "public.lookup_primetime_booking_request_v154",
+    "signatures": [
+      "uuid"
+    ],
+    "parts": [
+      [
+        154,
+        186,
+        250
+      ]
+    ],
+    "sourceHash": "e1c245535f645d38722a1f650706aeeb8bacc4707a8138ef1a4c3d6d5ca6c0e9",
+    "functionDigest": "70191632624f31f3820a0b22075e6f1f099c374bf3c04e72b8a2f4c40d731a12"
+  },
+  {
+    "name": "public.reschedule_booking_v2",
+    "signatures": [
+      "uuid,date,time without time zone",
+      "uuid,date,time without time zone,uuid"
+    ],
+    "parts": [
+      [
+        76,
+        644,
+        668
+      ],
+      [
+        122,
+        22,
+        55
+      ]
+    ],
+    "sourceHash": "f3d7489902681b9171aea6f1c7d8b4fbfc65e62b3f150df9e0e6b2f076ecd6f9",
+    "functionDigest": "368df1f7ea8a5f1e8a126d17fccf5801c5cab44cfeac0489446ccc9348b142c9"
+  },
+  {
+    "name": "public.resolve_minuta_booking_policy",
+    "signatures": [
+      "uuid,uuid,uuid"
+    ],
+    "parts": [
+      [
+        76,
+        192,
+        208
+      ]
+    ],
+    "sourceHash": "afb208889d7da02396da00fe967660b75da7ad32488392117875cf9963e2f443",
+    "functionDigest": "fb0dbea498fcb7225f32e982f6a97911cbbd1b4f925af95f2702aff95111fa8d"
+  },
+  {
+    "name": "public.client_visit_v236",
+    "signatures": [
+      "uuid,uuid[],date,time without time zone,text"
+    ],
+    "parts": [
+      [
+        "visit",
+        6,
+        128
+      ]
+    ],
+    "sourceHash": "8b6b43a76f6cd14efdf27e39d2c627b144e22d91a79dd7549db0db2dbe6b171e",
+    "functionDigest": "182f1a07a98eebe1f095c8ccf8a0e08ba7e1b2712ba9f93752168227f37aa3cb"
+  }
+]
