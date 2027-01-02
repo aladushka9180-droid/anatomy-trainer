@@ -31,7 +31,7 @@
     const data=await res.json();
     if(data?.connected!==true||!Array.isArray(data.profiles))return '';
     const matches=data.profiles.filter(p=>p.locationId===offer.locationId);
-    if(matches.length!==1)return '';
+    if(matches.length!==1||matches[0].hotWindowsVersion!==1)return '';
     const {url,shortCode}=matches[0];
     if(!/^[a-z0-9][a-z0-9-]{2,31}$/i.test(shortCode)||url!==clientOrigin+'/r/'+shortCode)return '';
     const target=new URL(url);

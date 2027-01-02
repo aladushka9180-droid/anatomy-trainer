@@ -8,7 +8,7 @@ const role='owner', date='2031-02-20',ctx={actor,organizationId,role,locationId,
 const offer={offerId,revision:randomUUID(),performerId:actor,locationId,serviceId,date,time:'17:00',state:'active',minLead:15,expiresAt:'2100-01-01T14:00:00Z'};
 const raw={locationId,serviceId,date,today:date,role,locations:ctx.locations,offers:[offer],slots:[{minLead:15,maxLead:35}],
   settings:{lead:15,revision:randomUUID()},timeZone:'Europe/Samara',capabilities:{read:true,share:true,waitlist:true},services:[{id:serviceId}]};
-const profile={locationId,shortCode:'demo',url:'https://primetime-booking.primetime-booking-ru.workers.dev/r/demo'};
+const profile={locationId,hotWindowsVersion:1,shortCode:'demo',url:'https://primetime-booking.primetime-booking-ru.workers.dev/r/demo'};
 const result=profiles=>async()=>({ok:true,json:async()=>({connected:true,profiles})});
 const write={action:'publish',date,serviceId,locationId,lead:15,requestId:randomUUID()};
 function demo() {
@@ -29,7 +29,7 @@ test('exact public target only and no personal data',async()=>{
   return result([profile])();
  });
  assert.equal(url,profile.url+'?hot='+offerId+'&service='+serviceId+'&location='+locationId+'&date='+date);
- for(const rows of [[],[profile,profile],[{...profile,locationId:randomUUID()}],[{...profile,shortCode:'other'}],
+ for(const rows of [[],[profile,profile],[{...profile,hotWindowsVersion:undefined}],[{...profile,locationId:randomUUID()}],[{...profile,shortCode:'other'}],
   [{...profile,url:profile.url+'?fake'}],[{...profile,url:'https://other.invalid/r/demo'}]]){
   assert.equal(await publicLink(ctx,offer,result(rows)),'');
  }

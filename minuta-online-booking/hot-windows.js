@@ -150,7 +150,7 @@
       const cfg=snapshot.settings;
       const check=(key,label)=>'<label class="hw-check">'+label+'<input type="checkbox" data-hw-field="'+key+'"'+(cfg[key]?' checked':'')+'></label>';
       render('settings','<div class="hw-settings"><label>Скидка, %<input type="number" min="1" max="99" inputmode="numeric" data-hw-field="discount" value="'+esc(cfg.discount)+'"></label>'+
-        number('floor','Минимум, ₽',cfg.minPrice)+'<label>За сколько минут снимать<input type="number" inputmode="numeric" min="15" data-hw-field="lead" value="'+esc(cfg.lead)+'"></label>'+
+        number('floor','Минимум, ₽',cfg.minPrice)+'<label>За сколько минут снимать<input type="number" inputmode="numeric" min="15" max="10080" data-hw-field="lead" value="'+esc(cfg.lead)+'"></label>'+
         check('afterCancel','Предлагать после отмены')+(can('bonuses')?check('bonuses','Разрешать бонусы'):'')+
         select('transfer','При переносе',[{id:'reprice',name:'Пересчитать с подтверждением'},{id:'keep',name:'Сохранить цену'}],cfg.transfer,false)+
         '</div>'+hint('Правила действуют для новых предложений.'),pub('Сохранить'),'list');
@@ -283,7 +283,8 @@
       if(screen==='settings' && can('settings')){
         const discount=input('discount').valueAsNumber, lead=input('lead').valueAsNumber, minPrice=kopecks(input('floor').value);
         const transfer=input('transfer').value;
-        if(!int(discount)||discount<1||discount>99||!int(lead)||lead<15||!int(minPrice)||!['keep','reprice'].includes(transfer)){
+        if(!int(lead)||lead<15||lead>10080){message('Срок — от 15 минут до 7 дней.');return;}
+        if(!int(discount)||discount<1||discount>99||!int(minPrice)||!['keep','reprice'].includes(transfer)){
           message('Укажите скидку от 1 до 99%, минимальную цену и срок от 15 минут.');return;
         }
         return {action:'settings',settings:{discount,lead,minPrice,transfer,afterCancel:input('afterCancel').checked,bonuses:input('bonuses')?.checked ?? snapshot.settings.bonuses,revision:snapshot.settings.revision}};
