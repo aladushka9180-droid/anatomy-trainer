@@ -42,7 +42,7 @@
   const flame = '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.7"><path d="M12 2c2 6-5 7-3 12-2-1-3-3-3-4-5 7 1 12 6 12 6 0 11-6 5-14 0 3-1 4-2 4 1-3 0-7-3-10Zm-1 20c-3-2 0-5 2-7q4 4 0 7"/></svg>';
   const labels = {active:'Опубликовано',removed:'Снято',expired:'Срок истёк',taken:'Занято'};
   const titles = {list:'Горящие окна',create:'Горящее окно',edit:'Изменить окно',cancel:'Время освободилось',
-    active:'Горящее окно',settings:'Настройки',stats:'Итоги',share:'Поделиться',remove:'Снять предложение?',unknown:'Проверить публикацию',error:'Горящие окна'};
+    active:'Горящее окно',settings:'Настройки',stats:'Итоги',share:'Поделиться',remove:'Снять предложение?',unknown:'Проверить изменения',error:'Горящие окна'};
   const button = (key,label,style='',attrs='') => '<button type="button" class="hw-'+style+'" data-hw="'+key+'" '+attrs+'>'+esc(label)+'</button>';
   const pick = (key,label,chosen,disabled=false) => button(key,label,'pick','aria-pressed="'+chosen+'"'+(disabled?' disabled':''));
   const line = (label,value) => '<div class="hw-row"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>';
@@ -52,6 +52,23 @@
   const number = (id,label,n) => '<label>'+label+'<input autocomplete="off" type="text" inputmode="numeric" maxlength="9" data-hw-field="'+id+'" value="'+esc(field(n))+'"></label>';
   const select = (name,label,list,id,required=true) => '<label>'+label+'<select data-hw-field="'+name+'">'+
     (required?'<option value="">Выбрать</option>':'')+list.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===id?' selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>';
+  function storyLines(value,measure) {
+    const words=String(value).trim().split(/\s+/u);
+    const lines=[];
+    let row='';
+    for(const word of words){
+      const combined=row?row+' '+word:word;
+      if(row&&measure(combined)>952){lines.push(row);row='';}
+      if(measure(word)>952){
+        for(const letter of Array.from(word)){
+          if(measure(row+letter)>952){lines.push(row);row='';}
+          row+=letter;
+        }
+      }else row=row?row+' '+word:word;
+      if(lines.length>=6)return [];
+    }
+    return row?[...lines,row]:[];
+  }
   function mount(host) {
     const dialog = document.createElement('dialog');
     dialog.className='hw34'; dialog.setAttribute('aria-labelledby','hw34-title');
@@ -67,6 +84,15 @@
       version++; clearTimeout(timer);
       busy=false; scope=snapshot=current=draft=attempt=pending=previous=null;
       dialog.close(); dialog.replaceChildren();
+    }
+    function suspend() {
+      const keep=pending;
+      clear();
+      pending=keep;
+    }
+    function invalidate(){
+      if(pending&&host.interrupted?.(pending.scope)===true)return suspend();
+      clear();
     }
     function destroy() { clear(); destroyed=true; dialog.remove(); }
     const selected = () => snapshot.services.find(s=>s.id===snapshot.serviceId);
@@ -88,7 +114,7 @@
       resize();
       const until = current && live(current) ? instant(current.expiresAt) : null;
       if(until && ['active','edit','remove','share'].includes(name)) timer=setTimeout(()=>{
-        if(!valid()) return clear();
+        if(!valid())return invalidate();
         if(!busy && !live(current)) show('active','Срок предложения истёк.');
       },Math.min(2147483647,until-Date.now()+30));
     }
@@ -110,11 +136,18 @@
     const card = o => '<div class="hw-card"><b>'+flame+esc(day(o.date)+' · '+o.time)+'</b><span>'+esc(o.name)+' · '+esc(o.duration)+' мин</span>'+
       '<strong>'+esc(money(o.price))+' <s>'+esc(money(o.base))+'</s></strong><span>'+esc(live(o)?'До '+stamp(o.expiresAt,snapshot.timeZone):status(o))+'</span></div>';
     function showList(info) {
+      const active=[],archive=[];
+      snapshot.offers.forEach((o,i)=>{
+        const available=live(o);
+        const label=available&&text(o.deadline)?'До '+o.deadline:status(o);
+        (available?active:archive).push('<button type="button" data-hw="offer-'+i+'" class="hw-item">'+
+          '<strong>'+esc(day(o.date)+' · '+o.time)+'</strong><span>'+esc(label)+'</span><span>'+esc(o.name)+
+          '</span><strong>'+esc(money(o.price))+'</strong></button>');
+      });
       const body='<div class="hw-actions">'+(can('stats')&&snapshot.stats?button('stats','Статистика','link'):'')+
         (can('settings')?button('settings','Настройки','link'):'')+'</div>'+
-        (snapshot.offers.map((o,i)=>'<button type="button" data-hw="offer-'+i+'" class="hw-item">'+
-          '<strong>'+esc(day(o.date)+' · '+o.time)+'</strong><span>'+esc(status(o))+'</span><span>'+esc(o.name)+
-          '</span><strong>'+esc(money(o.price))+'</strong></button>').join('') || hint('Здесь появятся ваши предложения.'));
+        (active.length?'<h3>Активные · '+active.length+'</h3>'+active.join(''):hint('Нет активных предложений.'))+
+        (archive.length?'<details class="hw-archive"><summary>Архив за месяц · '+archive.length+'</summary>'+archive.join('')+'</details>':'');
       render('list',body,can('publish')?pub('Создать предложение','start'):'','',info);
     }
     function urlFor(o) {
@@ -141,7 +174,7 @@
       const count=n=>int(n)?n:'Нет данных';
       render('stats',hint(r.period)+line('Выручка',money(r.revenue))+line('Скидки',money(r.discount))+
         line('Опубликовано',count(r.published))+line('Забронировано',count(r.booked))+line('Состоялось',count(r.completed))+
-        (int(r.booked)&&int(r.published)&&r.published>0?line('Заполнено',Math.round(100*r.booked/r.published)+'%'):'')+
+        (int(r.booked)&&int(r.published)&&r.published>0&&r.booked<=r.published?line('Заполнено',r.booked+' из '+r.published+' · '+Math.round(100*r.booked/r.published)+'%'):'')+
         '<h3>Доход за доступный час</h3>'+line('Текущий период',money(r.perHour))+line('Предыдущий',money(r.previousPerHour)),
         button('list','К предложениям','link'),'list');
     }
@@ -153,7 +186,7 @@
         number('floor','Минимум, ₽',cfg.minPrice)+'<label>За сколько минут снимать<input type="number" inputmode="numeric" min="15" max="10080" data-hw-field="lead" value="'+esc(cfg.lead)+'"></label>'+
         check('afterCancel','Предлагать после отмены')+(can('bonuses')?check('bonuses','Разрешать бонусы'):'')+
         select('transfer','При переносе',[{id:'reprice',name:'Пересчитать с подтверждением'},{id:'keep',name:'Сохранить цену'}],cfg.transfer,false)+
-        '</div>'+hint('Правила действуют для новых предложений.'),pub('Сохранить'),'list');
+        '</div>'+hint(can('bonuses')?'Правила действуют для новых предложений.':'Только для новых предложений. Списание бонусов онлайн недоступно.'),pub('Сохранить'),'list');
     }
 
     function setup(edit,time) {
@@ -212,12 +245,12 @@
       clearTimeout(timer);
       const next=Math.min(q.expiresAt?instant(q.expiresAt):Infinity,screen==='edit'?instant(current.expiresAt):Infinity);
       if(Number.isFinite(next)){
-        timer=setTimeout(()=>{if(!valid())return clear();if(!busy)update();},
+        timer=setTimeout(()=>{if(!valid())return invalidate();if(!busy)update();},
           Math.min(2147483647,Math.max(1,next-Date.now()+25)));
       }
     }
     function show(name,info='') {
-      if(!valid())return clear();
+      if(!valid())return invalidate();
       if(name==='list')return showList(info);
       if(name==='active')return showOffer(info);
       if(name==='stats')return showStats();
@@ -234,14 +267,14 @@
       showList(info);
     }
     function detach() {
-      if(!valid())return clear();
+      if(!valid())return invalidate();
       if(busy && attempt) return;
-      const keep=pending;
-      clear();
-      pending=keep;
+      suspend();
     }
     function unknown(){
-      render('unknown',hint('Ответ не получен. Не создавайте второе предложение. Проверьте прежний запрос с тем же номером.'),pub('Повторить тот же запрос','retry'));
+      const name=snapshot.locations.find(l=>l.id===pending.locationId)?.name;
+      render('unknown',(name?line('Филиал',name):'')+
+        hint('Ответ не получен. Повторите тот же запрос, чтобы проверить результат.'),pub('Повторить тот же запрос','retry'));
     }
     function accept(value) {
       if(!text(value?.role)||value.capabilities?.read!==true || !dateOK(value.today)||!dateOK(value.date)
@@ -253,18 +286,27 @@
     async function open(options={}) {
       if(destroyed||busy&&attempt)return false;
       const owner=host.scope();
-      if(!text(owner)){clear();return false;}
+      if(!text(owner)){invalidate();return false;}
       const resume=pending?.scope===owner?pending:null;
       const id=++version;
       scope=owner; pending=resume; current=snapshot=draft=attempt=null;
       busy=true;
-      if(resume){busy=false;unknown();return true;}
       render('list',hint('Проверяем свободное время…'));
       try{
-        const data=await host.read({...options});
+        const selection=resume?{locationId:resume.locationId,view:'list'}:{...options};
+        if(resume?.cmd.action==='publish')Object.assign(selection,{date:resume.cmd.date,serviceId:resume.cmd.serviceId});
+        const data=await host.read(selection);
         if(id!==version)return false;
-        if(!valid()){clear();return false;}
+        if(!valid()){invalidate();return false;}
         accept(data);
+        if(resume){
+          if(!can(resume.cmd.action)||!snapshot.locations.some(l=>l.id===resume.locationId&&text(l.name))||!text(resume.locationId)||snapshot.locationId!==resume.locationId){
+            pending=null;
+            showList('Проверьте филиал и права доступа. Предыдущий запрос не повторён.');
+            return false;
+          }
+          unknown();return true;
+        }
         current=snapshot.offers.find(o=>o.offerId===options.offerId);
         if(options.offerId && !current){showList('Предложение уже недоступно.');return false;}
         setup(false,options.time);
@@ -273,7 +315,7 @@
         return true;
       }catch{
         if(id===version){
-          if(!valid())clear();
+          if(!valid())invalidate();
           else render('error',hint('Не удалось проверить предложения. Откройте окно заново при подключении к сети.'),button('close','Закрыть','plain'));
         }
         return false;
@@ -304,11 +346,12 @@
     }
     async function write(retry){
       if(!valid()||busy)return;
-      const cmd=retry?pending?.cmd:command();
+      if(retry && (screen!=='unknown'||pending?.scope!==scope||pending.locationId!==snapshot?.locationId||!can(pending.cmd.action)))return;
+      const cmd=retry?pending.cmd:command();
       if(!cmd)return;
       if(!retry)cmd.requestId=crypto.randomUUID();
       const id=++version;
-      busy=true;attempt=cmd;pending={scope,cmd};
+      busy=true;attempt=cmd;pending={scope,cmd,locationId:snapshot.locationId};
       render('list',hint('Проверяем изменения…'));
       try{
         let watchdog, saved;
@@ -318,7 +361,7 @@
           })]);
         }finally{clearTimeout(watchdog);}
         if(id!==version)return;
-        if(!valid())return clear();
+        if(!valid())return invalidate();
         accept(saved);
         pending=null;
         current=snapshot.offers.find(o=>o.offerId===saved.savedId);
@@ -326,7 +369,7 @@
         host.onChange?.(snapshot);
       }catch(error){
         if(id!==version)return;
-        if(!valid())return clear();
+        if(!valid())return invalidate();
         const errors={stale:'Данные изменились.',occupied:'Время уже занято.',denied:'Проверьте права доступа.',expired:'Срок предложения истёк.',price_changed:'Цена изменилась.',invalid:'Проверьте условия.'};
         if(!pending || Object.hasOwn(errors,error?.code)){
           const reason=pending?errors[error.code]:'Изменения сохранены.';
@@ -353,9 +396,14 @@
             ctx.fillStyle=color;ctx.font='600 '+size+'px sans-serif';ctx.textAlign='center';ctx.fillText(str,540,y,952);
           };
           title(170,'E L D I O N',46,'#9b2b58');title(450,day(o.date)+' · '+o.time,96);
-          const name=Array.from(o.name);
-          if(name.length>88){message('Название слишком длинное для карточки. Скопируйте текст.');return;}
-          for(let i=0;i<name.length;i+=22)title(660+i/22*85,name.slice(i,i+22).join(''),63);
+          let rows=[],size=62;
+          for(;size>=42;size-=5){
+            ctx.font='600 '+size+'px sans-serif';
+            rows=storyLines(o.name,s=>ctx.measureText(s).width);
+            if(rows.length)break;
+          }
+          if(!rows.length){message('Название слишком длинное для карточки. Скопируйте текст.');return;}
+          rows.forEach((row,i)=>title(820+(i-(rows.length-1)/2)*78,row,size));
           title(1140,money(o.price),120,'#9b2b58');title(1250,'вместо '+money(o.base),57);
           title(1500,'Запись до '+stamp(o.expiresAt,snapshot.timeZone),48);
           const blob=await new Promise(r=>canvas.toBlob(r));
@@ -372,7 +420,7 @@
       }
     }
     function onInput(e){
-      if(!valid())return clear();
+      if(!valid())return invalidate();
       const el=e.target,k=el.dataset.hwField;
       if(busy||!['create','edit'].includes(screen))return;
       if(k==='lead'){draft.lead=el.valueAsNumber;update();}
@@ -381,11 +429,11 @@
     dialog.addEventListener('input',onInput);
     dialog.addEventListener('change',e=>{
       const key=e.target.dataset.hwField;
-      if(!valid())return clear();
+      if(!valid())return invalidate();
       if(busy||screen!=='create'||!['date','serviceId','locationId'].includes(key))return;
       const {date,serviceId,locationId}=snapshot;
       if(key==='date' && (!e.target.validity.valid||!dateOK(e.target.value))){e.target.value=date;return;}
-      open({date,serviceId,locationId,[key]:e.target.value,view:'create'});
+      open({date,serviceId:key==='locationId'?null:serviceId,locationId,[key]:e.target.value,view:'create'});
     });
     dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
     dialog.addEventListener('cancel',e=>{e.preventDefault();detach();});
@@ -393,7 +441,7 @@
     dialog.addEventListener('click',e=>{
       const b=e.target.closest('button[data-hw]');
       if(!b||b.disabled)return;
-      if(!valid())return clear();
+      if(!valid())return invalidate();
       const key=b.dataset.hw;
       if(key==='close')return detach();
       if(busy)return;
@@ -401,9 +449,10 @@
       if(key==='reload')return open();
       if(key==='commit'||key==='retry')return write(key==='retry');
       if(['send','copy','link','story','preview','wait'].includes(key))return share(key);
-      if(key==='start')return open({view:'create'});
+      if(key==='start')return open({view:'create',locationId:snapshot.locationId,date:snapshot.date});
       if(key==='edit')setup(true);
-      if(key.startsWith('offer-'))return open({view:'active',offerId:snapshot.offers[Number(key.slice(6))].offerId});
+      if(key.startsWith('offer-'))return open({view:'active',locationId:snapshot.locationId,date:snapshot.date,
+        offerId:snapshot.offers[Number(key.slice(6))].offerId});
       if(key.startsWith('time-')){
         const next=snapshot.slots[Number(key.slice(5))];
         draft.time=next.time;
@@ -424,14 +473,14 @@
       b.type='button'; b.className='hw34-badge';
       b.innerHTML=flame+'<span>'+esc(money(o.price))+' · до '+esc(o.deadline)+'</span>';
       b.setAttribute('aria-label','Горящее окно, '+o.time+', '+money(o.price));
-      b.addEventListener('click',e=>{e.stopPropagation();if(bound===host.scope())open({offerId:o.offerId});});
+      b.addEventListener('click',e=>{e.stopPropagation();if(bound===host.scope())open({offerId:o.offerId,locationId:o.locationId,date:o.date});});
       return b;
     }
     const vp=window.visualViewport;
     dialog.addEventListener('focusin',resize);
     vp?.addEventListener('resize',resize);
     window.addEventListener('resize',resize);
-    return {open,clear,badge,destroy(){vp?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);destroy();}};
+    return {open,clear,suspend,badge,destroy(){vp?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);destroy();}};
   }
   globalThis.MinutaHotWindows=Object.freeze({mount,discounted,quote,kopecks,deadline,hourlyBalance});
 })();

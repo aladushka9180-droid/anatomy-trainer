@@ -134,12 +134,12 @@
     const [normal,hot,close]=choice.querySelectorAll('button');
     close.onclick=()=>choice.close();
     let ui,identity,day,at=0,timer,turn=0,key='',loading=false;
-    function current(loc) {
+    // Identity can outlive a network interruption, never a new login or a rights change.
+    function sessionContext(loc) {
       const org=organizationController?.getActiveOrganization?.(),actor=currentUser?.id,role=org?.current_role;
       if(!uuid(actor)||!uuid(org?.id)||!['owner','admin','specialist'].includes(role)||
         !org.public_booking_enabled||!org.public_slug||providerSessionTrust!=='verified'||
-        !writesAllowed||!navigator.onLine||bookingsSnapshotFromCache||bookingUsesDemoData()||
-        bookingDeferredMode()||teamCalendarController?.isTeamMode)return null;
+        bookingUsesDemoData()||teamCalendarController?.isTeamMode)return null;
       const {locationId,locations}=activeProviderBlockContext(loc);
       if(!uuid(locationId)||loc&&loc!==locationId)return null;
       return {actor,role,locationId,locations:locations.map(l=>({id:l.id,name:l.name})),
@@ -147,14 +147,24 @@
         scope:JSON.stringify([sessionGeneration,actor,org.id,role,org.public_slug,locations.map(l=>l.id)]),
         waitlist:!!document.querySelector('[data-provider-view="waitlist"]:not([hidden])')};
     }
+    const unavailable=()=>!navigator.onLine||!writesAllowed||bookingsSnapshotFromCache||bookingDeferredMode();
+    const current=loc=>unavailable()?null:sessionContext(loc);
+    const interrupted=scope=>!!scope&&scope===identity&&unavailable()&&scope===sessionContext()?.scope;
     const host=adapter({current,get:fetch.bind(window),rpc:(name,args)=>db.rpc(name,args).abortSignal(AbortSignal.timeout(12000))});
     function clearBadges(){
       board.querySelectorAll('.hw34-slot').forEach(el=>el.remove());
       badges.hidden=true;badges.replaceChildren();
     }
+    function hide(){
+      ++turn;loading=false;key='';at=0;day=null;clearTimeout(timer);
+      menu.hidden=true;clearBadges();choice.close();host.reset();
+    }
     function reset(){
-      ++turn;loading=false;key='';at=0;identity=null;day=null;clearTimeout(timer);
-      menu.hidden=true;clearBadges();choice.close();host.reset();ui?.clear();
+      identity=null;hide();ui?.clear();
+    }
+    function disconnect(){
+      if(!interrupted(identity)||!ui?.suspend)return reset();
+      hide();ui.suspend();
     }
     function mark(stage,o,b) {
       if(!stage||stage.dataset.timelineDate!==o.date)return false;
@@ -194,7 +204,7 @@
     }
     async function refresh(force=false){
       const ctx=current();
-      if(!ctx){reset();return;}
+      if(!ctx){disconnect();return;}
       if(identity!==ctx.scope){reset();identity=ctx.scope;}
       const k=[ctx.scope,ctx.date,ctx.locationId].join('|');
       if(!force&&key===k&&(loading||Date.now()-at<15000)){
@@ -212,7 +222,7 @@
         if(turn===id){at=Date.now();day=null;menu.hidden=true;clearBadges();}
       }finally{if(turn===id)loading=false;}
     }
-    ui=MinutaHotWindows.mount({...host,onChange:()=>refresh(true),
+    ui=MinutaHotWindows.mount({...host,interrupted,onChange:()=>refresh(true),
       waitlist:o=>{if(host.allowedUrl(o.url)&&current(o.locationId)?.waitlist){ui.clear();setProviderView('waitlist');}},
       preview:o=>{if(host.allowedUrl(o.url))window.open(o.url,'_blank','noopener,noreferrer');}});
     menu.onclick=()=>{
@@ -254,7 +264,7 @@
       };
     }
     window.addEventListener('minuta:provider-session-reset',reset);
-    window.addEventListener('offline',()=>{menu.hidden=true;clearBadges();choice.close();});
+    window.addEventListener('offline',disconnect);
     window.addEventListener('online',()=>refresh(true));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
     globalThis.minutaHotSchedule=Object.freeze({reset,refresh,choose,cancelled});

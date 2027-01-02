@@ -1728,7 +1728,9 @@ function applyWriteAvailability() {
   updateScheduleSaveState();
 }
 function setWritesAllowed(value) {
+  const changed = writesAllowed !== Boolean(value);
   writesAllowed = Boolean(value);
+  if (changed) globalThis.minutaHotSchedule?.refresh();
   updateServiceCatalogState();
   if (!writesAllowed && $('.visit-materials-panel')?.open) {
     $('.visit-materials-panel').open = false;

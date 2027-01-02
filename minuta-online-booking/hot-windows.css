@@ -102,3 +102,5 @@ dialog.hw34[data-small][data-pricing] .hw-price>.hw-grid{display:none}
   dialog.hw34:not([data-small]) .hw-times{max-height:48px;min-height:48px;scroll-snap-type:y mandatory;scroll-padding-top:2px}
   dialog.hw34 .hw-times button{scroll-snap-align:start}
 }
+dialog.hw34 .hw-archive summary{cursor:pointer;min-height:44px;padding:12px 4px;color:var(--hw-ink);font-weight:600}
+dialog.hw34 .hw-archive .hw-item{width:100%;margin-top:var(--hw-gap)}
