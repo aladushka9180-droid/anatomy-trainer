@@ -109,6 +109,14 @@ try {
  assert.deepEqual(await move(token,12,q,mid),moved);
  assert.equal(moved.request_id,mid);assert.equal(moved.offer_id,null);assert.equal(moved.offer_revision,null);
  assert.equal(moved.booking_date,date);assert.equal(moved.total_price_rub,2500);
+ stage='lost move response';
+ const recover=(key=token,request=mid)=>rpc('lookup_minuta_hot_move_v1',key,request);
+ assert.equal(moved.sourceRevision,q.sourceRevision);
+ assert.match(moved.appliedRevision,/^[a-f0-9]{64}$/);
+ assert.deepEqual(await recover(),{receipt:moved,currentRevision:moved.appliedRevision});
+ for(const pair of [[null,mid],[randomUUID(),mid],[token,rid],[token,randomUUID()],[token,null]])
+   assert.equal(await recover(...pair),null);
+ await actor();await assert.rejects(()=>recover(),/permission denied/);await actor(null);
  assert.equal(await lookup(),null);await assert.rejects(()=>book(fresh,rid),/hot_terms_changed/);
  await db.exec('reset role');assert.deepEqual(await money(),[2500,2500,2500,2500]);
  assert.equal(await scalar('select reschedule_count from bookings where request_id=$1',rid),1);
@@ -169,6 +177,16 @@ try {
  await db.exec("update services set price_rub=2500 where price_rub=2600;update minuta_hot.offers set created_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' where state='active'");
  await assert.rejects(()=>book(late),/hot_expired/);
  assert.deepEqual(await list(),[]);
+ stage='later visit change';
+ await scalar("update bookings set status='confirmed' where request_id=$1 returning status",rid);
+ await actor(null);
+ const staleMove=await recover();
+ assert.deepEqual(staleMove.receipt,moved);
+ assert.match(staleMove.currentRevision,/^[a-f0-9]{64}$/);
+ assert.notEqual(staleMove.currentRevision,moved.appliedRevision);
+ assert.equal(await recover(token2,mid),null);
+ await assert.rejects(()=>move(token,12,q,mid),/hot_terms_changed/);
+ await db.exec('reset role');
  stage='rollback safety';await assert.rejects(()=>db.exec(rollback),/hot_data_present/);await db.exec('rollback');
  console.log('PASS isolated scope, defaults, floor, stale, idempotency, catalogue, v2/v3, legacy, v122 moves, rollback guard');
 } catch(error) {

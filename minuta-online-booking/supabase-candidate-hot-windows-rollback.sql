@@ -18,6 +18,8 @@ drop function public.write_minuta_hot_window_v1(uuid,uuid,jsonb);
 drop function public.book_minuta_hot_window_v1(uuid,text,uuid,uuid,date,time,text,text,text,uuid,uuid,integer,integer);
 drop function public.quote_minuta_hot_move_v1(uuid,date,time);
 drop function public.move_minuta_hot_window_v1(uuid,date,time,uuid,text,uuid,uuid,integer);
+drop function public.lookup_minuta_hot_move_v1(uuid,uuid);
+drop function minuta_hot.visit_revision(uuid);
 drop function minuta_hot.observe_booking();
 drop function minuta_hot.apply_price(public.bookings,integer);
 drop function minuta_hot.require_slot(uuid,uuid,uuid,date,time,integer,integer);

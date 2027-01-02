@@ -475,6 +475,31 @@ begin
     'sourceRevision',source_rev,'transfer',transfer_mode);
 end $$;
 
+-- Bind the receipt to the committed visit, including later changes made outside this RPC.
+-- Do not include contact data, notes or the management token in the returned revision.
+create function minuta_hot.visit_revision(bid uuid) returns text
+language sql stable strict set search_path='' as $$
+ select encode(minuta_hot.digest(jsonb_build_array(
+    b.id,b.booking_code,b.organization_id,b.location_id,b.performer_id,b.service_id,b.status,
+    b.booking_date,b.booking_time,b.reschedule_count,b.duration_minutes,b.original_price_rub,
+    b.total_price_rub,b.deposit_amount_rub,b.payment_status,t.revision,t.current_offer,
+    (select jsonb_agg(jsonb_build_array(i.position,i.performer_id,i.item_kind,i.service_id,
+       i.duration_minutes,i.price_rub,i.extends_duration) order by i.position)
+     from public.booking_session_items i where i.booking_id=b.id),
+    exists(select from public.booking_outcomes r where r.booking_id=b.id),
+    exists(select from public.benefit_redemptions r where r.booking_id=b.id and r.status in ('reserved','redeemed')),
+    exists(select from public.loyalty_redemptions r where r.booking_id=b.id)
+ )),'hex') from public.bookings b join minuta_hot.terms t on t.booking_id=b.id where b.id=bid
+$$;
+
+create function public.lookup_minuta_hot_move_v1(p_token uuid,p_request_id uuid) returns jsonb
+language sql stable strict security definer set search_path='' as $$
+ select jsonb_build_object('receipt',r.result,'currentRevision',minuta_hot.visit_revision(b.id))
+ from minuta_hot.receipts r join public.bookings b on b.id=r.object_id
+ where r.request_id=p_request_id and b.manage_token=p_token and r.actor is null
+   and r.result->>'request_id'=p_request_id::text and r.result ? 'appliedRevision'
+$$;
+
 create function public.move_minuta_hot_window_v1(p_token uuid,p_date date,p_time time,p_request_id uuid,
  p_source_revision text,p_offer_id uuid,p_revision uuid,p_expected_price_rub integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -487,6 +512,10 @@ begin
  select * into ack from minuta_hot.receipts where request_id=p_request_id;
  if found then
   if ack.fingerprint is distinct from fp then raise exception 'request_conflict';end if;
+  perform 1 from public.bookings where id=ack.object_id and manage_token=p_token for update;
+  if not found or (ack.result->>'appliedRevision') is null
+     or (ack.result->>'appliedRevision') is distinct from minuta_hot.visit_revision(ack.object_id)
+     then raise exception 'hot_terms_changed';end if;
   return ack.result;
  end if;
  select * into b from public.bookings where manage_token=p_token;
@@ -523,12 +552,15 @@ begin
  end if;
  payload:=jsonb_build_object('result_code','ok','booking_code',code,'total_price_rub',p_expected_price_rub,
    'original_price_rub',b.original_price_rub,'request_id',p_request_id,'booking_date',p_date,'booking_time',p_time,
-   'service_id',b.service_id,'duration_minutes',b.duration_minutes,'offer_id',p_offer_id,'offer_revision',p_revision);
+   'service_id',b.service_id,'duration_minutes',b.duration_minutes,'offer_id',p_offer_id,'offer_revision',p_revision,
+   'sourceRevision',p_source_revision,'appliedRevision',minuta_hot.visit_revision(b.id));
  insert into minuta_hot.receipts values(p_request_id,fp,null,b.id,payload);
  return payload;
 end $$;
 
 revoke all on all functions in schema minuta_hot from public,anon,authenticated,service_role;
+revoke all on function public.lookup_minuta_hot_move_v1(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.lookup_minuta_hot_move_v1(uuid,uuid) to anon;
 revoke all on function public.resolve_minuta_hot_window_v1(text,uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.resolve_minuta_hot_window_v1(text,uuid,uuid) to anon,authenticated;
 revoke all on function public.lookup_minuta_hot_booking_v1(uuid) from public,anon,authenticated,service_role;

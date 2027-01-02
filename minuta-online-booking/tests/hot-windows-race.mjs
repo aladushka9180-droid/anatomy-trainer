@@ -62,6 +62,7 @@ const second=`set role anon;
 emit('move-winner.sql',second);emit('move-same.sql',second);
 emit('move-other.sql',`set role anon;select public.contend_target(:'offer',:'revision');`);
 emit('move-assert.sql',`do $$
+declare prior jsonb; later jsonb; access_token uuid;
 begin
  if (select count(*) from bookings)<>1 or (select count(*) from minuta_hot.terms where price=1800)<>1
  or (select count(*) from minuta_hot.offers where state='taken')<>2
@@ -69,4 +70,16 @@ begin
  or (select count(*) from booking_session_items where price_rub=1800)<>1
  or (select count(*) from bookings where booking_time='14:00' and total_price_rub=1800 and original_price_rub=2500
       and reschedule_count=1)<>1 then raise exception 'move_not_exactly_once';end if;
+ select manage_token into strict access_token from bookings;
+ prior:=public.lookup_minuta_hot_move_v1(access_token,'${id(21)}');
+ if prior is null or length(prior#>>'{receipt,sourceRevision}') is distinct from 64
+    or (prior#>>'{receipt,offer_id}')::uuid is distinct from (select current_offer from minuta_hot.terms)
+    or length(prior->>'currentRevision') is distinct from 64
+    or prior#>>'{receipt,appliedRevision}' is distinct from prior->>'currentRevision'
+    then raise exception 'move_recovery';end if;
+ update bookings set status='confirmed';
+ later:=public.lookup_minuta_hot_move_v1(access_token,'${id(21)}');
+ if later->'receipt' is distinct from prior->'receipt'
+    or later->>'currentRevision' is not distinct from prior->>'currentRevision'
+    then raise exception 'move_staleness';end if;
 end $$;`);
