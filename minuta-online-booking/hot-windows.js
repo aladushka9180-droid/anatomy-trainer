@@ -205,7 +205,7 @@
       const sum=q.balance===null ? (q.saving?'Скидка '+money(q.saving):'') :
         (q.below?'Ниже затрат на '+money(-q.balance):'После затрат '+money(q.balance));
       const rate=hourlyBalance(q.balance,screen==='edit'?current.duration:selected()?.duration);
-      result.textContent=[q.issue?.replace(/\.$/,'')||'До '+stamp(q.expiresAt,snapshot.timeZone),sum,!q.issue&&rate!==null?money(rate)+'/ч':null].filter(Boolean).join(' · ');
+      result.textContent=[q.issue?.replace(/\.$/,'')||'До '+stamp(q.expiresAt,snapshot.timeZone),sum,!q.issue&&rate!==null?money(rate).replace(/ /g,'\u00a0')+'/ч':null].filter(Boolean).join(' · ');
       const btn=find('[data-hw=commit]');
       btn.textContent=(screen==='edit'?'Сохранить':'Опубликовать')+(int(draft.price)?' за '+money(draft.price):'');
       btn.disabled=!!q.issue;
