@@ -1,0 +1,80 @@
+name: Certificate workspace and PWA
+on:
+  push:
+    branches: ['codex/pro-cert-proof-v1230-a']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PIN: '9ff5c286168e5879ded4e8b2e24122cf740370b4'
+      TREE: 'c59350bbf0071d8d53ec169cab4bf346e134db56'
+      MODE: 'local'
+      MINUTA_BASELINE_REF: '6e2c54533d156a8cd057fb1eabe476baab68e96f'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Pin product and QA inputs
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only "$PIN" HEAD | grep -vE '^\.github/(guests/|workflows/cert-ui1230\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          cp -r .github/guests "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --verify "$MINUTA_BASELINE_REF^{commit}")" = "$MINUTA_BASELINE_REF"
+          if [ "$MODE" = public ]; then
+            git fetch --no-tags 'https://github.com/aladushka9180-droid/anatomy-trainer.git' main:refs/remotes/origin/main
+            test "$(git rev-parse origin/main)" = "$PIN"
+          fi
+          node minuta-online-booking/client-url-redirect-test.mjs
+          dest="$RUNNER_TEMP/qa/publish-9ff5c2861"
+          mkdir "$dest"
+          cp "$RUNNER_TEMP/qa/published.py" "$dest/"
+          python "$dest/published.py" "$PIN" "$TREE" --prepare
+          if [ "$MODE" = public ]; then
+            python "$dest/published.py" "$PIN" "$TREE"
+          fi
+          node --check "$RUNNER_TEMP/qa/integration.mjs"
+      - name: Install Chromium in the temporary runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Baseline and final certificate workspace on isolated fixtures
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules" CERT_APP="$PWD/minuta-online-booking"
+          git switch --detach "$MINUTA_BASELINE_REF"
+          QA="$RUNNER_TEMP/qa/local-9ff5c2861-before" PIN="$MINUTA_BASELINE_REF" node "$RUNNER_TEMP/qa/before.mjs"
+          git switch --detach "$PIN"
+          QA="$RUNNER_TEMP/qa/local-9ff5c2861-after" node "$RUNNER_TEMP/qa/integration.mjs"
+          node "$CERT_APP/provider-startup-performance-v565-test.mjs"
+          node "$CERT_APP/tests/organization-group-navigation-browser-test.mjs"
+          node "$CERT_APP/tests/certificate-designer-provider-integration-test.mjs"
+          node "$CERT_APP/tests/certificate-designer-browser-test.mjs"
+          node "$CERT_APP/tests/certificate-studio-browser-test.mjs"
+      - name: Service worker update and offline checks
+        if: success() && true
+        run: |
+          test -f "$MINUTA_PLAYWRIGHT_MODULE"
+          node "$RUNNER_TEMP/qa/pwa.mjs" "$PWD" "$PIN" "$RUNNER_TEMP/qa/publish-9ff5c2861" "$MODE"
+      - name: Save synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: guests-9ff5c2861-local
+          retention-days: 2
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/qa/local-9ff5c2861-*/*.png
+            ${{ runner.temp }}/qa/local-9ff5c2861-*/result.json
+            ${{ runner.temp }}/qa/phone-9ff5c2861-proof/*
+            ${{ runner.temp }}/qa/publish-9ff5c2861/*PUBLIC.json
