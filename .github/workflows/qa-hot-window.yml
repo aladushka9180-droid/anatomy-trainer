@@ -1,0 +1,76 @@
+name: Isolated provider hot windows
+on:
+  push:
+    branches: ['codex/pro-hot34-ui-r3']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PIN: 'ed95f78c725a35d02dcc5f865002932569946414'
+      BASE: '6e2c54533d156a8cd057fb1eabe476baab68e96f'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 45
+          persist-credentials: false
+      - name: Pin both sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^\.github/(hotqa/|workflows/qa-hot-window.yml$)' || true)"
+          git merge-base --is-ancestor "$BASE" "$PIN"
+          cp -r .github/hotqa "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          cd minuta-online-booking
+          node client-url-redirect-test.mjs
+          node --test tests/hot-windows{,-provider}-test.mjs
+      - name: Prepare temporary Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Compare original and candidate with no production transport
+        run: |
+          set -euo pipefail
+          export MINUTA_PLAYWRIGHT_MODULE="$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          for p in "$PIN"; do
+            git switch --detach "$p"
+            test "$(git rev-parse HEAD)" = "$p"
+            export CASE_TREE="$(git rev-parse 'HEAD^{tree}')"
+            export QA="$RUNNER_TEMP/qa/case-${p:0:9}"
+            mkdir "$QA"
+            node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$p" local
+          done
+      - name: Save synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: isolated-hot-provider
+          retention-days: 2
+          path: |
+            ${{ runner.temp }}/qa/case-*/*.png
+            ${{ runner.temp }}/qa/case-*/result.json
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only this workflow on the candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'ed95f78c725a35d02dcc5f865002932569946414'
+          test -z "$(git diff --name-only HEAD^ HEAD -- minuta-online-booking)"
+      - name: Concurrent hot creation and protected move with competing booking and replay
+        working-directory: minuta-online-booking
+        run: |
+          set -euo pipefail
+          node tests/hot-windows-race.mjs "$RUNNER_TEMP/input"
+          cp tests/hot-windows-race.sh "$RUNNER_TEMP/input/run.sh"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 --user postgres \
+            --mount type=bind,src="$RUNNER_TEMP/input",dst=/input,readonly \
+            --entrypoint bash postgres:17-bookworm /input/run.sh
