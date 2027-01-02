@@ -25,7 +25,7 @@
       box-sizing:border-box;height:98dvh;max-height:98dvh;overflow-y:auto;overflow-anchor:none;
     }
     /* Fit ordinary sheets to content, including the native loading state. */
-    &:not(.compact-selected-booking):is(:not([data-bt-lift]),:has(#newBookingDate:focus)):has(#newBookingForm[data-bt][data-quick-visit]:not([data-bt-series],[data-bt-lookup],[data-bt-extra])) {
+    &:not(.compact-selected-booking):is(:not([data-bt-lift]),:has(#newBookingDate:focus,#newBookingName:focus,#newBookingPhone:focus)):has(#newBookingForm[data-bt][data-quick-visit]:not([data-bt-series],[data-bt-lookup],[data-bt-extra])) {
       align-items:end;
       & .booking-sheet-panel {height:auto;max-height:min(98dvh,var(--bt-height,98dvh));margin-bottom:0}
       & #newBookingTimes:has(>span:only-child) {min-height:147px}
