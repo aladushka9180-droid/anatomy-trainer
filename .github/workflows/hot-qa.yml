@@ -1,0 +1,35 @@
+name: Hot window sheet synthetic checks
+on:
+  push:
+    branches: ['codex/qa-hot34-r4-0102']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          test "$(git rev-parse HEAD^)" = "cd5451c5c075b4ddbf2e8111803cce2a1f4b0f9d"
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -vE '^\.github/(hot-qa/|workflows/hot-qa\.yml$)' || true)"
+          node minuta-online-booking/client-url-redirect-test.mjs
+          node --test minuta-online-booking/tests/hot-windows-test.mjs
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+      - run: |
+          cp -r .github/hot-qa "$RUNNER_TEMP/results"
+          cd minuta-online-booking
+          node "$RUNNER_TEMP/results/layout.cjs" "$RUNNER_TEMP/results" "$RUNNER_TEMP/pw"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hot-qa
+          path: |
+            ${{ runner.temp }}/results/*.png
+            ${{ runner.temp }}/results/layout.json
+          retention-days: 3
+
