@@ -40,6 +40,9 @@
           & .booking-sheet-close {top:12px;right:12px;z-index:2}
           & #newBookingForm {margin-top:0}
           & #newBookingModeToggle {padding-right:46px;gap:14px}
+          /* Keep the same 48px button when the selected time wraps onto line two. */
+          & #newBookingSubmit[data-qv-total] {padding-block:3px}
+          & .new-booking-phone-actions {margin-inline-start:auto}
         }
       }
       @media(max-height:720px) {

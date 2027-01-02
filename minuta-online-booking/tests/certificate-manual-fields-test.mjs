@@ -27,6 +27,8 @@ const input=(key,next)=>{
 Object.defineProperty(w.document,'currentScript',{value:{src:'https://example.invalid/certificate-designer.js'}});
 w.HTMLDialogElement.prototype.close=()=>{};
 w.structuredClone=structuredClone;
+// jsdom has no FontFaceSet. This fixture exercises form state with a ready typeface.
+w.document.fonts={load:async()=>[{}]};
 w.MinutaCertificateRenderer={...renderer,loadImage:async()=>({width:700,height:990}),renderPreview:()=>{},render:()=>{}};
 new Script(source,{importModuleDynamically:async()=>studio}).runInContext(dom.getInternalVMContext());
 let draft;
