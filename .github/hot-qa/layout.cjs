@@ -1,0 +1,58 @@
+const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
+const out=process.argv[2],{chromium}=require(require.resolve('playwright-core',{paths:[process.argv[3]]}));
+(async()=>{
+ const browser=await chromium.launch({headless:true}),results=[],errors=[];
+ try{
+ const page=await browser.newPage({viewport:{width:360,height:640},locale:'ru-RU',timezoneId:'UTC'});
+ page.on('pageerror',err=>errors.push(err.message));
+ await page.route(/.*/,r=>r.abort());
+ await page.setContent('<!doctype html><meta charset="utf-8"><style>body{margin:0;font:16px Segoe UI,sans-serif;background:#faf4f6}</style><body class="provider-body" data-provider-theme="pink-porcelain"></body>');
+ await page.addStyleTag({path:'hot-windows.css'});
+ await page.addScriptTag({path:'hot-windows.js'});
+ await page.addScriptTag({path:path.join(out,'fixture.js')});
+ const button=k=>page.locator('[data-hw="'+k+'"]');
+ const press=async k=>button(k).click({timeout:1800});
+ const open=async opts=>page.evaluate(opts=>api.open(opts),opts);
+ const take=async name=>{
+   const geo=await page.evaluate(()=>{
+    const d=document.querySelector('dialog'),body=d.querySelector('.hw-body'),btn=d.querySelector('footer button'),r=d.getBoundingClientRect();
+    return {x:d.scrollWidth-d.clientWidth,inner:body.scrollWidth-body.clientWidth,y:body.scrollHeight-body.clientHeight,top:r.top,bottom:r.bottom,cta:btn?.getBoundingClientRect().bottom,width:innerWidth,height:innerHeight};
+   });
+   results.push({name,...geo});
+   if(geo.x>1||geo.inner>1||geo.top< -1||geo.bottom>geo.height+1||geo.cta>geo.height+1)errors.push(name+' bounds');
+   await page.screenshot({path:path.join(out,name+'.png')});
+ };
+ const start={view:'create',time:'17:00'};
+ for(const [w,h] of [[320,568],[360,640],[360,666],[390,760],[760,900],[1440,900]]){
+   await page.setViewportSize({width:w,height:h});const tag=w+'-'+h;
+   await open(start);await take(tag+'-create');
+   const pos=()=>button('commit').evaluate(el=>el.getBoundingClientRect().y),y=await pos();
+   for(const [pct,amount] of [[10,'2250'],[15,'2125'],[20,'2000']]){
+     await press('price-'+pct);assert.equal(await page.locator('[data-hw-field=amount]').inputValue(),amount);
+     assert(Math.abs(await pos()-y)<1,'button moved');
+   }
+   await press('custom');await page.locator('[data-hw-field=amount]').fill('500');
+   assert(await button('commit').isDisabled());await take(tag+'-low');
+   if(w===360&&h===666){
+     await page.setViewportSize({width:360,height:300});await page.waitForTimeout(100);
+     await take('keyboard');await page.setViewportSize({width:w,height:h});
+     await open({view:'list'});await take('list');await press('settings');await take('settings');
+     await press('list');await press('stats');await take('stats');
+     await open({offerId:'one'});await take('active');await press('share');await take('share');
+     await open({view:'cancel',time:'17:00'});await take('cancel')
+   }
+   await page.evaluate(()=>fixture.base.services[0].name='Массаж спины и шейно-воротниковой зоны с дополнительным уходом за кожей');
+   await open(start);await take(tag+'-long');await page.evaluate(()=>fixture.base.services[0].name='Массаж спины');
+ }
+ await page.evaluate(()=>{fixture.write=async cmd=>{if(fixture.calls.length===1)throw Error('timeout');return {...fixture.base,savedId:'one'}};});
+ await open(start);await press('commit');await press('retry');
+ const calls=await page.evaluate(()=>fixture.calls);
+ assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].price,200000);
+ await page.evaluate(()=>fixture.base.capabilities.publish=false);await open(start);assert.equal(await button('commit').count(),0);
+ await page.evaluate(()=>{fixture.read=()=>new Promise(r=>fixture.resolve=r);api.open({view:'list'});api.clear();fixture.resolve(fixture.base)});
+ assert.equal(await page.locator('dialog[open]').count(),0);
+ await page.evaluate(()=>api.destroy());await page.close();
+ }finally{await browser.close();fs.writeFileSync(path.join(out,'layout.json'),JSON.stringify({results,errors},null,2));console.log(results.length,errors,results.filter(x=>x.y>1).map(x=>[x.name,x.y]))}
+ assert.equal(errors.length,0);
+})().catch(err=>{console.error(err.message,err.stack.split('\n')[1]);process.exitCode=1})
+
