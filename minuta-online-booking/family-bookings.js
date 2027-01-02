@@ -9,6 +9,12 @@
     if(!/^7\d{10}$/.test(phone))return ['Phone','Проверьте номер контактного лица. Нужен полный номер +7.'];
     if(!date)return ['Date','Выберите дату визита.'];
   }
+  function guestPhone(){
+    const raw=byId('newBookingPhone').value;
+    // A partial +7 number is not a ten-digit local number.
+    if(raw.trim().startsWith('+7')&&raw.replace(/\D/g,'').length!==11)return '';
+    return normalizePhone(raw);
+  }
   const issues=new WeakMap();
   // Only keep unsubmitted rows for the lifetime of the parent editor.
   let drafts=new WeakMap();
@@ -41,7 +47,7 @@
       const issue=issues.get(form),error=form.querySelector('#newBookingError');
       if(!issue||!error||!form.isConnected||form!==byId('newBookingForm'))return;
       if(error.hidden||error.textContent!==issue[1]){issues.delete(form);return}
-      const next=contactIssue(byId('newBookingName').value.trim(),normalizePhone(byId('newBookingPhone').value),byId('newBookingDate').value);
+      const next=contactIssue(byId('newBookingName').value.trim(),guestPhone(),byId('newBookingDate').value);
       if(next?.[0]!==issue[0]){issues.delete(form);clearFormError('#newBookingError')}
     };
     form.addEventListener('input',clear);
@@ -63,8 +69,8 @@
   window.addEventListener('minuta:provider-session-reset',()=>{drafts=new WeakMap();dispose()});
   function start(form){
     if(panel?.isConnected||!requireBookingWrites())return;
-    const fail=reason=>{
-      if(!globalThis.minutaBookingHint?.(form,reason))showFormError('#newBookingError',reason);
+    const fail=(reason,until)=>{
+      if(!globalThis.minutaBookingHint?.(form,reason,until))showFormError('#newBookingError',reason);
     };
     const ctx=context(),user=currentUser.id,generation=sessionGeneration;
     if(!ctx.org||!ctx.location||ctx.zone&&ctx.zone!=='Europe/Samara'||newBookingHistoricalMode||
@@ -73,13 +79,16 @@
        Number(byId('newBookingOccurrences')?.value||1)>1||globalThis.providerDayRuntime?.exception(form))
       return fail('Нужна обычная будущая запись с подключением к интернету.');
     if(byId('newBookingSubmit')?.disabled){
-      return fail(typeof newBookingTime!=='undefined'&&!newBookingTime?'Сначала выберите время':'Запись пока недоступна');
+      if(typeof newBookingTime!=='undefined'&&!newBookingTime)return fail('Сначала выберите время',()=>!!newBookingTime);
+      return fail('Запись пока недоступна');
     }
-    const name=byId('newBookingName').value.trim(),phone=normalizePhone(byId('newBookingPhone').value);
+    const name=byId('newBookingName').value.trim(),phone=guestPhone();
     const date=byId('newBookingDate').value,first=byId('newBookingService').value;
     const issue=contactIssue(name,phone,date);
     if(issue){
-      const explained=globalThis.minutaBookingHint?.(form,issue[0]==='Name'?'Введите имя от двух букв':issue[0]==='Phone'?'Введите полный номер с +7':issue[1]);
+      const until=issue[0]==='Name'?()=>byId('newBookingName').value.trim().length>=2:
+        issue[0]==='Phone'?()=>/^7\d{10}$/.test(guestPhone()):()=>!!byId('newBookingDate').value;
+      const explained=globalThis.minutaBookingHint?.(form,issue[0]==='Name'?'Введите имя от двух букв':issue[0]==='Phone'?'Введите полный номер с +7':issue[1],until);
       if(!explained){issues.set(form,issue);showFormError('#newBookingError',issue[1])}
       const target=byId('newBooking'+issue[0]);
       if(target.getClientRects().length)target.focus();

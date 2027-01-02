@@ -33,6 +33,7 @@ test('phone paste and progressive entry preserve digits without rewriting intern
   for(const s of ['80000000001','0000000001','70000000001','+7 (000) 000-00-01'])
     assert.equal(phone(s,true),'+7 (000) 000-00-01');
   for(const s of ['+44 1234 567890','+49 12345678','00331111','1234','+7'])assert.equal(phone(s,true),s);
+  assert.equal(phone('+7 (000) 000-00-0',true),'+7 (000) 000-00-0');
   let typed='';
   for(const digit of '70000000001')typed=phone(typed+digit,false);
   assert.equal(typed,'+7 (000) 000-00-01');
