@@ -29,6 +29,23 @@ test('with time, guide focus to name then phone without covering the submit bar'
   assert.deepEqual(run({...ready,name:'Тест'}),{messages:['Введите полный номер с +7'],errors:[],focus:['phone']});
   assert.equal(run({...ready,name:'Тест',phone:'70000000001'}).messages.length,0);
 });
+test('one action follows the chosen contact, including manual edits',()=>{
+  let selected=null;
+  const container=()=>({append(button){button.parentNode=this}});
+  const fields={...container(),querySelector:()=>selected};
+  const open={},form={},values={Name:'',Phone:'',Occurrences:'1'};
+  const env={newBookingMode:'client',newBookingHistoricalMode:false,newBookingRepeatVisit:false,
+    editingOfflineBookingId:null,byId:id=>({value:values[id.slice(10)]})};
+  const place=vm.runInNewContext('('+family.slice(family.indexOf('  function placeGuestAction'),family.indexOf('  function mount()'))+')',env);
+  function check(hidden,parent=fields){place(form,fields,open);assert.equal(open.hidden,hidden);assert.equal(open.parentNode,parent)}
+  check(true);values.Phone='+7 ';check(true);values.Phone='+7 (0';check(false);
+  values.Phone='';values.Name='А';check(false);
+  selected=container();check(false,selected);check(false,selected);
+  selected=null;check(false);values.Occurrences='2';check(true);
+  values.Occurrences='1';env.newBookingMode='block';check(true);
+  env.newBookingMode='client';env.newBookingHistoricalMode=true;check(true);
+  env.newBookingHistoricalMode=false;check(false);values.Name='';check(true);
+});
 test('guest hints clear only once the requested value is complete',()=>{
   let done,fields,form;
   const observe=(until,inputs,env)=>{done=until;fields=inputs;form=env};

@@ -29,6 +29,15 @@
     const loc=org?.locations?.find(x=>x.id===byId('newBookingLocation')?.value && x.active!==false);
     return {org:org?.id,location:loc?.id,zone:loc?.timezone || loc?.time_zone};
   }
+  function placeGuestAction(form,fields,open){
+    const selected=fields.querySelector('#newBookingSelectedClient:not([hidden]) .new-booking-selected-actions');
+    const target=selected||fields;
+    if(open.parentNode!==target)target.append(open);
+    const empty=!selected&&!byId('newBookingName').value.trim()&&!byId('newBookingPhone').value.replace(/^\s*\+7/,'').trim();
+    const hidden=empty||newBookingMode!=='client'||newBookingHistoricalMode||
+      Number(byId('newBookingOccurrences')?.value||1)>1||!!newBookingRepeatVisit||!!editingOfflineBookingId;
+    if(open.hidden!==hidden)open.hidden=hidden;
+  }
   function mount(){
     const form=byId('newBookingForm'),fields=byId('newBookingClientFields');
     if(!form||!fields||form.querySelector('[data-family-open]'))return;
@@ -39,10 +48,16 @@
     open.style.cssText='min-height:44px;border-radius:99px;width:100%';
     const plus=document.createElement('span');
     plus.className='bt-plus';plus.textContent='＋ ';
-    open.append(plus,'Добавить ещё человека');
-    open.setAttribute('aria-label','Добавить ещё человека');
+    open.append(plus,'Добавить человека');
+    open.setAttribute('aria-label','Добавить человека');
     open.title='Добавить гостя на этот номер';
-    fields.append(open);
+    const place=()=>{
+      if(form.isConnected&&form===byId('newBookingForm'))placeGuestAction(form,fields,open);
+    };
+    place();
+    form.addEventListener('input',place);
+    form.addEventListener('change',place);
+    new MutationObserver(place).observe(fields,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','data-client-lookup-state']});
     const clear=()=>{
       const issue=issues.get(form),error=form.querySelector('#newBookingError');
       if(!issue||!error||!form.isConnected||form!==byId('newBookingForm'))return;

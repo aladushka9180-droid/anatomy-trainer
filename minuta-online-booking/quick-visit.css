@@ -15,17 +15,14 @@
       & .new-booking-section-title:has(#newBookingRecentClients) {
         position:absolute;inset:0 0 auto auto;margin:0;z-index:1;
       }
-      & #newBookingRecentClients, & #newBookingClientFields>[data-family-open] {
+      & #newBookingRecentClients {
         width:44px!important;min-width:44px;min-height:44px;margin:0!important;padding:0!important;
         background:transparent!important;box-shadow:none!important;border:none!important;
         font-size:0!important;color:var(--card-accent)!important;
       }
-      & #newBookingRecentClients::before, & [data-family-open]::before {
+      & #newBookingRecentClients::before {
         display:inline-block;content:"";vertical-align:middle;width:23px;height:23px;background:currentColor;
         mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5v5h5M3.4 10a9 9 0 1 1 1 7M12 7v5l3 2'/%3E%3C/svg%3E") center/contain no-repeat;
-      }
-      & [data-family-open]::before {
-        mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='9' cy='7' r='4'/%3E%3Cpath d='M2 21v-2a7 6 0 0 1 14 0v2M19 7v6M16 10h6'/%3E%3C/svg%3E");
       }
       & #newBookingClientEntry:not([hidden]) {gap:2px;padding:0}
       & .new-booking-section:has(#newBookingRecentClients:not([hidden])) .new-booking-name-field {margin-right:50px}
@@ -52,13 +49,6 @@
         & #newBookingPhone {flex:1 1 10.5em;width:auto;box-sizing:border-box;height:44px;min-height:44px;padding-block:4px}
         & #newBookingRecentCalls {width:44px;min-height:44px;gap:0;padding:0;place-content:center}
         & #newBookingRecentCalls>span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-      }
-      & #newBookingClientFields:not([hidden]):has(>#newBookingClientEntry:not([hidden])):has(>[data-family-open]:not([hidden])) {
-        display:grid;grid-template-columns:minmax(0,1fr) 44px;
-        & #newBookingClientEntry {grid-column:1/-1;grid-row:1}
-        & #newBookingClientEntry>label:has(#newBookingPhone) {margin-right:44px}
-        & [data-family-open] {grid-column:2;grid-row:1;align-self:end;position:relative}
-        & #newBookingClientSuggestions {grid-column:1/-1}
       }
       & #newBookingServiceLabel {display:none}
       & #newBookingServiceOpen {min-height:56px;padding:6px 0;border-top:1px solid var(--card-line)}
