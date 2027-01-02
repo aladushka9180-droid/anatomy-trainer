@@ -1,0 +1,76 @@
+name: List scrolling in Pro
+on:
+  push:
+    branches: ['codex/pro-scroll-check-first']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PIN: '11b8369878ea29934ee1c22ce3d15c214c2b72d5'
+      TREE: 'ed7df479ed083f43478d3de36d554be7720837bd'
+      MODE: 'local'
+      MINUTA_BASELINE_REF: '8d6414d1b1cebf534fddd9f3c93f33f153c50e9b'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 25
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Pin product and QA inputs
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only "$PIN" HEAD | grep -vE '^\.github/(guests/|workflows/list-ui1229\.yml$)' || true)"
+          test "$(git rev-parse HEAD^)" = "$PIN"
+          cp -r .github/guests "$RUNNER_TEMP/qa"
+          git switch --detach "$PIN"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --verify "$MINUTA_BASELINE_REF^{commit}")" = "$MINUTA_BASELINE_REF"
+          if [ "$MODE" = public ]; then
+            git fetch --no-tags 'https://github.com/aladushka9180-droid/anatomy-trainer.git' main:refs/remotes/origin/main
+            test "$(git rev-parse origin/main)" = "$PIN"
+          fi
+          node minuta-online-booking/client-url-redirect-test.mjs
+          dest="$RUNNER_TEMP/qa/publish-11b836987"
+          mkdir "$dest"
+          cp "$RUNNER_TEMP/qa/published.py" "$dest/"
+          python "$dest/published.py" "$PIN" "$TREE" --prepare
+          if [ "$MODE" = public ]; then
+            python "$dest/published.py" "$PIN" "$TREE"
+          fi
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --check
+      - name: Install Chromium in the temporary runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --ignore-scripts playwright@1.58.2 ws@8.18.3
+          node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "MINUTA_PLAYWRIGHT_MODULE=$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
+      - name: Isolated provider components
+        run: node "$RUNNER_TEMP/qa/component.mjs" "$PWD" "$PIN" "$MODE"
+      - name: Check long lists on controlled screens
+        run: |
+          export QA="$RUNNER_TEMP/qa/local-11b836987-workspace" NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          mkdir "$QA"
+          node "$RUNNER_TEMP/qa/integration.mjs" "$PWD" "$PIN" "$MODE" --run
+      - name: Service worker update and offline checks
+        if: success() && true
+        run: |
+          test -f "$MINUTA_PLAYWRIGHT_MODULE"
+          node "$RUNNER_TEMP/qa/pwa.mjs" "$PWD" "$PIN" "$RUNNER_TEMP/qa/publish-11b836987" "$MODE"
+      - name: Save synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: guests-11b836987-local
+          retention-days: 2
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/qa/local-11b836987-*/*.png
+            ${{ runner.temp }}/qa/local-11b836987-*/result.json
+            ${{ runner.temp }}/qa/phone-11b836987-proof/*
+            ${{ runner.temp }}/qa/publish-11b836987/*PUBLIC.json
