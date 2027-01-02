@@ -188,6 +188,7 @@
       return {...q,issue,expiresAt};
     }
     function update(){
+      if(screen==='edit'&&!live(current))return show('active','Срок предложения истёк.');
       const q=calculation(),s=slot();
       for(const b of dialog.querySelectorAll('.hw-pick')){
         const [type,n]=b.dataset.hw.split('-');
@@ -204,9 +205,10 @@
       btn.textContent=(screen==='edit'?'Сохранить':'Опубликовать')+(int(draft.price)?' за '+money(draft.price):'');
       btn.disabled=!!q.issue;
       clearTimeout(timer);
-      if(q.expiresAt){
+      const next=Math.min(q.expiresAt?instant(q.expiresAt):Infinity,screen==='edit'?instant(current.expiresAt):Infinity);
+      if(Number.isFinite(next)){
         timer=setTimeout(()=>{if(!valid())return clear();if(!busy)update();},
-          Math.min(2147483647,Math.max(1,instant(q.expiresAt)-Date.now()+25)));
+          Math.min(2147483647,Math.max(1,next-Date.now()+25)));
       }
     }
     function show(name,info='') {
@@ -283,6 +285,7 @@
       }
       if(screen==='remove' && can('remove') && live(current))return {action:'remove',offerId:current.offerId,revision:current.revision};
       if(!['edit','create'].includes(screen))return;
+      if(screen==='edit'&&!live(current)){update();return;}
       const q=calculation();
       if(q.issue){update();return;}
       const common={expiresAt:q.expiresAt,lead:draft.lead,price:draft.price,base:base()};
