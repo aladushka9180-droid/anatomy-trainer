@@ -21,6 +21,10 @@
     const start = instant(slot.startsAt), end = instant(slot.endsAt), due = start - lead * 60000;
     return end > start && due > now ? new Date(due).toISOString() : null;
   }
+  function hourlyBalance(balance, minutes) {
+    if(!Number.isSafeInteger(balance) || !int(minutes) || !minutes || !Number.isSafeInteger(balance*60)) return null;
+    return Math.sign(balance)*Math.round(Math.abs(balance)*60/minutes);
+  }
   function quote(base, price, floor, cost) {
     let issue = '';
     if (!rubles(base) || !rubles(floor)) issue = 'Обновите цену и правила.';
@@ -200,7 +204,8 @@
       result.classList.toggle('hw-warn',!!q.issue||q.below);
       const sum=q.balance===null ? (q.saving?'Скидка '+money(q.saving):'') :
         (q.below?'Ниже затрат на '+money(-q.balance):'После затрат '+money(q.balance));
-      result.textContent=[q.issue?.replace(/\.$/,'')||'До '+stamp(q.expiresAt,snapshot.timeZone),sum].filter(Boolean).join(' · ');
+      const rate=hourlyBalance(q.balance,screen==='edit'?current.duration:selected()?.duration);
+      result.textContent=[q.issue?.replace(/\.$/,'')||'До '+stamp(q.expiresAt,snapshot.timeZone),sum,!q.issue&&rate!==null?money(rate)+'/ч':null].filter(Boolean).join(' · ');
       const btn=find('[data-hw=commit]');
       btn.textContent=(screen==='edit'?'Сохранить':'Опубликовать')+(int(draft.price)?' за '+money(draft.price):'');
       btn.disabled=!!q.issue;
@@ -427,5 +432,5 @@
     window.addEventListener('resize',resize);
     return {open,clear,badge,destroy(){vp?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);destroy();}};
   }
-  globalThis.MinutaHotWindows=Object.freeze({mount,discounted,quote,kopecks,deadline});
+  globalThis.MinutaHotWindows=Object.freeze({mount,discounted,quote,kopecks,deadline,hourlyBalance});
 })();
